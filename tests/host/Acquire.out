@@ -1,0 +1,8 @@
+a free one: done, 1 free
+used too long: stopped, 1 free
+none free: stopped, 1 free
+none free, in a stream: stopped, 1 free
+waited for: first, done, 1 free
+two at once: stopped, opened, 1 free
+many: 200, 1 free
+given back < used < got

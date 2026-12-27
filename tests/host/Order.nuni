@@ -27,6 +27,31 @@ notNeeded =
     say "not needed" 2
 
 
+{-| Only what nothing uses reads it, and it is needed even so.
+-}
+unread : Int
+unread =
+    say "unread" 2
+
+
+type Money
+    = Money Int
+
+
+instance Num Money where
+    fromInt n =
+        Money (say "made" n)
+
+    add a _ =
+        a
+
+    sub a _ =
+        a
+
+    mul a _ =
+        a
+
+
 add : Int -> Int -> Int
 add a =
     say "add" (\b -> a + b)
@@ -89,12 +114,33 @@ main =
         unused =
             say "unused" 1
 
+        alsoUnused =
+            unread
+
+        price : ( Money, List a )
+        price =
+            ( 1, [] )
+
+        ( Money cents, nothings ) =
+            ( 3, [] )
+
+        both =
+            later2 + later1
+
+        later1 =
+            say "written first" 1
+
+        later2 =
+            say "written second" 2
+
         decided =
             (say "false" False && say "never" True) || say "or" True || say "never" True
     in
     String.join " "
         [ String.fromInt (top + updated.a + called + applied + plus + piped + given + Tuple.first pair + twice)
         , String.fromInt (List.length list + List.length ("a" :: empty) + List.length empty)
+        , String.fromInt (List.length ("a" :: Tuple.second price) + List.length (True :: Tuple.second price))
+        , String.fromInt (List.length ("a" :: nothings) + List.length (True :: nothings) + both + cents)
         , if decided then
             "yes"
 

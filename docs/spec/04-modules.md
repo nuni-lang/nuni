@@ -21,7 +21,7 @@ named `List` makes every module's default import of `List` ambiguous (`imports.a
 one of `P`'s *direct* dependencies lists as `exposed`, by the name `P` gives it if it does. Modules
 of indirect dependencies, and unexposed modules of direct ones, cannot be imported. Two files of one
 module name in different source directories make an import of it ambiguous, as do two direct
-dependencies exposing one name, unless one of them is nuni/core.
+dependencies exposing one name, unless one of them is nuni/core or nuni/test.
 
 <a id="imports.not-found"></a>
 **[imports.not-found]** An import that names no such module is an error on the importing module
@@ -29,7 +29,8 @@ dependencies exposing one name, unless one of them is nuni/core.
 
 <a id="imports.ambiguous"></a>
 **[imports.ambiguous]** A module of `P` may have the name of one that a direct dependency of `P` exposes. Then an import in `P`
-means that of `P`; if several dependencies have the name, that of a package and not that of nuni/core. Each package still uses its
+means that of `P`; if several dependencies have the name, that of a package and not that of nuni/core or nuni/test. What only tests see
+(a module for tests, a dependency for them) counts only in those. Each package still uses its
 own, so what the library or a package gains takes no name away from a program. The modules that are imported by default are the
 exception: a module of `P` with the name of one is never read, an import of that name is an error on the importer
 (`AMBIGUOUS IMPORT`), and the module itself is not compiled (blocked), whatever its contents.

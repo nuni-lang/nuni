@@ -88,6 +88,7 @@ impl Parser<'_> {
                 self.finish(SyntaxKind::PCtor, m);
             }
             Some(TokenKind::Int | TokenKind::String | TokenKind::MultiString | TokenKind::Char) => {
+                self.fits();
                 self.bump();
                 self.finish(SyntaxKind::PLiteral, m);
             }

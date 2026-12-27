@@ -560,6 +560,23 @@ fn a_module_comes_before_one_of_a_package_and_that_before_one_of_the_library() {
     assert_eq!((out.trim_end(), code), ("4ab", 0), "{err}");
 }
 
+/// Only tests see a package for them, so for the rest the library's module of that name is the one.
+#[test]
+fn a_package_for_tests_hides_nothing_of_the_library() {
+    let app = whole_app("test-package-app");
+    let root = std::path::Path::new(&app);
+    let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    write("packages/loud/nuni.toml", "[project]\nname = \"me/loud\"\nexposed = [\"Loud\", \"Dict\"]\n");
+    write("packages/loud/src/Dict.nuni", "module Dict exposing (size)\n\n\nsize : String\nsize =\n    \"5\"\n");
+    write("src/Main.nuni", "module Main exposing (main)\n\nimport Dict\n\n\nmain : String\nmain =\n    String.fromInt (Dict.size Dict.empty)\n");
+    let manifest = std::fs::read_to_string(root.join("nuni.toml")).unwrap();
+    let (out, _, code) = nuni(&["run", &app]);
+    assert_eq!(code, 1, "{out}");
+    write("nuni.toml", &manifest.replace("[dependencies]", "[dev-dependencies]"));
+    let (out, err, code) = nuni(&["run", &app]);
+    assert_eq!((out.trim_end(), code), ("0", 0), "{err}");
+}
+
 /// The largest program here, which is measured by hand: a change of the library must not leave it behind.
 #[test]
 fn the_large_benchmark_is_right() {

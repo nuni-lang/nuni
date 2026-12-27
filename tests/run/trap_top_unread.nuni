@@ -1,0 +1,17 @@
+module Main exposing (main)
+
+{-| It is worked out before `main` runs, though nothing uses what reads it. -}
+
+
+boom : Int
+boom =
+    1 // 0
+
+
+main : String
+main =
+    let
+        x =
+            boom
+    in
+    "ok"

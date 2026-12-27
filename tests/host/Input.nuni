@@ -1,0 +1,29 @@
+module Main exposing (main)
+
+{- Reads its input in the way it is told, for one that cannot be read or is closed. -}
+
+import Console
+import File
+import Path
+import Env
+import Stream
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    do
+        Console.print "begins"
+        case Env.arguments of
+            [ "all" ] ->
+                Console.readAll |> Task.map (\_ -> ())
+
+            [ "line" ] ->
+                Console.readLine |> Task.map (\_ -> ())
+
+            [ "copy" ] ->
+                Stream.into Console.stdout Console.stdin
+
+            _ ->
+                File.write (Path.from "written") "all of it\n" |> Task.mapError File.errorToString
+        Console.print "ends"

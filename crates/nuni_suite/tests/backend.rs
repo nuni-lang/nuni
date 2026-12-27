@@ -242,7 +242,7 @@ fn a_trusted_dependencys_type_error_reached_from_main_is_a_backend_diagnostic() 
 fn run(source: &str, limits: Limits) -> Outcome {
     let build = built(source);
     let stages = build.stages.as_ref().expect("accepted");
-    nuni_core::eval_with(&stages.core, stages.roots[0], limits)
+    nuni_core::eval_with(&stages.core, &stages.roots[..1], limits)
 }
 
 const LOOPS: &str = "module Main exposing (main)\n\n\ndepth : Int -> Int\ndepth n =\n    if n == 0 then\n        0\n\n    else\n        1 + depth (n - 1)\n\n\nloop : Int -> Int -> Int\nloop n acc =\n    if n == 0 then\n        acc\n\n    else\n        loop (n - 1) (acc + 1)\n\n\nmain : String\nmain =\n    String.fromInt (TERM)\n";
@@ -733,7 +733,7 @@ fn a_primitive_eval_lacks_is_an_internal_trap_not_a_panic() {
     let mut core = stages.core.clone();
     let length = core.primitives.iter_mut().find(|p| *p == "String.length");
     *length.expect("`String.length` is used") = "String.unknown".to_owned();
-    let trap = nuni_core::eval_with(&core, stages.roots[0], Limits::default()).trap;
+    let trap = nuni_core::eval_with(&core, &stages.roots[..1], Limits::default()).trap;
     assert_eq!(trap, Some(Trap::Internal("eval has no primitive `String.unknown`".to_owned())));
 }
 

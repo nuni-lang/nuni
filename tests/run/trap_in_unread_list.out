@@ -1,0 +1,2 @@
+nuni: trap division-by-zero
+exit 11

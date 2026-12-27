@@ -1509,7 +1509,29 @@ impl Tree {
             variables(&tir.types, t, &mut HashSet::default(), &mut vs);
             env.extend(vs);
         };
+        // What a `let` definition's own quantifiers leave is fixed for all that comes after it.
+        let fixed = |x: LetDefId, env: &mut HashSet<TypeId>| {
+            let def = hir.let_defs[x];
+            let mut ls: Vec<LocalId> = def.local.into_iter().collect();
+            if let Some(q) = def.pattern {
+                pattern_locals(hir, q, &mut ls);
+            }
+            for l in ls {
+                let quants = &tir.quants[tir.local_quant[l].as_usize()];
+                let mut vs = Vec::new();
+                variables(&tir.types, tir.local_type[l], &mut HashSet::default(), &mut vs);
+                env.extend(vs.into_iter().filter(|v| !quants.contains(v)));
+            }
+        };
+        let before = |d: LetDefId, env: &mut HashSet<TypeId>| {
+            if let Some((e, group)) = self.let_of.get(&d)
+                && let ExprKind::Let { defs, .. } = hir.exprs[*e]
+            {
+                hir.ids(defs).take_while(|x| !group.contains(x)).for_each(|x| fixed(x, env));
+            }
+        };
         let Some((start, _)) = self.let_of.get(&d) else { return env };
+        before(d, &mut env);
         let mut child = *start;
         loop {
             match self.up[child.0 as usize] {
@@ -1549,6 +1571,7 @@ impl Tree {
                             add(tir.pat_type[p], &mut env);
                         }
                     }
+                    before(ld, &mut env);
                     child = *e;
                 }
                 Some(Up::Expr(p)) => {
@@ -1564,24 +1587,7 @@ impl Tree {
                             }
                         }
                         ExprKind::Let { defs, body } if body == child => {
-                            for x in hir.ids(defs) {
-                                let def = hir.let_defs[x];
-                                let mut ls: Vec<LocalId> = def.local.into_iter().collect();
-                                if let Some(q) = def.pattern {
-                                    pattern_locals(hir, q, &mut ls);
-                                }
-                                for l in ls {
-                                    let quants = &tir.quants[tir.local_quant[l].as_usize()];
-                                    let mut vs = Vec::new();
-                                    variables(
-                                        &tir.types,
-                                        tir.local_type[l],
-                                        &mut HashSet::default(),
-                                        &mut vs,
-                                    );
-                                    env.extend(vs.into_iter().filter(|v| !quants.contains(v)));
-                                }
-                            }
+                            hir.ids(defs).for_each(|x| fixed(x, &mut env));
                         }
                         _ => {}
                     }

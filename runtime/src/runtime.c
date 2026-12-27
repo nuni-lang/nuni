@@ -1179,7 +1179,17 @@ static char *nuni_map_stack(size_t *bytes) {
 static int nuni_argc;
 static char **nuni_argv;
 
+/* Who started the program may have closed one of the first three. What is opened next would get its number, and what is
+ * printed would go into that. */
+static void nuni_three(void) {
+    int fd;
+    do fd = open("/dev/null", O_RDWR);
+    while (fd >= 0 && fd < 3);
+    if (fd >= 0) close(fd);
+}
+
 int main(int argc, char **argv) {
+    nuni_three();
     nuni_argc = argc;
     nuni_argv = argv;
     nuni_share_memory();

@@ -20,7 +20,9 @@ or an operator. A constructor written as if it were a type (`exposing (Just)`) a
 modules; that is an error only where the name is used, so two modules may expose a name the
 importer never uses. It means the nearest of them, whatever the order of the imports: the module's own declarations, then what an
 `exposing` list names, then what an `exposing (..)` brings, and then what the default imports bring (imports.default). Only
-several items of the nearest kind are ambiguous. Of a qualified name, those of written imports are nearer than those of default ones.
+several items of the nearest kind are ambiguous. A module that is imported as
+`X` by a written import takes the name from the default imports: after `import Text as String`, `String.length` is that of `Text` or an error,
+and `import String` beside it brings the library's back.
 
 <a id="names.list"></a>
 **[names.list]** The type `List` is built in: every module has it unqualified, and no module

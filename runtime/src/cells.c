@@ -106,6 +106,7 @@ static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
     nuni_state *s = (nuni_state *)cell;
     int alone = nuni_changing == cell;
     nuni_changing = 0;
+    nuni_host.now->untaken = 0;
     if (!alone && __atomic_load_n(&s->content, __ATOMIC_RELAXED) != old) return NUNI_FALSE;
     if (nuni_same_content(old, new)) {
         if (alone) pthread_mutex_unlock(&s->writer);
@@ -156,7 +157,9 @@ static int64_t nuni_host_cell_wait(nuni_w cell, nuni_w old, nuni_w then) {
     nuni_drop(old);
     if (!same) {
         nuni_drop(cell);
+        const uint8_t untaken = nuni_host.now->untaken;
         nuni_answers(then, 0, nuni_no_text());
+        nuni_host.now->untaken = untaken;
     }
     return 0;
 }

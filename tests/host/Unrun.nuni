@@ -1,0 +1,116 @@
+module Main exposing (main)
+
+-- A function given to a task or a stream is called when that runs, and not when it is made: nothing here is run.
+
+import Archive
+import Bytes exposing (Bytes)
+import Cell
+import Compress
+import Console
+import Duration
+import Http
+import Http.Client
+import Path
+import Process
+import Random
+import Sink
+import Sqlite
+import Stream exposing (Stream)
+import Task exposing (Task)
+import Tcp
+import Tls
+import Udp
+import Url
+
+
+called : String -> a -> a
+called name value =
+    let
+        () =
+            Debug.log ("called: " ++ name) ()
+    in
+    value
+
+
+task : String -> a -> Task String ()
+task name _ =
+    called name (Task.succeed ())
+
+
+stream : String -> a -> Stream String Int
+stream name _ =
+    called name (Stream.fromList [ 1 ])
+
+
+say : a -> String
+say _ =
+    called "say" "?"
+
+
+main : Task String ()
+main =
+    do
+        cell <- Cell.new 1
+        url <- Task.fromResult (Url.fromString "http://127.0.0.1:1/" |> Result.fromMaybe "no")
+        let
+            some =
+                Stream.fromList [ 1, 2, 3 ]
+
+            bytes =
+                Stream.fromList [ Bytes.empty ]
+
+            path =
+                Path.from "no such"
+
+            nowhere =
+                { host = "127.0.0.1", port = 1 }
+
+            tasks : List (Task String ())
+            tasks =
+                [ Task.forEach (task "Task.forEach") [ 1, 2 ]
+                , Task.succeed 1 |> Task.map (\_ -> called "Task.map" ())
+                , Task.succeed 1 |> Task.andThen (task "Task.andThen")
+                , Task.fail "" |> Task.onError (task "Task.onError")
+                , Task.fail "" |> Task.mapError (\e -> called "Task.mapError" e)
+                , Task.compute (\_ -> called "Task.compute" ())
+                , Task.defer (\_ -> task "Task.defer" ())
+                , Task.bracket (Task.succeed 1) (\_ -> called "giveBack" (Task.succeed ())) (task "Task.bracket")
+                , Task.map2 (\_ _ -> called "Task.map2" ()) (Task.succeed 1) (Task.succeed 2)
+                , Cell.update (\n -> called "Cell.update" ( n, () )) cell
+                , Cell.wait (\n -> called "Cell.wait" (Just ( n, () ))) cell
+                , Stream.fold (\_ _ -> called "Stream.fold" ()) () some
+                , Stream.foldTask (\_ _ -> task "Stream.foldTask" ()) () some
+                , Stream.forEach (task "Stream.forEach") some
+                , Stream.splitAt 1 (\_ _ -> task "Stream.splitAt" ()) some
+                , Stream.into (Sink.forEach (task "Sink.forEach")) some
+                , Stream.into (Sink.map (\x -> called "Sink.map" x) (Sink.forEach (task "Sink"))) some
+                , Archive.readTar say (\_ _ -> task "Archive.readTar" ()) bytes
+                , Archive.openZip path say (task "Archive.openZip")
+                , Sqlite.withMemory say (task "Sqlite.withMemory")
+                , Process.start "true" [] say (task "Process.start")
+                , Tcp.connect nowhere say (task "Tcp.connect")
+                , Tcp.connectAt path say (task "Tcp.connectAt")
+                , Tls.connect nowhere say (task "Tls.connect")
+                , Udp.open nowhere say (task "Udp.open")
+                , Http.Client.get url |> Http.Client.open say (task "Client.open")
+                , Http.serve { host = "127.0.0.1", port = 1, limit = 1 } (\_ -> called "Http.serve" (Task.succeed (Http.status 200))) |> Task.mapError say
+                , Tcp.listen { host = "127.0.0.1", port = 1, limit = 1 } (\_ -> called "Tcp.listen" (Task.succeed ())) |> Task.mapError say
+                ]
+
+            streams : List (Stream String Int)
+            streams =
+                [ Stream.map (\x -> called "Stream.map" x) some
+                , Stream.filter (\_ -> called "Stream.filter" True) some
+                , Stream.filterMap (\x -> called "Stream.filterMap" (Just x)) some
+                , Stream.takeWhile (\_ -> called "Stream.takeWhile" True) some
+                , Stream.scan (\x s -> called "Stream.scan" ( s, [ x ] )) (\_ -> called "Stream.scan's end" []) 0 some
+                , Stream.unfold (\_ -> called "Stream.unfold" (Task.succeed Nothing)) 0
+                , Stream.bracket (Task.succeed 1) (\_ -> called "Stream's giveBack" (Task.succeed ())) (stream "Stream.bracket")
+                , Stream.concatMap (stream "Stream.concatMap") some
+                , Stream.mapTask 2 (\x -> called "Stream.mapTask" (Task.succeed x)) some
+                , Stream.mapError (\e -> called "Stream.mapError" e) some
+                , Stream.onError (stream "Stream.onError") some
+                , Compress.decompressing Compress.gzip say bytes |> Stream.map Bytes.width
+                , Process.pipe "cat" [] say bytes |> Stream.map Bytes.width
+                ]
+        Console.print (String.fromInt (List.length tasks + List.length streams) ++ " made, none run")

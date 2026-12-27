@@ -126,6 +126,7 @@ static void nuni_transfer_run(nuni_fiber *f) {
                 (error == EISDIR || error == ENXIO || error == EIO ||
                  (t->socket_input && error == ECONNRESET)))
                 writing = 0;
+            if (in == 0 && !writing) nuni_unread(error);
             return nuni_transfer_end(f, -(writing ? 1000 : 0) - error);
         }
         if (!n) return nuni_transfer_end(f, t->done);
@@ -182,6 +183,7 @@ static int64_t nuni_host_transfer(int64_t source, int64_t dest, int64_t limit, n
     else if (nuni_file_of(in)->reader) error = -EBUSY;
     else if (nuni_file_of(out)->writer) error = -1000 - EBUSY;
     else if (limit) error = nuni_transfer_prepare(&t);
+    if (in == 0 && error < 0 && error > -1000 && error != -ENOSYS && error != -EBUSY) nuni_unread(-error);
     if (error || !limit) {
         nuni_answers(then, error, nuni_no_text());
         return 0;

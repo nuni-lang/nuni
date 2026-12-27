@@ -172,7 +172,7 @@ one =
 
 ## 2002 AMBIGUOUS IMPORT
 
-There is more than one module of this name: in two source directories, or in the project and a package. An import cannot say which it means, so one has to have another name.
+There is more than one module of this name: in two source directories, or in two packages, or the project has one with the name of a module that every module imports by itself, such as `List`. An import cannot say which it means, so one has to have another name. (One of the project comes before one of a package otherwise, and that before one of the library.)
 
 ## 2005 IMPORT CYCLE
 

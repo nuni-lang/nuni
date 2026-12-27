@@ -1,0 +1,11 @@
+-- nuni-test: names.import.ambiguous
+-- expect: reject names
+-- expect-region: 8:5-8:16
+module Main exposing (..)
+
+import A as Tuple
+
+
+-- `Tuple` is `A` alone, so what `A` gains later changes nothing.
+y =
+    Tuple.first ( "a", 1 )

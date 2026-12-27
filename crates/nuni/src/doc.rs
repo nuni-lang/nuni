@@ -96,6 +96,12 @@ fn modules() -> Result<Vec<Module>, String> {
     };
     let mut all = Vec::new();
     let root = &project.packages[project.root];
+    let library = |i: usize| nuni_driver::LIBRARIES.contains(&project.packages[i].name.as_str());
+    // Whether a dependency's module hides the library's, as in an import.
+    let hidden = |name: &str| {
+        let mut others = root.direct_deps.iter().filter(|&&d| !library(d) && !root.test_deps.contains(&d));
+        others.any(|&d| project.packages[d].exposed.iter().any(|e| root.name_of(d, e) == name))
+    };
     for i in std::iter::once(project.root).chain(root.direct_deps.iter().copied()) {
         let package = &project.packages[i];
         let mut modules: Vec<Module> = package
@@ -104,6 +110,7 @@ fn modules() -> Result<Vec<Module>, String> {
             .filter(|m| i == project.root || package.exposed.contains(&m.name))
             // One of the project's own is what an import of the name gives.
             .filter(|m| i == project.root || !root.modules.iter().any(|own| own.name == root.name_of(i, &m.name)))
+            .filter(|m| !library(i) || !hidden(&m.name))
             .map(|m| {
                 let mut module = read(root.name_of(i, &m.name), m.bytes.clone());
                 if package.name == nuni_project::core_library::NAME {

@@ -255,6 +255,8 @@ pub struct Tokens {
     /// literals. Elsewhere (whitespace, multi-line strings) it does not. Sorted and disjoint; feeds
     /// [`nuni_base::LineIndex`].
     pub cr_ranges: Vec<(u32, u32)>,
+    /// The tokens that are 9223372036854775808, which only negated is an `Int`: the parser knows whether it is.
+    pub smallest: Vec<u32>,
 }
 
 /// Bit 31 of `sig_col`: the token's position (row and column) equals the end position of the
@@ -905,12 +907,12 @@ impl<'s> Lexer<'s> {
             }
             if src.get(j).is_some_and(u8::is_ascii_digit) {
                 *i = digits_end(src, j);
-                self.fits(start, *i, TokenKind::Float);
+                kind = TokenKind::Float;
+            } else {
+                bad(self, *i, messages::MISSING_EXPONENT_DIGITS);
+                *i += 1;
                 return TokenKind::Float;
             }
-            bad(self, *i, messages::MISSING_EXPONENT_DIGITS);
-            *i += 1;
-            return TokenKind::Float;
         }
         if inner(src, *i) > 0 {
             bad(self, *i, messages::NUMBER_RUNS_INTO_NAME);
@@ -919,7 +921,7 @@ impl<'s> Lexer<'s> {
         kind
     }
 
-    /// Reports a number that no `Int` or `Float` holds. After a `-` an `Int` may be one more, as the smallest is.
+    /// Reports a number that no `Int` or `Float` holds, but for the one that does if it is negated ([`Tokens::smallest`]).
     fn fits(&mut self, start: usize, end: usize, kind: TokenKind) {
         let digits = std::str::from_utf8(&self.src[start..end]).expect("ASCII");
         if kind == TokenKind::Float {
@@ -927,9 +929,10 @@ impl<'s> Lexer<'s> {
                 self.diag(codes::BAD_NUMBER, start, end, messages::FLOAT_TOO_LARGE);
             }
         } else if end - start >= 19 {
-            let most = i64::MAX as u64 + u64::from(start > 0 && self.src[start - 1] == b'-');
-            if !digits.parse::<u64>().is_ok_and(|n| n <= most) {
-                self.diag(codes::BAD_NUMBER, start, end, messages::INT_TOO_LARGE);
+            match digits.parse::<u64>() {
+                Ok(n) if n <= i64::MAX as u64 => {}
+                Ok(n) if n == i64::MAX as u64 + 1 => self.out.smallest.push(start as u32),
+                _ => self.diag(codes::BAD_NUMBER, start, end, messages::INT_TOO_LARGE),
             }
         }
     }

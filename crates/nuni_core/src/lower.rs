@@ -423,6 +423,7 @@ impl<'a> Program<'a> {
                 locals: &mut locals,
                 body: Body::default(),
                 poison: None,
+                once: None,
             };
             let root = lw.function(def.params, def.body, ty, def.name_span);
             let body = lw.finish(root, ty);
@@ -624,6 +625,9 @@ pub(crate) struct Lowering<'p, 'a, 'm> {
     pub(crate) body: Body,
     /// Where the definition first holds an error or a poisoned type.
     poison: Option<ByteRange>,
+    /// In the value of a `let` that is copied for each type it is used at, but in no function of it: the conversions of numbers
+    /// (`fromInt`), which are done once, before it.
+    once: Option<Vec<(VarId, ExprId)>>,
 }
 
 impl<'a, 'm> Lowering<'_, 'a, 'm> {
@@ -734,7 +738,9 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
             };
             vars.push(v);
         }
+        let once = self.once.take();
         let mut inner = self.expr(body);
+        self.once = once;
         if !taken_apart.is_empty() {
             let (occs, pats) = taken_apart.into_iter().unzip();
             let result = self.body.types[inner];
@@ -866,7 +872,15 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
                     (_, Some(from_int)) => {
                         let int = self.p.core.types.intern(Type::Int);
                         let n = self.push(Expr::Int(n), int, span);
-                        self.at_method(from_int, n, int, ty, span)
+                        let made = self.at_method(from_int, n, int, ty, span);
+                        if self.once.is_none() {
+                            made
+                        } else {
+                            let made = self.push(made, ty, span);
+                            let var = self.fresh(ty);
+                            self.once.as_mut().expect("checked").push((var, made));
+                            Expr::Local(var, Range::default())
+                        }
                     }
                 }
             }
@@ -1178,7 +1192,15 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         for group in hir.let_groups(defs) {
             let members: Vec<LetDefId> = hir.ids(group).collect();
             if let [d] = members[..] {
-                steps.push(self.let_def(d));
+                let copied = pattern_or_local(hir, d).into_iter().any(|l| {
+                    let v = self.local(l);
+                    self.body.vars[v].quant.len > 0
+                });
+                let outer = std::mem::replace(&mut self.once, (copied && hir.let_defs[d].params.len == 0).then(Vec::new));
+                let step = self.let_def(d);
+                let once = std::mem::replace(&mut self.once, outer);
+                steps.extend(once.into_iter().flatten().map(|(var, value)| Step::Let(var, value)));
+                steps.push(step);
                 continue;
             }
             let binds = members
@@ -1299,10 +1321,7 @@ impl<'a, 'm> Lowering<'_, 'a, 'm> {
         if let (Some(l), Expr::Lam { .. }) = (def.local, self.body.exprs[value]) {
             return vec![(self.local(l), value)];
         }
-        let locals = match let_binds(&def) {
-            LetBinds::Local(l) => vec![l],
-            LetBinds::Pattern(p) => pattern_locals(hir, p),
-        };
+        let locals = pattern_or_local(hir, d);
         let span = hir.expr_span[def.body];
         let unsupported = |lw: &mut Self, l| {
             let v = lw.local(l);
@@ -1344,6 +1363,14 @@ fn let_binds(def: &ir::LetDef) -> LetBinds {
     match def.local {
         Some(l) => LetBinds::Local(l),
         None => LetBinds::Pattern(def.pattern.expect("a destructuring has a pattern")),
+    }
+}
+
+/// The variables `let` definition `d` binds.
+fn pattern_or_local(hir: &ir::Hir, d: LetDefId) -> Vec<LocalId> {
+    match let_binds(&hir.let_defs[d]) {
+        LetBinds::Local(l) => vec![l],
+        LetBinds::Pattern(p) => pattern_locals(hir, p),
     }
 }
 

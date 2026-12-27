@@ -112,7 +112,7 @@ input fd =
     Plain (Task.succeed (bulk fd (\code -> Just (errorOf code))))
 
 
-{-| Standard input: if it cannot be read, that is its end.
+{-| Standard input: if it cannot be read, the program ends.
 -}
 stdin : Stream x Bytes
 stdin =

@@ -440,6 +440,14 @@ impl Lower<'_> {
             Expr::Negate(n) => match n.inner() {
                 Some(e) => {
                     let e = self.expr(e);
+                    // The smallest `Int` is one number, not another's negation: that would be too large.
+                    let digits = &self.c.source[self.hir.expr_span[e].as_usize()];
+                    if matches!(self.hir.exprs[e], ExprKind::Literal(Literal::Int(_)))
+                        && digits == b"9223372036854775808"
+                    {
+                        self.hir.expr_span[e] = at;
+                        return e;
+                    }
                     self.push_expr(ExprKind::Negate(e), at)
                 }
                 None => self.error_expr(at),
@@ -735,7 +743,10 @@ impl Lower<'_> {
         }
 
         // Cycles (`detectCycles`): a cycle may run only through functions.
-        let sccs = graph::sccs(&frame_data.deps);
+        // What one needs comes before it, in the order written.
+        let mut deps = frame_data.deps;
+        deps.iter_mut().for_each(|d| d.sort_unstable());
+        let sccs = graph::sccs(&deps);
         let mut ids = Vec::with_capacity(defs.len());
         for (c, scc) in sccs.iter().enumerate() {
             if sccs.cyclic(c)

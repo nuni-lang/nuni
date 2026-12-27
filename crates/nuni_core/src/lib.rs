@@ -31,7 +31,7 @@ pub use ir::*;
 pub use layout::{Layout, LayoutError, LayoutId, Layouts};
 pub use lower::{CONS, EQ, FALSE, GT, JUST, LT, Module, NIL, NOTHING, TRUE, lower};
 pub use prim::{PRIMS, Prim, PrimInfo, PrimType};
-pub use reach::{Reach, reach};
+pub use reach::{Reach, evaluated, reach};
 pub use shape::{Flat, Object, Shapes};
 pub use termination::termination;
 pub use trap::{Outcome, Trap};

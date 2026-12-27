@@ -365,7 +365,7 @@ prims! {
     CharCompare: "Basics.compare" (Char, Char) -> Order, "nuni_int_compare";
     /// Whether two are one in [`Prim::order_float`].
     FloatEq: "Basics.eq" (Float, Float) -> Bool, "nuni_float_eq";
-    /// Compares equal, then less, otherwise greater (including unordered).
+    /// `compare` on `Float`, in the order of [`Prim::order_float`].
     FloatCompare: "Basics.compare" (Float, Float) -> Order, "nuni_float_compare";
     /// `==` on `String`.
     StrEq: "Basics.eq" (String, String) -> Bool, "nuni_str_eq";

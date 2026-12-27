@@ -287,3 +287,19 @@ fn a_deriving_clause_ends_a_custom_type() {
     // At column 1 it is no part of the type.
     assert_eq!(error("type T = A\nderiving (Eq)\n"), "`deriving` belongs to the `type` before it: indent it");
 }
+
+/// 9223372036854775808 is an `Int` only with a `-` right before it.
+#[test]
+fn the_smallest_int_is_one_number() {
+    let small = "9223372036854775808";
+    for fine in ["-N", "f -N", "f (-N)", "1 + -N", "[ -N ]"] {
+        let source = format!("x = {}\n", fine.replace('N', small));
+        let text = SourceText::new(source.clone().into_bytes()).unwrap();
+        let (tree, _) = parse(lex(&text, FileId(0)), FileId(0), ParseOptions::default());
+        assert!(tree.diagnostics.is_empty(), "{source}");
+    }
+    for large in ["N", "1 - N", "1-N", "-(N)", "f - N", "case y of\n    N -> z"] {
+        let source = format!("x = {}\n", large.replace('N', small));
+        assert_eq!(first_error(&source).1, small, "{source}");
+    }
+}

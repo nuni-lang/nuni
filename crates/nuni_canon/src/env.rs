@@ -391,10 +391,17 @@ impl<'a> Foreign<'a> {
         m.meanings.lookup()
     }
 
-    /// `Prefix.name`: every import under that prefix, whatever it exposes, those that are written first.
+    /// The imports under `prefix`: those that are written, or else those every module has. So a module imported by such a
+    /// name takes all of it, and what it gains later cannot change what a name of the other means.
+    fn under(&self, prefix: Symbol) -> impl Iterator<Item = &Import<'a>> + '_ {
+        let written = self.imports.iter().any(|i| i.prefix == Some(prefix) && i.written);
+        self.imports.iter().filter(move |i| i.prefix == Some(prefix) && i.written == written)
+    }
+
+    /// `Prefix.name`: every import under that prefix, whatever it exposes.
     pub(crate) fn qualified(&self, ns: Ns, prefix: Symbol, name: Symbol) -> Lookup {
         let mut m = Nearest::new();
-        for imp in self.imports.iter().filter(|i| i.prefix == Some(prefix)) {
+        for imp in self.under(prefix) {
             for item in named(imp.iface, name).filter(|&r| in_ns(imp.iface, r, ns)) {
                 m.add(imp.rank(false), GlobalRef { module: imp.module, item });
             }
@@ -410,7 +417,7 @@ impl<'a> Foreign<'a> {
 
     /// Every name of `ns` in scope after `prefix`, or `None` if nothing is imported by it.
     pub(crate) fn all_qualified(&self, ns: Ns, prefix: Symbol) -> Option<Vec<Symbol>> {
-        let mut under = self.imports.iter().filter(|i| i.prefix == Some(prefix)).peekable();
+        let mut under = self.under(prefix).peekable();
         under.peek()?;
         Some(under.flat_map(|i| all(i.iface, ns)).collect())
     }

@@ -245,7 +245,7 @@ toCode =
     fromCode 0x1F603 == '😃'
     fromCode -1      == '�'
 
-The full range of unicode is from `0` to `0x10FFFF`. With numbers outside that
+The full range of unicode is from `0` to `0x10FFFF`, without `0xD800` to `0xDFFF`, which are no characters. With numbers outside that
 range, you get [the replacement character][fffd].
 
 [cp]: https://en.wikipedia.org/wiki/Code_point

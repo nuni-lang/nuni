@@ -43,7 +43,7 @@ impl Infer<'_> {
     ///
     /// A definition without parameters is evaluated once, whatever its uses, so its type is open only where that cannot be
     /// told from evaluating it for each: if it does no work (`is_value`) and needs no class. (Wright, "Simple Imperative
-    /// Polymorphism", 1995; without it `Cell.new []` would be one cell of every type.)
+    /// Polymorphism", 1995; without it the cell that a run of `Cell.new []` gives could be one of every type.)
     pub(super) fn let_group(&mut self, group: Range<LetDefId>) {
         let hir = self.hir;
         let outer = self.cur_level;

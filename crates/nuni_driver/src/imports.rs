@@ -78,22 +78,32 @@ impl<'a> Scope<'a> {
         for (i, n) in names.iter().enumerate() {
             by_name.entry((package[i], n.as_str())).or_default().push(i);
         }
-        let foreign = project
-            .packages
-            .iter()
-            .enumerate()
-            .map(|(p, pkg)| {
+        // What a module for tests sees, and what any other does.
+        let views = (0..project.packages.len()).flat_map(|p| [(p, false), (p, true)]);
+        let foreign = views
+            .map(|(p, test)| {
+                let pkg = &project.packages[p];
                 // A package's own module hides one of its dependencies, and one of those hides the library's: what
                 // these gain takes no name away. But for those that every module imports.
                 let library = |d: usize| crate::LIBRARIES.contains(&project.packages[d].name.as_str());
-                let others = |name: &str| {
-                    let has = |&d: &usize| project.packages[d].exposed.iter().any(|e| pkg.name_of(d, e) == name);
-                    pkg.direct_deps.iter().filter(|&&d| !library(d)).any(has)
+                let sees = |d: usize| test || !pkg.test_deps.contains(&d);
+                let has = |d: usize, name: &str| {
+                    project.packages[d].exposed.iter().any(|e| pkg.name_of(d, e) == name)
+                };
+                let own = |name: &str| {
+                    by_name.contains_key(&(p, name))
+                        && (test || !pkg.test_modules.iter().any(|m| m == name))
                 };
                 let hidden = |d: usize, e: &str| {
                     let name = pkg.name_of(d, e);
-                    !is_default_import(&pkg.name, name)
-                        && (by_name.contains_key(&(p, name)) || library(d) && others(name))
+                    let mut others = pkg.direct_deps.iter().filter(|&&o| o != d && sees(o) && has(o, name));
+                    if sees(d) {
+                        !is_default_import(&pkg.name, name)
+                            && (own(name) || library(d) && others.any(|&o| !library(o)))
+                    } else {
+                        // It is there only to say that it is for tests, if nothing else is meant.
+                        own(name) || others.next().is_some()
+                    }
                 };
                 let mut f: HashMap<&str, Vec<usize>> = HashMap::default();
                 for &d in &pkg.direct_deps {
@@ -118,7 +128,7 @@ impl<'a> Scope<'a> {
     /// The direct dependency of slot `i`'s package that exposes a module of its name, if one
     /// does (the first, by package order).
     pub(crate) fn shadowed(&self, i: usize, name: &str) -> Option<usize> {
-        self.foreign[self.package[i]].get(name).map(|slots| self.package[slots[0]])
+        self.foreign[2 * self.package[i] + usize::from(self.test[i])].get(name).map(|slots| self.package[slots[0]])
     }
 
     /// Resolves slot `i`'s imports; import errors go to `diagnostics`.
@@ -134,8 +144,11 @@ impl<'a> Scope<'a> {
         let mut targets = Vec::with_capacity(imports.len());
         for imp in imports {
             let name = imp.name.as_str();
-            let local = self.by_name.get(&(p, name)).map_or(&[][..], |v| &v[..]);
-            let dep = self.foreign[p].get(name).map_or(&[][..], |v| &v[..]);
+            let mut local = self.by_name.get(&(p, name)).map_or(&[][..], |v| &v[..]);
+            let dep = self.foreign[2 * p + usize::from(self.test[i])].get(name).map_or(&[][..], |v| &v[..]);
+            if !self.test[i] && !dep.is_empty() && local.iter().all(|&m| self.test[m]) {
+                local = &[];
+            }
             let mut problem = |code, msg: String| {
                 diagnostics.push(Diagnostic::error(Phase::Imports, code, imp.span, msg));
                 Target::Problem

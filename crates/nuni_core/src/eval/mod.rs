@@ -36,7 +36,7 @@ use nuni_base::{Range, Symbol};
 use crate::class::{Base, Head};
 use crate::ir::{Arm, Body, Core, DefId, Expr, ExprId, PrimitiveRef, StrId, Test, VarId};
 use crate::lower::{EQ, FALSE, GT, LT, TRUE};
-use crate::reach::reach;
+use crate::reach::evaluated;
 use crate::trap::{Outcome, Trap};
 use crate::types::{Type, TypeId, Types, UnionId};
 use copies::{Key, Scope};
@@ -61,21 +61,24 @@ impl Default for Limits {
     }
 }
 
-/// Runs the program whose `main` is `entry`, a `String`: evaluates what it reaches, in
-/// [`crate::reach`]'s order, and prints its value and a newline. The program must reach nothing
+/// Runs the program whose `main` is the first of `roots`, a `String`: evaluates what they reach, in
+/// [`crate::evaluated`]'s order, and prints its value and a newline. The program must reach nothing
 /// [`crate::reach`] reports.
-pub fn eval(core: &Core, entry: DefId) -> Outcome {
-    eval_with(core, entry, Limits::default())
+///
+/// Before monomorphization a value is evaluated once for all types it is used at, and one with a context where it is first used,
+/// so what it logs may differ from the program's (`eval.top`); no run compares that.
+pub fn eval(core: &Core, roots: &[DefId]) -> Outcome {
+    eval_with(core, roots, Limits::default())
 }
 
 /// [`eval`] within `limits`.
-pub fn eval_with(core: &Core, entry: DefId, limits: Limits) -> Outcome {
+pub fn eval_with(core: &Core, roots: &[DefId], limits: Limits) -> Outcome {
     let mut m = Machine::new(core, limits);
     let mut by_resolution: IndexVec<DefId, bool> = core.defs.iter().map(|_| false).collect();
     for d in core.method_definitions() {
         by_resolution[d] = true;
     }
-    for d in reach(core, &[entry]).order {
+    for d in evaluated(core, roots).order {
         if core.defs[d].constrained || by_resolution[d] || m.globals[d].is_some() {
             continue;
         }
@@ -85,7 +88,7 @@ pub fn eval_with(core: &Core, entry: DefId, limits: Limits) -> Outcome {
             Err(trap) => return Outcome { output: Vec::new(), trap: Some(trap) },
         }
     }
-    let main = m.globals[entry].expect("the entry is evaluated");
+    let main = m.globals[roots[0]].expect("the entry is evaluated");
     let output = [m.heap.str(main), b"\n"].concat();
     Outcome { output, trap: None }
 }
@@ -977,7 +980,7 @@ mod tests {
         });
         assert_eq!(crate::check(&f.core), Ok(()));
         let mut machine = Machine::new(&f.core, Limits { depth: 24, ..Limits::default() });
-        for d in reach(&f.core, &[entry]).order {
+        for d in crate::reach(&f.core, &[entry]).order {
             machine.globals[d] = Some(machine.global(d).unwrap());
         }
         let actual = machine.heap.items(machine.globals[entry].unwrap());
@@ -1003,7 +1006,7 @@ mod tests {
             node(b, Expr::Let { var: on, value: t, body: switch }, f.string)
         });
         assert_eq!(crate::check(&f.core), Ok(()));
-        let outcome = eval(&f.core, main);
+        let outcome = eval(&f.core, &[main]);
         assert_eq!((outcome.output, outcome.trap), (Vec::new(), Some(Trap::IncompleteMatch)));
     }
 }

@@ -1,0 +1,12 @@
+module Main exposing (main)
+
+
+main : String
+main =
+    String.join " "
+        [ String.fromInt -9223372036854775808
+        , String.fromFloat -9223372036854775808
+        , String.fromFloat (negate -9223372036854775808)
+        , String.fromFloat (-0x8000000000000000)
+        , String.fromInt (1 - 9223372036854775807)
+        ]

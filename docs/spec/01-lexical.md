@@ -64,7 +64,8 @@ exponent without digits (`1e`), `0x` without digits, or to run straight into a n
 
 <a id="lex.number.range"></a>
 **[lex.number.range]** A number that its type cannot hold is a syntax error: a decimal one without a fraction or an exponent
-above 9223372036854775807, or 9223372036854775808 if it directly follows a `-`, and one with either that rounds to an infinity
+above 9223372036854775807, or 9223372036854775808 if it is negated (`-9223372036854775808`, which is one number at every type, and not in
+`1 - 9223372036854775808`), and one with either that rounds to an infinity
 (`1e400`). The digits of a hexadecimal literal are the 64 bits of an `Int`, so `0xFFFFFFFFFFFFFFFF` is −1; more than 16 digits,
 zeros at the start left out, are an error.
 

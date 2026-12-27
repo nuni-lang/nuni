@@ -27,6 +27,14 @@ pub struct Reach {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// What `roots` reach, a program's `main` and then the values that are evaluated before it whatever it still reads, in the
+/// order those are listed.
+pub fn evaluated(core: &Core, roots: &[DefId]) -> Reach {
+    let mut order = roots.to_vec();
+    order.rotate_left(1.min(roots.len()));
+    reach(core, &order)
+}
+
 /// What `roots` reach, in order of evaluation.
 pub fn reach(core: &Core, roots: &[DefId]) -> Reach {
     // Vertex zero visits the roots in order. Build only reachable edges,

@@ -281,7 +281,8 @@ pop =
     Nuni.Kernel.Host.pop
 
 
-{-| Adjust the mask depth. A nonzero result means cancellation is now due.
+{-| Adjust the mask depth. A nonzero result means cancellation is now due. By 2 it is 1 more, for getting something: until
+there is anything of it, waiting for a cell can still be cancelled.
 -}
 mask : Int -> Int
 mask =
@@ -923,7 +924,7 @@ shut all =
     Task (\ok _ -> unwind all (\_ _ -> ok ()))
 
 
-{-| Gets something and has the scope give it back. Getting it is not interrupted.
+{-| Gets something and has the scope give it back. Getting it is not interrupted, but for the wait for a cell it begins with.
 -}
 acquire : Int -> Task x r -> (r -> Task Never ()) -> Task x r
 acquire all (Task get) giveBack =
@@ -931,7 +932,7 @@ acquire all (Task get) giveBack =
         (\ok err ->
             let
                 _ =
-                    mask 1
+                    mask 2
 
                 stopped _ =
                     mask -1 /= 0
@@ -965,11 +966,19 @@ acquire all (Task get) giveBack =
         )
 
 
-{-| Runs something, then a last task, exactly once and not interrupted.
+{-| Runs something, then a last task, made then, exactly once and not interrupted.
 -}
-guarded : Task Never () -> ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
-guarded (Task last) run ok err =
+guarded : (() -> Task Never ()) -> ((a -> Int) -> (x -> Int) -> Int) -> (a -> Int) -> (x -> Int) -> Int
+guarded last run ok err =
     let
+        ending : (() -> Int) -> Int
+        ending done =
+            let
+                (Task task) =
+                    last ()
+            in
+            task done never
+
         end : (() -> Int) -> Int
         end next =
             let
@@ -979,7 +988,7 @@ guarded (Task last) run ok err =
                 _ =
                     mask 1
             in
-            last
+            ending
                 (\_ ->
                     if mask -1 == 0 then
                         next ()
@@ -987,10 +996,9 @@ guarded (Task last) run ok err =
                     else
                         0
                 )
-                never
 
         _ =
-            push (\_ _ -> last (\_ -> 0) never)
+            push (\_ _ -> ending (\_ -> 0))
     in
     run (\a -> end (\_ -> ok a)) (\x -> end (\_ -> err x))
 
@@ -1004,7 +1012,7 @@ holding (Task get) giveBack use =
         (\ok err ->
             get
                 (\r ->
-                    guarded (giveBack r)
+                    guarded (\_ -> giveBack r)
                         (\done failed ->
                             let
                                 (Task run) =

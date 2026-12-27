@@ -1,0 +1,19 @@
+module Main exposing (main)
+
+
+pass f n =
+    if n > 0 then pass f (n - 1) else f
+
+
+make f n =
+    if n == 0 then [] else pass f n (n - 1) :: make f (n - 1)
+
+
+main : String
+main =
+    let
+        fn = if List.length (String.words "a") >= 0 then (\i -> 1 // i) else negate
+
+        other = pass fn 1
+    in
+    Debug.toString (List.any ((==) 1) (make fn 2))

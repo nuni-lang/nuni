@@ -6,6 +6,7 @@ module Main exposing (..)
 
 import A exposing (..)
 import B as Tuple exposing (size)
+import Tuple
 
 
 -- What a list names is nearer than `A`'s, and `A`'s nearer than what `Basics` brings.
@@ -13,6 +14,6 @@ x =
     size ++ clamp
 
 
--- `Tuple` is `B`, which has no `pair`: that is still the library's.
+-- `Tuple` is `B` and the library's, as both are written.
 y =
     Tuple.size ++ Tuple.first ( "a", 1 )

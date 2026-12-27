@@ -1,0 +1,110 @@
+module Main exposing (main)
+
+{- What waits for a cell to get something can be cancelled, and has nothing then; what has something gives it back. The task that gives it
+back is made when that is due. -}
+
+import Cell exposing (Cell)
+import Console
+import Duration
+import Queue
+import Stream
+import Task exposing (Task)
+
+
+ms : Int -> Task x ()
+ms n =
+    Task.sleep (Duration.milliseconds n)
+
+
+take : Cell Int -> Task x ()
+take =
+    Cell.wait
+        (\free ->
+            if free > 0 then
+                Just ( free - 1, () )
+
+            else
+                Nothing
+        )
+
+
+back : Cell Int -> a -> Task x ()
+back free _ =
+    Cell.update (\n -> ( n + 1, () )) free
+
+
+within : Int -> Task x a -> Task x String
+within n task =
+    Task.timeout (Duration.milliseconds n) task
+        |> Task.map
+            (\found ->
+                case found of
+                    Nothing ->
+                        "stopped"
+
+                    Just _ ->
+                        "done"
+            )
+
+
+main : Task String ()
+main =
+    do
+        free <- Cell.new 1
+        let
+            say name task =
+                do
+                    how <- task
+                    left <- Cell.read free
+                    Console.print (name ++ ": " ++ how ++ ", " ++ String.fromInt left ++ " free")
+
+            seat use =
+                Task.bracket (take free) (back free) use
+
+        say "a free one" (within 100 (seat (\_ -> ms 1)))
+        say "used too long" (within 5 (seat (\_ -> ms 2000)))
+
+        -- The second waits for the first one's, and is stopped while it does.
+        say "none free" (seat (\_ -> within 5 (seat (\_ -> ms 1))))
+        say "none free, in a stream" (seat (\_ -> within 5 (Stream.bracket (take free) (back free) (\_ -> Stream.fromList [ 1 ]) |> Stream.toList)))
+
+        -- One that comes in time is taken.
+        say "waited for"
+            (Task.concurrent [ seat (\_ -> ms 10) |> Task.map (\_ -> "first"), within 2000 (seat (\_ -> ms 1)) ]
+                |> Task.map (String.join ", ")
+            )
+
+        -- What has taken one and waits for more is not stopped before it can give it back.
+        gate <- Cell.new 0
+        say "two at once"
+            (Task.concurrent
+                [ within 5 (Task.bracket (take free |> Task.andThen (\_ -> take gate)) (back free) (\_ -> ms 2000))
+                , ms 30 |> Task.andThen (back gate) |> Task.map (\_ -> "opened")
+                ]
+                |> Task.map (String.join ", ")
+            )
+
+        -- Many at once, stopped at any moment.
+        say "many"
+            (List.range 1 200
+                |> List.map (\n -> within (modBy 7 n) (seat (\_ -> ms (modBy 3 n))))
+                |> Task.concurrent
+                |> Task.map (\all -> String.fromInt (List.length all))
+            )
+
+        -- The task that gives back is made when it is due.
+        order <- Cell.new []
+        let
+            note word =
+                Cell.update (\words -> ( word :: words, () )) order
+        Task.bracket (note "got")
+            (\_ ->
+                let
+                    () =
+                        Debug.log "made" ()
+                in
+                note "given back"
+            )
+            (\_ -> Task.map (\_ -> Debug.log "used" ()) (note "used"))
+        words <- Cell.read order
+        Console.print (String.join " < " words)

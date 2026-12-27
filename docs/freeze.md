@@ -12,8 +12,9 @@ otherwise is at the end, with the reason.
 ## Rules that keep it stable
 
 1. A module, a function or an instance may be added at any time. A name of the program comes before one of its packages, and that before one of the library;
-   a name from an `import` that is written comes before one that every module gets by itself. The modules that every module gets (`Basics`, `Debug`, `List`, `Maybe`,
-   `Result`, `String`, `Char`, `Tuple`, `Codec`) are those nine for good. Only who writes `exposing (..)` twice may have to name one of them later.
+   a name from an `import` that is written comes before one that every module gets by itself, and a module imported as `X` is all of `X`. The modules that every module gets (`Basics`, `Debug`, `List`, `Maybe`,
+   `Result`, `String`, `Char`, `Tuple`, `Codec`) are those nine for good. Only who writes `exposing (..)` takes what comes: a new name can hide one that every module gets, and two such imports may have to name one of
+   them later. A package that gains a module the library has too takes its place in who uses it, which is a new second number for that package.
 2. A type that a program can take apart (`Type(..)`) gets no new constructors. Error types therefore have a `Failed`, where anything new goes.
 3. A record that a function *takes* gets no new fields. What will need more later is a type of its own, made by a function and changed by others
    (`Http.Client.get url |> withTimeout …`, `Postgres.config … |> withConnections …`).
@@ -41,10 +42,10 @@ otherwise is at the end, with the reason.
 
 | | What | Decision |
 |---|---|---|
-| ☐ | `Task.forEach f [a, b]` called `f a` when it was made | Rule 7, there and wherever else it is broken |
-| ☐ | `Task.bracket` made the task that gives back at once, `Stream.bracket` at the end | At the end, in both |
-| ☐ | `Task.bracket` cannot be cancelled while it waits for what it takes | It can while it still waits for the first thing, as nothing is taken yet |
-| ☐ | Standard input that cannot be read looked like its end | It stops the program, as output that cannot be written does |
+| ☑ | `Task.forEach f [a, b]` called `f a` when it was made | Rule 7, there and wherever else it is broken |
+| ☑ | `Task.bracket` made the task that gives back at once, `Stream.bracket` at the end | At the end, in both |
+| ☑ | `Task.bracket` cannot be cancelled while it waits for what it takes | It can while it still waits for the first thing, as nothing is taken yet |
+| ☑ | Standard input that cannot be read looked like its end | It stops the program, as output that cannot be written does |
 | ☐ | `File.list` gave names as text, with `�` for what is none, so another file or none was meant | `List Path`, as `File.watch` gives, and a `Path` keeps the bytes of the system |
 | ☐ | `Queue` sounds like a collection, and is a channel between tasks | `Channel`: `new`, `send`, `trySend`, `receive`, `receiveAll` |
 | ☐ | `Sqlite` has decoders and lists of values, `postgres` has records | The same functions as in `postgres`. `Sqlite.Decode` and `Sqlite.Encode` go |

@@ -2,7 +2,8 @@ module Console exposing (print, write, printError, readLine, readSecret, readAll
 
 {-| The terminal, or what stands for it.
 
-If standard output cannot be written, the program ends: quietly if its reader has gone, as in `program | head`.
+If standard output cannot be written, the program ends: quietly if its reader has gone, as in `program | head`. It ends as well if standard
+input cannot be read, as when it is a directory.
 
 @docs print, write, printError, readLine, readSecret, readAll, size, stdin, stdout, stderr
 

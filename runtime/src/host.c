@@ -77,6 +77,9 @@ struct nuni_fiber {
     uint8_t first;
     /* Whether what it waits for ends when the program is to stop: nobody counts on it. */
     uint8_t idle;
+    /* Whether it is getting something that is given back afterwards, and has nothing of it yet: while it waits for a cell
+     * then, it can be cancelled in spite of its mask. */
+    uint8_t untaken;
 };
 
 struct nuni_group {
@@ -299,6 +302,16 @@ static _Noreturn void nuni_quit(int code) {
     _exit(code);
 }
 
+/* Standard input that cannot be read is not its end: what came of it is not all there was. */
+static _Noreturn void nuni_unread(int error) {
+    nuni_turn();
+    nuni_show();
+    nuni_flush();
+    const char *why = strerror(error);
+    nuni_say("cannot read standard input: ", why, strlen(why));
+    _exit(1);
+}
+
 static _Noreturn nuni_w nuni_host_exit(int64_t code) { nuni_quit((int)(code & 0xFF)); }
 
 /* Fibers. */
@@ -355,12 +368,18 @@ static void nuni_forget(nuni_fiber *f) {
     f->text = nuni_no_text();
 }
 
-static int nuni_stops(const nuni_fiber *f) { return f->cancelled && f->masked == 0; }
+/* Whether nothing may be interrupted now. */
+static int nuni_masked(const nuni_fiber *f) {
+    return f->masked > 0 && !(f->masked == 1 && f->untaken && f->waits == NUNI_CHANGES);
+}
+
+static int nuni_stops(const nuni_fiber *f) { return f->cancelled && !nuni_masked(f); }
 
 /* What `f` waits for is there: its next step has `code` and `text`, consumed. */
 static void nuni_answer(nuni_fiber *f, int64_t code, nuni_w text) {
     f->code = code;
     f->text = text;
+    if (f->waits != NUNI_CHANGES) f->untaken = 0;
     if (f->timed) nuni_timer_remove(f);
     if (nuni_stops(f)) nuni_forget(f);
     nuni_enqueue(f);
@@ -378,6 +397,7 @@ static void nuni_wait(int waits, nuni_w then) {
 /* The running fiber's step ends with its answer there. */
 static void nuni_answers(nuni_w then, int64_t code, nuni_w text) {
     nuni_wait(NUNI_READY, then);
+    nuni_host.now->untaken = 0;
     nuni_host.now->code = code;
     nuni_host.now->text = text;
     nuni_enqueue(nuni_host.now);
@@ -430,8 +450,10 @@ static int64_t nuni_host_pop(int64_t unused) {
 
 static void nuni_interrupt(void);
 
+/* 2 is 1 for a fiber that begins to get something. */
 static int64_t nuni_host_mask(int64_t by) {
-    nuni_host.now->masked += (int32_t)by;
+    nuni_host.now->masked += by == 2 ? 1 : (int32_t)by;
+    nuni_host.now->untaken = by == 2 && nuni_host.now->masked == 1;
     if (!nuni_host.now->masked) nuni_interrupt();
     return nuni_stops(nuni_host.now);
 }
@@ -889,6 +911,7 @@ static void nuni_try_read(nuni_fiber *f) {
                 return;
             }
             int error = errno;
+            if (fd == 0) nuni_unread(error);
             nuni_drop(f->text);
             nuni_answer(f, -(int64_t)error, nuni_no_text());
             return;
@@ -1012,6 +1035,7 @@ static void nuni_try_line(nuni_fiber *f) {
             file->reader = f;
             return;
         }
+        if (next < 0 && n < 0) nuni_unread(errno);
         if (next < 0) nuni_in.ended = 1;
     }
 }
@@ -1956,7 +1980,7 @@ static int64_t nuni_host_connect(nuni_w host, int64_t port, double ms, nuni_w th
 static void nuni_cancel(nuni_fiber *f) {
     if (f->cancelled) return;
     f->cancelled = 1;
-    if (f->masked > 0) return;
+    if (nuni_masked(f)) return;
     if (f->transfer) {
         if (f->waits == NUNI_READY) nuni_dequeue(f);
         nuni_transfer_leave(f);
@@ -2043,6 +2067,7 @@ static void nuni_settle_step(nuni_fiber *f) {
     if (f->cancelled && f->cleanups) {
         /* The next cleanup, which nothing interrupts. */
         f->masked = 1;
+        f->untaken = 0;
         f->then = nuni_unclean(f);
         f->text = nuni_no_text();
         f->code = 0;

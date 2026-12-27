@@ -111,6 +111,7 @@ impl Parser<'_> {
         if self.peek() == Some(TokenKind::Minus) && !self.term_start_at(0) {
             let m = self.mark();
             self.bump();
+            self.negated = true;
             self.term();
             self.finish(SyntaxKind::ENegate, m);
         } else {
@@ -140,6 +141,7 @@ impl Parser<'_> {
                 let neg = self.mark();
                 self.bump();
                 if self.continues() && self.term_start_at(0) {
+                    self.negated = true;
                     self.term();
                 } else {
                     self.error(codes::PARSE_ERROR, messages::MISSING_NEGATED_TERM);
@@ -202,6 +204,7 @@ impl Parser<'_> {
     /// A term, then field accesses for variables, records and tuples (`accessible`).
     fn term(&mut self) {
         let m = self.mark();
+        let negated = std::mem::take(&mut self.negated);
         let accessible = match self.peek() {
             Some(
                 TokenKind::LowerName
@@ -220,6 +223,9 @@ impl Parser<'_> {
                 | TokenKind::MultiString
                 | TokenKind::Char,
             ) => {
+                if !negated {
+                    self.fits();
+                }
                 self.bump();
                 self.finish(SyntaxKind::ELiteral, m);
                 false

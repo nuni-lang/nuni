@@ -11,7 +11,7 @@ use nuni_driver::{Roots, Stages};
 use nuni_suite::backend::{EVERY, binary, build, checked, development, side_by_side};
 
 /// Each program, and what it reads from standard input.
-const PROGRAMS: [(&str, &[u8]); 47] = [
+const PROGRAMS: [(&str, &[u8]); 49] = [
     ("TakeAndMap", b""),
     ("ParallelValues", b""),
     ("ParallelSharing", b""),
@@ -34,6 +34,8 @@ const PROGRAMS: [(&str, &[u8]); 47] = [
     ("Unchanged", b""),
     ("Nested", b""),
     ("Order", b""),
+    ("Unrun", b""),
+    ("Acquire", b""),
     ("Once", b""),
     ("Unfinished", b""),
     ("Repeat", b"one\ntwo\n"),
@@ -231,6 +233,26 @@ fn a_terminal_hides_what_is_typed() {
             _ => assert_eq!(rest, want, "{typed:?} {how}"),
         }
     }
+}
+
+/// Input that cannot be read is not at its end, and a file that is opened does not take the place of a closed output.
+#[test]
+fn input_that_cannot_be_read_and_closed_descriptors() {
+    let (stages, want, dir) = host_program("Input");
+    let program = binary(stages.c.as_ref().expect("checked"), &dir, Profile::Normal).unwrap_or_else(|e| panic!("{e}"));
+    let run = |how: &str, with: &str| {
+        let line = format!("exec timeout 10 \"$0\" {how} {with}");
+        let output = Command::new("sh").args(["-c", &line]).arg(&program).current_dir(&dir).output().expect("a run");
+        let [out, err] = [output.stdout, output.stderr].map(|b| String::from_utf8(b).expect("text"));
+        (out, err, output.status.code())
+    };
+    for how in ["all", "line", "copy"] {
+        let refused = "nuni: cannot read standard input: Is a directory\n";
+        assert_eq!(run(how, "</"), ("begins\n".into(), refused.into(), Some(1)), "{how}");
+        assert_eq!(run(how, "<&-"), (want.clone(), String::new(), Some(0)), "{how}");
+    }
+    assert_eq!(run("write", "<&- >&- 2>&-"), (String::new(), String::new(), Some(0)));
+    assert_eq!(std::fs::read_to_string(dir.join("written")).expect("the file"), "all of it\n");
 }
 
 /// A task that connects ends when it is cancelled, though nobody answers.

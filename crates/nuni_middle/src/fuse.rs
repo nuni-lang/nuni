@@ -60,14 +60,14 @@ fn hollow() -> Term {
 }
 
 /// Which definitions have no effect and no trap, but for running out of stack or memory, or never
-/// ending: the greatest answer, so functions calling each other count as such together.
-fn quiet(program: &Program) -> IndexVec<DefId, bool> {
-    let mut quiet: IndexVec<DefId, bool> = program.defs.iter().map(|_| true).collect();
+/// ending: how many parameters those take. The greatest answer, so functions calling each other count as such together.
+fn quiet(program: &Program) -> IndexVec<DefId, Option<usize>> {
+    let mut quiet: IndexVec<DefId, Option<usize>> = program.defs.iter().map(|f| Some(f.params.len())).collect();
     loop {
         let mut changed = false;
         for (d, f) in program.defs.iter_enumerated() {
-            if quiet[d] && !is_quiet(&f.body, &quiet) {
-                quiet[d] = false;
+            if quiet[d].is_some() && !is_quiet(&f.body, &quiet) {
+                quiet[d] = None;
                 changed = true;
             }
         }
@@ -77,13 +77,38 @@ fn quiet(program: &Program) -> IndexVec<DefId, bool> {
     }
 }
 
-/// Whether evaluating `t` has no effect and no trap, given which definitions' code does.
-fn is_quiet(t: &Term, quiet: &IndexVec<DefId, bool>) -> bool {
+/// Those of `values` that take no parameters and whose evaluation does something: these are evaluated also if
+/// nothing is left that reads them (`eval.top`).
+pub(crate) fn working(core: &Core, values: &[DefId]) -> Vec<DefId> {
+    deep(|| {
+        let program = Program::new(core);
+        let quiet = quiet(&program);
+        let works = |d: &DefId| program.defs[*d].params.is_empty() && quiet[*d].is_none();
+        values.iter().copied().filter(works).collect()
+    })
+}
+
+/// `core` with only what `roots` reach.
+pub(crate) fn only(core: &Core, roots: &[DefId]) -> (Core, Vec<DefId>) {
+    deep(|| {
+        let (program, roots) = reached(Program::new(core), roots);
+        (program.core(), roots)
+    })
+}
+
+/// Whether evaluating `t` has no effect and no trap, given which definitions' code has none.
+fn is_quiet(t: &Term, quiet: &IndexVec<DefId, Option<usize>>) -> bool {
     let head = match &t.kind {
         Kind::Fail => false,
+        Kind::Lam(..) => return true,
         Kind::Prim(p) => p.info().pure,
-        Kind::Global(d) => quiet[*d],
-        Kind::App(f, _) => matches!(f.kind, Kind::Prim(_) | Kind::Global(_)),
+        Kind::Global(d) => quiet[*d].is_some(),
+        // What a call gives may do something when that is called.
+        Kind::App(f, args) => match f.kind {
+            Kind::Prim(p) => args.len() <= p.info().params.len(),
+            Kind::Global(d) => quiet[d].is_some_and(|n| args.len() <= n),
+            _ => false,
+        },
         _ => true,
     };
     let mut all = head;
@@ -95,7 +120,7 @@ struct Fuser {
     program: Program,
     /// Whether each definition is in a recursive group.
     recursive: IndexVec<DefId, bool>,
-    quiet: IndexVec<DefId, bool>,
+    quiet: IndexVec<DefId, Option<usize>>,
     /// How many functions of the source each is fused of.
     stages: IndexVec<DefId, u32>,
     /// The function of each consumer, by the parameter it takes apart, and producer.
@@ -257,10 +282,11 @@ impl Fuser {
         let (made, body) = self.program.copy(g);
         let mut params = consumed.clone();
         params.splice(i..=i, made);
+        let params_len = params.len();
         let hole = Term::new(Kind::Fail, ty, body.span);
         let h = self.program.defs.push(Function { site, rank, params, body: hole });
         self.recursive.push(true);
-        self.quiet.push(self.quiet[f] && self.quiet[g]);
+        self.quiet.push(self.quiet[f].and(self.quiet[g]).map(|_| params_len));
         self.stages.push(stages);
         self.fused.insert((f, i, g), h);
         let body = self.apply(&Consumer { f, i, args: consumed }, body);

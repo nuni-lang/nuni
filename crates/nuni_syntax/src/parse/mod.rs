@@ -137,6 +137,8 @@ struct Parser<'t> {
     do_column: Option<u32>,
     /// The tokens that their place makes another kind than the lexer did, in order.
     placed: Vec<(u32, TokenKind)>,
+    /// Whether the term that comes is negated.
+    negated: bool,
 }
 
 /// No name at this significant token.
@@ -598,6 +600,15 @@ impl<'t> Parser<'t> {
         })
     }
 
+    /// Reports the current token if it is the number that only negated is an `Int`, which it is not here.
+    fn fits(&mut self) {
+        if !self.toks.smallest.is_empty()
+            && self.span_of(self.pos).is_some_and(|s| self.toks.smallest.contains(&s.start))
+        {
+            self.error(codes::BAD_NUMBER, messages::INT_TOO_LARGE);
+        }
+    }
+
     /// Reports an error at the current token: the item's first one is its diagnostic.
     fn error(&mut self, code: DiagCode, msg: Message) {
         self.error_at(code, self.pos, msg);
@@ -771,6 +782,7 @@ pub fn parse(
         first_ok: None,
         do_column: None,
         placed: Vec::new(),
+        negated: false,
     };
     p.file();
     let Parser { nodes, diags, file, placed, .. } = p;

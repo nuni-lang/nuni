@@ -37,7 +37,7 @@ use nuni_core::layout::{MAX_CTORS, MAX_POINTERS};
 use nuni_core::{Object, Shapes};
 use nuni_core::{
     Arm, Body, Core, DefId, Expr, ExprId, Layout, LayoutError, LayoutId, Prim, PrimType, Site, TRUE, Test,
-    Type, TypeId, UnionId, VarId as CoreVar, reach,
+    Type, TypeId, UnionId, VarId as CoreVar, evaluated,
 };
 
 use nuni_low::{
@@ -50,7 +50,7 @@ use nuni_low::{
 /// Debug builds check the result (B-I3).
 pub fn lower(core: &Core, roots: &[DefId], names: &Interner) -> Result<Low, Vec<Diagnostic>> {
     let mut l = Lowering::new(core, names);
-    let reached = reach(core, roots);
+    let reached = evaluated(core, roots);
     let order = reached.order;
     for &d in &order {
         l.declare(d, reached.recursive[d]);

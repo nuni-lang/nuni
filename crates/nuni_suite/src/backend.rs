@@ -124,9 +124,9 @@ pub fn differential(
     let (optimized, main) = stages.optimized.as_ref().ok_or("no optimized program")?;
     let c = stages.c.as_ref().ok_or("no C program")?;
     let mut runs = vec![
-        ("lowered", nuni_core::eval(&stages.core, stages.roots[0])),
-        ("monomorphic", nuni_core::eval(mono, roots[0])),
-        ("optimized", nuni_core::eval(optimized, main[0])),
+        ("lowered", nuni_core::eval(&stages.core, &stages.roots[..1])),
+        ("monomorphic", nuni_core::eval(mono, &roots[..1])),
+        ("optimized", nuni_core::eval(optimized, main)),
         ("low", nuni_low::eval(stages.low.as_ref().ok_or("no Low program")?)),
     ];
     for &profile in profiles {
