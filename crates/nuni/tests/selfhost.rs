@@ -85,6 +85,9 @@ fn the_types_in_nuni_agree_with_these() {
         if ["site", "tally"].contains(&project) {
             files.extend(sources(&root.join("packages/html/src")));
         }
+        if project == "site" {
+            files.extend(sources(&root.join("packages/markdown/src")));
+        }
         let ours = Command::new(&nuni)
             .args(["types", "--expressions"])
             .arg(root.join("library"))
