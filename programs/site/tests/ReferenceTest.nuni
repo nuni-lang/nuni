@@ -1,5 +1,6 @@
 module ReferenceTest exposing (reader)
 
+import Document exposing (Part(..))
 import Expect
 import Markdown exposing (Block(..), Inline(..))
 import Reference
@@ -40,41 +41,41 @@ reader =
                     |> Expect.equal
                         { title = "Box"
                         , summary = "A **box**."
-                        , blocks =
-                            [ Heading 1 [ Text "module Box" ]
-                            , Paragraph [ Text "A ", Strong [ Text "box" ], Text ". More about it." ]
-                            , Code "nuni" "Box.get x"
+                        , parts =
+                            [ Prose (Heading 1 [ Text "module Box" ])
+                            , Prose (Paragraph [ Text "A ", Strong [ Text "box" ], Text ". More about it." ])
+                            , Prose (Code "nuni" "Box.get x\n")
                             , Definition "get"
-                            , Code "nuni" "get :\n    Box a -> a"
-                            , Paragraph [ Text "The ", Span "value", Text "." ]
+                            , Prose (Code "nuni" "get :\n    Box a -> a\n")
+                            , Prose (Paragraph [ Text "The ", Span "value", Text "." ])
                             , Definition "Box"
-                            , Code "nuni" "type Box a"
+                            , Prose (Code "nuni" "type Box a\n")
                             , Definition "Choice"
-                            , Code "nuni" "type Choice = Yes | No"
+                            , Prose (Code "nuni" "type Choice = Yes | No\n")
                             ]
                         }
             )
         , test "exposing everything, and a definition without a type"
             (\_ ->
-                (Reference.read "module All exposing (..)\n\nx : Int\nx = 1\n\n{-| Pass it on. -}\nf value = value\n").blocks
+                (Reference.read "module All exposing (..)\n\nx : Int\nx = 1\n\n{-| Pass it on. -}\nf value = value\n").parts
                     |> Expect.equal
-                        [ Heading 1 [ Text "module All" ]
+                        [ Prose (Heading 1 [ Text "module All" ])
                         , Definition "x"
-                        , Code "nuni" "x : Int"
+                        , Prose (Code "nuni" "x : Int\n")
                         , Definition "f"
-                        , Code "nuni" "f value"
-                        , Paragraph [ Text "Pass it on." ]
+                        , Prose (Code "nuni" "f value\n")
+                        , Prose (Paragraph [ Text "Pass it on." ])
                         ]
             )
         , test "operators find the method of their class"
             (\_ ->
-                (Reference.read "module Ops exposing (Add(..), (+))\n\ninfix left 6 (+) = add\n\nclass Eq a => Add a where\n    add : a -> a -> a\n    add x y = x\n").blocks
+                (Reference.read "module Ops exposing (Add(..), (+))\n\ninfix left 6 (+) = add\n\nclass Eq a => Add a where\n    add : a -> a -> a\n    add x y = x\n").parts
                     |> Expect.equal
-                        [ Heading 1 [ Text "module Ops" ]
+                        [ Prose (Heading 1 [ Text "module Ops" ])
                         , Definition "Add"
-                        , Code "nuni" "class Eq a => Add a where\n    add : a -> a -> a"
+                        , Prose (Code "nuni" "class Eq a => Add a where\n    add : a -> a -> a\n")
                         , Definition "(+)"
-                        , Code "nuni" "infix left 6 (+) = add\nadd : Add a => a -> a -> a"
+                        , Prose (Code "nuni" "infix left 6 (+) = add\nadd : Add a => a -> a -> a\n")
                         ]
             )
         ]

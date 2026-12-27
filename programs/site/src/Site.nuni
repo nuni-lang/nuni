@@ -4,18 +4,18 @@ module Site exposing (Page, isDocument, problems, read, render)
 -}
 
 import Dict exposing (Dict)
+import Document exposing (Part(..))
 import Html exposing (Html)
 import Layout
 import Markdown exposing (Block(..), Inline(..))
 import Reference
-import Rendered
 import Set exposing (Set)
 
 
 {-| A document: its address is its name without the extension, as `spec/02-layout`.
 -}
 type alias Page =
-    { source : String, address : String, title : String, summary : Maybe String, blocks : List Block }
+    { source : String, address : String, title : String, summary : Maybe String, parts : List Part }
 
 
 isDocument : String -> Bool
@@ -52,22 +52,22 @@ read ( name, text ) =
         , address = address
         , title = reference.title
         , summary = Just reference.summary
-        , blocks = reference.blocks
+        , parts = reference.parts
         }
 
     else
         let
-            blocks =
-                Markdown.parse text
+            parts =
+                Document.prose text
         in
-        { source = name, address = address, title = titleOf address blocks, summary = Nothing, blocks = blocks }
+        { source = name, address = address, title = titleOf address parts, summary = Nothing, parts = parts }
 
 
-titleOf : String -> List Block -> String
-titleOf address blocks =
-    case blocks of
-        (Heading _ title) :: _ ->
-            Markdown.plain title
+titleOf : String -> List Part -> String
+titleOf address parts =
+    case parts of
+        (Prose (Heading _ title)) :: _ ->
+            Markdown.text title
 
         _ ->
             address
@@ -90,7 +90,7 @@ problems pages others =
     let
         anchors =
             pages
-                |> List.map (\page -> ( page.address, Set.fromList (Markdown.anchors page.blocks) ))
+                |> List.map (\page -> ( page.address, Set.fromList (Document.anchors page.parts) ))
                 |> Dict.fromList
 
         names =
@@ -137,7 +137,7 @@ wrongLinks anchors names page =
                 Other path ->
                     not (String.startsWith "../" path) && not (Set.member path names)
     in
-    Markdown.links page.blocks
+    Document.links page.parts
         |> List.filter isWrong
         |> List.map (\written -> page.source ++ ": nothing at " ++ written)
 
@@ -176,8 +176,8 @@ target page written =
 
 inside : String -> String -> Target
 inside path anchor =
-    -- A source file outside the site stays plain text, as other files do.
-    if String.startsWith "../" path && String.endsWith ".nuni" path then
+    -- What is outside of the site stays plain text.
+    if String.startsWith "../" path then
         Other path
 
     else
@@ -263,7 +263,7 @@ renderPage pages definitions page =
             Dict.get name definitions |> Maybe.map (\url -> up ++ url)
 
         body =
-            Rendered.document { follow = follow, code = code } page.blocks
+            Document.toHtml { follow = follow, code = code } page.parts
     in
     Layout.page page.title
         (menu up pages)
@@ -289,7 +289,7 @@ definitionsOf pages =
                     Nothing
     in
     pages
-        |> List.concatMap (\page -> List.filterMap (entry page) page.blocks)
+        |> List.concatMap (\page -> List.filterMap (entry page) page.parts)
         |> Dict.fromList
 
 
@@ -301,9 +301,16 @@ moduleIndex pages =
                 |> Maybe.map
                     (\summary ->
                         [ Paragraph
-                            (Link [ Text page.title ] (page.address ++ ".html")
+                            (Link { to = page.address ++ ".html", title = "" } [ Text page.title ]
                                 :: Text " "
-                                :: Markdown.inline summary
+                                ::
+                                    (case Markdown.parse summary of
+                                        (Paragraph words) :: _ ->
+                                            words
+
+                                        _ ->
+                                            []
+                                    )
                             )
                         ]
                     )
@@ -323,8 +330,8 @@ moduleIndex pages =
             []
 
         items ->
-            Rendered.document { follow = follow, code = \_ -> Nothing }
-                [ Heading 1 [ Text "Modules" ], Items False items ]
+            Document.toHtml { follow = follow, code = \_ -> Nothing }
+                [ Prose (Heading 1 [ Text "Modules" ]), Prose (Items { first = Nothing, isTight = True } items) ]
 
 
 menu : String -> List Page -> List Layout.Entry

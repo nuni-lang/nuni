@@ -8,13 +8,14 @@ Written on 2026-12-27. Each is a package in `packages/`, in nuni alone. `Bytes.i
 | `nuni/csv` | `Csv` | 300 random tables read by Python's `csv` too |
 | `nuni/toml` | `Toml`, `Toml.Value` | [toml-test](https://github.com/toml-lang/toml-test) for 1.1, all 711 cases that are UTF-8, and each valid one written and read again |
 | `nuni/xml` | `Xml` | expat, on the 2,628 files of the W3C's test suite, also cut into pieces |
+| `nuni/markdown` | `Markdown` | the 652 examples of [CommonMark](https://commonmark.org) 0.31.2, GitHub's for tables and `~~struck~~` text, and `cmark` on 260,000 random texts |
 
 What they have in common:
 
 - **Data has `decode` and `encode`,** as `Json` has. The type says what is expected (`Decode`, `Encode`), and an error says where and what:
   `servers[0].host: expected a string, but this is a number`. For a shape no type has there are `toValue` and `fromValue`, and for tables of texts
   `toRows` and `fromRows`.
-- **Documents have `parse`,** which gives a tree to look into.
+- **Documents have `parse`,** which gives a tree to look into. For Markdown it never fails.
 - **What can be large is a stream.** That is CSV and XML. A file of settings is not, so TOML has none.
 - **No text does harm.** It takes time in proportion to its length, and lists, tables and elements are at most 500 deep in each other, as in JSON.
 
@@ -60,3 +61,18 @@ titles path =
   neither a file on the disk nor an address can be read through a document, nor little text become much.
 - Names keep their prefix, as in `dc:creator`; what it stands for is not looked up.
 - Only UTF-8 is read.
+
+## Markdown
+
+```nuni
+comment : String -> Html
+comment source =
+    Html.div [] (Markdown.parse source |> Markdown.safe |> Markdown.toHtml)
+```
+
+- `safe` is for texts of others: HTML becomes text, and a link to `javascript:` and the like is only its words. It is a step of its own and not part of `toHtml`, as
+  one's own documents may have HTML in them.
+- The tree is there to be changed: `mapInlines` puts something else in the place of links, images or code, `inlines` lists all of them, `text` gives the words of a
+  heading. The site program resolves and checks its links with these.
+- Beside CommonMark it has GitHub's tables and struck text, and not its lists of tasks, notes at the foot and addresses without `<` and `>`.
+- Emphasis and links more than 100 deep in each other, and quotes and lists more than 200, are text.

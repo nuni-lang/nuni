@@ -1,0 +1,1437 @@
+module Markdown exposing (Block(..), Inline(..), Side(..), parse, toHtml, inlineToHtml, safe, text, inlines, mapInlines)
+
+{-| Reads [CommonMark](https://commonmark.org) 0.31.2, with the tables and the `~~struck~~` text of GitHub.
+
+    import Html exposing (Html)
+    import Markdown
+
+    article : String -> Html
+    article source =
+        Html.article [] (Markdown.parse source |> Markdown.safe |> Markdown.toHtml)
+
+Every text is Markdown, so reading never fails.
+
+@docs Block, Inline, Side, parse, toHtml, inlineToHtml, safe, text, inlines, mapInlines
+
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Html exposing (Html)
+import Html.Attributes as Attributes
+import Markdown.Blocks as Blocks exposing (Reference)
+import Markdown.Punctuation exposing (isPunctuation)
+import Markdown.Scan as Scan exposing (byteAt, isBlankByte, isEscapable, part)
+
+
+{-| A `Heading` is of level 1 to 6. `Code` has the words after its first ```` ``` ````, such as `elm`, and its lines. The items of a list are blocks each;
+`first` is the number a numbered list begins with, and one is tight if there are no empty lines between what is in it. A `Table` has the sides of its columns, its
+header and its rows. `Raw` is HTML as it was written.
+-}
+type Block
+    = Heading Int (List Inline)
+    | Paragraph (List Inline)
+    | Code String String
+    | Quote (List Block)
+    | Items { first : Maybe Int, isTight : Bool } (List (List Block))
+    | Table (List Side) (List (List Inline)) (List (List (List Inline)))
+    | Raw String
+    | Rule
+
+
+{-| What is in a line. A line break of the source is a `"\n"` in a `Text`, and one that is meant a `Break`. An image has inside what stands for it.
+-}
+type Inline
+    = Text String
+    | Emphasis (List Inline)
+    | Strong (List Inline)
+    | Struck (List Inline)
+    | Span String
+    | Link { to : String, title : String } (List Inline)
+    | Image { from : String, title : String } (List Inline)
+    | RawInline String
+    | Break
+
+
+{-| Where the text of a column goes.
+-}
+type Side
+    = Unset
+    | Left
+    | Center
+    | Right
+
+
+{-| -}
+parse : String -> List Block
+parse source =
+    let
+        ( blocks, references ) =
+            Blocks.document source
+    in
+    List.map (blockOf (affordable source references)) blocks
+
+
+{-| A long address that is used many times could make much of little: that one is left out.
+-}
+affordable : String -> Dict String Reference -> Dict String Reference
+affordable source references =
+    if Dict.isEmpty references then
+        references
+
+    else
+        let
+            uses =
+                String.indexes "]" source |> List.length
+
+            most =
+                1000000 + 20 * String.length source
+        in
+        Dict.filter (\_ { to, title } -> (String.length to + String.length title) * uses <= most) references
+
+
+blockOf : Dict String Reference -> Blocks.Block -> Block
+blockOf references block =
+    let
+        inline =
+            lineOf references
+    in
+    case block of
+        Blocks.Heading level words ->
+            Heading level (inline words)
+
+        Blocks.Paragraph words ->
+            Paragraph (inline words)
+
+        Blocks.Code info code ->
+            Code info code
+
+        Blocks.Quote inner ->
+            Quote (List.map (blockOf references) inner)
+
+        Blocks.Items kind items ->
+            Items kind (List.map (List.map (blockOf references)) items)
+
+        Blocks.Table columns header rows ->
+            Table (List.map sideOf columns) (List.map inline header) (List.map (List.map inline) rows)
+
+        Blocks.Raw html ->
+            Raw html
+
+        Blocks.Rule ->
+            Rule
+
+
+sideOf : Int -> Side
+sideOf column =
+    case column of
+        1 ->
+            Left
+
+        2 ->
+            Center
+
+        3 ->
+            Right
+
+        _ ->
+            Unset
+
+
+
+-- WHAT IS IN A LINE
+
+
+{-| Read so far, the last first. A `Bracket` may still be the start of a link, and marks of emphasis are looked at when all are there. A `Node` knows how
+deep it is.
+-}
+type Piece
+    = Node Int Inline
+    | Marks Run
+    | Bracket Int String
+
+
+type alias Run =
+    { sign : Int, count : Int, opens : Bool, closes : Bool }
+
+
+{-| `brackets` are those that no `]` has ended, the last first. One before `linked` cannot be a link, as there is one after it. `misses` are ends
+that are not there from here on: of so many backticks, or as in `tag`.
+-}
+type alias Reading =
+    { pieces : List Piece, brackets : List Int, linked : Int, misses : List Int }
+
+
+lineOf : Dict String Reference -> String -> List Inline
+lineOf references words =
+    let
+        bytes =
+            Bytes.fromString words
+    in
+    if Bytes.indexOfAny special 0 bytes == Nothing then
+        if words == "" then
+            []
+
+        else
+            [ Text words ]
+
+    else
+        read references bytes 0 { pieces = [], brackets = [], linked = -1, misses = [] }
+            |> .pieces
+            |> List.reverse
+            |> emphasized
+            |> Tuple.second
+
+
+special : Bytes
+special =
+    Bytes.fromString "\n\\`*_~[]!<&"
+
+
+read : Dict String Reference -> Bytes -> Int -> Reading -> Reading
+read references bytes i reading =
+    case Bytes.indexOfAny special i bytes of
+        Nothing ->
+            plain (part i (Bytes.width bytes) bytes) reading
+
+        Just at ->
+            let
+                go end node =
+                    read references bytes end (add node (plain (part i at bytes) reading))
+
+                next =
+                    byteAt (at + 1) bytes
+            in
+            case byteAt at bytes of
+                10 ->
+                    let
+                        words =
+                            part i at bytes
+
+                        node =
+                            if String.endsWith "  " words then
+                                Break
+
+                            else
+                                Text "\n"
+                    in
+                    read references bytes (Scan.blanks bytes (at + 1)) (add node (plain (withoutSpaces words) reading))
+
+                92 ->
+                    if next == 10 then
+                        go (Scan.blanks bytes (at + 2)) Break
+
+                    else if isEscapable next then
+                        go (at + 2) (Text (part (at + 1) (at + 2) bytes))
+
+                    else
+                        go (at + 1) (Text "\\")
+
+                96 ->
+                    codeSpan references bytes at (plain (part i at bytes) reading)
+
+                91 ->
+                    read references bytes (at + 1) (bracket at "[" (plain (part i at bytes) reading))
+
+                33 ->
+                    if next == 91 then
+                        read references bytes (at + 2) (bracket at "![" (plain (part i at bytes) reading))
+
+                    else
+                        go (at + 1) (Text "!")
+
+                93 ->
+                    let
+                        ( end, after ) =
+                            closed references bytes at (plain (part i at bytes) reading)
+                    in
+                    read references bytes end after
+
+                60 ->
+                    let
+                        ( end, after ) =
+                            tag bytes at (plain (part i at bytes) reading)
+                    in
+                    read references bytes end after
+
+                38 ->
+                    case Scan.reference bytes at of
+                        Just ( c, end ) ->
+                            go end (Text c)
+
+                        Nothing ->
+                            go (at + 1) (Text "&")
+
+                sign ->
+                    let
+                        end =
+                            runEnd sign bytes at
+
+                        run =
+                            runOf sign at end bytes
+
+                        before =
+                            plain (part i at bytes) reading
+                    in
+                    if sign == 126 && end - at > 2 then
+                        go end (Text (part at end bytes))
+
+                    else
+                        read references bytes end { before | pieces = Marks run :: before.pieces }
+
+
+add : Inline -> Reading -> Reading
+add node reading =
+    { reading | pieces = Node 0 node :: reading.pieces }
+
+
+plain : String -> Reading -> Reading
+plain words reading =
+    if words == "" then
+        reading
+
+    else
+        add (Text words) reading
+
+
+bracket : Int -> String -> Reading -> Reading
+bracket at sign reading =
+    { reading | pieces = Bracket at sign :: reading.pieces, brackets = at :: reading.brackets }
+
+
+withoutSpaces : String -> String
+withoutSpaces words =
+    if String.endsWith " " words || String.endsWith "\t" words then
+        withoutSpaces (String.dropRight 1 words)
+
+    else
+        words
+
+
+runEnd : Int -> Bytes -> Int -> Int
+runEnd sign bytes i =
+    if byteAt i bytes == sign then
+        runEnd sign bytes (i + 1)
+
+    else
+        i
+
+
+{-| Whether marks can open or close goes by the characters beside them.
+-}
+runOf : Int -> Int -> Int -> Bytes -> Run
+runOf sign start end bytes =
+    let
+        before =
+            charBefore start bytes
+
+        after =
+            charAt end bytes
+
+        isLeft =
+            not (isSpace after) && (not (isPunctuation after) || isSpace before || isPunctuation before)
+
+        isRight =
+            not (isSpace before) && (not (isPunctuation before) || isSpace after || isPunctuation after)
+    in
+    if sign == 95 then
+        { sign, count = end - start, opens = isLeft && (not isRight || isPunctuation before), closes = isRight && (not isLeft || isPunctuation after) }
+
+    else
+        { sign, count = end - start, opens = isLeft, closes = isRight }
+
+
+isSpace : Char -> Bool
+isSpace c =
+    c == ' ' || c >= '\t' && c <= '\u{000D}' || c == '\u{00A0}' || c == '\u{1680}' || c >= '\u{2000}' && c <= '\u{200A}' || c == '\u{202F}' || c == '\u{205F}' || c == '\u{3000}'
+
+
+charAt : Int -> Bytes -> Char
+charAt i bytes =
+    part i (i + 4) bytes |> String.uncons |> Maybe.map Tuple.first |> Maybe.withDefault '\n'
+
+
+charBefore : Int -> Bytes -> Char
+charBefore i bytes =
+    if i == 0 then
+        '\n'
+
+    else
+        charAt (charStart (i - 1) bytes) bytes
+
+
+charStart : Int -> Bytes -> Int
+charStart i bytes =
+    if byteAt i bytes >= 128 && byteAt i bytes < 192 && i > 0 then
+        charStart (i - 1) bytes
+
+    else
+        i
+
+
+
+-- CODE AND TAGS
+
+
+codeSpan : Dict String Reference -> Bytes -> Int -> Reading -> Reading
+codeSpan references bytes at reading =
+    let
+        start =
+            runEnd 96 bytes at
+
+        count =
+            start - at
+    in
+    case if List.member count reading.misses then Nothing else ticks count bytes start of
+        Just end ->
+            let
+                words =
+                    part start end bytes |> String.replace "\n" " "
+
+                inner =
+                    if String.startsWith " " words && String.endsWith " " words && not (String.all ((==) ' ') words) then
+                        words |> String.dropLeft 1 |> String.dropRight 1
+
+                    else
+                        words
+            in
+            read references bytes (end + count) (add (Span inner) reading)
+
+        Nothing ->
+            read references bytes start (add (Text (part at start bytes)) { reading | misses = count :: reading.misses })
+
+
+{-| Where just so many backticks are.
+-}
+ticks : Int -> Bytes -> Int -> Maybe Int
+ticks count bytes i =
+    case Bytes.indexOf tick i bytes of
+        Just at ->
+            let
+                end =
+                    runEnd 96 bytes at
+            in
+            if end - at == count then
+                Just at
+
+            else
+                ticks count bytes end
+
+        Nothing ->
+            Nothing
+
+
+tick : Bytes
+tick =
+    Bytes.fromString "`"
+
+
+{-| An address or HTML in `<` and `>`, or else a `<`.
+-}
+tag : Bytes -> Int -> Reading -> ( Int, Reading )
+tag bytes at reading =
+    let
+        nothing =
+            ( at + 1, add (Text "<") reading )
+
+        raw end =
+            ( end, add (RawInline (part at end bytes)) reading )
+
+        upTo mark start miss =
+            if List.member miss reading.misses then
+                nothing
+
+            else
+                case Bytes.indexOf (Bytes.fromString mark) start bytes of
+                    Just end ->
+                        raw (end + String.length mark)
+
+                    Nothing ->
+                        ( at + 1, add (Text "<") { reading | misses = miss :: reading.misses } )
+
+        startsWith mark =
+            part at (at + String.length mark) bytes == mark
+    in
+    case addressAt bytes (at + 1) of
+        Just ( to, end ) ->
+            ( end, add (Link { to, title = "" } [ Text (part (at + 1) (end - 1) bytes) ]) reading )
+
+        Nothing ->
+            case orElse (Scan.openTag bytes at) (Scan.closingTag bytes at) of
+                Just end ->
+                    raw end
+
+                Nothing ->
+                    if startsWith "<!-->" then
+                        raw (at + 5)
+
+                    else if startsWith "<!--->" then
+                        raw (at + 6)
+
+                    else if startsWith "<!--" then
+                        upTo "-->" (at + 4) -1
+
+                    else if startsWith "<?" then
+                        upTo "?>" (at + 2) -2
+
+                    else if startsWith "<![CDATA[" then
+                        upTo "]]>" (at + 9) -3
+
+                    else if startsWith "<!" && Char.isAlpha (charAt (at + 2) bytes) then
+                        upTo ">" (at + 2) -4
+
+                    else
+                        nothing
+
+
+orElse : Maybe a -> Maybe a -> Maybe a
+orElse one two =
+    case one of
+        Nothing ->
+            two
+
+        _ ->
+            one
+
+
+{-| Where `https://example.org>` or `me@example.org>` leads, and its end.
+-}
+addressAt : Bytes -> Int -> Maybe ( String, Int )
+addressAt bytes i =
+    case Bytes.indexOfAny addressEnds i bytes of
+        Nothing ->
+            Nothing
+
+        Just end ->
+            if byteAt end bytes /= 62 then
+                Nothing
+
+            else
+                let
+                    address =
+                        part i end bytes
+                in
+                if isAddress address then
+                    Just ( address, end + 1 )
+
+                else if isMail address then
+                    Just ( "mailto:" ++ address, end + 1 )
+
+                else
+                    Nothing
+
+
+addressEnds : Bytes
+addressEnds =
+    Bytes.fromString "<> \n\t"
+
+
+isAddress : String -> Bool
+isAddress address =
+    case String.split ":" address of
+        scheme :: _ :: _ ->
+            String.length scheme >= 2 && String.length scheme <= 32 && isScheme scheme
+
+        _ ->
+            False
+
+
+isScheme : String -> Bool
+isScheme scheme =
+    case String.uncons scheme of
+        Just ( c, others ) ->
+            Char.isAlpha c && String.all (\one -> Char.isAlphaNum one || one == '+' || one == '-' || one == '.') others
+
+        Nothing ->
+            False
+
+
+isMail : String -> Bool
+isMail address =
+    case String.split "@" address of
+        [ name, host ] ->
+            name
+                /= ""
+                && String.all (\c -> Char.isAlphaNum c || String.contains (String.fromChar c) ".!#$%&'*+/=?^_`{|}~-") name
+                && List.all
+                    (\word ->
+                        word
+                            /= ""
+                            && String.length word
+                            <= 63
+                            && String.all (\c -> Char.isAlphaNum c || c == '-') word
+                            && not (String.startsWith "-" word || String.endsWith "-" word)
+                    )
+                    (String.split "." host)
+
+        _ ->
+            False
+
+
+
+-- LINKS
+
+
+{-| At a `]`: a link or an image from the last bracket on, if it says where to.
+-}
+closed : Dict String Reference -> Bytes -> Int -> Reading -> ( Int, Reading )
+closed references bytes at reading =
+    case reading.brackets of
+        [] ->
+            ( at + 1, add (Text "]") reading )
+
+        open :: brackets ->
+            let
+                isImage =
+                    byteAt open bytes == 33
+
+                found =
+                    if not isImage && open < reading.linked then
+                        Nothing
+
+                    else
+                        target references bytes (if isImage then open + 1 else open) at
+            in
+            case found of
+                Nothing ->
+                    ( at + 1, add (Text "]") { reading | brackets } )
+
+                Just ( to, title, end ) ->
+                    let
+                        ( inner, before ) =
+                            since open reading.pieces []
+
+                        ( depth, nodes ) =
+                            emphasized inner
+
+                        node =
+                            if isImage then
+                                Image { from = to, title } nodes
+
+                            else
+                                Link { to, title } nodes
+                    in
+                    ( end
+                    , { reading
+                        | brackets
+                        , pieces = nested depth node :: before
+                        , linked =
+                            if isImage then
+                                reading.linked
+
+                            else
+                                open
+                      }
+                    )
+
+
+{-| More than so many in each other are only text.
+-}
+deepest : Int
+deepest =
+    100
+
+
+nested : Int -> Inline -> Piece
+nested depth node =
+    if depth >= deepest then
+        Node 0 (Text (text [ node ]))
+
+    else
+        Node (depth + 1) node
+
+
+{-| The pieces after a bracket, in their order, and those before it.
+-}
+since : Int -> List Piece -> List Piece -> ( List Piece, List Piece )
+since open pieces inner =
+    case pieces of
+        [] ->
+            ( inner, [] )
+
+        piece :: before ->
+            case piece of
+                Bracket at _ ->
+                    if at == open then
+                        ( inner, before )
+
+                    else
+                        since open before (piece :: inner)
+
+                _ ->
+                    since open before (piece :: inner)
+
+
+{-| `(to "title")`, `[name]` or `[]` after a `]`, or nothing if what is in the brackets is a name.
+-}
+target : Dict String Reference -> Bytes -> Int -> Int -> Maybe ( String, String, Int )
+target references bytes open at =
+    case if byteAt (at + 1) bytes == 40 then direct bytes (at + 2) else Nothing of
+        Just found ->
+            Just found
+
+        Nothing ->
+            let
+                own =
+                    Scan.label bytes open == Just (at + 1)
+
+                named from to end =
+                    Dict.get (Scan.normal (part from to bytes)) references |> Maybe.map (\found -> ( found.to, found.title, end ))
+            in
+            if byteAt (at + 1) bytes == 91 && byteAt (at + 2) bytes /= 93 then
+                case Scan.label bytes (at + 1) of
+                    Just end ->
+                        named (at + 2) (end - 1) end
+
+                    Nothing ->
+                        if own then
+                            named (open + 1) at (at + 1)
+
+                        else
+                            Nothing
+
+            else if not own then
+                Nothing
+
+            else
+                named (open + 1)
+                    at
+                    (if byteAt (at + 1) bytes == 91 then
+                        at + 3
+
+                     else
+                        at + 1
+                    )
+
+
+direct : Bytes -> Int -> Maybe ( String, String, Int )
+direct bytes start =
+    do
+        ( to, end ) <- Scan.destination bytes (Scan.blanks bytes start)
+        let
+            next =
+                Scan.blanks bytes end
+        if byteAt next bytes == 41 then
+            Just ( to, "", next + 1 )
+
+        else if next == end then
+            Nothing
+
+        else
+            do
+                ( title, last ) <- Scan.title bytes next
+                if byteAt (Scan.blanks bytes last) bytes == 41 then
+                    Just ( to, title, Scan.blanks bytes last + 1 )
+
+                else
+                    Nothing
+
+
+
+-- EMPHASIS
+
+
+{-| Marks that may still open something, and what is after them. `size` is how many there were at first, which a rule of the standard asks for.
+-}
+type alias Level =
+    { sign : Int, size : Int, count : Int, closes : Bool, depth : Int, inner : List Inline }
+
+
+{-| How deep the nodes are, and they.
+-}
+emphasized : List Piece -> ( Int, List Inline )
+emphasized pieces =
+    let
+        ground =
+            { sign = 0, size = 0, count = 0, closes = False, depth = 0, inner = [] }
+
+        ( levels, _ ) =
+            List.foldl takeIn ( [ ground ], [] ) pieces
+    in
+    case flat (List.length levels - 1) levels of
+        last :: _ ->
+            ( last.depth, last.inner )
+
+        [] ->
+            ( 0, [] )
+
+
+{-| `floors` has for each kind of marks how many levels were looked at in vain: nobody has to look at them again.
+-}
+type alias Levels =
+    ( List Level, List ( Int, Int ) )
+
+
+takeIn : Piece -> Levels -> Levels
+takeIn one ( levels, floors ) =
+    case one of
+        Node depth node ->
+            ( put depth node levels, floors )
+
+        Bracket _ sign ->
+            ( put 0 (Text sign) levels, floors )
+
+        Marks run ->
+            if run.closes then
+                close run run.count levels floors
+
+            else
+                ( leftOpen run run.count levels, floors )
+
+
+put : Int -> Inline -> List Level -> List Level
+put depth node levels =
+    case levels of
+        level :: below ->
+            { level | depth = max depth level.depth, inner = with node level.inner } :: below
+
+        [] ->
+            []
+
+
+{-| Texts that come together are one.
+-}
+with : Inline -> List Inline -> List Inline
+with node before =
+    case node of
+        Text words ->
+            if endsInText before then
+                List.update (List.length before - 1)
+                    (\last ->
+                        case last of
+                            Text earlier ->
+                                Text (earlier ++ words)
+
+                            _ ->
+                                last
+                    )
+                    before
+
+            else
+                List.push node before
+
+        _ ->
+            List.push node before
+
+
+endsInText : List Inline -> Bool
+endsInText before =
+    case List.last before of
+        Just (Text _) ->
+            True
+
+        _ ->
+            False
+
+
+leftOpen : Run -> Int -> List Level -> List Level
+leftOpen run count levels =
+    if count == 0 then
+        levels
+
+    else if run.opens then
+        { sign = run.sign, size = run.count, count, closes = run.closes, depth = 0, inner = [] } :: levels
+
+    else
+        put 0 (Text (marks run.sign count)) levels
+
+
+marks : Int -> Int -> String
+marks sign count =
+    String.repeat count (String.fromChar (Char.fromCode sign))
+
+
+close : Run -> Int -> List Level -> List ( Int, Int ) -> Levels
+close run count levels floors =
+    let
+        kind =
+            run.sign
+                * 6
+                + modBy 3 run.count
+                +
+                    (if run.opens then
+                        3
+
+                     else
+                        0
+                    )
+
+        floor_ =
+            List.find (\( key, _ ) -> key == kind) floors |> Maybe.map Tuple.second |> Maybe.withDefault 1
+
+        above =
+            List.length levels - floor_
+    in
+    if count == 0 then
+        ( levels, floors )
+
+    else
+        case opener run count levels 0 above of
+            Nothing ->
+                ( leftOpen run count levels, ( kind, List.length levels ) :: List.filter (\( key, _ ) -> key /= kind) floors )
+
+            Just nth ->
+                let
+                    ( used, after ) =
+                        wrapped count (flat nth levels)
+
+                    height =
+                        List.length after
+                in
+                close run (count - used) after (List.map (\( key, one ) -> ( key, min one height )) floors)
+
+
+{-| How many levels down the marks are that these close.
+-}
+opener : Run -> Int -> List Level -> Int -> Int -> Maybe Int
+opener run count levels nth above =
+    if nth >= above then
+        Nothing
+
+    else
+        case levels of
+            level :: below ->
+                if level.sign == run.sign && fits run count level then
+                    Just nth
+
+                else
+                    opener run count below (nth + 1) above
+
+            [] ->
+                Nothing
+
+
+fits : Run -> Int -> Level -> Bool
+fits run count level =
+    if run.sign == 126 then
+        count == level.count
+
+    else
+        not ((run.opens || level.closes) && modBy 3 (run.count + level.size) == 0 && modBy 3 run.count /= 0)
+
+
+{-| The first levels, whose marks closed nothing, as text in the one below.
+-}
+flat : Int -> List Level -> List Level
+flat count levels =
+    if count == 0 then
+        levels
+
+    else
+        let
+            ( depth, inner, below ) =
+                gathered count levels 0 []
+        in
+        case below of
+            level :: others ->
+                { level | depth = max depth level.depth, inner = List.foldl (\nodes all -> List.foldl with all nodes) level.inner inner } :: others
+
+            [] ->
+                []
+
+
+gathered : Int -> List Level -> Int -> List (List Inline) -> ( Int, List (List Inline), List Level )
+gathered count levels depth inner =
+    case levels of
+        level :: below ->
+            if count == 0 then
+                ( depth, inner, levels )
+
+            else
+                gathered (count - 1) below (max depth level.depth) ([ Text (marks level.sign level.count) ] :: level.inner :: inner)
+
+        [] ->
+            ( depth, inner, [] )
+
+
+{-| What is after the first marks, in emphasis, and how many marks that took.
+-}
+wrapped : Int -> List Level -> ( Int, List Level )
+wrapped count levels =
+    case levels of
+        level :: below ->
+            let
+                used =
+                    if level.sign == 126 then
+                        count
+
+                    else if count >= 2 && level.count >= 2 then
+                        2
+
+                    else
+                        1
+
+                node =
+                    if level.sign == 126 then
+                        Struck level.inner
+
+                    else if used == 2 then
+                        Strong level.inner
+
+                    else
+                        Emphasis level.inner
+
+                ( depth, shown ) =
+                    case nested level.depth node of
+                        Node n one ->
+                            ( n, one )
+
+                        _ ->
+                            ( 0, node )
+            in
+            if level.count == used then
+                ( used, put depth shown below )
+
+            else
+                ( used, { level | count = level.count - used, depth, inner = [ shown ] } :: below )
+
+        [] ->
+            ( count, [] )
+
+
+
+-- USING IT
+
+
+{-| The words alone, such as for the name of a heading.
+-}
+text : List Inline -> String
+text nodes =
+    List.foldl textAfter "" nodes
+
+
+textAfter : Inline -> String -> String
+textAfter node before =
+    case node of
+        Text words ->
+            before ++ words
+
+        Span words ->
+            before ++ words
+
+        Emphasis inner ->
+            List.foldl textAfter before inner
+
+        Strong inner ->
+            List.foldl textAfter before inner
+
+        Struck inner ->
+            List.foldl textAfter before inner
+
+        Link _ inner ->
+            List.foldl textAfter before inner
+
+        Image _ inner ->
+            List.foldl textAfter before inner
+
+        RawInline _ ->
+            before
+
+        Break ->
+            before ++ "\n"
+
+
+{-| For a text of someone you do not trust: HTML in it becomes text, and links and images that lead elsewhere than to `http:`, `https:`, `mailto:` or a place
+beside the page, such as `javascript:`, are only their words.
+-}
+safe : List Block -> List Block
+safe blocks =
+    blocks |> withoutHtml |> mapInlines safeInline
+
+
+withoutHtml : List Block -> List Block
+withoutHtml blocks =
+    List.map
+        (\block ->
+            case block of
+                Quote inner ->
+                    Quote (withoutHtml inner)
+
+                Items kind items ->
+                    Items kind (List.map withoutHtml items)
+
+                Raw html ->
+                    Paragraph [ Text (Scan.trimRight html) ]
+
+                _ ->
+                    block
+        )
+        blocks
+
+
+safeInline : Inline -> List Inline
+safeInline node =
+    case node of
+        Link { to } inner ->
+            if isSafe to then
+                [ node ]
+
+            else
+                inner
+
+        Image { from } inner ->
+            if isSafe from then
+                [ node ]
+
+            else
+                inner
+
+        RawInline html ->
+            [ Text html ]
+
+        _ ->
+            [ node ]
+
+
+{-| Everything that is in the lines of the blocks, also what is in something else, in its order: here where all links lead.
+
+    Markdown.inlines blocks
+        |> List.filterMap
+            (\node ->
+                case node of
+                    Link { to } _ ->
+                        Just to
+
+                    _ ->
+                        Nothing
+            )
+
+-}
+inlines : List Block -> List Inline
+inlines blocks =
+    List.foldl inBlock [] blocks
+
+
+inBlock : Block -> List Inline -> List Inline
+inBlock block before =
+    case block of
+        Heading _ inner ->
+            List.foldl inInline before inner
+
+        Paragraph inner ->
+            List.foldl inInline before inner
+
+        Quote inner ->
+            List.foldl inBlock before inner
+
+        Items _ items ->
+            List.foldl (\item all -> List.foldl inBlock all item) before items
+
+        Table _ header rows ->
+            List.foldl inRow (inRow header before) rows
+
+        _ ->
+            before
+
+
+inRow : List (List Inline) -> List Inline -> List Inline
+inRow cells before =
+    List.foldl (\cell all -> List.foldl inInline all cell) before cells
+
+
+inInline : Inline -> List Inline -> List Inline
+inInline node before =
+    List.foldl inInline (List.push node before) (inside node)
+
+
+inside : Inline -> List Inline
+inside node =
+    case node of
+        Emphasis inner ->
+            inner
+
+        Strong inner ->
+            inner
+
+        Struck inner ->
+            inner
+
+        Link _ inner ->
+            inner
+
+        Image _ inner ->
+            inner
+
+        _ ->
+            []
+
+
+{-| Puts something else in the place of each: what is inside of one is changed first.
+
+    withoutImages : List Block -> List Block
+    withoutImages =
+        Markdown.mapInlines
+            (\node ->
+                case node of
+                    Image _ inner ->
+                        inner
+
+                    _ ->
+                        [ node ]
+            )
+
+-}
+mapInlines : (Inline -> List Inline) -> List Block -> List Block
+mapInlines f blocks =
+    List.map
+        (\block ->
+            case block of
+                Heading level inner ->
+                    Heading level (mapIn f inner)
+
+                Paragraph inner ->
+                    Paragraph (mapIn f inner)
+
+                Quote inner ->
+                    Quote (mapInlines f inner)
+
+                Items kind items ->
+                    Items kind (List.map (mapInlines f) items)
+
+                Table sides header rows ->
+                    Table sides (List.map (mapIn f) header) (List.map (List.map (mapIn f)) rows)
+
+                _ ->
+                    block
+        )
+        blocks
+
+
+mapIn : (Inline -> List Inline) -> List Inline -> List Inline
+mapIn f nodes =
+    List.concatMap
+        (\node ->
+            case node of
+                Emphasis inner ->
+                    f (Emphasis (mapIn f inner))
+
+                Strong inner ->
+                    f (Strong (mapIn f inner))
+
+                Struck inner ->
+                    f (Struck (mapIn f inner))
+
+                Link link inner ->
+                    f (Link link (mapIn f inner))
+
+                Image image inner ->
+                    f (Image image (mapIn f inner))
+
+                _ ->
+                    f node
+        )
+        nodes
+
+
+{-| Browsers skip control characters in a scheme, so an address with any before its `:` is not safe either.
+-}
+isSafe : String -> Bool
+isSafe address =
+    case String.split ":" address of
+        before :: _ :: _ ->
+            List.member (String.toLower before) [ "http", "https", "mailto" ] || String.any (\c -> c == '/' || c == '?' || c == '#') before
+
+        _ ->
+            True
+
+
+
+-- HTML
+
+
+{-| The blocks as HTML. **It is not made safe by it:** HTML in the text stays HTML. See `safe`.
+-}
+toHtml : List Block -> List Html
+toHtml blocks =
+    List.concatMap (\block -> [ blockHtml block, Html.text "\n" ]) blocks
+
+
+blockHtml : Block -> Html
+blockHtml block =
+    case block of
+        Heading level inner ->
+            Html.element ("h" ++ String.fromInt level) [] (inlineToHtml inner)
+
+        Paragraph inner ->
+            Html.p [] (inlineToHtml inner)
+
+        Code info words ->
+            Html.pre []
+                [ Html.code
+                    (case info |> String.replace "\t" " " |> String.split " " of
+                        "" :: _ ->
+                            []
+
+                        language :: _ ->
+                            [ Attributes.class ("language-" ++ language) ]
+
+                        [] ->
+                            []
+                    )
+                    [ Html.text words ]
+                ]
+
+        Quote inner ->
+            Html.blockquote [] (Html.text "\n" :: toHtml inner)
+
+        Items { first, isTight } items ->
+            Html.element (if first == Nothing then "ul" else "ol")
+                (case first of
+                    Just n ->
+                        if n == 1 then
+                            []
+
+                        else
+                            [ Attributes.attribute "start" (String.fromInt n) ]
+
+                    Nothing ->
+                        []
+                )
+                (Html.text "\n" :: List.concatMap (\item -> [ Html.li [] (itemHtml isTight item), Html.text "\n" ]) items)
+
+        Table sides header rows ->
+            let
+                row cell cells =
+                    Html.tr [] (List.map2 (\side inner -> cell (sideHtml side) (inlineToHtml inner)) (sides ++ List.repeat (List.length cells - List.length sides) Unset) cells)
+            in
+            Html.table []
+                (Html.thead [] [ row Html.th header ]
+                    ::
+                        (if List.isEmpty rows then
+                            []
+
+                         else
+                            [ Html.tbody [] (List.map (row Html.td) rows) ]
+                        )
+                )
+
+        Raw html ->
+            Html.raw html
+
+        Rule ->
+            Html.hr []
+
+
+sideHtml : Side -> List Html.Attribute
+sideHtml side =
+    case side of
+        Unset ->
+            []
+
+        Left ->
+            [ Attributes.attribute "align" "left" ]
+
+        Center ->
+            [ Attributes.attribute "align" "center" ]
+
+        Right ->
+            [ Attributes.attribute "align" "right" ]
+
+
+{-| The paragraphs of a tight list have no tag.
+-}
+itemHtml : Bool -> List Block -> List Html
+itemHtml isTight item =
+    if isTight then
+        List.concatMap
+            (\block ->
+                case block of
+                    Paragraph inner ->
+                        List.push (Html.text "\n") (inlineToHtml inner)
+
+                    _ ->
+                        [ blockHtml block, Html.text "\n" ]
+            )
+            item
+
+    else
+        toHtml item
+
+
+{-| What is in a line as HTML, such as for a heading with an `id`.
+-}
+inlineToHtml : List Inline -> List Html
+inlineToHtml nodes =
+    List.map
+        (\node ->
+            case node of
+                Text words ->
+                    Html.text words
+
+                Emphasis inner ->
+                    Html.em [] (inlineToHtml inner)
+
+                Strong inner ->
+                    Html.strong [] (inlineToHtml inner)
+
+                Struck inner ->
+                    Html.element "del" [] (inlineToHtml inner)
+
+                Span words ->
+                    Html.code [] [ Html.text words ]
+
+                Link { to, title } inner ->
+                    Html.a (Attributes.href (encoded to) :: titleHtml title) (inlineToHtml inner)
+
+                Image { from, title } inner ->
+                    Html.img (Attributes.src (encoded from) :: Attributes.alt (text inner |> String.replace "\n" " ") :: titleHtml title)
+
+                RawInline html ->
+                    Html.raw html
+
+                Break ->
+                    Html.br []
+        )
+        nodes
+
+
+titleHtml : String -> List Html.Attribute
+titleHtml title =
+    if title == "" then
+        []
+
+    else
+        [ Attributes.title title ]
+
+
+{-| An address as it is sent, with `%20` for a space. A `%20` that is there stays.
+-}
+encoded : String -> String
+encoded address =
+    let
+        bytes =
+            Bytes.fromString address
+    in
+    if Bytes.indexOfNone inAddress 0 bytes == Nothing then
+        address
+
+    else
+        encodedFrom bytes 0 ""
+
+
+encodedFrom : Bytes -> Int -> String -> String
+encodedFrom bytes i before =
+    case Bytes.indexOfNone inAddress i bytes of
+        Nothing ->
+            before ++ part i (Bytes.width bytes) bytes
+
+        Just at ->
+            let
+                all =
+                    before ++ part i at bytes
+            in
+            if byteAt at bytes == 37 && isHex (byteAt (at + 1) bytes) && isHex (byteAt (at + 2) bytes) then
+                encodedFrom bytes (at + 3) (all ++ part at (at + 3) bytes)
+
+            else
+                encodedFrom bytes (at + 1) (all ++ "%" ++ String.toUpper (Bytes.toHex (Bytes.slice at (at + 1) bytes)))
+
+
+isHex : Int -> Bool
+isHex byte =
+    byte >= 48 && byte <= 57 || byte >= 65 && byte <= 70 || byte >= 97 && byte <= 102
+
+
+inAddress : Bytes
+inAddress =
+    Bytes.fromString "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789;/?:@&=+$,-_.!~*'()#"

@@ -3,3 +3,4 @@ name = "site"
 
 [dependencies]
 "nuni/html" = { path = "../../packages/html" }
+"nuni/markdown" = { path = "../../packages/markdown" }

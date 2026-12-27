@@ -6,6 +6,7 @@ A documentation comment can span paragraphs in either column.
 -}
 
 import Dict
+import Document exposing (Part(..))
 import Markdown exposing (Block(..), Inline(..))
 
 
@@ -18,7 +19,7 @@ type Piece
     | Source String
 
 
-read : String -> { title : String, summary : String, blocks : List Block }
+read : String -> { title : String, summary : String, parts : List Part }
 read text =
     let
         pieces =
@@ -71,14 +72,14 @@ read text =
                             else
                                 opaque decl.signature
                     in
-                    [ Definition name, Code "nuni" signature ] ++ prose decl.comment
+                    [ Definition name, Prose (Code "nuni" (signature ++ "\n")) ] ++ prose decl.comment
 
                 Nothing ->
                     [ Definition name ]
     in
     { title = title
     , summary = firstSentence comment
-    , blocks = [ Heading 1 [ Text ("module " ++ title) ] ] ++ prose comment ++ List.concatMap entry names
+    , parts = [ Prose (Heading 1 [ Text ("module " ++ title) ]) ] ++ prose comment ++ List.concatMap entry names
     }
 
 
@@ -108,43 +109,20 @@ firstSentence comment =
     List.take (List.length before + 1) words |> String.join " "
 
 
-{-| The library indents examples four spaces. Let Markdown read the
-rest, including explicit fences, as in a document.
+{-| An example that does not say what it is in is nuni.
 -}
-prose : String -> List Block
+prose : String -> List Part
 prose text =
-    if String.contains "```" text then
-        Markdown.parse text
+    Document.prose text
+        |> List.map
+            (\part ->
+                case part of
+                    Prose (Code "" code) ->
+                        Prose (Code "nuni" code)
 
-    else
-        String.split "\n\n" text |> paragraphs
-
-
-paragraphs : List String -> List Block
-paragraphs parts =
-    case parts of
-        [] ->
-            []
-
-        first :: _ ->
-            let
-                example =
-                    String.startsWith "    " first
-
-                same part =
-                    String.startsWith "    " part == example
-
-                text =
-                    List.takeWhile same parts |> String.join "\n\n"
-
-                blocks =
-                    if example then
-                        [ Code "nuni" (String.lines text |> List.map (String.dropLeft 4) |> String.join "\n") ]
-
-                    else
-                        Markdown.parse text
-            in
-            blocks ++ paragraphs (List.dropWhile same parts)
+                    _ ->
+                        part
+            )
 
 
 {-| An opaque type stops at its name and parameters. A type alias

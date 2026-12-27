@@ -436,3 +436,14 @@ saw a change only in `f node`. It now looks into constructors and records that a
 **A field changed after a choice.** `{ state | open = case state.next of … f state.open }` held `open` twice while the new one was made, so each change of a list in it
 copied the list: a document with many elements took quadratic time, 16.3 s where it now takes 0.19 s. `hollow.rs` took a field out only where nothing is decided
 on the way. It now reads all fields first there and makes the record anew. The self-hosted front end checks itself as fast as before (64 to 65 ms, 65 to 67 without).
+
+## Markdown
+
+Read and written as HTML, best of 8 and more:
+
+| | nuni | `cmark` (C) | `goldmark` (Go) |
+| --- | --- | --- | --- |
+| these documents, 203 KB | 2.2 ms | 1.4 ms | 3.7 ms |
+| CommonMark's own text, 205 KB | 2.6 ms | 1.7 ms | 2.7 ms |
+
+Reading takes 1.3 and 1.6 ms of it. Of 60 hostile texts of 50 KB to 1 MB none takes longer than 106 ms.

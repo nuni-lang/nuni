@@ -1,0 +1,168 @@
+module Document exposing (Links, Part(..), anchors, links, prose, slug, toHtml)
+
+{-| What a page is made of: Markdown, and the definitions of a module.
+-}
+
+import Html exposing (Html)
+import Html.Attributes as Attr
+import Html.Parser
+import Markdown exposing (Block(..), Inline(..))
+
+
+type Part
+    = Prose Block
+    | Definition String
+
+
+prose : String -> List Part
+prose text =
+    Markdown.parse text |> List.map Prose
+
+
+blocks : List Part -> List Block
+blocks parts =
+    List.filterMap
+        (\part ->
+            case part of
+                Prose block ->
+                    Just block
+
+                Definition _ ->
+                    Nothing
+        )
+        parts
+
+
+{-| The name a heading is linked by: `The project` is `the-project`.
+-}
+slug : List Inline -> String
+slug title =
+    Markdown.text title
+        |> String.toList
+        |> List.filter (\c -> Char.isAlphaNum c || c == ' ' || c == '-' || c == '_')
+        |> List.map
+            (\c ->
+                if c == ' ' then
+                    '-'
+
+                else
+                    Char.toLower c
+            )
+        |> String.fromList
+
+
+{-| Every name a link can lead to: of headings, of definitions, and those written as `<a id="…">`.
+-}
+anchors : List Part -> List String
+anchors parts =
+    List.filterMap named parts ++ List.concatMap ids (Markdown.inlines (blocks parts))
+
+
+named : Part -> Maybe String
+named part =
+    case part of
+        Prose (Heading _ title) ->
+            Just (slug title)
+
+        Prose _ ->
+            Nothing
+
+        Definition name ->
+            Just name
+
+
+ids : Inline -> List String
+ids node =
+    case node of
+        RawInline tag ->
+            Html.Parser.fragment tag |> List.filterMap (Html.Parser.attribute "id")
+
+        _ ->
+            []
+
+
+{-| Where every link leads.
+-}
+links : List Part -> List String
+links parts =
+    Markdown.inlines (blocks parts)
+        |> List.filterMap
+            (\node ->
+                case node of
+                    Link { to } _ ->
+                        Just to
+
+                    _ ->
+                        Nothing
+            )
+
+
+type alias Links =
+    { follow : String -> Maybe String, code : String -> Maybe String }
+
+
+{-| Each link leads where `follow` says, or is only its text, and code is a link where `code` knows its name.
+-}
+toHtml : Links -> List Part -> List Html
+toHtml found parts =
+    List.concatMap (partHtml found) parts
+
+
+partHtml : Links -> Part -> List Html
+partHtml found part =
+    case part of
+        Prose block ->
+            Markdown.mapInlines (linked found) [ block ] |> List.concatMap blockHtml
+
+        Definition name ->
+            [ Html.h2 [ Attr.id name ] [ Html.code [] [ Html.text name ] ], Html.text "\n" ]
+
+
+blockHtml : Block -> List Html
+blockHtml block =
+    case block of
+        Heading level title ->
+            [ Html.element ("h" ++ String.fromInt level) [ Attr.id (slug title) ] (Markdown.inlineToHtml title), Html.text "\n" ]
+
+        _ ->
+            Markdown.toHtml [ block ]
+
+
+linked : Links -> Inline -> List Inline
+linked found node =
+    case node of
+        Span code ->
+            case found.code code of
+                Just to ->
+                    [ Link { to, title = "" } [ node ] ]
+
+                Nothing ->
+                    [ node ]
+
+        Link { to, title } inside ->
+            -- Code in a link does not lead elsewhere.
+            case found.follow to of
+                Just address ->
+                    [ Link { to = address, title } (List.concatMap withoutLink inside) ]
+
+                Nothing ->
+                    List.concatMap withoutLink inside
+
+        _ ->
+            [ node ]
+
+
+withoutLink : Inline -> List Inline
+withoutLink node =
+    case node of
+        Link _ inside ->
+            inside
+
+        Emphasis inside ->
+            [ Emphasis (List.concatMap withoutLink inside) ]
+
+        Strong inside ->
+            [ Strong (List.concatMap withoutLink inside) ]
+
+        _ ->
+            [ node ]

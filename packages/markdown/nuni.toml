@@ -1,0 +1,6 @@
+[project]
+name = "nuni/markdown"
+exposed = ["Markdown"]
+
+[dependencies]
+"nuni/html" = { path = "../html" }
