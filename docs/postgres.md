@@ -1,6 +1,6 @@
 # PostgreSQL
 
-A proposal of 2026-12-27, not built. It is for the package `postgres`: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
+Proposed on 2026-12-27 and approved the same day; not built yet. It is for the package `postgres`: in nuni alone, on `Tcp`, `Tls` and `Crypto`, without C. What is said
 to be tried was tried with a throwaway version against PostgreSQL 19. The examples are type-checked.
 
 ```nuni
@@ -246,20 +246,23 @@ The throwaway version has about 1,300 lines and is not kept. It logs in with SCR
 - Records, tuples, `Maybe`, dates, enums, `jsonb` and simple arrays went both ways, and a mistyped column was an error.
 - **Reading is fast enough as text.** A million rows of four columns took 0.34 s from the question to a list of records; `psql` takes 0.45 s to
   print them to `/dev/null`. So numbers need not go in PostgreSQL's binary form. That could change later without a change of the API.
-- **Sharing connections costs something.** Requests/s of a server that looks up one row for each, 64 clients, one run of 3 s each,
-  PostgreSQL held to 4 cores:
+- **Sharing connections costs something.** Requests/s of a server that looks up one row for each, 60 clients, medians of three runs of 1.5 s,
+  PostgreSQL on 8 cores of the same computer. The runs differ by up to a third, so only large differences count:
 
   | Cores | Connections | All who wait are woken | Only the first in the line |
   | --- | --- | --- | --- |
-  | 1 | 10 | 39,800 | 36,900 |
-  | 4 | 10 | 66,500 | 63,500 |
-  | 12 | 4 | 27,600 | 34,300 |
-  | 12 | 10 | 49,100 | 60,000 |
-  | 12 | 64 | 111,500 | 106,600 |
+  | 1 | 10 | 37,800 | 37,100 |
+  | 4 | 10 | 90,800 | 61,600 |
+  | 10 | 10 | 66,700 | 77,800 |
+  | 12 | 4 | 35,300 | 44,800 |
+  | 12 | 64 | 132,700 | 133,400 |
 
-  `pgbench`, which has no server around it, makes 140,000 with 10 connections. The line is proposed for fairness and for many cores; where few wait it
-  is no faster. Ten connections do not get faster with more than about 4 cores. Connections of each core's own might, but a program cannot tell on which
-  core it is. That can wait until a program is held up by it.
+  `pgbench`, which has no server around it, makes 208,000 with 10 connections. The line is proposed because it is fair and better with many cores, but
+  at 4 cores it is a third slower.
+- **It can be made faster later** without a change of the API, as a `Database` does not show its connections. Ten servers of one core and one
+  connection each, which is what connections of each core's own would be like, made 96,300 together, against 77,800 for one that shares. For that the
+  package has to know on which core it is, which nuni would have to tell it. Not tried: to give a connection to somebody on the same core first, and to send
+  several statements over one connection without waiting for the answers. Until then more connections help most.
 - **A finding in nuni:** `Task.bracket` cannot be interrupted while it gets something, and its documentation shows it waiting for a free seat. A
   program that waits so ignores SIGTERM. The package waits inside instead; the example should be changed.
 
@@ -288,10 +291,10 @@ for prepared statements.
    oldest version supported and the newest; on this computer they run if `POSTGRES_TEST_URL` is set, and say so if they do not.
 4. `links` on PostgreSQL as a trial, and what was awkward in [friction](friction.md).
 
-## To decide
+## Decided
 
-1. **Records for values and rows**, and `Sqlite` to follow? I recommend both.
-2. **`:name` and not PostgreSQL's `$1`?** I recommend it: two values that are swapped are then no longer a mistake that nobody sees. The price is that SQL
-   copied from elsewhere has to be changed.
-3. **TLS unless told otherwise?** I recommend it, though a first try with Docker then needs `?sslmode=disable`.
-4. **`Bytes` as base64 in JSON?** It holds for all JSON, not only here.
+1. **Records for values and rows.** `Sqlite` follows, as a step of its own.
+2. **`:name`, and not PostgreSQL's `$1`:** two values that are swapped are then no mistake that nobody sees.
+3. **TLS unless told otherwise.**
+4. **`Bytes` are base64 in JSON,** everywhere.
+5. **Sharing connections must be possible to improve later,** which is why nothing of it shows in the API.
