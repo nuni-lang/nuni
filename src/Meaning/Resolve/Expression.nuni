@@ -2,7 +2,7 @@ module Meaning.Resolve.Expression exposing (Named, definition)
 
 {-| What the names in a definition mean.
 
-Some of the language ends here, as it is only another way to write something: `if` is a `case` of `True` and `False`, and so are `&&` and `||`, which do not compute their right side if the left one says it all. Operators are calls, in the order that
+Some of the language ends here, as it is only another way to write something: `a && b` is `if a then b else False` and `a || b` is `if a then True else b`, as they do not compute the right side if the left one says it all. Operators are calls, in the order that
 `Meaning.Operator` finds.
 
 @docs Named, definition
@@ -44,7 +44,7 @@ definition arities scope written =
         succeed { name = written.name.text, span = written.name.span, about = about, parameters = parameters, body = body }
 
 
-{-| The definitions of a `let` may be in any order, and each is computed before those that need it. So they become one `Let` in another, in that order.
+{-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order.
 -}
 local : Scope -> Span -> List Syntax.Definition -> Syntax.Expression -> State Naming Named
 local scope span definitions body =
@@ -89,7 +89,7 @@ local scope span definitions body =
         wrap (Graph.groups (\one -> one.name.number) locals values) inner
 
 
-{-| The numbers of the names within its definition that this one needs.
+{-| The numbers of the names within its definition that this one needs. The names of a `let` are numbered in the order they are written, and those it needs come in that order too.
 -}
 locals : Definition name note Name about -> List Int
 locals { body } =
@@ -103,6 +103,7 @@ locals { body } =
                     _ ->
                         Nothing
             )
+        |> List.sort
 
 
 
@@ -143,12 +144,12 @@ pattern scope (Syntax.Pattern span form) =
                                 else
                                     do
                                         tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
-                                        succeed Anything
+                                        succeed (Mistaken inner)
 
                             _ ->
                                 do
                                     tell UnknownConstructor span ("I cannot find a constructor `" ++ qualified home name ++ "`")
-                                    succeed Anything
+                                    succeed (Mistaken inner)
 
                 Syntax.BrokenPattern ->
                     succeed Anything
@@ -167,9 +168,6 @@ expression scope (Syntax.Expression span form) =
 
         make found =
             succeed (Expression span found)
-
-        choose condition yes no =
-            make (Choose condition [ ( truth span True, yes ), ( truth span False, no ) ])
     in
     case form of
         Syntax.Whole n ->
@@ -205,7 +203,7 @@ expression scope (Syntax.Expression span form) =
                 asked <- again condition
                 whenTrue <- again yes
                 whenFalse <- again no
-                choose asked whenTrue whenFalse
+                make (If asked whenTrue whenFalse)
 
         Syntax.Case value branches ->
             do
@@ -227,11 +225,6 @@ branch scope ( wanted, body ) =
         inside <- enter scope (bound found)
         inner <- expression inside body
         succeed ( found, inner )
-
-
-truth : Span -> Bool -> Pattern Span
-truth span value =
-    Pattern span (Construct (boolean value) [])
 
 
 variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Annotation))
@@ -290,7 +283,11 @@ operators scope span first others =
 
                     Nothing ->
                         do
-                            tell UnknownOperator name.span ("I do not know an operator `" ++ name.text ++ "`")
+                            if Operator.isInLanguage name.text then
+                                tell NotYet name.span ("I do not know the operator `" ++ name.text ++ "` yet")
+
+                            else
+                                tell UnknownOperator name.span ("There is no operator `" ++ name.text ++ "`")
                             succeed Nothing
     in
     do
@@ -299,17 +296,18 @@ operators scope span first others =
         let
             row =
                 List.filterMap identity found
-        case Operator.clash Tuple.second (List.map Tuple.first row) of
-            Just ( ( left, _ ), ( right, _ ) ) ->
-                do
-                    tell ParenthesesMissing span ("I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here. Parentheses say it")
-                    succeed (Expression span Mistake)
+        -- Who does not know an operator does not know either what it binds.
+        if List.length row < List.length found then
+            succeed (Expression span Mistake)
 
-            Nothing ->
-                if List.length row < List.length found then
-                    succeed (Expression span Mistake)
+        else
+            case Operator.clash Tuple.second (List.map Tuple.first row) of
+                Just ( ( left, _ ), ( right, _ ) ) ->
+                    do
+                        tell ParenthesesMissing span ("I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here. Parentheses say it")
+                        succeed (Expression span Mistake)
 
-                else
+                Nothing ->
                     succeed (combined (Operator.tree Tuple.second start row))
 
 
@@ -339,10 +337,10 @@ combined tree =
                         Call (use function) [ left, right ]
 
                     Operator.And ->
-                        Choose left [ ( truth span True, right ), ( truth span False, use (Make (boolean False)) ) ]
+                        If left right (use (Make (boolean False)))
 
                     Operator.Or ->
-                        Choose left [ ( truth span True, use (Make (boolean True)) ), ( truth span False, right ) ]
+                        If left (use (Make (boolean True))) right
                 )
 
 

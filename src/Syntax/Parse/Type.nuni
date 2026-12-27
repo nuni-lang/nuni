@@ -1,8 +1,8 @@
-module Syntax.Parse.Type exposing (type_, typeTerm, startsType)
+module Syntax.Parse.Type exposing (type_, typeTerm, startsType, isVariable)
 
 {-| The rules for types, such as `Int -> Maybe a`.
 
-@docs type_, typeTerm, startsType
+@docs type_, typeTerm, startsType, isVariable
 
 -}
 
@@ -82,17 +82,27 @@ typeTerm =
         succeed (Type span form)
 
 
+{-| -}
 startsType : Token -> Bool
 startsType token =
     case token of
         Upper _ _ ->
             True
 
-        Lower Nothing _ ->
-            True
+        _ ->
+            isVariable token || token == Mark Open || token == Mark OpenRecord
+
+
+{-| After a type, `deriving` and `where` go on with the declaration.
+-}
+isVariable : Token -> Bool
+isVariable token =
+    case token of
+        Lower Nothing name ->
+            name /= "deriving" && name /= "where"
 
         _ ->
-            token == Mark Open || token == Mark OpenRecord
+            False
 
 
 typeSpan : Type -> Source.Span

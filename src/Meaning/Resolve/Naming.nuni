@@ -125,6 +125,9 @@ bound (Pattern span form) =
         Construct _ parts ->
             List.concatMap bound parts
 
+        Mistaken parts ->
+            List.concatMap bound parts
+
         _ ->
             []
 

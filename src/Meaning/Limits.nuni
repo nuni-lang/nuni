@@ -73,6 +73,9 @@ expression known (Expression { span, type_ } form) =
                 Call (Expression function _) _ ->
                     notYet function.span "functions that are values"
 
+                If condition yes no ->
+                    again [ condition, yes, no ]
+
                 Choose value branches ->
                     again [ value ] ++ List.concatMap (\( wanted, body ) -> pattern wanted ++ expression known body) branches
 
@@ -156,8 +159,8 @@ comparison known span { name, at } =
             []
 
 
-{-| A definition with a type annotation can be used at another type in its own group. If that type has a part more each time, there would be a copy of the definition for each of endlessly many types. This is so only if it is used at a type
-that has a variable somewhere within.
+{-| A definition with a type annotation can be used at another type in its own group. If that type has a part more each time, there would be a copy of the definition for each of endlessly many types. This can be so only if it is used at a type
+that has a variable somewhere within, and all of those are refused.
 -}
 grows : List (Definition String Node Used Scheme) -> List Problem
 grows group =
@@ -174,7 +177,7 @@ grows group =
                     False
     in
     List.filter (\{ body } -> List.any isGrowing (Meaning.uses body)) group
-        |> List.concatMap (\{ span } -> notYet span "definitions that use each other at larger and larger types")
+        |> List.concatMap (\{ span } -> notYet span "definitions that use each other at types made of their own")
 
 
 hasVariableWithin : Type -> Bool

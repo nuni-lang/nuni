@@ -22,6 +22,9 @@ type alias Arities =
 
 
 {-| A type that the module declares.
+
+An object of the runtime has a byte for the number of its constructor, and one for how many references it has.
+
 -}
 union : Arities -> Syntax.Union -> State Naming Union
 union known { name, parameters, constructors } =
@@ -31,10 +34,23 @@ union known { name, parameters, constructors } =
 
         constructor written =
             do
+                if List.length written.fields > 255 then
+                    tell NotYet written.name.span "I do not know constructors with more than 255 parts yet"
+
+                else
+                    succeed ()
                 fields <- each (annotation known (Just own)) written.fields
                 succeed { name = written.name.text, fields = fields }
     in
     do
+        if List.member name.text [ "Int", "String", "Bool" ] then
+            tell NotYet name.span ("The language has a type `" ++ name.text ++ "`, and I cannot tell another one from it yet")
+
+        else if List.length constructors > 256 then
+            tell NotYet name.span "I do not know types with more than 256 constructors yet"
+
+        else
+            succeed ()
         once NameClash "parameter" parameters
         found <- each constructor constructors
         succeed { name = name.text, parameters = own, constructors = found }
@@ -100,9 +116,9 @@ annotated known written =
         Just type_ ->
             do
                 found <- annotation known Nothing type_
-                if arrows found < List.length written.parameters then
+                if not (allows (List.length written.parameters) found) then
                     do
-                        tell BadAnnotation written.name.span ("The type of `" ++ written.name.text ++ "` has " ++ plural (arrows found) "parameter" ++ ", and here are " ++ String.fromInt (List.length written.parameters))
+                        tell BadAnnotation written.name.span ("The type of `" ++ written.name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length written.parameters) ++ " it is defined with")
 
                         succeed Nothing
 
@@ -110,11 +126,16 @@ annotated known written =
                     succeed (Just found)
 
 
-arrows : Annotation -> Int
-arrows type_ =
+{-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.
+-}
+allows : Int -> Annotation -> Bool
+allows count type_ =
     case type_ of
         Applied "->" [ _, to ] ->
-            1 + arrows to
+            count == 0 || allows (count - 1) to
+
+        Unclear ->
+            True
 
         _ ->
-            0
+            count == 0

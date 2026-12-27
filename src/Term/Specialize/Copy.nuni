@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
     ( Making, Known, Copy, Node, demand
-    , Inside, Meant(..), concrete, layout, layoutOf, isInteger, named
+    , Inside, Meant(..), concrete, made, layout, layoutOf, isInteger, named
     )
 
 {-| Which copies there are, and how the values in one of them are held.
@@ -13,7 +13,7 @@ module Term.Specialize.Copy exposing
 
 # The types in a copy
 
-@docs Inside, Meant, concrete, layout, layoutOf, isInteger, named
+@docs Inside, Meant, concrete, made, layout, layoutOf, isInteger, named
 
 -}
 
@@ -113,15 +113,23 @@ concrete inside type_ =
             Type.Applied name parts ->
                 do
                     found <- each (concrete inside) parts
-                    { types } <- get
-                    let
-                        ( made, after ) =
-                            State.run types (Type.make (Type.Applied name found))
-                    change (\making -> { making | types = after })
-                    succeed made
+                    made (Type.Applied name found)
 
             Type.Mistaken ->
                 succeed type_
+
+
+{-| The type of this shape.
+-}
+made : Type.Shape -> State Making Type
+made shape =
+    do
+        { types } <- get
+        let
+            ( type_, after ) =
+                State.run types (Type.make shape)
+        change (\making -> { making | types = after })
+        succeed type_
 
 
 {-| How a value of this type is held.

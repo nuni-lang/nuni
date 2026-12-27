@@ -13,6 +13,8 @@ import Problem exposing (Kind)
 
 `Smallest` is 9223372036854775808. An `Int` can be that with a `-` in front of it, and not without.
 
+`Documentation` is a comment that describes what comes after it, such as this one. It belongs to the declaration after it, so it is a word of the grammar.
+
 `Unreadable` is no word of nuni, and says why.
 
 -}
@@ -26,6 +28,7 @@ type Token
     | Operator String
     | Blank
     | Comment
+    | Documentation
     | Unreadable Kind String
 
 

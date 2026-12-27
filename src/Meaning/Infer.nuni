@@ -106,6 +106,16 @@ expression scope expected (Expression span form) =
                 expect span expected result
                 found (Call called given)
 
+        --  c : Bool    a : t    b : t
+        -- ────────────────────────────
+        --  if c then a else b : t
+        If condition yes no ->
+            do
+                asked <- expression scope (Applied "Bool" []) condition
+                whenTrue <- expression scope expected yes
+                whenFalse <- expression scope expected no
+                found (If asked whenTrue whenFalse)
+
         --  v : a    p : a  gives  e : b, for each branch
         -- ───────────────────────────────────────────────
         --  case v of p -> e … : b
@@ -204,6 +214,11 @@ pattern expected (Pattern span form) =
                 Bind local ->
                     succeed (Bind local)
 
+                Mistaken parts ->
+                    do
+                        inner <- each (pattern Wrong) parts
+                        succeed (Mistaken inner)
+
                 Match literal ->
                     do
                         expect span expected (literalType literal)
@@ -237,6 +252,9 @@ addBound patterns scope =
                     addLocal local.number (one type_) before
 
                 Construct _ parts ->
+                    addBound parts before
+
+                Mistaken parts ->
                     addBound parts before
 
                 _ ->

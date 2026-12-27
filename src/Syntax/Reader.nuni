@@ -1,4 +1,4 @@
-module Syntax.Reader exposing (Reader, read, look, take, takeSign, column, touches, spanned, block, join, fail, unless)
+module Syntax.Reader exposing (Reader, read, look, lookAfter, isFirst, take, takeSign, column, touches, spanned, block, join, fail, unless)
 
 {-| Reads words one after the other, and knows about layout and about mistakes, so that the grammar (`Syntax.Parse`) can speak of neither.
 
@@ -25,7 +25,7 @@ Here it takes one line of code. Inside of a block, **a word that is not to the r
 A reader never stops. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
 as it would only be a consequence. So each branch, each definition and each declaration can have a mistake of its own.
 
-@docs Reader, read, look, take, takeSign, column, touches, spanned, block, join, fail, unless
+@docs Reader, read, look, lookAfter, isFirst, take, takeSign, column, touches, spanned, block, join, fail, unless
 
 -}
 
@@ -70,6 +70,24 @@ look =
     do
         reading <- get
         succeed (seen reading |> Maybe.map .token)
+
+
+{-| The word after the next one, wherever it is.
+-}
+lookAfter : Reader (Maybe Token)
+lookAfter =
+    do
+        { rest } <- get
+        succeed (List.drop 1 rest |> List.head |> Maybe.map .token)
+
+
+{-| Whether nothing was read yet.
+-}
+isFirst : Reader Bool
+isFirst =
+    do
+        { end } <- get
+        succeed (end == 0)
 
 
 seen : Reading -> Maybe Word

@@ -1,4 +1,4 @@
-module Meaning.Operator exposing (Operator, Side(..), Effect(..), find, tree, Tree(..), clash)
+module Meaning.Operator exposing (Operator, Side(..), Effect(..), find, isInLanguage, tree, Tree(..), clash)
 
 {-| Which operands belong to which operator.
 
@@ -8,7 +8,7 @@ module Meaning.Operator exposing (Operator, Side(..), Effect(..), find, tree, Tr
     a ++ b ++ c     a ++ (b ++ c)       right
     a == b == c     nobody knows        neither
 
-@docs Operator, Side, Effect, find, tree, Tree, clash
+@docs Operator, Side, Effect, find, isInLanguage, tree, Tree, clash
 
 -}
 
@@ -89,6 +89,13 @@ find text =
 
         _ ->
             Nothing
+
+
+{-| Whether the language has an operator of which nothing is known here yet.
+-}
+isInLanguage : String -> Bool
+isInLanguage text =
+    List.member text [ "<|", "|>", "::", "/", "^", "<<", ">>" ]
 
 
 {-| -}

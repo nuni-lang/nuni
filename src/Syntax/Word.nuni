@@ -57,7 +57,7 @@ collect rest span column found =
 -}
 columnAfter : Token -> Int -> String -> Int
 columnAfter token column text =
-    if token == Blank || token == Comment then
+    if token == Blank || token == Comment || token == Documentation then
         String.foldl
             (\c before ->
                 if c == '\n' then
@@ -90,7 +90,7 @@ next text =
 
         Just ( first, rest ) ->
             if isBlank first then
-                ( Blank, 1 + count isBlank rest )
+                blank (String.left (1 + count isBlank rest) text)
 
             else if Char.isLower first then
                 lower Nothing text
@@ -108,10 +108,10 @@ next text =
                 ( Comment, count (\c -> c /= '\n') text )
 
             else if String.startsWith "{-" text then
-                comment (String.dropLeft 2 text) 1 2
+                comment (if String.startsWith "{-|" text then Documentation else Comment) (String.dropLeft 2 text) 1 2
 
             else if isOperator first then
-                operator (String.left (count isOperator text) text)
+                operator (String.left (count isOperator text) text |> String.split "--" |> List.head |> Maybe.withDefault "")
 
             else if first == '_' && count isInName text > 1 then
                 ( Unreadable BadName "A name cannot begin with `_`", count isInName text )
@@ -122,6 +122,19 @@ next text =
 
 
 -- NAMES
+
+
+{-| A carriage return belongs to the end of a line. Elsewhere the language takes no notice of it, and so what is before and after it would touch.
+-}
+blank : String -> ( Token, Int )
+blank text =
+    ( if String.contains "\u{000D}" (String.replace "\u{000D}\n" "" text) then
+        Unreadable NotYet "I do not know carriage returns within a line yet"
+
+      else
+        Blank
+    , String.length text
+    )
 
 
 {-| A name with a small letter, or one of the words that are no names. `Just "A"` has been read in front of it if it is a name of that module, and then it is one always.
@@ -219,29 +232,31 @@ upper before text =
 
 {-| What is after the start of a comment, inside of so many comments, up to where the first one ends. Comments can have others in them.
 -}
-comment : String -> Int -> Int -> ( Token, Int )
-comment text depth size =
+comment : Token -> String -> Int -> Int -> ( Token, Int )
+comment kind text depth size =
     if depth == 0 then
-        ( Comment, size )
+        ( kind, size )
 
     else if String.startsWith "{-" text then
-        comment (String.dropLeft 2 text) (depth + 1) (size + 2)
+        comment kind (String.dropLeft 2 text) (depth + 1) (size + 2)
 
     else if String.startsWith "-}" text then
-        comment (String.dropLeft 2 text) (depth - 1) (size + 2)
+        comment kind (String.dropLeft 2 text) (depth - 1) (size + 2)
 
     else
         case String.uncons text of
             Just ( '\t', rest ) ->
-                ( Unreadable Tab "There is a tab in this comment, and I only know spaces", comment rest depth (size + 1) |> Tuple.second )
+                ( Unreadable Tab "There is a tab in this comment, and I only know spaces", comment kind rest depth (size + 1) |> Tuple.second )
 
             Just ( _, rest ) ->
-                comment rest depth (size + 1)
+                comment kind rest depth (size + 1)
 
             Nothing ->
                 ( Unreadable EndlessComment "This comment has no end: `-}` is missing", size )
 
 
+{-| A row of signs, which are all of one word. They end where a comment begins.
+-}
 operator : String -> ( Token, Int )
 operator signs =
     ( case signs of

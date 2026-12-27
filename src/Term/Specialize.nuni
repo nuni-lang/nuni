@@ -28,7 +28,7 @@ import Primitive exposing (Primitive(..))
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Term)
 import Term.Decide as Decide exposing (Row, Test(..), fresh)
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layout, layoutOf, named)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layout, layoutOf, made, named)
 
 
 {-| The program with all copies. `types` is the table its types are in.
@@ -184,6 +184,14 @@ expression inside ((Expression _ form) as whole) =
                 given <- each (expression inside) arguments
                 call inside whole name at given arguments
 
+        -- `True` is 1.
+        If condition yes no ->
+            do
+                asked <- expression inside condition
+                whenTrue <- expression inside yes
+                whenFalse <- expression inside no
+                succeed (Term.Switch asked [ ( 1, whenTrue ) ] (Just whenFalse))
+
         Choose value branches ->
             do
                 looked <- expression inside value
@@ -271,7 +279,10 @@ call inside whole name at given arguments =
             succeed (Term.Whole 0)
 
 
-{-| The definitions of a `let` one after the other, and then its body. What is general is not computed here, but where it is used.
+{-| The definitions of a `let` one after the other, and then its body.
+
+What is general is computed anew where it is used, at the types it has there. Here it is computed once too, though nobody uses that: it may name a value of the module, which has to run even so. In the place of what is open is a type `_`.
+
 -}
 letIn : Inside -> List (Definition Local Node Used Scheme) -> Expression Node Used Scheme -> State Making Term
 letIn inside definitions result =
@@ -280,20 +291,23 @@ letIn inside definitions result =
             expression inside result
 
         ({ name, about, body } as definition) :: others ->
-            let
-                withName known =
-                    { inside | locals = Dict.insert name.number known inside.locals }
-            in
-            if List.isEmpty about.variables then
-                do
-                    value <- expression inside body
-                    held <- layoutOf inside body
-                    local <- fresh name.name held
-                    rest <- letIn (withName (Held local)) others result
-                    succeed (Term.Let local value rest)
+            do
+                nothing <- made (Type.Applied "_" [])
+                let
+                    here =
+                        { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables }
+                value <- expression here body
+                held <- layoutOf here body
+                local <- fresh name.name held
+                let
+                    known =
+                        if List.isEmpty about.variables then
+                            Held local
 
-            else
-                letIn (withName (General definition)) others result
+                        else
+                            General definition
+                rest <- letIn { inside | locals = Dict.insert name.number known inside.locals } others result
+                succeed (Term.Let local value rest)
 
 
 
@@ -352,6 +366,9 @@ test : Inside -> Pattern Node -> State Making Test
 test inside (Pattern _ form) =
     case form of
         Anything ->
+            succeed Always
+
+        Mistaken _ ->
             succeed Always
 
         Bind { number } ->

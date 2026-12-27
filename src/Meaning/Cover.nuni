@@ -42,6 +42,9 @@ expression (Expression { span } form) =
         Call function arguments ->
             List.concatMap expression (function :: arguments)
 
+        If condition yes no ->
+            List.concatMap expression [ condition, yes, no ]
+
         Choose value branches ->
             choice span (List.map Tuple.first branches) ++ expression value ++ List.concatMap (Tuple.second >> expression) branches
 
@@ -82,6 +85,9 @@ outline (Pattern _ form) =
             Exhaustive.Anything
 
         Bind _ ->
+            Exhaustive.Anything
+
+        Mistaken _ ->
             Exhaustive.Anything
 
         Match (Whole n) ->

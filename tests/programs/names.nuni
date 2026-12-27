@@ -1,0 +1,42 @@
+module Main exposing (main)
+
+{-| The module, which has a description, and names that are only sometimes words of the language.
+-}
+
+
+{-| Another word at the start of a declaration.
+-}
+type =
+    "t"
+
+
+module =
+    "m"
+
+
+type T
+    = T Int
+    | Last
+
+
+deriving : String -> String
+deriving as =
+    as ++ "d"
+
+
+main : String
+main =
+    let
+        where =
+            deriving type
+    in
+    where ++ module ++ String.fromInt (f (T 3) + f Last)
+
+
+f t =
+    case t of
+        T class ->
+            class
+
+        Last ->
+            0

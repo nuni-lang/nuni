@@ -13,7 +13,7 @@ import Syntax exposing (..)
 import Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern)
 import Syntax.Parse.Type exposing (type_)
 import Syntax.Reader as Reader exposing (Reader, block, fail, look, spanned, take, unless)
-import Syntax.Rule exposing (broken, inParentheses, lowerName, mark, several, taking)
+import Syntax.Rule exposing (broken, inParentheses, isLower, lowerName, mark, several, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
@@ -29,6 +29,8 @@ The second line has the name again. It begins at the column of the first, as ano
 definition : Reader Definition
 definition =
     do
+        first <- look
+        unless (Maybe.map isLower first == Just True) NotYet "I do not know definitions of a pattern yet"
         name <- lowerName
         next <- look
         case next of

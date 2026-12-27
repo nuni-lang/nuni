@@ -9,7 +9,7 @@ module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern)
 import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Pattern(..), PatternForm(..))
-import Syntax.Reader exposing (Reader, look, spanned, take)
+import Syntax.Reader exposing (Reader, look, spanned, take, unless)
 import Syntax.Rule exposing (broken, inParentheses, several, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
@@ -20,19 +20,23 @@ pattern : Reader Pattern
 pattern =
     do
         found <- look
-        case found of
-            Just (Upper home name) ->
-                do
-                    ( span, parts ) <-
-                        spanned
-                            (do
-                                take
-                                several startsPattern patternTerm
-                            )
-                    succeed (Pattern span (Construct home name parts))
+        whole <-
+            case found of
+                Just (Upper home name) ->
+                    do
+                        ( span, parts ) <-
+                            spanned
+                                (do
+                                    take
+                                    several (\token -> startsPattern token && token /= Lower Nothing "as") patternTerm
+                                )
+                        succeed (Pattern span (Construct home name parts))
 
-            _ ->
-                patternTerm
+                _ ->
+                    patternTerm
+        next <- look
+        unless (next /= Just (Lower Nothing "as")) NotYet "I do not know `as` yet"
+        succeed whole
 
 
 {-| PatternTerm = "\_" | lower | upper | number | text | "(" Pattern ")"
@@ -77,6 +81,7 @@ patternTerm =
         succeed (Pattern span form)
 
 
+{-| -}
 startsPattern : Token -> Bool
 startsPattern token =
     case token of

@@ -17,9 +17,9 @@ import Problem exposing (Kind(..), Problem)
 import State exposing (succeed)
 import Syntax exposing (..)
 import Syntax.Parse.Expression exposing (definition)
-import Syntax.Parse.Type exposing (startsType, typeTerm)
-import Syntax.Reader as Reader exposing (Reader, block, fail, look, take, unless)
-import Syntax.Rule exposing (isLower, lowerName, mark, separated, several, upperName, word)
+import Syntax.Parse.Type exposing (isVariable, startsType, typeTerm)
+import Syntax.Reader as Reader exposing (Reader, block, fail, isFirst, look, lookAfter, take, unless)
+import Syntax.Rule exposing (lowerName, mark, separated, several, upperName, word)
 import Syntax.Token exposing (Mark(..), Token(..))
 import Syntax.Word as Word
 
@@ -59,20 +59,66 @@ type Part
 part : Reader Part
 part =
     do
-        first <- look
         at <- Reader.column
         unless (at == 1) Indentation "expected this at the start of the line"
+        documentation
+        beginning <- keyword
         found <-
-            if first == Just (Lower Nothing "module") then
+            if beginning == Just "module" then
                 header
 
             else
                 do
-                    one <- declaration
+                    one <- declaration beginning
                     succeed (Declaration one)
         left <- look
         unless (left == Nothing) Syntax "I got stuck here: this does not continue the declaration"
         succeed found
+
+
+{-| What describes a declaration stands before it. The first one after the header can be that of the module, and another one follows.
+-}
+documentation : Reader ()
+documentation =
+    do
+        found <- look
+        if found == Just Documentation then
+            do
+                take
+                left <- look
+                unless (left == Nothing) Syntax "expected this on a line of its own, after what describes it"
+                Reader.join
+                documentation
+
+        else
+            succeed ()
+
+
+{-| `type`, `module` and others are only something else than a name if they begin a declaration, and are not what is defined there: `type = 1` is fine.
+-}
+keyword : Reader (Maybe String)
+keyword =
+    do
+        first <- look
+        second <- lookAfter
+        case ( first, second ) of
+            ( _, Just (Mark Equals) ) ->
+                succeed Nothing
+
+            ( _, Just (Mark Colon) ) ->
+                succeed Nothing
+
+            ( Just (Lower Nothing name), _ ) ->
+                succeed
+                    (if List.member name [ "type", "class", "instance", "module", "import", "deriving" ] then
+                        Just name
+
+                     else
+                        Nothing
+                    )
+
+            _ ->
+                succeed Nothing
 
 
 declared : Part -> Maybe Declaration
@@ -90,6 +136,8 @@ declared one =
 header : Reader Part
 header =
     do
+        isAtStart <- isFirst
+        unless isAtStart Syntax "The header has to be the first in a file"
         take
         found <- look
         case found of
@@ -102,6 +150,8 @@ header =
                     exposed <- look
                     unless (exposed == Just (Operator "..") || exposed == Just (Lower Nothing "main")) NotYet "I only know a module that exposes `main` or `..` yet"
                     take
+                    others <- look
+                    unless (others /= Just (Mark Comma)) NotYet "I only know a module that exposes `main` or `..` yet"
                     mark Close "expected `)`"
                     succeed (Header name)
 
@@ -117,27 +167,31 @@ header =
 
 {-| Declaration = "type" Union | Definition
 -}
-declaration : Reader Declaration
-declaration =
+declaration : Maybe String -> Reader Declaration
+declaration beginning =
     do
         found <- look
-        case found of
-            Just (Lower Nothing "type") ->
+        case ( beginning, found ) of
+            ( Just "type", _ ) ->
                 do
                     take
                     declaring <- union
                     succeed (Maybe.map Declare declaring |> Maybe.withDefault BrokenDeclaration)
 
-            Just (Lower Nothing name) ->
-                if List.member name [ "import", "class", "instance", "module" ] then
-                    do
-                        fail NotYet ("I do not know `" ++ name ++ "` yet")
-                        succeed BrokenDeclaration
+            ( Just "deriving", _ ) ->
+                do
+                    fail Syntax "`deriving` belongs to the type before it, and so has to be further to the right"
+                    succeed BrokenDeclaration
 
-                else
-                    do
-                        defining <- definition
-                        succeed (Define defining)
+            ( Just name, _ ) ->
+                do
+                    fail NotYet ("I do not know `" ++ name ++ "` yet")
+                    succeed BrokenDeclaration
+
+            ( Nothing, Just (Lower Nothing _) ) ->
+                do
+                    defining <- definition
+                    succeed (Define defining)
 
             _ ->
                 do
@@ -155,9 +209,11 @@ union =
             Just (Upper Nothing _) ->
                 do
                     name <- upperName
-                    parameters <- several isLower lowerName
+                    parameters <- several isVariable lowerName
                     mark Equals "expected `=` and the constructors of the type"
                     constructors <- separated (Mark Bar) constructor
+                    after <- look
+                    unless (after /= Just (Lower Nothing "deriving")) NotYet "I do not know `deriving` yet"
                     succeed (Just { name = name, parameters = parameters, constructors = constructors })
 
             Just (Lower Nothing "alias") ->

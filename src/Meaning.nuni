@@ -92,6 +92,7 @@ type Form note use about
     = Literal Literal
     | Use use
     | Call (Expression note use about) (List (Expression note use about))
+    | If (Expression note use about) (Expression note use about) (Expression note use about)
     | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
     | Let (List (Definition Local note use about)) (Expression note use about)
     | Mistake
@@ -118,12 +119,14 @@ type Pattern note
     = Pattern note (PatternForm note)
 
 
-{-| -}
+{-| `Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
+-}
 type PatternForm note
     = Anything
     | Bind Local
     | Construct Constructed (List (Pattern note))
     | Match Literal
+    | Mistaken (List (Pattern note))
 
 
 {-| It is the value and not its text: `16` and `0x10` are the same.
@@ -187,6 +190,13 @@ walk steps (Expression a form) =
                         newArguments <- each again arguments
                         succeed (Call newFunction newArguments)
 
+                If condition yes no ->
+                    do
+                        newCondition <- again condition
+                        newYes <- again yes
+                        newNo <- again no
+                        succeed (If newCondition newYes newNo)
+
                 Choose value branches ->
                     do
                         newValue <- again value
@@ -246,4 +256,9 @@ walkPattern note (Pattern a form) =
 
                 Match literal ->
                     succeed (Match literal)
+
+                Mistaken parts ->
+                    do
+                        newParts <- each (walkPattern note) parts
+                        succeed (Mistaken newParts)
         succeed (Pattern b new)

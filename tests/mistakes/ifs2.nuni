@@ -1,0 +1,18 @@
+module Main exposing (main)
+
+
+f =
+    if 1 then
+        2
+
+    else
+        3
+
+
+g x =
+    (x + 1) && True
+
+
+main : String
+main =
+    "a"

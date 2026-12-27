@@ -4,7 +4,7 @@ import Expect
 import Problem exposing (Kind(..))
 import Syntax exposing (..)
 import Syntax.Parse exposing (parse)
-import Syntax.Token exposing (Token(..))
+import Syntax.Token as Token exposing (Token(..))
 import Syntax.Word as Word
 import Test exposing (Test, describe, test)
 
@@ -26,6 +26,7 @@ tokens =
                 Word.words source |> List.map (\{ span } -> String.slice span.from span.to source) |> String.concat |> Expect.equal source
         , test "a name has its module" <| \_ -> solid "Json.Decode.string A.B" |> Expect.equal [ Lower (Just "Json.Decode") "string", Upper (Just "A") "B" ]
         , test "are as long as they can be" <| \_ -> solid "->|>" |> Expect.equal [ Operator "->|>" ]
+        , test "a comment can touch what is before it" <| \_ -> solid "=--a\n+-- b" |> Expect.equal [ Mark Token.Equals, Comment, Operator "+", Comment ]
         , test "comments have comments in them" <| \_ -> solid "{- {- -} x -} 1" |> Expect.equal [ Comment, Number 1 ]
         , test "the digits of 0x are bits" <| \_ -> solid "0xFFFFFFFFFFFFFFFF 0x10" |> Expect.equal [ Number -1, Number 16 ]
         ]

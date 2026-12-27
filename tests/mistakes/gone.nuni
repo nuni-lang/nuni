@@ -1,0 +1,16 @@
+module Main exposing (main)
+
+
+f : Gone
+f x =
+    x
+
+
+g : Int -> Gone
+g x y =
+    y
+
+
+main : String
+main =
+    "a"

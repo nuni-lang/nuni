@@ -11,7 +11,7 @@ A rule is a `Reader`. These are the small ones, and the ways to make a larger on
 import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Name)
-import Syntax.Reader as Reader exposing (Reader, fail, look, spanned, take)
+import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
@@ -175,11 +175,16 @@ inParentheses others one =
     do
         take
         first <- look
-        if first == Just (Mark Close) then
-            fail NotYet "I do not know `()` yet"
+        second <- lookAfter
+        case ( first, second ) of
+            ( Just (Mark Close), _ ) ->
+                fail NotYet "I do not know `()` yet"
 
-        else
-            succeed ()
+            ( Just (Operator _), Just (Mark Close) ) ->
+                fail NotYet "I do not know operators as functions yet"
+
+            _ ->
+                succeed ()
         inner <- one
         next <- look
         if next == Just (Mark Comma) then
