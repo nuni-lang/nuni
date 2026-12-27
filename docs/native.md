@@ -199,5 +199,5 @@ Built: [time, paths and other types](time.md); hex and base64 (`Bytes.toHex`, `f
 
 Next in `nuni/core`: `List.unique`, `List.groupBy`; `Ord Bool`.
 
-As packages of `nuni-lang`, beside `html`, which is there: `parser`, `cli`, `csv`, `toml`, `markdown`, `log`, `uuid`, `websocket`, `redis`, `postgres`,
+As packages of `nuni-lang`, beside [those for formats](parsers.md), which are there: `parser`, `cli`, `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.

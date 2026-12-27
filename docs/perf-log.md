@@ -409,3 +409,30 @@ nuni, so each token did the work of all branches, and as those held the tree, ea
 Children are inserted from the end of the list, and one that is moved leaves a gap, as `List.filter` was the next to grow with the square.
 
 `Bytes.indexOfAny` remembers 8 sets now, not 4: the parser has seven, and making them took 3%.
+
+## CSV and TOML
+
+| | nuni | Go |
+| --- | --- | --- |
+| CSV, 54 MB, 1.5 million rows as cells | 254 ms | 208–223 ms (`encoding/csv`) |
+| the same as records, by name; in Go by position, by hand | 400 ms | 272 ms |
+| TOML, a lock file of 2.6 MB | 11.8 ms | 10.8 ms (`go-toml/v2`), 73 ms (`BurntSushi/toml`) |
+| TOML, 20,000 small tables, 1.7 MB | 64 ms | 1,283 ms, 182 ms |
+
+Reading the CSV takes 12 MB of memory.
+
+**An element given on in something new.** `List.update i (\node -> f (Just node)) xs` copied what is in the element, as the pass that takes it out of the list (`hollow.rs`)
+saw a change only in `f node`. It now looks into constructors and records that are given to a function: the lock file took 322 ms before.
+
+`Bytes.indexOfAny` also remembers sets of 65 to 128 bytes: TOML's names and numbers have 67, and making that set took 37%.
+
+## XML
+
+| | nuni | others |
+| --- | --- | --- |
+| a feed of 27 MB as a tree | 190 ms | 509 ms (Go), 470 ms (Python's `ElementTree`, in C) |
+| each of its items, from a stream | 179 ms | |
+
+**A field changed after a choice.** `{ state | open = case state.next of … f state.open }` held `open` twice while the new one was made, so each change of a list in it
+copied the list: a document with many elements took quadratic time, 16.3 s where it now takes 0.19 s. `hollow.rs` took a field out only where nothing is decided
+on the way. It now reads all fields first there and makes the record anew. The self-hosted front end checks itself as fast as before (64 to 65 ms, 65 to 67 without).

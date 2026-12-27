@@ -1,0 +1,62 @@
+# Formats as packages
+
+Written on 2026-12-27. Each is a package in `packages/`, in nuni alone. `Bytes.indexOfAny` and `indexOfNone` look at 16 bytes at once for them, so none needs C.
+
+| Package | Modules | Judged by |
+| --- | --- | --- |
+| `nuni/html` | [`Html`](web-pages.md), [`Html.Parser`](html-parser.md) | the cases browsers share |
+| `nuni/csv` | `Csv` | 300 random tables read by Python's `csv` too |
+| `nuni/toml` | `Toml`, `Toml.Value` | [toml-test](https://github.com/toml-lang/toml-test) for 1.1, all 711 cases that are UTF-8, and each valid one written and read again |
+| `nuni/xml` | `Xml` | expat, on the 2,628 files of the W3C's test suite, also cut into pieces |
+
+What they have in common:
+
+- **Data has `decode` and `encode`,** as `Json` has. The type says what is expected (`Decode`, `Encode`), and an error says where and what:
+  `servers[0].host: expected a string, but this is a number`. For a shape no type has there are `toValue` and `fromValue`, and for tables of texts
+  `toRows` and `fromRows`.
+- **Documents have `parse`,** which gives a tree to look into.
+- **What can be large is a stream.** That is CSV and XML. A file of settings is not, so TOML has none.
+- **No text does harm.** It takes time in proportion to its length, and lists, tables and elements are at most 500 deep in each other, as in JSON.
+
+## CSV
+
+```nuni
+total : Path -> Task String Float
+total path =
+    File.stream path
+        |> Stream.mapError File.errorToString
+        |> Csv.records ',' Csv.errorToString
+        |> Stream.fold (\product sum -> product.unitPrice + sum) 0
+```
+
+- `records` and `write` are streams of values, `rows` one of cells; `decode` and `encode` are for small texts with commas.
+- A field finds its column by name. `unitPrice` is also `Unit Price` and `unit_price`, as no field can have such a name.
+- Writing names the columns, `[ ( "Unit Price", .unitPrice >> String.fromFloat ) ]`, and does not go by `Encode`: a record has no order, and a list in it has no
+  cell.
+- It takes what others write: any ends of lines, a mark at the start, quotes within a cell. Wrong are only a quote that is not closed and, with names, a row that
+  is shorter or longer than the first.
+
+## TOML
+
+`encode` puts tables last, as TOML needs it, and leaves out what is `Nothing`. Comments and the way it was written are lost, so it is for files a program
+owns, not for changing one a person wrote. A date is read as `Date`, `Time` or `Instant`, or as a `String`; from a type it is written as a string,
+as `Codec` knows no dates.
+
+## XML
+
+```nuni
+titles : Path -> Task String (List String)
+titles path =
+    File.stream path
+        |> Stream.mapError File.errorToString
+        |> Xml.elements "item" Xml.errorToString
+        |> Stream.map (Xml.child "title" >> Maybe.map Xml.text >> Maybe.withDefault "")
+        |> Stream.toList
+```
+
+- `parse` gives the root, `elements` each whole element of a name while the text comes, so a feed or an export of any size takes the memory of one element.
+- It is strict, as XML asks for: an error has a line and a column.
+- A `<!DOCTYPE …>` is gone over and not read. So there are no entities but the five that XML knows and numbers, a name of another is an error, and
+  neither a file on the disk nor an address can be read through a document, nor little text become much.
+- Names keep their prefix, as in `dc:creator`; what it stands for is not looked up.
+- Only UTF-8 is read.
