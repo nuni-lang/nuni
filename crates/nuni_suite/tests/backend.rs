@@ -14,7 +14,7 @@ use nuni_ir::DefIndex;
 use nuni_low::{Atom, BlockId, End, Func, Low, Op, Stmt, VarId};
 use nuni_suite::backend::{
     Agreement, Failure, binary, build, build_seeded, checked, compiled, differential,
-    programs_agree, render,
+    programs_agree, render, run_binary,
 };
 use nuni_suite::header::test_cases;
 use nuni_suite::load;
@@ -473,11 +473,9 @@ main =
 "#;
     let build = built(src);
     let c = build.stages.as_ref().expect("accepted").c.as_ref().expect("C");
-    let begun = std::time::Instant::now();
-    let outcome = compiled(c, &build_dir("record-lists"), Profile::Normal).expect("runs in time");
+    let (outcome, seconds) = timed(c, "record-lists");
     // By hand: 1..200000; the 100,000 odd ones among them, and 2 for each.
     assert_eq!(outcome.output, b"end 20000100000 10000200000 1 15\n");
-    let seconds = begun.elapsed().as_secs_f64();
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
@@ -489,12 +487,10 @@ fn steps_change_their_state_in_place() {
     let src = std::fs::read_to_string(repo().join("tests/run/StepsInPlace.nuni")).expect("read");
     let more = src.replace("rules 2000 start", "rules 200000 start").replace("(full 8)", "(full 16)");
     assert_ne!(src, more);
-    let begun = std::time::Instant::now();
-    let outcome = compiled(&c_of(&more, &[]), &build_dir("steps-in-place"), Profile::Normal).expect("runs in time");
+    let (outcome, seconds) = timed(&c_of(&more, &[]), "steps-in-place");
     // The first: 2^16 leaves, 2^16 - 1 nodes.
     let expected = b"done 131070 with 131071\ndone 46 with 47\nfailed 2 0 with 16\n200000 399995 199999,199996\n1003001000\ndone 5 with 0\n";
     assert_eq!(String::from_utf8_lossy(&outcome.output), String::from_utf8_lossy(expected));
-    let seconds = begun.elapsed().as_secs_f64();
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
@@ -507,12 +503,10 @@ fn the_natural_order_copies_nothing() {
     let more = src.replacen("\n    500\n", "\n    2000000\n", 1);
     assert_ne!(src, more);
     let c = c_of(&more, &[]);
-    let begun = std::time::Instant::now();
-    let outcome = compiled(&c, &build_dir("natural-order"), Profile::Normal).expect("runs in time");
+    let (outcome, seconds) = timed(&c, "natural-order");
     // By hand: the numbers up to 2,000,000 were each put where the one read before them had been, and the 1s are left.
     let output = String::from_utf8_lossy(&outcome.output);
     assert!(output.starts_with("2000001020000\n2000001020000\n"), "{output}");
-    let seconds = begun.elapsed().as_secs_f64();
     assert!(seconds < 5.0, "{seconds:.1} s: the lists are copied");
 }
 
@@ -586,10 +580,8 @@ main =
     in
     String.join " " (List.map String.fromInt [ modBy 2 (total (count 200000 1) 200000 0 * 2), walk 200000 first ])
 "#;
-    let begun = std::time::Instant::now();
-    let outcome = binary_of(src, "done-once", Profile::Normal, &[]).expect("runs in time");
+    let (outcome, seconds) = timed(&c_of(src, &[]), "done-once");
     assert_eq!(outcome.output, b"0 1\n");
-    let seconds = begun.elapsed().as_secs_f64();
     assert!(seconds < 5.0, "{seconds:.1} s: done again at each turn");
 }
 
@@ -608,10 +600,8 @@ fn what_takes_long_is_done_once() {
         let src = std::fs::read_to_string(repo().join(format!("tests/run/{name}.nuni"))).expect("read");
         let more = src.replace("1000", "200000");
         assert_ne!(src, more);
-        let begun = std::time::Instant::now();
-        let outcome = binary_of(&more, name, Profile::Normal, &[]).expect("runs in time");
+        let (outcome, seconds) = timed(&c_of(&more, &[]), name);
         assert_eq!(String::from_utf8_lossy(&outcome.output), format!("{expected}\n"), "{name}");
-        let seconds = begun.elapsed().as_secs_f64();
         assert!(seconds < 5.0, "{name}: {seconds:.1} s");
     }
 }
@@ -726,11 +716,9 @@ main =
 "#;
     let build = built(src);
     let c = build.stages.as_ref().expect("accepted").c.as_ref().expect("C");
-    let begun = std::time::Instant::now();
-    let outcome = compiled(c, &build_dir("passed-state"), Profile::Normal).expect("runs in time");
+    let (outcome, seconds) = timed(c, "passed-state");
     // By hand: the digits of 0..199999, and two for each of them.
     assert_eq!(outcome.output, b"1088890 400000\n");
-    let seconds = begun.elapsed().as_secs_f64();
     assert!(seconds < 4.0, "{seconds:.1} s: the lists are copied");
 }
 
@@ -1171,6 +1159,14 @@ fn a_records_programs_c_is_the_same_under_any_symbol_numbering() {
     for seed in [7, 8] {
         assert!(c(Some(seed)).as_deref() == Some(&want[..]), "seed {seed} changes the C");
     }
+}
+
+/// What the C program `c` does, and in how many seconds: compiling it does not count.
+fn timed(c: &str, stem: &str) -> (Outcome, f64) {
+    let program = binary(c, &build_dir(stem), Profile::Normal).expect("compiles");
+    let begun = std::time::Instant::now();
+    let outcome = run_binary(program).expect("runs in time");
+    (outcome, begun.elapsed().as_secs_f64())
 }
 
 /// Program `src` built under `profile` with `defines` (the runtime's test switches) in

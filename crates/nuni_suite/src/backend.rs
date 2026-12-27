@@ -75,7 +75,7 @@ pub fn compiled(c: &str, dir: &Path, profile: Profile) -> Result<Outcome, String
 }
 
 /// How `binary` ends, run as [`compiled`] does.
-fn run_binary(binary: PathBuf) -> Result<Outcome, String> {
+pub fn run_binary(binary: PathBuf) -> Result<Outcome, String> {
     toolchain::run(Command::new(binary).env("NUNI_MEMORY", TEST_MEMORY), RUN_LIMIT)
 }
 
