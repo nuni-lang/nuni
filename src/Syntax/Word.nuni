@@ -1,0 +1,312 @@
+module Syntax.Word exposing (Word, words)
+
+{-| Cuts a text into words.
+
+Every character belongs to exactly one word, also the spaces and the comments, and also what nobody understands. So the words of a file, one after the other, are the file:
+
+    a = b -- c      a | ␣ | = | ␣ | b | ␣ | -- c
+
+A word is as long as it can be: `->` is one, and so is `|>`. Which word it is only depends on the text from where it begins.
+
+@docs Word, words
+
+-}
+
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Word.Character exposing (count, isBlank, isInName, isOperator)
+import Syntax.Word.Literal as Literal
+
+
+{-| `column` is that of its first character, and begins with 1. The layout of a file depends on it.
+-}
+type alias Word =
+    { token : Token, span : Span, column : Int }
+
+
+{-| All words of a text, from the first to the last.
+-}
+words : String -> List Word
+words source =
+    collect source { from = 0, to = 0 } 1 []
+
+
+{-| `span` is that of the word before, and `found` has the last one first.
+-}
+collect : String -> Span -> Int -> List Word -> List Word
+collect rest span column found =
+    if String.isEmpty rest then
+        List.reverse found
+
+    else
+        let
+            ( token, size ) =
+                next rest
+
+            place =
+                { from = span.to, to = span.to + size }
+        in
+        collect (String.dropLeft size rest)
+            place
+            (String.left size rest |> columnAfter token column)
+            ({ token = token, span = place, column = column } :: found)
+
+
+{-| Only a blank or a comment goes on in another line. A carriage return in a blank takes no place.
+-}
+columnAfter : Token -> Int -> String -> Int
+columnAfter token column text =
+    if token == Blank || token == Comment then
+        String.foldl
+            (\c before ->
+                if c == '\n' then
+                    1
+
+                else if c == '\u{000D}' && token == Blank then
+                    before
+
+                else
+                    before + 1
+            )
+            column
+            text
+
+    else
+        column + String.length text
+
+
+
+-- ONE WORD
+
+
+{-| The first word of a text that is not empty, and how many characters it has.
+-}
+next : String -> ( Token, Int )
+next text =
+    case String.uncons text of
+        Nothing ->
+            ( Blank, 0 )
+
+        Just ( first, rest ) ->
+            if isBlank first then
+                ( Blank, 1 + count isBlank rest )
+
+            else if Char.isLower first then
+                lower Nothing text
+
+            else if Char.isUpper first then
+                upper [] text
+
+            else if Char.isDigit first then
+                Literal.number text
+
+            else if first == '"' then
+                Literal.quoted text
+
+            else if String.startsWith "--" text then
+                ( Comment, count (\c -> c /= '\n') text )
+
+            else if String.startsWith "{-" text then
+                comment (String.dropLeft 2 text) 1 2
+
+            else if isOperator first then
+                operator (String.left (count isOperator text) text)
+
+            else if first == '_' && count isInName text > 1 then
+                ( Unreadable BadName "A name cannot begin with `_`", count isInName text )
+
+            else
+                sign first
+
+
+
+-- NAMES
+
+
+{-| A name with a small letter, or one of the words that are no names. `Just "A"` has been read in front of it if it is a name of that module, and then it is one always.
+-}
+lower : Maybe String -> String -> ( Token, Int )
+lower home text =
+    let
+        size =
+            count isInName text
+
+        name =
+            String.left size text
+    in
+    case ( home, reserved name ) of
+        ( Nothing, Just mark ) ->
+            ( Mark mark, size )
+
+        _ ->
+            ( Lower home name, size )
+
+
+reserved : String -> Maybe Mark
+reserved name =
+    case name of
+        "if" ->
+            Just If
+
+        "then" ->
+            Just Then
+
+        "else" ->
+            Just Else
+
+        "case" ->
+            Just Case
+
+        "of" ->
+            Just Of
+
+        "let" ->
+            Just Let
+
+        "in" ->
+            Just In
+
+        "do" ->
+            Just Do
+
+        _ ->
+            Nothing
+
+
+{-| A name with a capital letter, or a longer one that starts with it. `before` has the names in front, the last one first: `[ "Decode", "Json" ]` for `Json.Decode.string` at `string`.
+-}
+upper : List String -> String -> ( Token, Int )
+upper before text =
+    let
+        size =
+            count isInName text
+
+        name =
+            String.left size text
+
+        home names =
+            if List.isEmpty names then
+                Nothing
+
+            else
+                List.reverse names |> String.join "." |> Just
+
+        longer ( token, more ) =
+            ( token, size + 1 + more )
+
+        after =
+            String.dropLeft (size + 1) text
+    in
+    case String.dropLeft size text |> String.left 2 |> String.toList of
+        [ '.', c ] ->
+            if Char.isUpper c then
+                longer (upper (name :: before) after)
+
+            else if Char.isLower c then
+                longer (lower (home (name :: before)) after)
+
+            else
+                ( Upper (home before) name, size )
+
+        _ ->
+            ( Upper (home before) name, size )
+
+
+
+-- COMMENTS AND SIGNS
+
+
+{-| What is after the start of a comment, inside of so many comments, up to where the first one ends. Comments can have others in them.
+-}
+comment : String -> Int -> Int -> ( Token, Int )
+comment text depth size =
+    if depth == 0 then
+        ( Comment, size )
+
+    else if String.startsWith "{-" text then
+        comment (String.dropLeft 2 text) (depth + 1) (size + 2)
+
+    else if String.startsWith "-}" text then
+        comment (String.dropLeft 2 text) (depth - 1) (size + 2)
+
+    else
+        case String.uncons text of
+            Just ( '\t', rest ) ->
+                ( Unreadable Tab "There is a tab in this comment, and I only know spaces", comment rest depth (size + 1) |> Tuple.second )
+
+            Just ( _, rest ) ->
+                comment rest depth (size + 1)
+
+            Nothing ->
+                ( Unreadable EndlessComment "This comment has no end: `-}` is missing", size )
+
+
+operator : String -> ( Token, Int )
+operator signs =
+    ( case signs of
+        "=" ->
+            Mark Equals
+
+        "|" ->
+            Mark Bar
+
+        "->" ->
+            Mark Arrow
+
+        ":" ->
+            Mark Colon
+
+        "." ->
+            Mark Dot
+
+        _ ->
+            Operator signs
+    , String.length signs
+    )
+
+
+sign : Char -> ( Token, Int )
+sign c =
+    ( case c of
+        '(' ->
+            Mark Open
+
+        ')' ->
+            Mark Close
+
+        '[' ->
+            Mark OpenList
+
+        ']' ->
+            Mark CloseList
+
+        '{' ->
+            Mark OpenRecord
+
+        '}' ->
+            Mark CloseRecord
+
+        ',' ->
+            Mark Comma
+
+        '\\' ->
+            Mark Backslash
+
+        '_' ->
+            Mark Underscore
+
+        '\t' ->
+            Unreadable Tab "This is a tab, and I only know spaces"
+
+        '\'' ->
+            Unreadable NotYet "I do not know single characters yet"
+
+        _ ->
+            if Char.toCode c > 127 then
+                Unreadable NotYet "I only know names with the letters a to z yet"
+
+            else
+                Unreadable UnexpectedCharacter ("`" ++ String.fromChar c ++ "` means nothing here")
+    , 1
+    )

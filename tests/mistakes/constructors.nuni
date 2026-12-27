@@ -1,0 +1,28 @@
+module Main exposing (main)
+
+
+type T
+    = A Int
+
+
+f =
+    A "x"
+
+
+g x =
+    case x of
+        A y z ->
+            1
+
+        B ->
+            2
+
+
+h : U
+h =
+    1
+
+
+main : String
+main =
+    "a"

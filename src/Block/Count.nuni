@@ -1,0 +1,216 @@
+module Block.Count exposing (count)
+
+{-| Says who holds what, so that each object is freed as soon as nobody needs it.
+
+Every reference has one holder, and to take over a reference is to become its holder. So where a value is used twice, it needs another holder first, and where it is used no more, one has to go:
+
+    f x =                       f ( x ):
+        g x (h x)                   Share x
+                                    a = h x
+                                    b = g x a
+                                    return b
+
+`h` takes over one reference to `x` and `g` the other, and nothing is left at the end. This is the counting of _Perceus_ (Alex Reinking, Ningning Xie, Leonardo de Moura and Daan Leijen, _Perceus: garbage free reference counting with reuse_, 2021), without
+its improvements: a value is let go right after its last use, and never kept to the end of the function.
+
+
+# How
+
+A name is _live_ where somebody still needs it. To know that, we go backwards: before a step, what is live after it is, but for the name it makes, and with what it uses. A step that takes over a live name needs a `Share` before it. What it makes and nobody needs is
+released, and so is what it only looked at for the last time.
+
+Blocks are only reached from blocks before them, so if we go backwards through those as well, we always know what the next ones need. A jump back to the start brings only the parameters, as nothing else is known there.
+
+If the ways part, a name may be needed on one way and not on the other. The block that does not need it releases it at its start.
+
+@docs count
+
+-}
+
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
+import Dict exposing (Dict)
+import Layout exposing (Layout(..))
+import Primitive
+import State exposing (State, change, get, succeed)
+import Term exposing (Local)
+
+
+{-| -}
+count : Program Step -> Program Counted
+count { functions, values, main } =
+    { functions = List.map (\{ name, result, blocks } -> { name = name, result = result, blocks = counted blocks }) functions
+    , values = List.map (\{ name, layout, blocks } -> { name = name, layout = layout, blocks = counted blocks }) values
+    , main = main
+    }
+
+
+{-| Names by their numbers. Only references are in it, as nobody holds a number.
+-}
+type alias Live =
+    Dict Int Local
+
+
+{-| What is known of the blocks that come later: `needs` is what is live at the start of each, but for its parameters, and `releases` what each has to release first, as a block before it held that for another.
+-}
+type alias Later =
+    { needs : Dict Int Live, releases : Dict Int (List Local) }
+
+
+counted : List (Block Step) -> List (Block Counted)
+counted blocks =
+    let
+        ( found, { releases } ) =
+            State.run { needs = Dict.empty, releases = Dict.empty } (State.each block (List.reverse blocks))
+    in
+    List.reverse found
+        |> List.map (\one -> { one | steps = List.map Release (Dict.get one.number releases |> Maybe.withDefault []) ++ one.steps })
+
+
+block : Block Step -> State Later (Block Counted)
+block { number, parameters, steps, end } =
+    do
+        ( atEnd, shares ) <- ending end
+        let
+            ( live, inner ) =
+                List.foldr before ( atEnd, List.map Share shares ) steps
+
+            unused =
+                List.filter (\local -> isReference local && not (Dict.member local.number live)) parameters
+
+            needs =
+                List.foldl (\local -> Dict.remove local.number) live parameters
+        change (\later -> { later | needs = Dict.insert number needs later.needs })
+        succeed { number = number, parameters = parameters, steps = List.map Release unused ++ inner, end = end }
+
+
+{-| What is live before a block ends, and what has to be shared for the end.
+-}
+ending : End -> State Later ( Live, List Local )
+ending end =
+    case end of
+        Return value ->
+            succeed (taking [ value ] Dict.empty)
+
+        Jump target arguments ->
+            do
+                { needs } <- get
+                succeed (taking arguments (Dict.get target needs |> Maybe.withDefault Dict.empty))
+
+        Branch _ cases others ->
+            do
+                { needs } <- get
+                let
+                    targets =
+                        List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.map (\target -> ( target, Dict.get target needs |> Maybe.withDefault Dict.empty ))
+
+                    live =
+                        List.foldl (Tuple.second >> Dict.union) Dict.empty targets
+
+                    releases =
+                        List.map (\( target, needed ) -> ( target, byNumber (Dict.diff live needed) )) targets
+                change (\later -> { later | releases = List.foldl (\( target, unneeded ) -> Dict.insert target unneeded) later.releases releases })
+                succeed ( live, [] )
+
+
+{-| What is live before a step and all that is counted there, from what is so after it.
+-}
+before : Step -> ( Live, List Counted ) -> ( Live, List Counted )
+before ((Set local operation) as step) ( after, rest ) =
+    let
+        without =
+            Dict.remove local.number after
+
+        isNeeded =
+            Dict.member local.number after
+
+        -- An operation that only looks at something gives what is held by that, so it has to be shared to be kept.
+        kept =
+            case operation of
+                Part _ _ _ ->
+                    if isNeeded then
+                        [ Share local ]
+
+                    else
+                        []
+
+                _ ->
+                    if isReference local && not isNeeded then
+                        [ Release local ]
+
+                    else
+                        []
+    in
+    if takes operation then
+        let
+            ( live, shares ) =
+                taking (Block.atomsOf operation) without
+        in
+        ( live, List.map Share shares ++ Do step :: kept ++ rest )
+
+    else
+        let
+            seen =
+                references (Block.atomsOf operation)
+
+            lastUses =
+                Dict.diff seen without |> byNumber
+        in
+        ( Dict.union seen without, Do step :: kept ++ List.map Release lastUses ++ rest )
+
+
+{-| Whether an operation takes over the references it is given, or only looks at them.
+-}
+takes : Operation -> Bool
+takes operation =
+    case operation of
+        Primitive primitive _ ->
+            Primitive.takes primitive
+
+        Tag _ ->
+            False
+
+        Part _ _ _ ->
+            False
+
+        _ ->
+            True
+
+
+{-| What is live before all of these are taken over, and what has to be shared for it. A value that is taken twice needs two holders, and one more if it is live afterwards.
+-}
+taking : List Atom -> Live -> ( Live, List Local )
+taking atoms after =
+    let
+        take atom ( live, shares ) =
+            case atom of
+                Held local ->
+                    if not (isReference local) then
+                        ( live, shares )
+
+                    else if Dict.member local.number live then
+                        ( live, local :: shares )
+
+                    else
+                        ( Dict.insert local.number local live, shares )
+
+                _ ->
+                    ( live, shares )
+    in
+    List.foldr take ( after, [] ) atoms
+
+
+references : List Atom -> Live
+references atoms =
+    taking atoms Dict.empty |> Tuple.first
+
+
+isReference : Local -> Bool
+isReference { layout } =
+    layout == Reference
+
+
+{-| A `Dict` has no order, and the same program always has to give the same result.
+-}
+byNumber : Live -> List Local
+byNumber live =
+    Dict.values live |> List.sortBy .number

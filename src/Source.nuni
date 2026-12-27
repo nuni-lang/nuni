@@ -1,0 +1,39 @@
+module Source exposing (Span, Position, position, around)
+
+{-| Where something stands in a file.
+
+@docs Span, Position, position, around
+
+-}
+
+
+{-| From one place to another, which is not part of it. Places count characters from 0.
+-}
+type alias Span =
+    { from : Int, to : Int }
+
+
+{-| What a person calls a place. Both numbers begin with 1.
+-}
+type alias Position =
+    { line : Int, column : Int }
+
+
+{-| The position of a place in this text.
+-}
+position : String -> Int -> Position
+position source place =
+    let
+        lines =
+            String.left place source |> String.split "\n"
+    in
+    { line = List.length lines
+    , column = List.last lines |> Maybe.withDefault "" |> String.length |> (+) 1
+    }
+
+
+{-| What reaches from the first of two to the end of the second.
+-}
+around : Span -> Span -> Span
+around first second =
+    { from = first.from, to = second.to }

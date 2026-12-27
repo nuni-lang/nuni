@@ -1,0 +1,150 @@
+module C.Function exposing (Function, function, head)
+
+{-| Functions as C has them: blocks with a label, and a `goto` from one to the next.
+
+@docs Function, function, head
+
+-}
+
+import Block exposing (Block, Counted(..), End(..), Operation(..), Step(..))
+import C.Value exposing (Names, atom, global, integer, object, typeOf, value, variable)
+import Dict exposing (Dict)
+import Layout exposing (Layout)
+import Term exposing (Local, Name)
+
+
+{-| Its parameters are those of the first block.
+-}
+type alias Function =
+    { name : Name, result : Layout, blocks : List (Block Counted) }
+
+
+parametersOf : Function -> List Local
+parametersOf { blocks } =
+    List.head blocks |> Maybe.map .parameters |> Maybe.withDefault []
+
+
+{-| -}
+head : Names -> Char -> Function -> String
+head names kind one =
+    let
+        parameters =
+            parametersOf one |> List.map (\local -> typeOf local.layout ++ " " ++ variable local)
+    in
+    "static "
+        ++ typeOf one.result
+        ++ " "
+        ++ global names kind one.name
+        ++ "("
+        ++
+            (if List.isEmpty parameters then
+                "void"
+
+             else
+                String.join ", " parameters
+            )
+        ++ ")"
+
+
+{-| All variables are at the top, as a `goto` may not jump over one.
+-}
+function : Names -> Char -> Function -> List String
+function names kind one =
+    let
+        made step =
+            case step of
+                Do (Set local _) ->
+                    Just local
+
+                _ ->
+                    Nothing
+
+        locals =
+            List.concatMap .parameters (List.drop 1 one.blocks) ++ List.concatMap (.steps >> List.filterMap made) one.blocks
+
+        targets =
+            List.map (\{ number, parameters } -> ( number, parameters )) one.blocks |> Dict.fromList
+    in
+    List.concat
+        [ [ head names kind one ++ " {" ]
+        , List.map (\local -> "    " ++ typeOf local.layout ++ " " ++ variable local ++ ";") locals
+        , List.concatMap (block names targets) one.blocks
+        , [ "}" ]
+        ]
+
+
+block : Names -> Dict Int (List Local) -> Block Counted -> List String
+block names targets { number, steps, end } =
+    (label number ++ ":;") :: List.map (\line -> "    " ++ line) (List.concatMap (counted names) steps ++ [ ending names targets end ])
+
+
+counted : Names -> Counted -> List String
+counted names step =
+    case step of
+        Share local ->
+            [ "nuni_dup(" ++ variable local ++ ");" ]
+
+        Release local ->
+            [ "nuni_drop(" ++ variable local ++ ");" ]
+
+        Do (Set local (Make shape parts)) ->
+            object names (variable local) shape parts
+
+        Do (Set local operation) ->
+            [ variable local ++ " = " ++ value names operation ++ ";" ]
+
+
+{-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.
+-}
+ending : Names -> Dict Int (List Local) -> End -> String
+ending names targets end =
+    case end of
+        Return result ->
+            "return " ++ atom names result ++ ";"
+
+        Jump target arguments ->
+            let
+                pairs =
+                    List.map2 Tuple.pair (Dict.get target targets |> Maybe.withDefault []) arguments
+
+                go =
+                    "goto " ++ label target ++ ";"
+            in
+            case pairs of
+                [ ( parameter, given ) ] ->
+                    variable parameter ++ " = " ++ atom names given ++ "; " ++ go
+
+                _ ->
+                    let
+                        read ( parameter, given ) =
+                            typeOf parameter.layout ++ " n" ++ String.fromInt parameter.number ++ " = " ++ atom names given ++ "; "
+
+                        write ( parameter, _ ) =
+                            variable parameter ++ " = n" ++ String.fromInt parameter.number ++ "; "
+                    in
+                    "{ " ++ String.concat (List.map read pairs ++ List.map write pairs) ++ go ++ " }"
+
+        Branch asked cases others ->
+            let
+                branch ( n, target ) =
+                    "case " ++ integer n ++ ": goto " ++ label target ++ "; "
+            in
+            "switch ("
+                ++ atom names asked
+                ++ ") { "
+                ++ String.concat (List.map branch cases)
+                ++ "default: "
+                ++
+                    (case others of
+                        Just target ->
+                            "goto " ++ label target ++ ";"
+
+                        Nothing ->
+                            "nuni_internal(\"a switch without its value\");"
+                    )
+                ++ " }"
+
+
+label : Int -> String
+label number =
+    "b" ++ String.fromInt number

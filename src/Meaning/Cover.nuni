@@ -1,0 +1,135 @@
+module Meaning.Cover exposing (check)
+
+{-| Tells of each `case` that forgets a value and of each branch that is never reached (chapter 7 of the specification).
+
+How that is found is in `Meaning.Exhaustive`. This module goes through the program, and says it in the words of the program.
+
+@docs check
+
+-}
+
+import Meaning exposing (..)
+import Meaning.Exhaustive as Exhaustive exposing (missing, redundant)
+import Problem exposing (Kind(..), Problem)
+import Source exposing (Span)
+
+
+{-| -}
+check : Typed -> List Problem
+check { groups } =
+    List.concat groups
+        |> List.concatMap
+            (\{ parameters, body } ->
+                List.filterMap parameter parameters ++ expression body
+            )
+
+
+{-| A parameter has to match every value on its own.
+-}
+parameter : Pattern { note | span : Span } -> Maybe Problem
+parameter ((Pattern { span } _) as pattern) =
+    case missing 4 [ outline pattern ] of
+        [] ->
+            Nothing
+
+        forgotten ->
+            Just { kind = UnsafePattern, span = span, message = "This parameter does not match " ++ listed forgotten }
+
+
+expression : Expression { note | span : Span } use about -> List Problem
+expression (Expression { span } form) =
+    case form of
+        Call function arguments ->
+            List.concatMap expression (function :: arguments)
+
+        Choose value branches ->
+            choice span (List.map Tuple.first branches) ++ expression value ++ List.concatMap (Tuple.second >> expression) branches
+
+        Let definitions body ->
+            List.concatMap (.body >> expression) definitions ++ expression body
+
+        _ ->
+            []
+
+
+{-| A branch that is never reached is told first, as it often is what is wrong with the others.
+-}
+choice : Span -> List (Pattern { note | span : Span }) -> List Problem
+choice span patterns =
+    let
+        outlines =
+            List.map outline patterns
+    in
+    case redundant outlines |> Maybe.andThen (\i -> List.get i patterns) of
+        Just (Pattern note _) ->
+            [ { kind = RedundantPattern, span = note.span, message = "This branch is never reached, as those before it handle all that it matches" } ]
+
+        Nothing ->
+            case missing 4 outlines of
+                [] ->
+                    []
+
+                forgotten ->
+                    [ { kind = MissingBranches, span = span, message = "This `case` has no branch for " ++ listed forgotten } ]
+
+
+{-| What matters of a pattern here.
+-}
+outline : Pattern note -> Exhaustive.Pattern
+outline (Pattern _ form) =
+    case form of
+        Anything ->
+            Exhaustive.Anything
+
+        Bind _ ->
+            Exhaustive.Anything
+
+        Match (Whole n) ->
+            Exhaustive.Literal (Exhaustive.Whole n)
+
+        Match (Text text) ->
+            Exhaustive.Literal (Exhaustive.Text text)
+
+        Construct { union, constructor } parts ->
+            let
+                sized { name, fields } =
+                    { name = name, arity = List.length fields }
+            in
+            Exhaustive.Constructed { constructors = List.map sized union.constructors } (sized constructor) (List.map outline parts)
+
+
+listed : List Exhaustive.Pattern -> String
+listed patterns =
+    List.map (\pattern -> "`" ++ toString pattern ++ "`") patterns |> String.join ", "
+
+
+toString : Exhaustive.Pattern -> String
+toString pattern =
+    case pattern of
+        Exhaustive.Constructed _ { name } ((_ :: _) as parts) ->
+            String.join " " (name :: List.map part parts)
+
+        Exhaustive.Constructed _ { name } [] ->
+            name
+
+        Exhaustive.Literal (Exhaustive.Whole n) ->
+            String.fromInt n
+
+        Exhaustive.Literal (Exhaustive.Character c) ->
+            "'" ++ String.fromChar c ++ "'"
+
+        Exhaustive.Literal (Exhaustive.Text text) ->
+            "\"" ++ text ++ "\""
+
+        Exhaustive.Anything ->
+            "_"
+
+
+part : Exhaustive.Pattern -> String
+part pattern =
+    case pattern of
+        Exhaustive.Constructed _ _ (_ :: _) ->
+            "(" ++ toString pattern ++ ")"
+
+        _ ->
+            toString pattern

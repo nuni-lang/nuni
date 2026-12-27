@@ -1,0 +1,163 @@
+module BlockTest exposing (counting, missingCounts, programs)
+
+{-| What comes out of the later languages, for programs that are there to be read.
+-}
+
+import Block exposing (Counted(..))
+import Block.Check as Check
+import Compile
+import Expect exposing (Expectation)
+import File
+import Path
+import Task
+import Term.Evaluate as Evaluate exposing (Value(..))
+import Test exposing (Test, describe, test)
+
+
+{-| The counting of the first function of a program, block by block: `+x` for a `Share`, `-x` for a `Release`, and `.` for a step.
+-}
+counts : String -> Result String (List String)
+counts source =
+    let
+        name { text } =
+            if text == "" then
+                "_"
+
+            else
+                text
+
+        step counted =
+            case counted of
+                Do _ ->
+                    "."
+
+                Share local ->
+                    "+" ++ name local
+
+                Release local ->
+                    "-" ++ name local
+    in
+    Compile.stages source
+        |> Result.mapError (List.map .message >> String.join ", ")
+        |> Result.map (\{ block } -> List.head block.functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
+
+
+counting : Test
+counting =
+    describe "counting"
+        [ test "a value that is used twice has another holder first" <|
+            \_ -> counts "f : String -> String\nf s = s ++ s\nmain = f \"a\"" |> Expect.equal (Ok [ "", "+s ." ])
+        , test "one that is only looked at is let go afterwards" <|
+            \_ -> counts "f : String -> Bool\nf s = s == \"\"\nmain = if f \"a\" then \"\" else \"b\"" |> Expect.equal (Ok [ "", ". -s" ])
+        , test "one that nobody uses at once" <|
+            \_ -> counts "f : String -> Int\nf s = 1\nmain = if f \"a\" == 1 then \"\" else \"b\"" |> Expect.equal (Ok [ "", "-s" ])
+        ]
+
+
+{-| A program means the same before and after, and each reference is let go once.
+-}
+isRight : String -> Expectation
+isRight source =
+    case Compile.stages source of
+        Err problems ->
+            Expect.fail (String.join "\n" (List.map .message problems))
+
+        Ok { term, block } ->
+            case Evaluate.evaluate term of
+                Err (Evaluate.Broken message) ->
+                    Expect.fail message
+
+                Ok (Integer _) ->
+                    Expect.fail "the result is a number"
+
+                _ ->
+                    Check.check block |> Expect.equal []
+
+
+programs : Test
+programs =
+    describe "the programs in tests/programs"
+        (List.map
+            (\name ->
+                Test.task name
+                    (File.read (Path.from ("tests/programs/" ++ name ++ ".nuni")) |> Task.map isRight)
+            )
+            [ "general", "numbers", "owners", "patterns", "stops", "tree" ]
+        )
+
+
+{-| The check has to find what it is there for: without any one of the counts, something is wrong.
+-}
+missingCounts : Test
+missingCounts =
+    Test.task "a program without one of its counts is refused"
+        (File.read (Path.from "tests/programs/owners.nuni")
+            |> Task.map
+                (\source ->
+                    case Compile.stages source of
+                        Err _ ->
+                            Expect.fail "it has mistakes"
+
+                        Ok { block } ->
+                            List.range 0 (countsIn block - 1)
+                                |> List.filter (\i -> List.isEmpty (Check.check (without i block)))
+                                |> Expect.equal []
+                )
+        )
+
+
+countsIn : Block.Program Counted -> Int
+countsIn { functions } =
+    List.concatMap .blocks functions |> List.concatMap .steps |> List.filter isCount |> List.length
+
+
+isCount : Counted -> Bool
+isCount step =
+    case step of
+        Do _ ->
+            False
+
+        _ ->
+            True
+
+
+{-| The program without the count of this number.
+-}
+without : Int -> Block.Program Counted -> Block.Program Counted
+without wanted ({ functions } as program) =
+    let
+        inSteps left steps =
+            case steps of
+                [] ->
+                    ( left, [] )
+
+                step :: rest ->
+                    if isCount step && left == 0 then
+                        ( -1, rest )
+
+                    else
+                        inSteps
+                            (if isCount step then
+                                left - 1
+
+                             else
+                                left
+                            )
+                            rest
+                            |> Tuple.mapSecond ((::) step)
+
+        inBlock one ( left, done ) =
+            let
+                ( after, steps ) =
+                    inSteps left one.steps
+            in
+            ( after, { one | steps = steps } :: done )
+
+        inFunction one ( left, done ) =
+            let
+                ( after, blocks ) =
+                    List.foldl inBlock ( left, [] ) one.blocks
+            in
+            ( after, { one | blocks = List.reverse blocks } :: done )
+    in
+    { program | functions = List.foldl inFunction ( wanted, [] ) functions |> Tuple.second |> List.reverse }

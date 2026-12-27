@@ -1,0 +1,110 @@
+module Graph exposing (Group(..), groups)
+
+{-| Puts things in an order in which each comes after what it needs.
+
+Some need each other, and then no such order is possible. They become one group, and the groups have an order:
+
+    a needs b           Single d
+    b needs c           Cycle [ b, c ]
+    c needs b, d        Single a
+
+This is Robert Tarjan's algorithm (_Depth-first search and linear graph algorithms_, 1972). It visits each thing once, and what that needs before it is done with it. Things get numbers in the order in which they are met. If from
+a thing nothing can be reached that was met before it and is not in a group yet, then it is the first of its group, and all that was met after it and is left belongs to it.
+
+@docs Group, groups
+
+-}
+
+import Dict exposing (Dict)
+import State exposing (State, change, each, get, succeed)
+
+
+{-| A thing that needs itself is a `Cycle` of one.
+-}
+type Group a
+    = Single a
+    | Cycle (List a)
+
+
+{-| The groups of these things, by the key each has and the keys of what it needs. A key that none of them has is left out.
+
+What does not need each other keeps the order it has, as far as possible.
+
+-}
+groups : Ord key => (a -> key) -> (a -> List key) -> List a -> List (Group a)
+groups keyOf needs things =
+    let
+        all =
+            Dict.fromList (List.map (\a -> ( keyOf a, a )) things)
+
+        visit : Ord key => key -> State (Search key a) Int
+        visit key =
+            do
+                search <- get
+                case ( Dict.get key search.numbers, Dict.get key all ) of
+                    ( Just number, _ ) ->
+                        succeed number
+
+                    ( Nothing, Nothing ) ->
+                        succeed inAGroup
+
+                    ( Nothing, Just thing ) ->
+                        do
+                            let
+                                number =
+                                    Dict.size search.numbers
+                            change (\s -> { s | numbers = Dict.insert key number s.numbers, open = ( key, thing ) :: s.open })
+                            reached <- each visit (needs thing)
+                            let
+                                first =
+                                    List.foldl min number reached
+                            if first == number then
+                                do
+                                    change (close (List.member key (needs thing)) key)
+                                    succeed inAGroup
+
+                            else
+                                succeed first
+
+        ( _, { found } ) =
+            State.run { numbers = Dict.empty, open = [], found = [] } (each (visit << keyOf) things)
+    in
+    List.reverse found
+
+
+{-| `numbers` has what was met, `open` what is in no group yet, the last one first, and `found` the groups, the last one first too.
+-}
+type alias Search key a =
+    { numbers : Dict key Int, open : List ( key, a ), found : List (Group a) }
+
+
+{-| The number of what is in a group already. It is larger than any other, so that nobody takes it for something that was met before.
+-}
+inAGroup : Int
+inAGroup =
+    0x7FFFFFFFFFFFFFFF
+
+
+{-| Makes a group of this thing and all that was met after it.
+-}
+close : Ord key => Bool -> key -> Search key a -> Search key a
+close needsItself key search =
+    let
+        ( after, rest ) =
+            List.span (\( other, _ ) -> other /= key) search.open
+
+        members =
+            after ++ List.take 1 rest
+
+        group =
+            case ( List.reverse members, needsItself ) of
+                ( [ ( _, only ) ], False ) ->
+                    Single only
+
+                ( several, _ ) ->
+                    Cycle (List.map Tuple.second several)
+    in
+    { numbers = List.foldl (\( other, _ ) -> Dict.insert other inAGroup) search.numbers members
+    , open = List.drop 1 rest
+    , found = group :: search.found
+    }

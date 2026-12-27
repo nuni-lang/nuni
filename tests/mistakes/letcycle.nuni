@@ -1,0 +1,17 @@
+module Main exposing (main)
+
+
+f =
+    let
+        a =
+            b
+
+        b =
+            a
+    in
+    a
+
+
+main : String
+main =
+    "a"

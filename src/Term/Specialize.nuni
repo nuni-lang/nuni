@@ -1,0 +1,378 @@
+module Term.Specialize exposing (specialize)
+
+{-| Makes a function for each type that a definition is used at.
+
+A definition such as `length : List a -> Int` works for every `a`. But how a value is held depends on its type, and `==` does something else for each. One way out is to hold all values alike and to hand functions around for
+the rest, which every use pays for. Here there is a copy for each type instead, in which nothing is open:
+
+    pair a = Pair a a                   pair₀ : Int -> Pair Int
+    pair 1, pair "a"                    pair₁ : String -> Pair String
+
+(Stephen Weeks, _Whole-program compilation in MLton_, 2006.) We begin with `main`. Whenever a definition is used at types it was not used at before, it gets a name and is put on a list, and that goes on until the list is empty. So what is
+not used is not in the program.
+
+`Term.Specialize.Copy` keeps the list, and here is how one definition is translated.
+
+What is not known here yet has been refused by `Meaning.Limits`.
+
+@docs specialize
+
+-}
+
+import Dict
+import Graph exposing (Group(..))
+import Layout exposing (Layout(..))
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type, Types)
+import Primitive exposing (Primitive(..))
+import State exposing (State, change, each, get, succeed)
+import Term exposing (Term)
+import Term.Decide as Decide exposing (Row, Test(..), fresh)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layout, layoutOf, named)
+
+
+{-| The program with all copies. `types` is the table its types are in.
+-}
+specialize : Types -> Typed -> Term.Program
+specialize types { unions, groups } =
+    let
+        program =
+            { unions = unions, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
+
+        ( ( main, found ), _ ) =
+            State.run { names = Dict.empty, waiting = [], types = types, next = 0 }
+                (do
+                    name <- demand program "main" []
+                    copies <- all program []
+                    succeed ( name, copies )
+                )
+    in
+    { functions = List.filterMap functionOf found, values = inOrder found, main = main }
+
+
+{-| A definition that was translated.
+-}
+type Made
+    = Function Term.Function
+    | Value Term.Value
+
+
+all : Known -> List Made -> State Making (List Made)
+all program done =
+    do
+        { waiting } <- get
+        case waiting of
+            [] ->
+                succeed (List.reverse done)
+
+            next :: rest ->
+                do
+                    change (\making -> { making | waiting = rest, next = 0 })
+                    made <- translate program next
+                    all program (made :: done)
+
+
+functionOf : Made -> Maybe Term.Function
+functionOf made =
+    case made of
+        Function function ->
+            Just function
+
+        Value _ ->
+            Nothing
+
+
+{-| Each value after those that it needs, also through functions.
+-}
+inOrder : List Made -> List Term.Value
+inOrder found =
+    let
+        key made =
+            case made of
+                Function { name } ->
+                    name.number
+
+                Value { name } ->
+                    name.number
+
+        needs made =
+            case made of
+                Function { body } ->
+                    List.map .number (Term.names body)
+
+                Value { body } ->
+                    List.map .number (Term.names body)
+
+        valueOf made =
+            case made of
+                Value value ->
+                    Just value
+
+                Function _ ->
+                    Nothing
+    in
+    Graph.groups key needs found
+        |> List.concatMap
+            (\group ->
+                case group of
+                    Single one ->
+                        [ one ]
+
+                    Cycle several ->
+                        several
+            )
+        |> List.filterMap valueOf
+
+
+translate : Known -> Copy -> State Making Made
+translate program { name, definition, at } =
+    let
+        inside =
+            { program = program, types = Dict.fromList (List.map2 Tuple.pair definition.about.variables at), locals = Dict.empty }
+    in
+    do
+        result <- layoutOf inside definition.body
+        if List.isEmpty definition.parameters then
+            do
+                body <- expression inside definition.body
+                size <- used
+                succeed (Value { name = name, size = size, layout = result, body = body })
+
+        else
+            do
+                parameters <- each (\((Pattern { type_ } _) as pattern) -> named inside (textOf pattern) type_) definition.parameters
+                body <- choose inside [ ( List.map2 Tuple.pair parameters definition.parameters, definition.body ) ]
+                size <- used
+                succeed (Function { name = name, size = size, parameters = parameters, result = result, body = body })
+
+
+{-| How many numbers this function has used.
+-}
+used : State Making Int
+used =
+    State.map .next get
+
+
+textOf : Pattern note -> String
+textOf (Pattern _ form) =
+    case form of
+        Bind { name } ->
+            name
+
+        _ ->
+            "value"
+
+
+
+-- EXPRESSIONS
+
+
+expression : Inside -> Expression Node Used Scheme -> State Making Term
+expression inside ((Expression _ form) as whole) =
+    case form of
+        Literal (Whole n) ->
+            succeed (Term.Whole n)
+
+        Literal (Text text) ->
+            succeed (Term.Text text)
+
+        Use { name, at } ->
+            use inside whole name at
+
+        Call (Expression _ (Use { name, at })) arguments ->
+            do
+                given <- each (expression inside) arguments
+                call inside whole name at given arguments
+
+        Choose value branches ->
+            do
+                looked <- expression inside value
+                held <- layoutOf inside value
+                asked <- fresh "case" held
+                body <- choose inside (List.map (\( pattern, branch ) -> ( [ ( asked, pattern ) ], branch )) branches)
+                succeed (Term.Let asked looked body)
+
+        Let definitions body ->
+            letIn inside definitions body
+
+        _ ->
+            succeed (Term.Whole 0)
+
+
+use : Inside -> Expression Node Used Scheme -> Name -> List Type -> State Making Term
+use inside whole name at =
+    case name of
+        Here { number } ->
+            case Dict.get number inside.locals of
+                Just (Held local) ->
+                    succeed (Term.Get local)
+
+                Just (General { about, body }) ->
+                    do
+                        types <- each (concrete inside) at
+                        expression { inside | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair about.variables types) } body
+
+                Nothing ->
+                    succeed (Term.Whole 0)
+
+        Top text ->
+            do
+                types <- each (concrete inside) at
+                found <- demand inside.program text types
+                held <- layoutOf inside whole
+                succeed (Term.Read found held)
+
+        _ ->
+            call inside whole name at [] []
+
+
+{-| `arguments` are those of the program, for their types, and `given` what became of them.
+-}
+call : Inside -> Expression Node Used Scheme -> Name -> List Type -> List Term -> List (Expression Node Used Scheme) -> State Making Term
+call inside whole name at given arguments =
+    case name of
+        Top text ->
+            do
+                types <- each (concrete inside) at
+                found <- demand inside.program text types
+                held <- layoutOf inside whole
+                succeed (Term.Call found held given)
+
+        Make { union, tag } ->
+            if isInteger union then
+                succeed (Term.Whole tag)
+
+            else
+                do
+                    parts <- each (layoutOf inside) arguments
+                    succeed (Term.Make { tag = tag, parts = parts } given)
+
+        Primitive primitive ->
+            succeed (Term.Primitive primitive given)
+
+        Compared relation ->
+            do
+                types <- each (concrete inside) at
+                let
+                    isText =
+                        List.map Type.shape types == [ Type.Applied "String" [] ]
+                succeed
+                    (Term.Primitive
+                        (if isText then
+                            CompareText relation
+
+                         else
+                            CompareInt relation
+                        )
+                        given
+                    )
+
+        Here _ ->
+            succeed (Term.Whole 0)
+
+
+{-| The definitions of a `let` one after the other, and then its body. What is general is not computed here, but where it is used.
+-}
+letIn : Inside -> List (Definition Local Node Used Scheme) -> Expression Node Used Scheme -> State Making Term
+letIn inside definitions result =
+    case definitions of
+        [] ->
+            expression inside result
+
+        ({ name, about, body } as definition) :: others ->
+            let
+                withName known =
+                    { inside | locals = Dict.insert name.number known inside.locals }
+            in
+            if List.isEmpty about.variables then
+                do
+                    value <- expression inside body
+                    held <- layoutOf inside body
+                    local <- fresh name.name held
+                    rest <- letIn (withName (Held local)) others result
+                    succeed (Term.Let local value rest)
+
+            else
+                letIn (withName (General definition)) others result
+
+
+
+-- PATTERNS
+
+
+{-| The first of these branches whose patterns all match. Each branch is a `Join`, whose parameters are the names in its patterns.
+-}
+choose : Inside -> List ( List ( Term.Local, Pattern Node ), Expression Node Used Scheme ) -> State Making Term
+choose inside branches =
+    do
+        prepared <- each (prepare inside) branches
+        let
+            namesOf number =
+                List.find (\one -> one.row.branch == number) prepared |> Maybe.map (.names >> List.map Tuple.first) |> Maybe.withDefault []
+        tree <- Decide.decide namesOf (List.map .row prepared)
+        succeed
+            (List.foldl (\one rest -> Term.Join one.row.branch (List.map Tuple.second one.names) one.body rest)
+                (Maybe.withDefault (Term.Whole 0) tree)
+                prepared
+            )
+
+
+{-| A branch as a row of tests, its body, and its names, by the number the program knows them by and with a new name each.
+-}
+prepare : Inside -> ( List ( Term.Local, Pattern Node ), Expression Node Used Scheme ) -> State Making { row : Row, names : List ( Int, Term.Local ), body : Term }
+prepare inside ( wanted, body ) =
+    let
+        rename ( local, type_ ) =
+            do
+                new <- named inside local.name type_
+                succeed ( local.number, new )
+    in
+    do
+        branch <- fresh "" Integer
+        tests <- each (\( value, pattern ) -> test inside pattern |> State.map (Tuple.pair value)) wanted
+        names <- each rename (List.concatMap (Tuple.second >> bound) wanted)
+        term <- expression { inside | locals = List.foldl (\( number, local ) -> Dict.insert number (Held local)) inside.locals names } body
+        succeed { row = { tests = tests, names = [], branch = branch.number }, names = names, body = term }
+
+
+bound : Pattern Node -> List ( Local, Type )
+bound (Pattern { type_ } form) =
+    case form of
+        Bind local ->
+            [ ( local, type_ ) ]
+
+        Construct _ parts ->
+            List.concatMap bound parts
+
+        _ ->
+            []
+
+
+test : Inside -> Pattern Node -> State Making Test
+test inside (Pattern _ form) =
+    case form of
+        Anything ->
+            succeed Always
+
+        Bind { number } ->
+            succeed (Named number)
+
+        Match (Whole n) ->
+            succeed (IsNumber { number = n, among = Nothing })
+
+        Match (Text text) ->
+            succeed (IsText text)
+
+        Construct { union, tag } parts ->
+            let
+                among =
+                    List.length union.constructors
+            in
+            if isInteger union then
+                succeed (IsNumber { number = tag, among = Just among })
+
+            else
+                do
+                    layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
+                    inner <- each (test inside) parts
+                    succeed (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner)

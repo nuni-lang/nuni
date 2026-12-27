@@ -1,0 +1,371 @@
+module Syntax.Parse.Expression exposing (definition, expression)
+
+{-| The rules for expressions, and for definitions, as a `let` has definitions in it.
+
+@docs definition, expression
+
+-}
+
+import Problem exposing (Kind(..))
+import Source
+import State exposing (succeed)
+import Syntax exposing (..)
+import Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern)
+import Syntax.Parse.Type exposing (type_)
+import Syntax.Reader as Reader exposing (Reader, block, fail, look, spanned, take, unless)
+import Syntax.Rule exposing (broken, inParentheses, lowerName, mark, several, taking)
+import Syntax.Token exposing (Mark(..), Token(..))
+
+
+
+-- DEFINITIONS
+
+
+{-| Definition = [ lower ":" Type ] lower { PatternTerm } "=" Expression
+
+The second line has the name again. It begins at the column of the first, as another item would, and so has to be joined to it.
+
+-}
+definition : Reader Definition
+definition =
+    do
+        name <- lowerName
+        next <- look
+        case next of
+            Just (Mark Colon) ->
+                do
+                    take
+                    annotation <- type_
+                    left <- look
+                    unless (left == Nothing) Syntax "I got stuck in this type"
+                    Reader.join
+                    again <- look
+                    case again of
+                        Just (Lower Nothing text) ->
+                            if text == name.text then
+                                do
+                                    second <- lowerName
+                                    equation (Just annotation) second
+
+                            else
+                                do
+                                    fail NameMismatch ("The type above is that of `" ++ name.text ++ "`, and not of `" ++ text ++ "`")
+                                    equation (Just annotation) name
+
+                        _ ->
+                            do
+                                fail Syntax ("expected the definition of `" ++ name.text ++ "` after its type")
+                                equation (Just annotation) name
+
+            _ ->
+                equation Nothing name
+
+
+equation : Maybe Type -> Name -> Reader Definition
+equation annotation name =
+    do
+        parameters <- several startsPattern patternTerm
+        mark Equals "expected `=`, or another parameter"
+        body <- expression
+        succeed { annotation = annotation, name = name, parameters = parameters, body = body }
+
+
+
+-- EXPRESSIONS
+
+
+{-| Expression = Statement | Application { operator Application } [ operator Statement ]
+
+What a statement ends with is an expression itself, which takes all operators that follow. So nothing can come after it.
+
+-}
+expression : Reader Expression
+expression =
+    do
+        found <- statement
+        case found of
+            Just only ->
+                succeed only
+
+            Nothing ->
+                do
+                    first <- application
+                    others <- operators
+                    case List.last others of
+                        Nothing ->
+                            succeed first
+
+                        Just ( _, last ) ->
+                            succeed (Expression (Source.around (expressionSpan first) (expressionSpan last)) (Operators first others))
+
+
+operators : Reader (List ( Name, Expression ))
+operators =
+    do
+        next <- look
+        case next of
+            Just (Operator text) ->
+                do
+                    ( span, _ ) <- spanned take
+                    found <- statement
+                    case found of
+                        Just last ->
+                            succeed [ ( { span = span, text = text }, last ) ]
+
+                        Nothing ->
+                            do
+                                right <- application
+                                others <- operators
+                                succeed (( { span = span, text = text }, right ) :: others)
+
+            _ ->
+                succeed []
+
+
+{-| Statement = If | Case | Let, if there is one.
+-}
+statement : Reader (Maybe Expression)
+statement =
+    let
+        one : Reader Form -> Reader (Maybe Expression)
+        one form =
+            do
+                ( span, found ) <- spanned form
+                succeed (Just (Expression span found))
+    in
+    do
+        next <- look
+        case next of
+            Just (Mark If) ->
+                one conditional
+
+            Just (Mark Case) ->
+                one choice
+
+            Just (Mark Let) ->
+                one local
+
+            _ ->
+                succeed Nothing
+
+
+{-| If = "if" Expression "then" Expression "else" Expression
+-}
+conditional : Reader Form
+conditional =
+    do
+        take
+        condition <- expression
+        mark Then "expected `then`, or an operator"
+        yes <- expression
+        mark Else "expected `else`, which every `if` has"
+        no <- expression
+        succeed (Syntax.If condition yes no)
+
+
+{-| Case = "case" Expression "of" block of ( Pattern "->" Expression )
+-}
+choice : Reader Form
+choice =
+    do
+        take
+        value <- expression
+        mark Of "expected `of`, or an operator"
+        branches <-
+            block 1 startsPattern
+                (do
+                    wanted <- pattern
+                    mark Arrow "expected `->`"
+                    body <- expression
+                    succeed ( wanted, body )
+                )
+        unless (not (List.isEmpty branches)) Syntax "expected a branch, such as `_ -> …`"
+        succeed (Syntax.Case value branches)
+
+
+{-| Let = "let" block of Definition "in" Expression
+-}
+local : Reader Form
+local =
+    do
+        at <- Reader.column
+        take
+        definitions <- block (at + 1) startsPattern definition
+        unless (not (List.isEmpty definitions)) Syntax "expected a definition"
+        mark In "expected `in`, or another definition at the column of the first one"
+        body <- expression
+        succeed (Syntax.Let definitions body)
+
+
+
+-- APPLICATIONS
+
+
+{-| Application = Negated { Term | Negated }
+
+`f -1` gives -1 to `f`, and `f - 1` and `f-1` subtract. So a `-` begins an argument if it touches what follows it and not what is before it.
+
+-}
+application : Reader Expression
+application =
+    do
+        function <- negated
+        given <- arguments
+        case List.last given of
+            Nothing ->
+                succeed function
+
+            Just last ->
+                succeed (Expression (Source.around (expressionSpan function) (expressionSpan last)) (Call function given))
+
+
+arguments : Reader (List Expression)
+arguments =
+    do
+        next <- look
+        ( touchesBefore, touchesAfter ) <- Reader.touches
+        let
+            isArgument =
+                case next of
+                    Just (Operator "-") ->
+                        not touchesBefore && touchesAfter
+
+                    Just token ->
+                        startsTerm token
+
+                    Nothing ->
+                        False
+        if isArgument then
+            do
+                argument <- negated
+                others <- arguments
+                succeed (argument :: others)
+
+        else
+            succeed []
+
+
+{-| Negated = [ "-" ] Term, where the "-" touches the term.
+-}
+negated : Reader Expression
+negated =
+    do
+        next <- look
+        ( _, touchesAfter ) <- Reader.touches
+        if next == Just (Operator "-") && touchesAfter then
+            do
+                ( span, inner ) <-
+                    spanned
+                        (do
+                            take
+                            number <- look
+                            if number == Just Smallest then
+                                -- The number that is its own negation.
+                                do
+                                    ( place, form ) <- spanned (taking (Whole 0x8000000000000000))
+                                    succeed (Expression place form)
+
+                            else
+                                term
+                        )
+                succeed (Expression span (Negate inner))
+
+        else
+            term
+
+
+{-| Term = lower | upper | number | text | "(" Expression ")"
+-}
+term : Reader Expression
+term =
+    do
+        found <- look
+        ( span, form ) <-
+            spanned
+                (case found of
+                    Just (Lower home name) ->
+                        taking (Variable home name)
+
+                    Just (Upper home name) ->
+                        taking (Variable home name)
+
+                    Just (Number n) ->
+                        taking (Whole n)
+
+                    Just Smallest ->
+                        broken BadNumber "This number is too large for an `Int`, which has 64 bits" Broken
+
+                    Just (Quoted text) ->
+                        taking (Text text)
+
+                    Just (Mark Open) ->
+                        do
+                            (Expression _ inner) <- inParentheses "tuples" expression
+                            succeed inner
+
+                    Just (Mark other) ->
+                        case unknown other of
+                            Just what ->
+                                broken NotYet ("I do not know " ++ what ++ " yet") Broken
+
+                            Nothing ->
+                                broken Syntax "expected an expression" Broken
+
+                    _ ->
+                        broken Syntax "expected an expression" Broken
+                )
+        succeed (Expression span form)
+
+
+{-| What a sign begins in nuni that this compiler does not know.
+-}
+unknown : Mark -> Maybe String
+unknown other =
+    case other of
+        OpenList ->
+            Just "lists"
+
+        OpenRecord ->
+            Just "records"
+
+        Backslash ->
+            Just "functions without a name"
+
+        Do ->
+            Just "`do`"
+
+        Dot ->
+            Just "fields"
+
+        _ ->
+            Nothing
+
+
+startsTerm : Token -> Bool
+startsTerm token =
+    case token of
+        Lower _ _ ->
+            True
+
+        Upper _ _ ->
+            True
+
+        Number _ ->
+            True
+
+        Smallest ->
+            True
+
+        Quoted _ ->
+            True
+
+        Mark other ->
+            List.member other [ Open, OpenList, OpenRecord, Dot ]
+
+        _ ->
+            False
+
+
+expressionSpan : Expression -> Source.Span
+expressionSpan (Expression span _) =
+    span

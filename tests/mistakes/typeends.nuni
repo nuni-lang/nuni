@@ -1,0 +1,14 @@
+module Main exposing (main)
+
+-- The other compiler tells that the definition is indented, and points behind its name.
+-- instead: 1001 8:2
+
+
+f : a -> b
+ f x =
+    x
+
+
+main : String
+main =
+    "a"

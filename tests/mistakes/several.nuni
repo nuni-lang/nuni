@@ -1,0 +1,23 @@
+module Main exposing (main)
+
+
+f x =
+    y x
+
+
+g : Int -> String
+g x =
+    x
+
+
+h =
+    f 1 ++ g "2"
+
+
+k =
+    g (g 1)
+
+
+main : String
+main =
+    "a"

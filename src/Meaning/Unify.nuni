@@ -1,0 +1,130 @@
+module Meaning.Unify exposing (Match(..), unify, poison)
+
+{-| Makes two types one.
+
+`Unknown 3 -> Int` and `String -> Unknown 4` are the same type if `Unknown 3` is `String` and `Unknown 4` is `Int`. `unify` finds what has to be so, and writes it down (J. Alan Robinson, _A machine-oriented logic based on the resolution principle_,
+1965). It learns no more than it has to, so whatever else is found later still fits if it can.
+
+@docs Match, unify, poison
+
+-}
+
+import Meaning.Type as Type
+import Meaning.Unknown exposing (Cell(..), Learning, Type(..), known, levelOf, lower, opened, set, within)
+import State exposing (each, succeed)
+
+
+{-| `Endless` is for a type that would be a part of itself. No value has such a type.
+-}
+type Match
+    = Fits
+    | Differs
+    | Endless
+
+
+{-| Learns what has to be so for the two to be the same type.
+-}
+unify : Type -> Type -> Learning Match
+unify left right =
+    do
+        a <- known left
+        b <- known right
+        case ( a, b ) of
+            ( Wrong, _ ) ->
+                succeed Fits
+
+            ( _, Wrong ) ->
+                succeed Fits
+
+            ( Unknown i, _ ) ->
+                if a == b then
+                    succeed Fits
+
+                else
+                    learn i b
+
+            ( _, Unknown i ) ->
+                learn i a
+
+            ( Variable i, Variable j ) ->
+                succeed (fitsIf (i == j))
+
+            ( Known x, Known y ) ->
+                if Type.number x == Type.number y then
+                    succeed Fits
+
+                else if Type.isClosed x && Type.isClosed y then
+                    succeed Differs
+
+                else
+                    unify (opened x) (opened y)
+
+            ( Known x, _ ) ->
+                unify (opened x) b
+
+            ( _, Known y ) ->
+                unify a (opened y)
+
+            ( Applied name parts, Applied other others ) ->
+                if name == other && List.length parts == List.length others then
+                    unifyAll parts others
+
+                else
+                    succeed Differs
+
+            _ ->
+                succeed Differs
+
+
+unifyAll : List Type -> List Type -> Learning Match
+unifyAll left right =
+    case ( left, right ) of
+        ( a :: others, b :: rest ) ->
+            do
+                match <- unify a b
+                if match == Fits then
+                    unifyAll others rest
+
+                else
+                    succeed match
+
+        _ ->
+            succeed Fits
+
+
+fitsIf : Bool -> Match
+fitsIf isSame =
+    if isSame then
+        Fits
+
+    else
+        Differs
+
+
+{-| An unknown that is open is this type from now on.
+-}
+learn : Int -> Type -> Learning Match
+learn i type_ =
+    do
+        level <- levelOf i
+        unknowns <- within type_
+        if List.member i unknowns then
+            succeed Endless
+
+        else
+            do
+                _ <- each (lower (Maybe.withDefault 0 level)) unknowns
+                set i (Is type_)
+                succeed Fits
+
+
+{-| After a mistake, what was expected is wrong as well: whoever else has the same unknown would only tell a consequence.
+-}
+poison : Type -> Learning ()
+poison type_ =
+    case type_ of
+        Unknown i ->
+            set i (Is Wrong)
+
+        _ ->
+            succeed ()

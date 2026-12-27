@@ -1,0 +1,349 @@
+module Meaning.Resolve.Expression exposing (Named, definition)
+
+{-| What the names in a definition mean.
+
+Some of the language ends here, as it is only another way to write something: `if` is a `case` of `True` and `False`, and so are `&&` and `||`, which do not compute their right side if the left one says it all. Operators are calls, in the order that
+`Meaning.Operator` finds.
+
+@docs Named, definition
+
+-}
+
+import Dict
+import Graph exposing (Group(..))
+import Meaning exposing (..)
+import Meaning.Operator as Operator exposing (Operator, Tree(..))
+import Meaning.Resolve.Naming exposing (Naming, Scope, boolean, bound, enter, fresh, plural, qualified, tell)
+import Meaning.Resolve.Type exposing (Arities, annotated)
+import Primitive exposing (Primitive(..))
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| An expression whose names have their meaning. Nothing is known of its type.
+-}
+type alias Named =
+    Expression Span Name (Maybe Annotation)
+
+
+
+-- DEFINITIONS
+
+
+{-| `f p = e`, where `e` can use what `p` names.
+-}
+definition : Arities -> Scope -> Syntax.Definition -> State Naming (Definition String Span Name (Maybe Annotation))
+definition arities scope written =
+    do
+        about <- annotated arities written
+        parameters <- each (pattern scope) written.parameters
+        inside <- enter scope (List.concatMap bound parameters)
+        body <- expression inside written.body
+        succeed { name = written.name.text, span = written.name.span, about = about, parameters = parameters, body = body }
+
+
+{-| The definitions of a `let` may be in any order, and each is computed before those that need it. So they become one `Let` in another, in that order.
+-}
+local : Scope -> Span -> List Syntax.Definition -> Syntax.Expression -> State Naming Named
+local scope span definitions body =
+    let
+        new { name } =
+            do
+                made <- fresh name.text
+                succeed ( name.span, made )
+
+        value inside ( ( place, made ), written ) =
+            do
+                if List.isEmpty written.parameters && written.annotation == Nothing then
+                    succeed ()
+
+                else
+                    tell NotYet place "I do not know functions and types in a `let` yet"
+                found <- expression inside written.body
+                succeed { name = made, span = place, about = Nothing, parameters = [], body = found }
+
+        wrap found inner =
+            case found of
+                [] ->
+                    succeed inner
+
+                (Single one) :: rest ->
+                    do
+                        after <- wrap rest inner
+                        succeed (Expression span (Let [ one ] after))
+
+                (Cycle several) :: rest ->
+                    do
+                        _ <- each (\one -> tell CyclicValue one.span ("`" ++ one.name.name ++ "` needs itself before it can be computed")) (List.take 1 several)
+                        wrap rest inner
+    in
+    do
+        made <- each new definitions
+        inside <- enter scope made
+        values <- each (value inside) (List.map2 Tuple.pair made definitions)
+        inner <- expression inside body
+        wrap (Graph.groups (\one -> one.name.number) locals values) inner
+
+
+{-| The numbers of the names within its definition that this one needs.
+-}
+locals : Definition name note Name about -> List Int
+locals { body } =
+    uses body
+        |> List.filterMap
+            (\name ->
+                case name of
+                    Here { number } ->
+                        Just number
+
+                    _ ->
+                        Nothing
+            )
+
+
+
+-- PATTERNS
+
+
+pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
+pattern scope (Syntax.Pattern span form) =
+    do
+        found <-
+            case form of
+                Syntax.Anything ->
+                    succeed Anything
+
+                Syntax.Bind name ->
+                    do
+                        made <- fresh name
+                        succeed (Bind made)
+
+                Syntax.WholePattern n ->
+                    succeed (Match (Whole n))
+
+                Syntax.TextPattern text ->
+                    succeed (Match (Text text))
+
+                Syntax.Construct home name parts ->
+                    do
+                        inner <- each (pattern scope) parts
+                        case ( home, Dict.get name scope.constructors ) of
+                            ( Nothing, Just constructed ) ->
+                                let
+                                    wanted =
+                                        List.length constructed.constructor.fields
+                                in
+                                if wanted == List.length parts then
+                                    succeed (Construct constructed inner)
+
+                                else
+                                    do
+                                        tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
+                                        succeed Anything
+
+                            _ ->
+                                do
+                                    tell UnknownConstructor span ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                                    succeed Anything
+
+                Syntax.BrokenPattern ->
+                    succeed Anything
+        succeed (Pattern span found)
+
+
+
+-- EXPRESSIONS
+
+
+expression : Scope -> Syntax.Expression -> State Naming Named
+expression scope (Syntax.Expression span form) =
+    let
+        again =
+            expression scope
+
+        make found =
+            succeed (Expression span found)
+
+        choose condition yes no =
+            make (Choose condition [ ( truth span True, yes ), ( truth span False, no ) ])
+    in
+    case form of
+        Syntax.Whole n ->
+            make (Literal (Whole n))
+
+        Syntax.Text text ->
+            make (Literal (Text text))
+
+        Syntax.Variable home name ->
+            do
+                meaning <- variable scope span home name
+                make meaning
+
+        Syntax.Call function arguments ->
+            do
+                called <- again function
+                given <- each again arguments
+                make (Call called given)
+
+        Syntax.Negate (Syntax.Expression _ (Syntax.Whole n)) ->
+            make (Literal (Whole (negate n)))
+
+        Syntax.Negate inner ->
+            do
+                negated <- again inner
+                make (Call (Expression span (Use (Primitive Negate))) [ negated ])
+
+        Syntax.Operators first others ->
+            operators scope span first others
+
+        Syntax.If condition yes no ->
+            do
+                asked <- again condition
+                whenTrue <- again yes
+                whenFalse <- again no
+                choose asked whenTrue whenFalse
+
+        Syntax.Case value branches ->
+            do
+                asked <- again value
+                found <- each (branch scope) branches
+                make (Choose asked found)
+
+        Syntax.Let definitions body ->
+            local scope span definitions body
+
+        Syntax.Broken ->
+            make Mistake
+
+
+branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )
+branch scope ( wanted, body ) =
+    do
+        found <- pattern scope wanted
+        inside <- enter scope (bound found)
+        inner <- expression inside body
+        succeed ( found, inner )
+
+
+truth : Span -> Bool -> Pattern Span
+truth span value =
+    Pattern span (Construct (boolean value) [])
+
+
+variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Annotation))
+variable scope span home name =
+    let
+        nearest =
+            [ Dict.get name scope.locals |> Maybe.map Here
+            , Dict.get name scope.tops |> Maybe.map (\_ -> Top name)
+            , Dict.get name scope.constructors |> Maybe.map Make
+            ]
+
+        found =
+            case ( home, name ) of
+                ( Nothing, _ ) ->
+                    List.filterMap identity nearest |> List.head
+
+                ( Just "String", "fromInt" ) ->
+                    Just (Primitive TextOfInt)
+
+                _ ->
+                    Nothing
+    in
+    case found of
+        Just meaning ->
+            succeed (Use meaning)
+
+        Nothing ->
+            do
+                tell
+                    (if String.any Char.isUpper (String.left 1 name) then
+                        UnknownConstructor
+
+                     else
+                        UnknownName
+                    )
+                    span
+                    ("I cannot find `" ++ qualified home name ++ "`")
+                succeed Mistake
+
+
+
+-- OPERATORS
+
+
+{-| A row of operators as calls of what they mean.
+-}
+operators : Scope -> Span -> Syntax.Expression -> List ( Syntax.Name, Syntax.Expression ) -> State Naming Named
+operators scope span first others =
+    let
+        find ( name, operand ) =
+            do
+                found <- expression scope operand
+                case Operator.find name.text of
+                    Just operator ->
+                        succeed (Just ( ( name, operator ), found ))
+
+                    Nothing ->
+                        do
+                            tell UnknownOperator name.span ("I do not know an operator `" ++ name.text ++ "`")
+                            succeed Nothing
+    in
+    do
+        start <- expression scope first
+        found <- each find others
+        let
+            row =
+                List.filterMap identity found
+        case Operator.clash Tuple.second (List.map Tuple.first row) of
+            Just ( ( left, _ ), ( right, _ ) ) ->
+                do
+                    tell ParenthesesMissing span ("I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here. Parentheses say it")
+                    succeed (Expression span Mistake)
+
+            Nothing ->
+                if List.length row < List.length found then
+                    succeed (Expression span Mistake)
+
+                else
+                    succeed (combined (Operator.tree Tuple.second start row))
+
+
+combined : Tree ( Syntax.Name, Operator ) Named -> Named
+combined tree =
+    case tree of
+        Leaf operand ->
+            operand
+
+        Branch ( name, { effect } ) first second ->
+            let
+                left =
+                    combined first
+
+                right =
+                    combined second
+
+                span =
+                    Source.around (spanOf left) (spanOf right)
+
+                use meaning =
+                    Expression name.span (Use meaning)
+            in
+            Expression span
+                (case effect of
+                    Operator.Function function ->
+                        Call (use function) [ left, right ]
+
+                    Operator.And ->
+                        Choose left [ ( truth span True, right ), ( truth span False, use (Make (boolean False)) ) ]
+
+                    Operator.Or ->
+                        Choose left [ ( truth span True, use (Make (boolean True)) ), ( truth span False, right ) ]
+                )
+
+
+spanOf : Expression Span use about -> Span
+spanOf (Expression span _) =
+    span

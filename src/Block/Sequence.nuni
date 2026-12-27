@@ -1,0 +1,246 @@
+module Block.Sequence exposing (sequence)
+
+{-| Puts what a term says into an order: one step after the other, and blocks where the ways part.
+
+An expression within an expression gets a name and comes first:
+
+    f (a + 1) (g b)             x = a + 1
+                                y = g b
+                                return f x y
+
+A `Switch` that is not the last thing to do ends in several places, and what comes after it has to go on from all of them. That is a block with a parameter, for the value they bring.
+
+If the last thing a function does is to call itself, it goes back to its start with other arguments. nuni promises that this takes no space (`eval.tail`).
+
+@docs sequence
+
+-}
+
+import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
+import State exposing (State, change, each, get, succeed)
+import Term exposing (Local, Name, Term)
+
+
+{-| Of a function: `next` is the next number of a name or a block, `open` the block that steps are added to, with the last one first, and `done` those that have an end, the last one first too.
+-}
+type alias Building =
+    { next : Int, open : { number : Int, parameters : List Local, steps : List Step }, done : List (Block Step) }
+
+
+{-| Where the value of a term goes: to who called the function, or on to a block that has it as its parameter.
+-}
+type To
+    = Caller
+    | Next Int
+
+
+{-| The function we are in, and its first block.
+-}
+type alias Here =
+    { name : Name, start : Int }
+
+
+{-| -}
+sequence : Term.Program -> Program Step
+sequence { functions, values, main } =
+    { functions = List.map (\{ name, size, parameters, result, body } -> { name = name, result = result, blocks = blocks name size parameters body }) functions
+    , values = List.map (\{ name, size, layout, body } -> { name = name, layout = layout, blocks = blocks name size [] body }) values
+    , main = main
+    }
+
+
+blocks : Name -> Int -> List Local -> Term -> List (Block Step)
+blocks name size parameters body =
+    let
+        ( _, { done } ) =
+            State.run { next = size + 1, open = { number = size, parameters = parameters, steps = [] }, done = [] }
+                (deliver { name = name, start = size } Caller body)
+    in
+    List.reverse done
+
+
+number : State Building Int
+number =
+    do
+        { next } <- get
+        change (\building -> { building | next = next + 1 })
+        succeed next
+
+
+add : Local -> Operation -> State Building ()
+add local operation =
+    change
+        (\building ->
+            let
+                open =
+                    building.open
+            in
+            { building | open = { open | steps = Set local operation :: open.steps } }
+        )
+
+
+{-| The open block ends like this.
+-}
+end : End -> State Building ()
+end how =
+    change
+        (\building ->
+            let
+                { open, done } =
+                    building
+            in
+            { building | done = { number = open.number, parameters = open.parameters, steps = List.reverse open.steps, end = how } :: done }
+        )
+
+
+begin : Int -> List Local -> State Building ()
+begin new parameters =
+    change (\building -> { building | open = { number = new, parameters = parameters, steps = [] } })
+
+
+{-| Does what the term says and ends the open block. All that is said here comes last, so nothing is left to do after it.
+-}
+deliver : Here -> To -> Term -> State Building ()
+deliver here to term =
+    case term of
+        Term.Let local value body ->
+            do
+                into here local value
+                deliver here to body
+
+        Term.Switch value cases others ->
+            do
+                asked <- atom here value
+                targets <- each (\( answer, next ) -> State.map (Tuple.pair answer) (target next)) cases
+                rest <- each target (List.filterMap identity [ others ])
+                end (Branch asked (List.map (Tuple.mapSecond .block) targets) (List.head rest |> Maybe.map .block))
+                _ <-
+                    each
+                        (\{ block, does } ->
+                            do
+                                begin block []
+                                deliver here to does
+                        )
+                        (List.map Tuple.second targets ++ rest)
+                succeed ()
+
+        Term.Join new parameters body rest ->
+            do
+                deliver here to rest
+                begin new parameters
+                deliver here to body
+
+        Term.Go join arguments ->
+            do
+                given <- each (atom here) arguments
+                end (Jump join given)
+
+        _ ->
+            case ( to, term ) of
+                ( Next block, _ ) ->
+                    do
+                        value <- atom here term
+                        end (Jump block [ value ])
+
+                ( Caller, Term.Call name _ arguments ) ->
+                    if name.number == here.name.number then
+                        do
+                            given <- each (atom here) arguments
+                            end (Jump here.start given)
+
+                    else
+                        do
+                            value <- atom here term
+                            end (Return value)
+
+                ( Caller, _ ) ->
+                    do
+                        value <- atom here term
+                        end (Return value)
+
+
+{-| A new block that does this.
+-}
+target : Term -> State Building { block : Int, does : Term }
+target term =
+    do
+        new <- number
+        succeed { block = new, does = term }
+
+
+{-| The value of a term, which gets a name if it has to be computed.
+-}
+atom : Here -> Term -> State Building Atom
+atom here term =
+    case immediate term of
+        Just value ->
+            succeed value
+
+        Nothing ->
+            do
+                new <- number
+                let
+                    local =
+                        { number = new, text = "", layout = Term.layoutOf term }
+                into here local term
+                succeed (Held local)
+
+
+immediate : Term -> Maybe Atom
+immediate term =
+    case term of
+        Term.Whole n ->
+            Just (Whole n)
+
+        Term.Text text ->
+            Just (Text text)
+
+        Term.Get local ->
+            Just (Held local)
+
+        Term.Read name layout ->
+            Just (Read name layout)
+
+        _ ->
+            Nothing
+
+
+{-| Computes the term and gives the result this name.
+-}
+into : Here -> Local -> Term -> State Building ()
+into here local term =
+    let
+        with arguments operation =
+            do
+                given <- each (atom here) arguments
+                add local (operation given)
+    in
+    case ( immediate term, term ) of
+        ( Just value, _ ) ->
+            add local (Copy value)
+
+        ( _, Term.Call name _ arguments ) ->
+            with arguments (Call name)
+
+        ( _, Term.Primitive primitive arguments ) ->
+            with arguments (Primitive primitive)
+
+        ( _, Term.Make shape parts ) ->
+            with parts (Make shape)
+
+        ( _, Term.Tag value ) ->
+            do
+                found <- atom here value
+                add local (Tag found)
+
+        ( _, Term.Part shape i value ) ->
+            do
+                found <- atom here value
+                add local (Part shape i found)
+
+        -- It parts the ways, and they meet again in a block that has this name as its parameter.
+        _ ->
+            do
+                after <- number
+                deliver here (Next after) term
+                begin after [ local ]

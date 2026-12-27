@@ -1,0 +1,16 @@
+module Main exposing (main)
+
+
+f : a -> b
+f x =
+    x
+
+
+g : a -> a
+g x =
+    "a"
+
+
+main : String
+main =
+    "a"

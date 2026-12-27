@@ -1,0 +1,169 @@
+module Term.Specialize.Copy exposing
+    ( Making, Known, Copy, Node, demand
+    , Inside, Meant(..), concrete, layout, layoutOf, isInteger, named
+    )
+
+{-| Which copies there are, and how the values in one of them are held.
+
+
+# The copies of a program
+
+@docs Making, Known, Copy, Node, demand
+
+
+# The types in a copy
+
+@docs Inside, Meant, concrete, layout, layoutOf, isInteger, named
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout(..))
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type, Types)
+import Source exposing (Span)
+import State exposing (State, change, each, get, succeed)
+import Term
+import Term.Decide exposing (fresh)
+
+
+{-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, and `waiting` those that are not translated yet.
+
+`next` is the number of the next name within a function.
+
+-}
+type alias Making =
+    { names : Dict ( String, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int }
+
+
+{-| A definition with a type for each of its variables.
+-}
+type alias Copy =
+    { name : Term.Name, definition : Definition String Node Used Scheme, at : List Type }
+
+
+{-| The program that we copy from.
+-}
+type alias Known =
+    { unions : Dict String Union, definitions : Dict String (Definition String Node Used Scheme) }
+
+
+{-| What is known of each expression.
+-}
+type alias Node =
+    { span : Span, type_ : Type }
+
+
+{-| The name of a definition at these types. The first time, it is put on the list.
+-}
+demand : Known -> String -> List Type -> State Making Term.Name
+demand program text at =
+    let
+        key =
+            ( text, List.map Type.number at )
+    in
+    do
+        { names } <- get
+        case ( Dict.get key names, Dict.get text program.definitions ) of
+            ( Just name, _ ) ->
+                succeed name
+
+            ( Nothing, found ) ->
+                let
+                    name =
+                        { number = Dict.size names, text = text }
+
+                    new =
+                        Maybe.map (\definition -> [ { name = name, definition = definition, at = at } ]) found |> Maybe.withDefault []
+                in
+                do
+                    change (\making -> { making | names = Dict.insert key name names, waiting = making.waiting ++ new })
+                    succeed name
+
+
+
+-- THE TYPES IN A COPY
+
+
+{-| What does not change within a function: the types in the place of the variables, and what the names stand for.
+-}
+type alias Inside =
+    { program : Known, types : Dict Int Type, locals : Dict Int Meant }
+
+
+{-| A general value of a `let` calls nothing. So it can be wherever its name is, at the types it has there.
+-}
+type Meant
+    = Held Term.Local
+    | General (Definition Local Node Used Scheme)
+
+
+{-| A type of the definition with what its variables are in this copy.
+-}
+concrete : Inside -> Type -> State Making Type
+concrete inside type_ =
+    if Type.isClosed type_ then
+        succeed type_
+
+    else
+        case Type.shape type_ of
+            Type.Variable n ->
+                succeed (Dict.get n inside.types |> Maybe.withDefault type_)
+
+            Type.Applied name parts ->
+                do
+                    found <- each (concrete inside) parts
+                    { types } <- get
+                    let
+                        ( made, after ) =
+                            State.run types (Type.make (Type.Applied name found))
+                    change (\making -> { making | types = after })
+                    succeed made
+
+            Type.Mistaken ->
+                succeed type_
+
+
+{-| How a value of this type is held.
+-}
+layout : Inside -> Type -> State Making Layout
+layout inside type_ =
+    do
+        found <- concrete inside type_
+        succeed
+            (case Type.shape found of
+                Type.Applied "Int" _ ->
+                    Integer
+
+                Type.Applied name _ ->
+                    if Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False then
+                        Integer
+
+                    else
+                        Reference
+
+                _ ->
+                    Reference
+            )
+
+
+{-| -}
+layoutOf : Inside -> Expression Node Used about -> State Making Layout
+layoutOf inside (Expression { type_ } _) =
+    layout inside type_
+
+
+{-| Whether no constructor of the type has parts.
+-}
+isInteger : Union -> Bool
+isInteger { constructors } =
+    List.all (.fields >> List.isEmpty) constructors
+
+
+{-| A new name for a value of this type.
+-}
+named : Inside -> String -> Type -> State Making Term.Local
+named inside text type_ =
+    do
+        held <- layout inside type_
+        fresh text held

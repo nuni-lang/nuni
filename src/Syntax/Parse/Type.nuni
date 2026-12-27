@@ -1,0 +1,100 @@
+module Syntax.Parse.Type exposing (type_, typeTerm, startsType)
+
+{-| The rules for types, such as `Int -> Maybe a`.
+
+@docs type_, typeTerm, startsType
+
+-}
+
+import Problem exposing (Kind(..))
+import Source
+import State exposing (succeed)
+import Syntax exposing (Type(..), TypeForm(..))
+import Syntax.Reader exposing (Reader, look, spanned, take)
+import Syntax.Rule exposing (broken, inParentheses, several, taking)
+import Syntax.Token as Token exposing (Mark(..), Token(..))
+
+
+{-| Type = TypeApplication [ "->" Type ]
+-}
+type_ : Reader Type
+type_ =
+    do
+        from <- typeApplication
+        next <- look
+        if next == Just (Mark Token.Arrow) then
+            do
+                take
+                to <- type_
+                succeed (Type (Source.around (typeSpan from) (typeSpan to)) (Syntax.Arrow from to))
+
+        else
+            succeed from
+
+
+{-| TypeApplication = upper { TypeTerm } | TypeTerm
+-}
+typeApplication : Reader Type
+typeApplication =
+    do
+        found <- look
+        case found of
+            Just (Upper home name) ->
+                do
+                    ( span, parts ) <-
+                        spanned
+                            (do
+                                take
+                                several startsType typeTerm
+                            )
+                    succeed (Type span (Named home name parts))
+
+            _ ->
+                typeTerm
+
+
+{-| TypeTerm = upper | lower | "(" Type ")"
+-}
+typeTerm : Reader Type
+typeTerm =
+    do
+        found <- look
+        ( span, form ) <-
+            spanned
+                (case found of
+                    Just (Upper home name) ->
+                        taking (Named home name [])
+
+                    Just (Lower Nothing name) ->
+                        taking (TypeVariable name)
+
+                    Just (Mark Open) ->
+                        do
+                            (Type _ inner) <- inParentheses "tuples" type_
+                            succeed inner
+
+                    Just (Mark OpenRecord) ->
+                        broken NotYet "I do not know records yet" BrokenType
+
+                    _ ->
+                        broken Syntax "expected a type" BrokenType
+                )
+        succeed (Type span form)
+
+
+startsType : Token -> Bool
+startsType token =
+    case token of
+        Upper _ _ ->
+            True
+
+        Lower Nothing _ ->
+            True
+
+        _ ->
+            token == Mark Open || token == Mark OpenRecord
+
+
+typeSpan : Type -> Source.Span
+typeSpan (Type span _) =
+    span

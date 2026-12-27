@@ -1,0 +1,96 @@
+module Main exposing (main)
+
+-- Who holds what: one of two texts is given back, the same one is used twice, and arguments change places in a loop.
+
+
+choose : Bool -> String -> String -> String
+choose isFirst a b =
+    if isFirst then
+        a
+
+    else
+        b
+
+
+twice : String -> String
+twice s =
+    s ++ s
+
+
+swap : Int -> String -> String -> String
+swap n a b =
+    if n == 0 then
+        a ++ b
+
+    else
+        swap (n - 1) b a
+
+
+same : Int -> String -> String -> String
+same n a b =
+    if n == 0 then
+        a ++ b
+
+    else
+        same (n - 1) (b ++ "!") (b ++ "!")
+
+
+unused : String -> String -> Int
+unused _ _ =
+    1
+
+
+grow : Int -> String -> String
+grow n s =
+    if n == 0 then
+        s
+
+    else
+        grow (n - 1) (s ++ String.fromInt n)
+
+
+type Pair a b
+    = Pair a b
+
+
+first : Pair a b -> a
+first pair =
+    case pair of
+        Pair a _ ->
+            a
+
+
+second : Pair a b -> b
+second pair =
+    case pair of
+        Pair _ b ->
+            b
+
+
+both : Pair String Int -> String
+both pair =
+    case pair of
+        Pair s n ->
+            s ++ String.fromInt n ++ first pair
+
+
+main : String
+main =
+    let
+        made =
+            twice "ab" ++ String.fromInt 7
+
+        pair =
+            Pair (made ++ "x") 5
+
+        nested =
+            Pair 3 (Pair "deep" pair)
+    in
+    choose (unused made (made ++ "y") == 1) (made ++ "1") (made ++ "2")
+        ++ swap 3 (made ++ "l") (made ++ "r")
+        ++ same 2 made made
+        ++ twice made
+        ++ grow 12 ""
+        ++ both pair
+        ++ first (second (second nested))
+        ++ first (second nested)

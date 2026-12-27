@@ -1,0 +1,249 @@
+module Meaning exposing
+    ( Program, Definition, Annotation(..), Union, Constructor, Constructed
+    , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
+    , Resolved, Typed, Used, Scheme
+    , walk, walkDefinition, walkPattern, Steps, uses
+    )
+
+{-| The second language: what a program means.
+
+Here each name is a definite thing, and the same name in two places is the same thing. Each operator has its operands, and `if` is a `case` on `True` and `False`, as there is no difference in what
+they mean.
+
+There are two versions of it, which differ only in what is noted beside each node. `Resolved` has the place in the file, and comes from `Meaning.Resolve`. `Typed` has the type as well, and comes
+from `Meaning.Infer`. What does not care about the notes works on both.
+
+
+# Programs
+
+@docs Program, Definition, Annotation, Union, Constructor, Constructed
+
+
+# Expressions
+
+@docs Expression, Form, Name, Local, Pattern, PatternForm, Literal
+
+
+# The two versions
+
+@docs Resolved, Typed, Used, Scheme
+
+
+# Walking through a tree
+
+@docs walk, walkDefinition, walkPattern, Steps, uses
+
+-}
+
+import Dict exposing (Dict)
+import Meaning.Type exposing (Type)
+import Primitive exposing (Primitive, Relation)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| The definitions are in groups: those of one need each other, and else only those of the groups before it.
+-}
+type alias Program note use about =
+    { unions : Dict String Union, groups : List (List (Definition String note use about)) }
+
+
+{-| One of a module, where the name is a text, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
+-}
+type alias Definition name note use about =
+    { name : name, span : Span, about : about, parameters : List (Pattern note), body : Expression note use about }
+
+
+{-| A type as it was written, with its names understood. It is an ordinary tree: nobody writes a type that is too large to walk through. `Unclear` is where a mistake is that has been told.
+-}
+type Annotation
+    = Variable String
+    | Applied String (List Annotation)
+    | Unclear
+
+
+{-| A type with its constructors, in the order in which they are declared.
+-}
+type alias Union =
+    { name : String, parameters : List String, constructors : List Constructor }
+
+
+{-| -}
+type alias Constructor =
+    { name : String, fields : List Annotation }
+
+
+{-| A constructor with the type it is one of, and its place there. Whoever has one can ask what else a value may be, without looking anything up.
+-}
+type alias Constructed =
+    { union : Union, constructor : Constructor, tag : Int }
+
+
+{-| -}
+type Expression note use about
+    = Expression note (Form note use about)
+
+
+{-| `Let` has one group of definitions, and the next group is a `Let` within it.
+
+`Mistake` stands where something is wrong that has been told already. A program with one goes no further than its types (`Compile`).
+-}
+type Form note use about
+    = Literal Literal
+    | Use use
+    | Call (Expression note use about) (List (Expression note use about))
+    | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
+    | Let (List (Definition Local note use about)) (Expression note use about)
+    | Mistake
+
+
+{-| `Here` is a name within the definition, and `Top` one of the whole program. `Compared` is one of `==`, `<` and so on, which are for many types. Which function that is depends on the type it is used at.
+-}
+type Name
+    = Here Local
+    | Top String
+    | Make Constructed
+    | Primitive Primitive
+    | Compared Relation
+
+
+{-| A name within a definition. The number is another for each in the definition, as two branches may use the same word for different things.
+-}
+type alias Local =
+    { number : Int, name : String }
+
+
+{-| -}
+type Pattern note
+    = Pattern note (PatternForm note)
+
+
+{-| -}
+type PatternForm note
+    = Anything
+    | Bind Local
+    | Construct Constructed (List (Pattern note))
+    | Match Literal
+
+
+{-| It is the value and not its text: `16` and `0x10` are the same.
+-}
+type Literal
+    = Whole Int
+    | Text String
+
+
+{-| -}
+type alias Resolved =
+    Program Span Name (Maybe Annotation)
+
+
+{-| -}
+type alias Typed =
+    Program { span : Span, type_ : Type } Used Scheme
+
+
+{-| A type that holds for all types in the place of these variables. Their numbers are unique within a definition of the module, so that a scheme of a `let` can speak of the variables around it too.
+-}
+type alias Scheme =
+    { variables : List Int, type_ : Type }
+
+
+{-| A name, and the types that the variables of its scheme have here, in that order: `Just 1` uses `Just` at `Int`.
+-}
+type alias Used =
+    { name : Name, at : List Type }
+
+
+{-| Does a step for the note of each node, for each name, and for what is said about each definition of a `let`. The results are in the same tree.
+-}
+walk : Steps s a b use used about said -> Expression a use about -> State s (Expression b used said)
+walk steps (Expression a form) =
+    let
+        again =
+            walk steps
+
+        branch ( pattern, body ) =
+            do
+                newPattern <- walkPattern steps.note pattern
+                newBody <- again body
+                succeed ( newPattern, newBody )
+    in
+    do
+        b <- steps.note a
+        new <-
+            case form of
+                Literal literal ->
+                    succeed (Literal literal)
+
+                Use name ->
+                    do
+                        used <- steps.use name
+                        succeed (Use used)
+
+                Call function arguments ->
+                    do
+                        newFunction <- again function
+                        newArguments <- each again arguments
+                        succeed (Call newFunction newArguments)
+
+                Choose value branches ->
+                    do
+                        newValue <- again value
+                        newBranches <- each branch branches
+                        succeed (Choose newValue newBranches)
+
+                Let definitions body ->
+                    do
+                        newDefinitions <- each (walkDefinition steps) definitions
+                        newBody <- again body
+                        succeed (Let newDefinitions newBody)
+
+                Mistake ->
+                    succeed Mistake
+        succeed (Expression b new)
+
+
+{-| -}
+type alias Steps s a b use used about said =
+    { note : a -> State s b, use : use -> State s used, about : about -> State s said }
+
+
+{-| -}
+walkDefinition : Steps s a b use used about said -> Definition name a use about -> State s (Definition name b used said)
+walkDefinition steps { name, span, about, parameters, body } =
+    do
+        newAbout <- steps.about about
+        newParameters <- each (walkPattern steps.note) parameters
+        newBody <- walk steps body
+        succeed { name = name, span = span, about = newAbout, parameters = newParameters, body = newBody }
+
+
+{-| All names in an expression, in the order they are written.
+-}
+uses : Expression note use about -> List use
+uses body =
+    State.run [] (walk { note = succeed, use = \use -> State.change ((::) use), about = succeed } body) |> Tuple.second |> List.reverse
+
+
+{-| -}
+walkPattern : (a -> State s b) -> Pattern a -> State s (Pattern b)
+walkPattern note (Pattern a form) =
+    do
+        b <- note a
+        new <-
+            case form of
+                Construct constructed parts ->
+                    do
+                        newParts <- each (walkPattern note) parts
+                        succeed (Construct constructed newParts)
+
+                Anything ->
+                    succeed Anything
+
+                Bind local ->
+                    succeed (Bind local)
+
+                Match literal ->
+                    succeed (Match literal)
+        succeed (Pattern b new)

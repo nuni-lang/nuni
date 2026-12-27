@@ -1,0 +1,203 @@
+module Problem exposing (Problem, Kind(..), code, title, toString)
+
+{-| What is wrong with a program, as it is told to the person who wrote it.
+
+@docs Problem, Kind, code, title, toString
+
+-}
+
+import Source exposing (Span)
+
+
+{-| -}
+type alias Problem =
+    { kind : Kind, span : Span, message : String }
+
+
+{-| `NotYet` is for what is right in nuni, and what this compiler does not know so far. It goes when the compiler is complete.
+-}
+type Kind
+    = Syntax
+    | Tab
+    | NameMismatch
+    | EndlessComment
+    | EndlessString
+    | UnexpectedCharacter
+    | Indentation
+    | BadName
+    | BadNumber
+    | UnknownEscape
+    | UnknownName
+    | UnknownType
+    | UnknownConstructor
+    | Shadowing
+    | NamedTwice
+    | CyclicValue
+    | NameClash
+    | ConstructorClash
+    | UnknownVariable
+    | NumberOfArguments
+    | NumberOfParts
+    | UnknownOperator
+    | ParenthesesMissing
+    | BadAnnotation
+    | TypeMismatch
+    | InfiniteType
+    | RedundantPattern
+    | MissingBranches
+    | UnsafePattern
+    | BadMain
+    | NotYet
+
+
+{-| The number by which the documentation explains a kind: `nuni explain 3001`.
+-}
+code : Kind -> Int
+code kind =
+    describe kind |> Tuple.first
+
+
+{-| -}
+title : Kind -> String
+title kind =
+    describe kind |> Tuple.second
+
+
+describe : Kind -> ( Int, String )
+describe kind =
+    case kind of
+        Syntax ->
+            ( 1001, "SYNTAX ERROR" )
+
+        Tab ->
+            ( 1002, "TAB" )
+
+        NameMismatch ->
+            ( 1003, "NAME MISMATCH" )
+
+        EndlessComment ->
+            ( 1004, "ENDLESS COMMENT" )
+
+        EndlessString ->
+            ( 1005, "ENDLESS STRING" )
+
+        UnexpectedCharacter ->
+            ( 1006, "UNEXPECTED CHARACTER" )
+
+        Indentation ->
+            ( 1009, "UNEXPECTED INDENTATION" )
+
+        BadName ->
+            ( 1011, "BAD NAME" )
+
+        BadNumber ->
+            ( 1012, "BAD NUMBER" )
+
+        UnknownEscape ->
+            ( 1013, "UNKNOWN ESCAPE" )
+
+        UnknownName ->
+            ( 3001, "UNKNOWN NAME" )
+
+        Shadowing ->
+            ( 3002, "SHADOWING" )
+
+        NamedTwice ->
+            ( 3003, "NAME CLASH" )
+
+        CyclicValue ->
+            ( 3004, "CYCLIC VALUE" )
+
+        NameClash ->
+            ( 3005, "NAME CLASH" )
+
+        UnknownType ->
+            ( 3008, "UNKNOWN NAME" )
+
+        ConstructorClash ->
+            ( 3015, "NAME CLASH" )
+
+        UnknownVariable ->
+            ( 3017, "UNKNOWN TYPE VARIABLE" )
+
+        NumberOfArguments ->
+            ( 3016, "WRONG NUMBER OF ARGUMENTS" )
+
+        NumberOfParts ->
+            ( 3028, "WRONG NUMBER OF PARTS" )
+
+        UnknownConstructor ->
+            ( 3026, "UNKNOWN NAME" )
+
+        UnknownOperator ->
+            ( 3027, "UNKNOWN OPERATOR" )
+
+        BadAnnotation ->
+            ( 3030, "BAD ANNOTATION" )
+
+        ParenthesesMissing ->
+            ( 3031, "PARENTHESES MISSING" )
+
+        TypeMismatch ->
+            ( 4001, "TYPE MISMATCH" )
+
+        InfiniteType ->
+            ( 4002, "INFINITE TYPE" )
+
+        RedundantPattern ->
+            ( 5001, "REDUNDANT PATTERN" )
+
+        MissingBranches ->
+            ( 5002, "MISSING BRANCHES" )
+
+        UnsafePattern ->
+            ( 5003, "UNSAFE PATTERN" )
+
+        BadMain ->
+            ( 6001, "BAD MAIN" )
+
+        NotYet ->
+            ( 0, "NOT YET" )
+
+
+{-| For a terminal, with the line it is about:
+
+    -- UNKNOWN NAME ------------------------------ Main.nuni:7:5
+
+    7|     area r
+           ^^^^
+
+    I cannot find `area`.
+
+-}
+toString : { path : String, source : String } -> Problem -> String
+toString { path, source } problem =
+    let
+        { line, column } =
+            Source.position source problem.span.from
+
+        place =
+            " " ++ path ++ ":" ++ String.fromInt line ++ ":" ++ String.fromInt column
+
+        head =
+            "-- " ++ title problem.kind ++ " "
+
+        text =
+            String.split "\n" source |> List.get (line - 1) |> Maybe.withDefault ""
+
+        margin =
+            String.fromInt line ++ "| "
+
+        -- A problem of several lines is underlined to the end of the first one.
+        width =
+            min (problem.span.to - problem.span.from) (String.length text - column + 1) |> max 1
+    in
+    String.join "\n"
+        [ String.padRight (80 - String.length place) '-' head ++ place
+        , ""
+        , margin ++ text
+        , String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
+        , ""
+        , problem.message ++ "."
+        , ""
+        ]

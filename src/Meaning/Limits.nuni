@@ -1,0 +1,187 @@
+module Meaning.Limits exposing (check)
+
+{-| What is right in nuni, and what the later parts of this compiler do not know yet.
+
+They may rely on what is checked here, and so do not speak of it. When one of them learns something, its rule goes from this module, and in the end the module itself.
+
+@docs check
+
+-}
+
+import Dict exposing (Dict)
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import Primitive exposing (Relation(..))
+import Problem exposing (Kind(..), Problem)
+import Source exposing (Span)
+
+
+type alias Node =
+    { span : Span, type_ : Type }
+
+
+{-| How many parameters each definition has, and the types there are.
+-}
+type alias Known =
+    { parameters : Dict String Int, unions : Dict String Union }
+
+
+{-| -}
+check : Typed -> List Problem
+check { unions, groups } =
+    let
+        definitions =
+            List.concat groups
+
+        known =
+            { unions = unions, parameters = List.map (\one -> ( one.name, List.length one.parameters )) definitions |> Dict.fromList }
+    in
+    List.concatMap grows groups
+        ++ List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
+
+
+notYet : Span -> String -> List Problem
+notYet span what =
+    [ { kind = NotYet, span = span, message = "I do not know " ++ what ++ " yet" } ]
+
+
+{-| No function is a value: each is called right where it is named, with all its arguments.
+-}
+expression : Known -> Expression Node Used about -> List Problem
+expression known (Expression { span, type_ } form) =
+    let
+        again =
+            List.concatMap (expression known)
+
+        here =
+            if isFunction type_ then
+                notYet span "functions that are values"
+
+            else
+                []
+    in
+    here
+        ++
+            (case form of
+                Call (Expression function (Use used)) arguments ->
+                    if takes known used.name == List.length arguments then
+                        comparison known function.span used ++ again arguments
+
+                    else
+                        notYet span "calls with more or fewer arguments than the definition has parameters"
+
+                Call (Expression function _) _ ->
+                    notYet function.span "functions that are values"
+
+                Choose value branches ->
+                    again [ value ] ++ List.concatMap (\( wanted, body ) -> pattern wanted ++ expression known body) branches
+
+                Let definitions body ->
+                    again (List.map .body definitions) ++ again [ body ]
+
+                _ ->
+                    []
+            )
+
+
+takes : Known -> Name -> Int
+takes known name =
+    case name of
+        Here _ ->
+            0
+
+        Top text ->
+            Dict.get text known.parameters |> Maybe.withDefault 0
+
+        Make { constructor } ->
+            List.length constructor.fields
+
+        Primitive Primitive.Negate ->
+            1
+
+        Primitive Primitive.TextOfInt ->
+            1
+
+        Primitive _ ->
+            2
+
+        Compared _ ->
+            2
+
+
+pattern : Pattern Node -> List Problem
+pattern (Pattern { span, type_ } form) =
+    case form of
+        Construct _ parts ->
+            List.concatMap pattern parts
+
+        _ ->
+            if isFunction type_ then
+                notYet span "functions that are values"
+
+            else
+                []
+
+
+isFunction : Type -> Bool
+isFunction type_ =
+    case Type.shape type_ of
+        Type.Applied "->" _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| `==` and its like are for numbers and texts, and `==` for types whose constructors have no parts too.
+-}
+comparison : Known -> Span -> Used -> List Problem
+comparison known span { name, at } =
+    case ( name, List.map Type.shape at ) of
+        ( Compared relation, [ Type.Applied type_ _ ] ) ->
+            let
+                hasNoParts =
+                    Dict.get type_ known.unions |> Maybe.map (.constructors >> List.all (.fields >> List.isEmpty)) |> Maybe.withDefault False
+            in
+            if type_ == "Int" || type_ == "String" || hasNoParts && (relation == Equal || relation == Unequal) then
+                []
+
+            else
+                notYet span ("comparisons of `" ++ type_ ++ "`")
+
+        ( Compared _, _ ) ->
+            notYet span "comparisons of what can have any type"
+
+        _ ->
+            []
+
+
+{-| A definition with a type annotation can be used at another type in its own group. If that type has a part more each time, there would be a copy of the definition for each of endlessly many types. This is so only if it is used at a type
+that has a variable somewhere within.
+-}
+grows : List (Definition String Node Used Scheme) -> List Problem
+grows group =
+    let
+        members =
+            List.map .name group
+
+        isGrowing { name, at } =
+            case name of
+                Top text ->
+                    List.member text members && List.any hasVariableWithin at
+
+                _ ->
+                    False
+    in
+    List.filter (\{ body } -> List.any isGrowing (Meaning.uses body)) group
+        |> List.concatMap (\{ span } -> notYet span "definitions that use each other at larger and larger types")
+
+
+hasVariableWithin : Type -> Bool
+hasVariableWithin type_ =
+    case Type.shape type_ of
+        Type.Applied _ _ ->
+            not (Type.isClosed type_)
+
+        _ ->
+            False

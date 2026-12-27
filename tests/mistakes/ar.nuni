@@ -1,0 +1,16 @@
+module Main exposing (main)
+
+
+type T a
+    = A (T a a)
+
+
+f x =
+    case x of
+        A ->
+            1
+
+
+main : String
+main =
+    "a"

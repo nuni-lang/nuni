@@ -1,0 +1,292 @@
+module Meaning.Unknown exposing
+    ( Type(..), function
+    , Learning, Learned, start, tell
+    , unknown, deeper, variables
+    , Cell(..), known, opened, set, levelOf, lower, within
+    , settle
+    )
+
+{-| Types while they are being found.
+
+At first nobody knows the type of a parameter, so it is an `Unknown` with a number. Each use says something about it, and that is written down in a table: once `Unknown 3` is known to be `Unknown 4 -> Int`, it is that wherever it is.
+
+`Meaning.Unify` finds out what to write, and `Meaning.Scheme` what may stay open.
+
+
+# Types
+
+@docs Type, function
+
+
+# Learning
+
+@docs Learning, Learned, start, tell
+
+
+# Unknowns and variables
+
+@docs unknown, deeper, variables
+
+
+# The table
+
+@docs Cell, known, opened, set, levelOf, lower, within
+
+
+# What was found
+
+@docs settle
+
+-}
+
+import Dict exposing (Dict)
+import Meaning.Type as Type exposing (Shape, Types)
+import Problem exposing (Kind, Problem)
+import Source exposing (Span)
+import State exposing (State, change, each, get, succeed)
+
+
+{-| A `Variable` stands for every type, and is only equal to itself. `Known` is a type without unknowns and variables, which are most: two of those are compared by their numbers, and nobody walks through them.
+
+`Wrong` is what a mistake has. It is equal to every type, so that one mistake is told once.
+
+-}
+type Type
+    = Unknown Int
+    | Applied String (List Type)
+    | Variable Int
+    | Known Type.Type
+    | Wrong
+
+
+{-| The type of a function with these parameters.
+-}
+function : List Type -> Type -> Type
+function parameters result =
+    List.foldr (\from to -> Applied "->" [ from, to ]) result parameters
+
+
+
+-- LEARNING
+
+
+{-| -}
+type alias Learning a =
+    State Learned a
+
+
+{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. The last problem is the first.
+-}
+type alias Learned =
+    { cells : List Cell, level : Int, variables : Int, types : Types, problems : List Problem }
+
+
+{-| Nothing is known yet, but these types exist and these problems were found.
+-}
+start : Types -> List Problem -> Learned
+start types problems =
+    { cells = [], level = 0, variables = 0, types = types, problems = problems }
+
+
+{-| -}
+tell : Kind -> Span -> String -> Learning ()
+tell kind span message =
+    change (\learned -> { learned | problems = { kind = kind, span = span, message = message } :: learned.problems })
+
+
+{-| A new unknown.
+-}
+unknown : Learning Type
+unknown =
+    do
+        { cells, level } <- get
+        change (\learned -> { learned | cells = List.push (Open level) learned.cells })
+        succeed (Unknown (List.length cells))
+
+
+{-| So many new variables.
+-}
+variables : Int -> Learning (List Int)
+variables count =
+    do
+        before <- get
+        change (\learned -> { learned | variables = learned.variables + count })
+        succeed (List.range before.variables (before.variables + count - 1))
+
+
+{-| What is learned within a definition.
+-}
+deeper : Learning a -> Learning a
+deeper inside =
+    do
+        change (\learned -> { learned | level = learned.level + 1 })
+        a <- inside
+        change (\learned -> { learned | level = learned.level - 1 })
+        succeed a
+
+
+
+-- THE TABLE
+
+
+{-| What is known of an unknown. An `Open` one has its level, for which see `Meaning.Scheme`.
+-}
+type Cell
+    = Open Int
+    | Is Type
+
+
+{-| What is known of the outside of a type.
+-}
+known : Type -> Learning Type
+known type_ =
+    case type_ of
+        Unknown i ->
+            do
+                { cells } <- get
+                case List.get i cells of
+                    Just (Is other) ->
+                        known other
+
+                    _ ->
+                        succeed type_
+
+        _ ->
+            succeed type_
+
+
+{-| A known type with its outside to see.
+-}
+opened : Type.Type -> Type
+opened type_ =
+    case Type.shape type_ of
+        Type.Applied name parts ->
+            Applied name (List.map Known parts)
+
+        Type.Variable n ->
+            Variable n
+
+        Type.Mistaken ->
+            Wrong
+
+
+{-| -}
+set : Int -> Cell -> Learning ()
+set i cell =
+    change (\learned -> { learned | cells = List.set i cell learned.cells })
+
+
+cellOf : Int -> Learning Cell
+cellOf i =
+    do
+        { cells } <- get
+        succeed (List.get i cells |> Maybe.withDefault (Is Wrong))
+
+
+{-| How many definitions deep an unknown was made, if it is open.
+-}
+levelOf : Int -> Learning (Maybe Int)
+levelOf i =
+    do
+        cell <- cellOf i
+        case cell of
+            Open level ->
+                succeed (Just level)
+
+            Is _ ->
+                succeed Nothing
+
+
+{-| An unknown is known this far out too.
+-}
+lower : Int -> Int -> Learning ()
+lower level i =
+    do
+        found <- levelOf i
+        if Maybe.withDefault level found > level then
+            set i (Open level)
+
+        else
+            succeed ()
+
+
+{-| The open unknowns in a type, each once. The same unknown may be there a billion times, so where we have been is remembered.
+-}
+within : Type -> Learning (List Int)
+within type_ =
+    do
+        { cells } <- get
+        let
+            visit : Type -> ( Dict Int (), List Int ) -> ( Dict Int (), List Int )
+            visit part ( seen, open ) =
+                case part of
+                    Unknown i ->
+                        if Dict.member i seen then
+                            ( seen, open )
+
+                        else
+                            case List.get i cells of
+                                Just (Is other) ->
+                                    visit other ( Dict.insert i () seen, open )
+
+                                _ ->
+                                    ( Dict.insert i () seen, i :: open )
+
+                    Applied _ parts ->
+                        List.foldl visit ( seen, open ) parts
+
+                    _ ->
+                        ( seen, open )
+        succeed (visit type_ ( Dict.empty, [] ) |> Tuple.second |> List.reverse)
+
+
+
+-- WHAT WAS FOUND
+
+
+{-| The type that was found, once all is known that will be.
+
+An unknown that is still open can be any type, as nothing depends on it: in `Nothing == Nothing`, nobody asks of what. It becomes the type `_`.
+
+-}
+settle : Type -> Learning Type.Type
+settle type_ =
+    let
+        shaped : Shape -> Learning Type.Type
+        shaped shape =
+            do
+                { types } <- get
+                let
+                    ( made, after ) =
+                        State.run types (Type.make shape)
+                change (\learned -> { learned | types = after })
+                succeed made
+    in
+    case type_ of
+        Known found ->
+            succeed found
+
+        Variable n ->
+            shaped (Type.Variable n)
+
+        Applied name parts ->
+            do
+                found <- each settle parts
+                shaped (Type.Applied name found)
+
+        Wrong ->
+            shaped Type.Mistaken
+
+        Unknown i ->
+            do
+                cell <- cellOf i
+                case cell of
+                    Is other ->
+                        do
+                            found <- settle other
+                            -- It is not walked through again.
+                            set i (Is (Known found))
+                            succeed found
+
+                    Open _ ->
+                        shaped (Type.Applied "_" [])

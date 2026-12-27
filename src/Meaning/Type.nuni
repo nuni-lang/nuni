@@ -1,0 +1,197 @@
+module Meaning.Type exposing (Type, Shape(..), shape, isClosed, Types, none, make, number, toString)
+
+{-| Types, once they are known.
+
+A type can be small and still endless to write out. After
+
+    b = ( a, a )
+    c = ( b, b )
+    d = ( c, c )
+
+the type of `d` has eight parts, and thirty such lines give a billion. But only thirty of them are different. So each type is made once and has a number, and who needs it again gets the same one: this
+is called _hash consing_ (Jean-Christophe Filliâtre and Sylvain Conchon, _Type-safe modular hash-consing_, 2006). Two types are equal if their numbers are, however large they are, and who
+walks through a type can remember by its number where they have been.
+
+Only who makes types needs `Types`, the table of all there are. To read one is an ordinary `case`:
+
+    case Type.shape type_ of
+        Applied "Maybe" [ inner ] -> …
+
+@docs Type, Shape, shape, number, isClosed
+
+
+# Making types
+
+@docs Types, none, make
+
+
+# For messages
+
+@docs toString
+
+-}
+
+import Dict exposing (Dict)
+import State exposing (State)
+
+
+{-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
+-}
+type Type
+    = Type Int Bool Shape
+
+
+{-| A type is a name with its arguments, or `Mistaken` if there is a mistake that was told. A function is `Applied "->" [ from, to ]`, for one parameter after the other. The number of a variable is unique within a definition of the module.
+-}
+type Shape
+    = Applied String (List Type)
+    | Variable Int
+    | Mistaken
+
+
+{-| -}
+shape : Type -> Shape
+shape (Type _ _ outside) =
+    outside
+
+
+{-| -}
+number : Type -> Int
+number (Type n _ _) =
+    n
+
+
+{-| Whether it is only equal to itself, as nothing in it is a variable or mistaken.
+-}
+isClosed : Type -> Bool
+isClosed (Type _ closed _) =
+    closed
+
+
+{-| All types there are so far. As the parts of a type are made before it, their numbers and its name say which it is.
+-}
+type Types
+    = Types (Dict ( String, List Int ) Type)
+
+
+{-| -}
+none : Types
+none =
+    Types Dict.empty
+
+
+{-| The type of this shape.
+-}
+make : Shape -> State Types Type
+make outside =
+    State.State
+        (\(Types known) ->
+            let
+                key =
+                    keyOf outside
+            in
+            case Dict.get key known of
+                Just type_ ->
+                    ( type_, Types known )
+
+                Nothing ->
+                    let
+                        type_ =
+                            Type (Dict.size known) (closes outside) outside
+                    in
+                    ( type_, Types (Dict.insert key type_ known) )
+        )
+
+
+closes : Shape -> Bool
+closes outside =
+    case outside of
+        Applied _ arguments ->
+            List.all isClosed arguments
+
+        _ ->
+            False
+
+
+{-| No type has the name of a variable, as names of types are never empty.
+-}
+keyOf : Shape -> ( String, List Int )
+keyOf outside =
+    case outside of
+        Applied name arguments ->
+            ( name, List.map number arguments )
+
+        Variable n ->
+            ( "", [ n ] )
+
+        Mistaken ->
+            ( "", [] )
+
+
+{-| As a person writes it. The variables are `a`, `b` and so on, and after `z` comes `a1`.
+
+What is more than five types deep is only `…`. Nobody reads that, and it could have a billion parts.
+
+-}
+toString : Type -> String
+toString =
+    written 5
+
+
+written : Int -> Type -> String
+written depth type_ =
+    case shape type_ of
+        Mistaken ->
+            "_"
+
+        Variable n ->
+            (Char.fromCode (Char.toCode 'a' + modBy 26 n) |> String.fromChar)
+                ++
+                    (if n < 26 then
+                        ""
+
+                     else
+                        String.fromInt (n // 26)
+                    )
+
+        Applied "->" [ from, to ] ->
+            (if isFunction from then
+                inParentheses depth from
+
+             else
+                written depth from
+            )
+                ++ " -> "
+                ++ written depth to
+
+        Applied name arguments ->
+            String.join " " (name :: List.map (argument depth) arguments)
+
+
+argument : Int -> Type -> String
+argument depth type_ =
+    case shape type_ of
+        Applied _ (_ :: _) ->
+            inParentheses depth type_
+
+        _ ->
+            written depth type_
+
+
+inParentheses : Int -> Type -> String
+inParentheses depth type_ =
+    if depth == 0 then
+        "…"
+
+    else
+        "(" ++ written (depth - 1) type_ ++ ")"
+
+
+isFunction : Type -> Bool
+isFunction type_ =
+    case shape type_ of
+        Applied "->" _ ->
+            True
+
+        _ ->
+            False

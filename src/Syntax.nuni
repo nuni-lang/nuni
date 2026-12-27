@@ -1,0 +1,117 @@
+module Syntax exposing
+    ( Module, Declaration(..), Definition, Union, Constructor, Name
+    , Expression(..), Form(..), Pattern(..), PatternForm(..)
+    , Type(..), TypeForm(..)
+    )
+
+{-| The first language: what is written in a file.
+
+It is a tree of the file, before anybody asked what a name means. `a + b * c` is still a row of operands, and `foo` may be anything or nothing. A node has its span, and all else that is in the
+file, such as comments, is in the words between the spans (`Syntax.Word`).
+
+Where the text makes no sense the tree says so and goes on: `Broken` stands for what should be there. So one mistake does not hide the next, and an editor has a tree while somebody types.
+
+
+# A file
+
+@docs Module, Declaration, Definition, Union, Constructor, Name
+
+
+# Expressions and patterns
+
+@docs Expression, Form, Pattern, PatternForm
+
+
+# Types
+
+@docs Type, TypeForm
+
+-}
+
+import Source exposing (Span)
+
+
+{-| -}
+type alias Module =
+    { name : String, declarations : List Declaration }
+
+
+{-| -}
+type Declaration
+    = Define Definition
+    | Declare Union
+    | BrokenDeclaration
+
+
+{-| A name where it is made, or an operator where it is used.
+-}
+type alias Name =
+    { span : Span, text : String }
+
+
+{-| `name : annotation` and `name parameters = body`, at the top of a file or in a `let`.
+-}
+type alias Definition =
+    { annotation : Maybe Type, name : Name, parameters : List Pattern, body : Expression }
+
+
+{-| `type Name parameters = Constructor …`
+-}
+type alias Union =
+    { name : Name, parameters : List Name, constructors : List Constructor }
+
+
+{-| -}
+type alias Constructor =
+    { name : Name, fields : List Type }
+
+
+{-| -}
+type Expression
+    = Expression Span Form
+
+
+{-| A name has the module it is said to be from, as in `String.fromInt`.
+
+`Operators` has the first operand, and then each operator with the operand after it. Which of them belong together is a question of what the operators mean.
+
+-}
+type Form
+    = Whole Int
+    | Text String
+    | Variable (Maybe String) String
+    | Call Expression (List Expression)
+    | Negate Expression
+    | Operators Expression (List ( Name, Expression ))
+    | If Expression Expression Expression
+    | Case Expression (List ( Pattern, Expression ))
+    | Let (List Definition) Expression
+    | Broken
+
+
+{-| -}
+type Pattern
+    = Pattern Span PatternForm
+
+
+{-| -}
+type PatternForm
+    = Anything
+    | Bind String
+    | Construct (Maybe String) String (List Pattern)
+    | WholePattern Int
+    | TextPattern String
+    | BrokenPattern
+
+
+{-| -}
+type Type
+    = Type Span TypeForm
+
+
+{-| -}
+type TypeForm
+    = TypeVariable String
+    | Named (Maybe String) String (List Type)
+    | Arrow Type Type
+    | BrokenType

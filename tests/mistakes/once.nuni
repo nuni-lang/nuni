@@ -1,0 +1,28 @@
+module Main exposing (main)
+
+
+type M a
+    = N
+    | J a
+
+
+i x =
+    x
+
+
+f =
+    let
+        n =
+            i N
+    in
+    case n of
+        J 1 ->
+            n
+
+        _ ->
+            J "a"
+
+
+main : String
+main =
+    "a"

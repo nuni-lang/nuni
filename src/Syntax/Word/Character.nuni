@@ -1,0 +1,45 @@
+module Syntax.Word.Character exposing (count, isBlank, isInName, isOperator)
+
+{-| Which characters words are made of.
+
+@docs count, isBlank, isInName, isOperator
+
+-}
+
+
+{-| How many characters at the start are of this kind.
+-}
+count : (Char -> Bool) -> String -> Int
+count isWanted text =
+    let
+        from n rest =
+            case String.uncons rest of
+                Just ( c, others ) ->
+                    if isWanted c then
+                        from (n + 1) others
+
+                    else
+                        n
+
+                Nothing ->
+                    n
+    in
+    from 0 text
+
+
+{-| -}
+isBlank : Char -> Bool
+isBlank c =
+    c == ' ' || c == '\n' || c == '\u{000D}'
+
+
+{-| -}
+isInName : Char -> Bool
+isInName c =
+    Char.isAlphaNum c || c == '_'
+
+
+{-| -}
+isOperator : Char -> Bool
+isOperator c =
+    String.contains (String.fromChar c) "+-*/=.<>:&|^?%!"

@@ -1,0 +1,174 @@
+module Syntax.Word.Literal exposing (number, quoted)
+
+{-| Reads the words that stand for a value: numbers and texts. Each function gets the text from where the word begins, and gives the word and how many characters it has.
+
+@docs number, quoted
+
+-}
+
+import Problem exposing (Kind(..))
+import Syntax.Token exposing (Token(..))
+import Syntax.Word.Character exposing (count, isInName)
+
+
+
+-- NUMBERS
+
+
+{-| Digits, or `0x` and hexadecimal ones. All characters that could belong to a number are taken, so that `12ab` is one wrong word and not two right ones.
+-}
+number : String -> ( Token, Int )
+number text =
+    let
+        size =
+            count isInName text
+
+        digits =
+            String.left size text
+
+        isFraction =
+            case String.dropLeft size text |> String.left 2 |> String.toList of
+                [ '.', c ] ->
+                    Char.isDigit c
+
+                _ ->
+                    False
+    in
+    if isFraction || String.all Char.isDigit (String.replace "e" "" digits) && String.contains "e" digits then
+        ( Unreadable NotYet "I do not know numbers with a fraction or an exponent yet", size )
+
+    else if String.startsWith "0x" digits then
+        ( hexadecimal (String.dropLeft 2 digits), size )
+
+    else if not (String.all Char.isDigit digits) then
+        ( Unreadable BadNumber ("`" ++ digits ++ "` is no number, and a name cannot begin with a digit"), size )
+
+    else if String.startsWith "0" digits && size > 1 then
+        ( Unreadable BadNumber "A number does not begin with a 0", size )
+
+    else
+        case String.toInt digits of
+            Just n ->
+                ( Number n, size )
+
+            Nothing ->
+                ( if digits == "9223372036854775808" then
+                    Smallest
+
+                  else
+                    Unreadable BadNumber "This number is too large for an `Int`, which has 64 bits"
+                , size
+                )
+
+
+{-| The digits are the bits of an `Int`, so the largest one is -1.
+-}
+hexadecimal : String -> Token
+hexadecimal digits =
+    if String.isEmpty digits || not (String.all Char.isHexDigit digits) then
+        Unreadable BadNumber "After `0x` I need hexadecimal digits"
+
+    else if count (\c -> c == '0') digits + 16 < String.length digits then
+        Unreadable BadNumber "This number is too large for an `Int`, which has 64 bits"
+
+    else
+        Number (String.foldl (\c n -> 16 * n + digitOf c) 0 digits)
+
+
+digitOf : Char -> Int
+digitOf c =
+    if Char.isDigit c then
+        Char.toCode c - Char.toCode '0'
+
+    else
+        Char.toCode (Char.toLower c) - Char.toCode 'a' + 10
+
+
+
+-- TEXTS
+
+
+{-| A text on one line, with its quotes. `read` has what it says so far.
+-}
+quoted : String -> ( Token, Int )
+quoted text =
+    let
+        go : String -> Int -> String -> ( Token, Int )
+        go read size rest =
+            case String.uncons rest of
+                Just ( '"', _ ) ->
+                    ( Quoted read, size + 1 )
+
+                Just ( '\\', after ) ->
+                    case escape after of
+                        Just ( c, length ) ->
+                            go (read ++ String.fromChar c) (size + 1 + length) (String.dropLeft length after)
+
+                        Nothing ->
+                            ( Unreadable UnknownEscape "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}`", size + 1 )
+
+                Just ( c, after ) ->
+                    if c == '\n' then
+                        endless size
+
+                    else
+                        go (read ++ String.fromChar c) (size + 1) after
+
+                Nothing ->
+                    endless size
+
+        endless size =
+            ( Unreadable EndlessString "This text has no end: `\"` is missing", size )
+    in
+    if String.startsWith "\"\"\"" text then
+        ( Unreadable NotYet "I do not know texts of several lines yet", 3 )
+
+    else
+        go "" 1 (String.dropLeft 1 text)
+
+
+{-| The character that is meant by what follows a `\`, and the length of that.
+-}
+escape : String -> Maybe ( Char, Int )
+escape text =
+    case String.left 1 text of
+        "n" ->
+            Just ( '\n', 1 )
+
+        "r" ->
+            Just ( '\u{000D}', 1 )
+
+        "t" ->
+            Just ( '\t', 1 )
+
+        "\"" ->
+            Just ( '"', 1 )
+
+        "'" ->
+            Just ( '\'', 1 )
+
+        "\\" ->
+            Just ( '\\', 1 )
+
+        "u" ->
+            let
+                digits =
+                    String.dropLeft 2 text |> String.left 7 |> String.split "}" |> List.head |> Maybe.withDefault ""
+
+                size =
+                    String.length digits
+
+                value =
+                    String.foldl (\c n -> 16 * n + digitOf c) 0 digits
+
+                isHalf =
+                    value >= 0xD800 && value <= 0xDFFF
+            in
+            if String.startsWith "u{" text && size >= 4 && size <= 6 && String.all Char.isHexDigit digits && value <= 0x0010FFFF && not isHalf then
+                Just ( Char.fromCode value, size + 3 )
+
+            else
+                Nothing
+
+        _ ->
+            Nothing

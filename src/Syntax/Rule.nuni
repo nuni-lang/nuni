@@ -1,0 +1,190 @@
+module Syntax.Rule exposing (taking, broken, mark, word, several, separated, inParentheses, lowerName, upperName, isLower)
+
+{-| What many rules of the grammar are made of.
+
+A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `inParentheses` are the `{ }`, the lists and the parentheses in the notation of the specification.
+
+@docs taking, broken, mark, word, several, separated, inParentheses, lowerName, upperName, isLower
+
+-}
+
+import Problem exposing (Kind(..))
+import State exposing (succeed)
+import Syntax exposing (Name)
+import Syntax.Reader as Reader exposing (Reader, fail, look, spanned, take)
+import Syntax.Token exposing (Mark(..), Token(..))
+
+
+{-| Takes the next word, which has been looked at.
+-}
+taking : a -> Reader a
+taking a =
+    do
+        take
+        succeed a
+
+
+broken : Kind -> String -> a -> Reader a
+broken kind message a =
+    do
+        fail kind message
+        succeed a
+
+
+
+-- WORDS AND SIGNS
+
+
+mark : Mark -> String -> Reader ()
+mark wanted message =
+    do
+        found <- look
+        case ( found, sign wanted ) of
+            ( Just (Operator signs), Just text ) ->
+                if String.startsWith text signs then
+                    Reader.takeSign (String.length text)
+
+                else
+                    fail Syntax message
+
+            _ ->
+                expect (Mark wanted) message
+
+
+{-| The marks that an operator can touch, as in `x=-1`.
+-}
+sign : Mark -> Maybe String
+sign wanted =
+    case wanted of
+        Equals ->
+            Just "="
+
+        Arrow ->
+            Just "->"
+
+        _ ->
+            Nothing
+
+
+word : String -> String -> Reader ()
+word wanted message =
+    expect (Lower Nothing wanted) message
+
+
+expect : Token -> String -> Reader ()
+expect wanted message =
+    do
+        found <- look
+        if found == Just wanted then
+            take
+
+        else
+            fail Syntax message
+
+
+
+-- NAMES
+
+
+lowerName : Reader Name
+lowerName =
+    called isLower "expected a name with a small letter"
+
+
+upperName : Reader Name
+upperName =
+    called (\token -> not (isLower token)) "expected a name with a capital letter"
+
+
+called : (Token -> Bool) -> String -> Reader Name
+called isWanted message =
+    do
+        found <- look
+        ( span, text ) <-
+            spanned
+                (case found of
+                    Just ((Lower Nothing text) as token) ->
+                        if isWanted token then
+                            taking text
+
+                        else
+                            broken Syntax message ""
+
+                    Just ((Upper Nothing text) as token) ->
+                        if isWanted token then
+                            taking text
+
+                        else
+                            broken Syntax message ""
+
+                    _ ->
+                        broken Syntax message ""
+                )
+        succeed { span = span, text = text }
+
+
+isLower : Token -> Bool
+isLower token =
+    case token of
+        Lower Nothing _ ->
+            True
+
+        _ ->
+            False
+
+
+
+-- RULES MADE OF RULES
+
+
+{-| As many as there are, as long as the next word can begin one.
+-}
+several : (Token -> Bool) -> Reader a -> Reader (List a)
+several starts one =
+    do
+        next <- look
+        if Maybe.map starts next == Just True then
+            do
+                first <- one
+                others <- several starts one
+                succeed (first :: others)
+
+        else
+            succeed []
+
+
+separated : Token -> Reader a -> Reader (List a)
+separated separator one =
+    do
+        first <- one
+        next <- look
+        if next == Just separator then
+            do
+                take
+                others <- separated separator one
+                succeed (first :: others)
+
+        else
+            succeed [ first ]
+
+
+{-| "(" … ")". What has a comma or nothing in it is something else, which this compiler does not know.
+-}
+inParentheses : String -> Reader a -> Reader a
+inParentheses others one =
+    do
+        take
+        first <- look
+        if first == Just (Mark Close) then
+            fail NotYet "I do not know `()` yet"
+
+        else
+            succeed ()
+        inner <- one
+        next <- look
+        if next == Just (Mark Comma) then
+            fail NotYet ("I do not know " ++ others ++ " yet")
+
+        else
+            mark Close "expected `)`, or an operator"
+        succeed inner

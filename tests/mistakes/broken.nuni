@@ -1,0 +1,31 @@
+module Main exposing (main)
+
+
+-- The other compiler stops at the first mistake of a definition. The one in the second branch is another.
+-- instead: 1001 16:1
+-- instead: 1001 19:13
+-- instead: 1001 25:1
+-- instead: 1001 29:1
+
+
+f x =
+    if x then
+        1
+
+
+g y =
+    case y of
+        1 ->
+            )
+
+        _ ->
+            2 +
+
+
+h =
+    (1
+
+
+main : String
+main =
+    "a"

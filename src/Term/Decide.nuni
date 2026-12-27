@@ -1,0 +1,245 @@
+module Term.Decide exposing (Row, Test(..), decide, Numbering, fresh)
+
+{-| Makes questions of patterns.
+
+A `case` says what its values look like, and a processor can only look at one number at a time. So
+
+    case ( a, b ) of                    switch tag a
+        ( Nothing, _ ) -> x                 0 -> go to x
+        ( _, Nothing ) -> y                 1 -> switch tag b
+        ( Just n, Just m ) -> z                      0 -> go to y
+                                                     1 -> go to z, with the parts of a and b
+
+This is a decision tree (Luc Maranget, _Compiling pattern matching to good decision trees_, 2008). It never asks the same thing twice. We take what the first row wants to know, and for each answer that some row has to it we go on
+with the rows that allow this answer. A row that does not care stays for every answer. So a row can end up in several places, and that is why a branch is not copied there, but gone to.
+
+@docs Row, Test, decide, Numbering, fresh
+
+-}
+
+import Layout exposing (Layout, Shape)
+import Primitive exposing (Primitive(..), Relation(..))
+import Set exposing (Set)
+import State exposing (State, change, each, get, succeed)
+import Term exposing (Local, Term(..))
+
+
+{-| A branch: what still has to be so for it, which names it has for which values, and its number.
+-}
+type alias Row =
+    { tests : List ( Local, Test ), names : List ( Int, Local ), branch : Int }
+
+
+{-| What a pattern wants to know of a value. `Named` wants nothing, and says by which number the program knows the value.
+
+`IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with the tests for their parts. `among` is how many answers there are, if they come to an end.
+
+-}
+type Test
+    = Always
+    | Named Int
+    | IsText String
+    | IsNumber { number : Int, among : Maybe Int }
+    | IsMade { shape : Shape, among : Int } (List Test)
+
+
+{-| Steps that need new names. What else they share is their business.
+-}
+type alias Numbering shared a =
+    State { shared | next : Int } a
+
+
+{-| A new name.
+-}
+fresh : String -> Layout -> Numbering shared Local
+fresh text layout =
+    do
+        { next } <- get
+        change (\shared -> { shared | next = next + 1 })
+        succeed { number = next, text = text, layout = layout }
+
+
+{-| The term that goes to the branch of the first row whose tests are all true. It gives the branch the values of its names, in the order in which `namesOf` has them. If there are no rows, no value comes here, and there is no term.
+-}
+decide : (Int -> List Int) -> List Row -> Numbering shared (Maybe Term)
+decide namesOf rows =
+    case List.map simplify rows of
+        [] ->
+            succeed Nothing
+
+        first :: others ->
+            case first.tests of
+                [] ->
+                    succeed (Just (Go first.branch (List.filterMap (valueOf first.names) (namesOf first.branch))))
+
+                ( value, test ) :: _ ->
+                    ask namesOf value test (first :: others)
+
+
+{-| Without the tests that are always true.
+-}
+simplify : Row -> Row
+simplify row =
+    let
+        add ( value, test ) before =
+            case test of
+                Always ->
+                    before
+
+                Named name ->
+                    { before | names = ( name, value ) :: before.names }
+
+                _ ->
+                    { before | tests = ( value, test ) :: before.tests }
+    in
+    List.foldr add { row | tests = [] } row.tests
+
+
+valueOf : List ( Int, Local ) -> Int -> Maybe Term
+valueOf names wanted =
+    List.find (\( name, _ ) -> name == wanted) names |> Maybe.map (Tuple.second >> Get)
+
+
+{-| Asks about this value, of which the first row wants to know `test`.
+-}
+ask : (Int -> List Int) -> Local -> Test -> List Row -> Numbering shared (Maybe Term)
+ask namesOf value test rows =
+    let
+        tests =
+            List.filterMap (testOf value) rows
+
+        -- The rows that do not care, for all answers that no row has.
+        others =
+            decide namesOf (List.filter (\row -> testOf value row == Nothing) rows)
+
+        answer known =
+            do
+                parts <- each (fresh value.text) (partsOf known)
+                found <- decide namesOf (List.filterMap (assume value known parts) rows)
+                succeed (Maybe.map (\term -> ( numberOf known, withParts value known parts term )) found)
+
+        switch question among =
+            let
+                known =
+                    distinct Set.empty tests
+            in
+            do
+                found <- each answer known
+                rest <-
+                    if among == Just (List.length known) then
+                        succeed Nothing
+
+                    else
+                        others
+                succeed (Just (Switch question (List.filterMap identity found) rest))
+    in
+    case test of
+        -- There is no number for each text, so all we can ask is whether it is this one.
+        IsText text ->
+            do
+                yes <- answer test
+                no <- decide namesOf (List.filter (\row -> not (Maybe.map (isSame test) (testOf value row) == Just True)) rows)
+                succeed (Just (Switch (Primitive (CompareText Equal) [ Get value, Text text ]) (List.filterMap identity [ yes ]) no))
+
+        IsNumber { among } ->
+            switch (Get value) among
+
+        IsMade { among } _ ->
+            switch (Tag (Get value)) (Just among)
+
+        _ ->
+            succeed Nothing
+
+
+testOf : Local -> Row -> Maybe Test
+testOf value row =
+    List.find (\( other, _ ) -> other.number == value.number) row.tests |> Maybe.map Tuple.second
+
+
+{-| What a row still asks if this is known of the value, whose parts have these names. There is none if the row wants something else.
+-}
+assume : Local -> Test -> List Local -> Row -> Maybe Row
+assume value known parts row =
+    let
+        others =
+            List.filter (\( other, _ ) -> other.number /= value.number) row.tests
+    in
+    case testOf value row of
+        Nothing ->
+            Just row
+
+        Just test ->
+            case ( isSame known test, test ) of
+                ( False, _ ) ->
+                    Nothing
+
+                ( True, IsMade _ inner ) ->
+                    Just { row | tests = List.map2 Tuple.pair parts inner ++ others }
+
+                ( True, _ ) ->
+                    Just { row | tests = others }
+
+
+{-| Whether two tests want the same answer, whatever they want of the parts.
+-}
+isSame : Test -> Test -> Bool
+isSame one other =
+    case ( one, other ) of
+        ( IsText a, IsText b ) ->
+            a == b
+
+        _ ->
+            numberOf one == numberOf other
+
+
+{-| The first test for each answer. `seen` are the answers that came before.
+-}
+distinct : Set Int -> List Test -> List Test
+distinct seen tests =
+    case tests of
+        [] ->
+            []
+
+        test :: others ->
+            if Set.member (numberOf test) seen then
+                distinct seen others
+
+            else
+                test :: distinct (Set.insert (numberOf test) seen) others
+
+
+{-| The answer as a processor has it. The question about a text is whether it is this one, and the answer is `True`.
+-}
+numberOf : Test -> Int
+numberOf test =
+    case test of
+        IsNumber { number } ->
+            number
+
+        IsMade { shape } _ ->
+            shape.tag
+
+        _ ->
+            1
+
+
+partsOf : Test -> List Layout
+partsOf test =
+    case test of
+        IsMade { shape } _ ->
+            shape.parts
+
+        _ ->
+            []
+
+
+{-| Gives the parts of the value their names.
+-}
+withParts : Local -> Test -> List Local -> Term -> Term
+withParts value test parts body =
+    case test of
+        IsMade { shape } _ ->
+            List.indexedMap (\i part -> Let part (Part shape i (Get value))) parts |> List.foldr (\bind -> bind) body
+
+        _ ->
+            body

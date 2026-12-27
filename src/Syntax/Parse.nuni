@@ -1,0 +1,181 @@
+module Syntax.Parse exposing (parse)
+
+{-| Makes a tree of the words, by the grammar of chapter 3 of the specification.
+
+Each rule of the grammar is a function here, which looks at the next word to choose, and calls the functions of the rules it is made of: this is _recursive descent_. The rule stands above it in the notation of the
+specification, where `[ ]` is what may be missing, `{ }` what may be there several times, and a word in quotes stands for itself.
+
+Here are the rules for a file and what is declared in it. Those for types, patterns and expressions are in modules of their own, below this one, and `Syntax.Rule` has what they share.
+
+Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and the words do not fit, a function calls `fail` and gives something `Broken`.
+
+@docs parse
+
+-}
+
+import Problem exposing (Kind(..), Problem)
+import State exposing (succeed)
+import Syntax exposing (..)
+import Syntax.Parse.Expression exposing (definition)
+import Syntax.Parse.Type exposing (startsType, typeTerm)
+import Syntax.Reader as Reader exposing (Reader, block, fail, look, take, unless)
+import Syntax.Rule exposing (isLower, lowerName, mark, separated, several, upperName, word)
+import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Word as Word
+
+
+{-| The tree of a file, and its mistakes.
+-}
+parse : String -> ( Module, List Problem )
+parse source =
+    Reader.read file (Word.words source)
+
+
+
+-- A FILE
+
+
+{-| File = [ Header ] { Declaration }. Everything in a file is an item of one block at the first column.
+-}
+file : Reader Module
+file =
+    do
+        parts <- block 1 (\_ -> True) part
+        left <- look
+        unless (left == Nothing) Syntax "expected this at the start of the line, as everything before it"
+        case parts of
+            (Header name) :: rest ->
+                succeed { name = name, declarations = List.filterMap declared rest }
+
+            _ ->
+                succeed { name = "Main", declarations = List.filterMap declared parts }
+
+
+type Part
+    = Header String
+    | Declaration Declaration
+
+
+part : Reader Part
+part =
+    do
+        first <- look
+        at <- Reader.column
+        unless (at == 1) Indentation "expected this at the start of the line"
+        found <-
+            if first == Just (Lower Nothing "module") then
+                header
+
+            else
+                do
+                    one <- declaration
+                    succeed (Declaration one)
+        left <- look
+        unless (left == Nothing) Syntax "I got stuck here: this does not continue the declaration"
+        succeed found
+
+
+declared : Part -> Maybe Declaration
+declared one =
+    case one of
+        Declaration found ->
+            Just found
+
+        Header _ ->
+            Nothing
+
+
+{-| Header = "module" upper "exposing" "(" ( ".." | lower ) ")"
+-}
+header : Reader Part
+header =
+    do
+        take
+        found <- look
+        case found of
+            Just (Upper home name) ->
+                do
+                    unless (home == Nothing && name == "Main") NotYet "I only know a module `Main` yet"
+                    take
+                    word "exposing" "expected `exposing` after the name of the module"
+                    mark Open "expected `(` and the names that others may use"
+                    exposed <- look
+                    unless (exposed == Just (Operator "..") || exposed == Just (Lower Nothing "main")) NotYet "I only know a module that exposes `main` or `..` yet"
+                    take
+                    mark Close "expected `)`"
+                    succeed (Header name)
+
+            _ ->
+                do
+                    fail Syntax "expected the name of the module"
+                    succeed (Header "Main")
+
+
+
+-- DECLARATIONS
+
+
+{-| Declaration = "type" Union | Definition
+-}
+declaration : Reader Declaration
+declaration =
+    do
+        found <- look
+        case found of
+            Just (Lower Nothing "type") ->
+                do
+                    take
+                    declaring <- union
+                    succeed (Maybe.map Declare declaring |> Maybe.withDefault BrokenDeclaration)
+
+            Just (Lower Nothing name) ->
+                if List.member name [ "import", "class", "instance", "module" ] then
+                    do
+                        fail NotYet ("I do not know `" ++ name ++ "` yet")
+                        succeed BrokenDeclaration
+
+                else
+                    do
+                        defining <- definition
+                        succeed (Define defining)
+
+            _ ->
+                do
+                    fail Syntax "expected a declaration, such as `name = …`"
+                    succeed BrokenDeclaration
+
+
+{-| Union = upper { lower } "=" Constructor { "|" Constructor }
+-}
+union : Reader (Maybe Union)
+union =
+    do
+        found <- look
+        case found of
+            Just (Upper Nothing _) ->
+                do
+                    name <- upperName
+                    parameters <- several isLower lowerName
+                    mark Equals "expected `=` and the constructors of the type"
+                    constructors <- separated (Mark Bar) constructor
+                    succeed (Just { name = name, parameters = parameters, constructors = constructors })
+
+            Just (Lower Nothing "alias") ->
+                do
+                    fail NotYet "I do not know `type alias` yet"
+                    succeed Nothing
+
+            _ ->
+                do
+                    fail Syntax "expected the name of the type, which begins with a capital letter"
+                    succeed Nothing
+
+
+{-| Constructor = upper { TypeTerm }
+-}
+constructor : Reader Constructor
+constructor =
+    do
+        name <- upperName
+        fields <- several startsType typeTerm
+        succeed { name = name, fields = fields }

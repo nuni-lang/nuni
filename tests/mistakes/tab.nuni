@@ -1,0 +1,10 @@
+module Main exposing (main)
+
+
+f =
+	1
+
+
+main : String
+main =
+    "a"

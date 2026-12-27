@@ -1,0 +1,32 @@
+module Main exposing (main)
+
+-- A long loop, a text with all that C could misread, and a deep structure that is freed at once.
+
+
+type Nat
+    = Zero
+    | After Nat
+
+
+build : Int -> Nat -> Nat
+build n nat =
+    if n == 0 then
+        nat
+
+    else
+        build (n - 1) (After nat)
+
+
+count : Int -> Nat -> Int
+count n nat =
+    case nat of
+        Zero ->
+            n
+
+        After rest ->
+            count (n + 1) rest
+
+
+main : String
+main =
+    String.fromInt (count 0 (build 300000 Zero)) ++ "\t\"\\ ??/ \u{00e9}1 é 7 % \u{0001}2 𝄞"

@@ -1,0 +1,129 @@
+module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd)
+
+{-| The last language: in which order it is done, and who holds which value.
+
+A function is a few blocks. Each has steps, one after the other, and an end that says where to go on. A step does one thing to values that are there already, so nothing is left of an expression within another one:
+
+    orZero m =                          orZero ( m ):
+        switch tag m                        0:  t = tag m
+            1 -> part 0 m                       branch t: 1 -> 1, 0 -> 2
+            0 -> 0                          1:  n = part 0 m
+                                                return n
+                                            2:  return 0
+
+This is _A-normal form_ (Cormac Flanagan and others, _The essence of compiling with continuations_, 1993), with blocks that take parameters where others would write φ.
+
+There are two versions. The steps of the first are plain, and nobody cares about memory. In the second, which comes from `Block.Count`, each step is `Counted`: it is one of the plain ones, or it says that a value has one holder more or one fewer. No
+later part can take the one for the other.
+
+@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd
+
+-}
+
+import Layout exposing (Layout, Shape)
+import Primitive exposing (Primitive)
+import Term exposing (Local, Name)
+
+
+{-| -}
+type alias Program step =
+    { functions : List (Function step), values : List (Value step), main : Name }
+
+
+{-| The first block is where it starts, and has the parameters of the function. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
+
+A block sees what was named on every way to it.
+
+-}
+type alias Function step =
+    { name : Name, result : Layout, blocks : List (Block step) }
+
+
+{-| How a value of the whole program is computed.
+-}
+type alias Value step =
+    { name : Name, layout : Layout, blocks : List (Block step) }
+
+
+{-| -}
+type alias Block step =
+    { number : Int, parameters : List Local, steps : List step, end : End }
+
+
+{-| A name for the result of an operation.
+-}
+type Step
+    = Set Local Operation
+
+
+{-| -}
+type Counted
+    = Do Step
+    | Share Local
+    | Release Local
+
+
+{-| `Branch` goes to the block of this number, or to the one for all others if there is none. A block it goes to has no parameters, and is reached from there only.
+-}
+type End
+    = Return Atom
+    | Jump Int (List Atom)
+    | Branch Atom (List ( Int, Int )) (Maybe Int)
+
+
+{-| Who holds what: `Copy`, `Call`, `Make` and `Jump` take over the references they get, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
+-}
+type Operation
+    = Copy Atom
+    | Call Name (List Atom)
+    | Primitive Primitive (List Atom)
+    | Make Shape (List Atom)
+    | Tag Atom
+    | Part Shape Int Atom
+
+
+{-| What needs no computing. All but `Held` last as long as the program, and nobody counts who holds them.
+-}
+type Atom
+    = Held Local
+    | Whole Int
+    | Text String
+    | Read Name Layout
+
+
+{-| What an operation is done with.
+-}
+atomsOf : Operation -> List Atom
+atomsOf operation =
+    case operation of
+        Copy value ->
+            [ value ]
+
+        Call _ arguments ->
+            arguments
+
+        Primitive _ arguments ->
+            arguments
+
+        Make _ parts ->
+            parts
+
+        Tag value ->
+            [ value ]
+
+        Part _ _ value ->
+            [ value ]
+
+
+{-| -}
+atomsOfEnd : End -> List Atom
+atomsOfEnd end =
+    case end of
+        Return value ->
+            [ value ]
+
+        Jump _ arguments ->
+            arguments
+
+        Branch value _ _ ->
+            [ value ]

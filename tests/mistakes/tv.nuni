@@ -1,0 +1,11 @@
+module Main exposing (main)
+
+
+type T a
+    = A b
+    | A a
+
+
+main : String
+main =
+    "a"

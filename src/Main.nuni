@@ -1,0 +1,119 @@
+module Main exposing (main)
+
+{-| The program:
+
+    compiler check FILE             tells what is wrong
+    compiler check --short FILE     the same, a line for each: CODE LINE:COLUMN-LINE:COLUMN
+    compiler build FILE OUT         makes a program
+
+-}
+
+import Compile
+import Console
+import Env
+import File
+import Path exposing (Path)
+import Problem exposing (Problem)
+import Process
+import Source
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        [ "check", "--short", file ] ->
+            do
+                source <- read file
+                tell (short source) (Compile.check source)
+
+        [ "check", file ] ->
+            do
+                source <- read file
+                tell (Problem.toString { path = file, source = source }) (Compile.check source)
+
+        [ "build", file, out ] ->
+            do
+                source <- read file
+                let
+                    result =
+                        Compile.compile source
+                tell (Problem.toString { path = file, source = source }) result
+                build (Result.withDefault "" result) out
+
+        _ ->
+            Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT"
+
+
+read : String -> Task String String
+read file =
+    File.read (Path.from file) |> Task.mapError File.errorToString
+
+
+{-| Prints the problems and ends the program, if there are any.
+-}
+tell : (Problem -> String) -> Result (List Problem) a -> Task String ()
+tell toString result =
+    case result of
+        Ok _ ->
+            Task.succeed ()
+
+        Err problems ->
+            do
+                Console.print (String.join "\n" (List.map toString problems))
+                Process.exit 1
+
+
+short : String -> Problem -> String
+short source { kind, span } =
+    let
+        place at =
+            let
+                { line, column } =
+                    Source.position source at
+            in
+            String.fromInt line ++ ":" ++ String.fromInt column
+    in
+    String.fromInt (Problem.code kind) ++ " " ++ place span.from ++ "-" ++ place span.to
+
+
+{-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
+-}
+build : String -> String -> Task String ()
+build program out =
+    let
+        source =
+            out ++ ".c"
+    in
+    do
+        runtime <- runtimeDirectory
+        File.write (Path.from source) program |> Task.mapError File.errorToString
+        { exit, stderr } <-
+            Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ])
+                |> Task.mapError Process.errorToString
+        if exit == Process.Exited 0 then
+            Task.succeed ()
+
+        else
+            Task.fail stderr
+
+
+{-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types. The rest is as in the repository `nuni`, where each flag has its reason (`toolchain.rs`).
+-}
+flags : List String
+flags =
+    [ "-std=c11", "-O2", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
+
+
+{-| Until this repository takes the place of `nuni`, the runtime is there, beside this one. The program is in `.nuni`.
+-}
+runtimeDirectory : Task String Path
+runtimeDirectory =
+    do
+        program <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
+        case program of
+            Just file ->
+                Task.succeed (Path.parent file |> Path.parent |> Path.parent |> Path.join "nuni/runtime")
+
+            Nothing ->
+                Task.fail "I cannot find where I am"

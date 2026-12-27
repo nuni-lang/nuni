@@ -1,0 +1,193 @@
+module Term exposing (Program, Function, Value, Name, Term(..), Local, names, layoutOf)
+
+{-| The third language: what is computed.
+
+All types are known here. A function that is used at two types is two functions, and `==` on texts is another than `==` on numbers. A pattern has become questions with a number as the answer: which constructor is
+it, and what is its second part? What is left of a type is its `Layout`.
+
+    orZero m =                          orZero m =
+        case m of                           switch tag m
+            Just n -> n                         1 -> part 0 m
+            Nothing -> 0                        0 -> 0
+
+It is still a language of expressions, in which a term stands for its value. Nothing says in which order things happen, but for the order of evaluation that nuni promises: arguments from left to
+right, and `Let` before its body.
+
+
+# Programs
+
+@docs Program, Function, Value, Name
+
+
+# Terms
+
+@docs Term, Local
+
+
+# Looking through a term
+
+@docs names, layoutOf
+
+-}
+
+import Layout exposing (Layout(..), Shape)
+import Primitive exposing (Primitive)
+
+
+{-| The values are in the order in which they have to be computed, and `main` is one of them.
+-}
+type alias Program =
+    { functions : List Function, values : List Value, main : Name }
+
+
+{-| `size` is how many numbers it has for its names and joins: they begin with 0.
+-}
+type alias Function =
+    { name : Name, size : Int, parameters : List Local, result : Layout, body : Term }
+
+
+{-| A definition without parameters, which is computed once, before the program starts.
+-}
+type alias Value =
+    { name : Name, size : Int, layout : Layout, body : Term }
+
+
+{-| A definition as it is used at some types. The number is another for each, and the text is for people.
+-}
+type alias Name =
+    { number : Int, text : String }
+
+
+{-| A name within a function, with a number of its own there.
+-}
+type alias Local =
+    { number : Int, text : String, layout : Layout }
+
+
+{-| `Join` and `Go` are for branches that are reached from several places. In
+
+    Join here [ x ] body rest
+
+`rest` may say `Go here [ value ]`, and then the result of the whole is that of `body` with this value for `x`. It is a function that is only called last, and so costs no more than a jump. (Luke Maurer
+and others, _Compiling without continuations_, 2017.)
+
+`Switch` goes on with the term of this number, or with the one for all others if there is none. Where that is missing too, the numbers are all there can be.
+
+`Read` is for a value of the whole program. `Make` and `Part` are for a `Reference`: a constructor that is an `Integer` is a `Whole`.
+
+-}
+type Term
+    = Whole Int
+    | Text String
+    | Get Local
+    | Read Name Layout
+    | Call Name Layout (List Term)
+    | Primitive Primitive (List Term)
+    | Make Shape (List Term)
+    | Tag Term
+    | Part Shape Int Term
+    | Let Local Term Term
+    | Switch Term (List ( Int, Term )) (Maybe Term)
+    | Join Int (List Local) Term Term
+    | Go Int (List Term)
+
+
+{-| The functions and the values of the program that a term needs.
+-}
+names : Term -> List Name
+names term =
+    let
+        own =
+            case term of
+                Call name _ _ ->
+                    [ name ]
+
+                Read name _ ->
+                    [ name ]
+
+                _ ->
+                    []
+    in
+    own ++ List.concatMap names (within term)
+
+
+{-| The terms that a term is made of.
+-}
+within : Term -> List Term
+within term =
+    case term of
+        Call _ _ arguments ->
+            arguments
+
+        Primitive _ arguments ->
+            arguments
+
+        Make _ parts ->
+            parts
+
+        Tag value ->
+            [ value ]
+
+        Part _ _ value ->
+            [ value ]
+
+        Let _ value body ->
+            [ value, body ]
+
+        Switch value cases others ->
+            value :: List.map Tuple.second cases ++ List.filterMap identity [ others ]
+
+        Join _ _ body rest ->
+            [ body, rest ]
+
+        Go _ arguments ->
+            arguments
+
+        _ ->
+            []
+
+
+{-| How the result of a term is held.
+-}
+layoutOf : Term -> Layout
+layoutOf term =
+    case term of
+        Whole _ ->
+            Integer
+
+        Text _ ->
+            Reference
+
+        Get { layout } ->
+            layout
+
+        Read _ layout ->
+            layout
+
+        Call _ layout _ ->
+            layout
+
+        Primitive primitive _ ->
+            Primitive.result primitive
+
+        Make _ _ ->
+            Reference
+
+        Tag _ ->
+            Integer
+
+        Part { parts } i _ ->
+            List.get i parts |> Maybe.withDefault Integer
+
+        Let _ _ body ->
+            layoutOf body
+
+        Join _ _ body _ ->
+            layoutOf body
+
+        -- All cases have the same, but one that goes to a `Join` does not say it. That one is asked before.
+        Switch _ cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.head |> Maybe.map layoutOf |> Maybe.withDefault Integer
+
+        Go _ _ ->
+            Integer

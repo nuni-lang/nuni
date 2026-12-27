@@ -1,0 +1,56 @@
+module Primitive exposing (Primitive(..), Relation(..), result, takes)
+
+{-| What the runtime does for a program: all that cannot be written in nuni itself.
+
+What the compiler has to know of a primitive is said here and nowhere else.
+
+@docs Primitive, Relation, result, takes
+
+-}
+
+import Layout exposing (Layout(..))
+
+
+{-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0.
+-}
+type Primitive
+    = Add
+    | Subtract
+    | Multiply
+    | Quotient
+    | Negate
+    | CompareInt Relation
+    | CompareText Relation
+    | Append
+    | TextOfInt
+
+
+{-| -}
+type Relation
+    = Equal
+    | Unequal
+    | Less
+    | AtMost
+    | Greater
+    | AtLeast
+
+
+{-| -}
+result : Primitive -> Layout
+result primitive =
+    case primitive of
+        Append ->
+            Reference
+
+        TextOfInt ->
+            Reference
+
+        _ ->
+            Integer
+
+
+{-| Whether it takes over the references it gets, or only looks at them. `Append` takes them: if nobody else has the first text, it can grow where it is.
+-}
+takes : Primitive -> Bool
+takes primitive =
+    primitive == Append

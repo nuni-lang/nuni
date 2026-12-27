@@ -1,0 +1,40 @@
+module GraphTest exposing (order)
+
+import Expect
+import Graph exposing (Group(..))
+import Test exposing (Test, describe, test)
+
+
+groups : List ( String, List String ) -> List (Group String)
+groups things =
+    Graph.groups Tuple.first Tuple.second things
+        |> List.map
+            (\group ->
+                case group of
+                    Single ( key, _ ) ->
+                        Single key
+
+                    Cycle members ->
+                        Cycle (List.map Tuple.first members)
+            )
+
+
+order : Test
+order =
+    describe "groups"
+        [ test "the example of the header" <|
+            \_ ->
+                groups [ ( "a", [ "b" ] ), ( "b", [ "c" ] ), ( "c", [ "b", "d" ] ), ( "d", [] ) ]
+                    |> Expect.equal [ Single "d", Cycle [ "b", "c" ], Single "a" ]
+        , test "one that needs itself" <| \_ -> groups [ ( "a", [ "a" ] ) ] |> Expect.equal [ Cycle [ "a" ] ]
+        , test "what is in a group is not in the next one too" <|
+            \_ ->
+                groups [ ( "a", [ "b", "c" ] ), ( "b", [] ), ( "c", [ "b", "a" ] ) ]
+                    |> Expect.equal [ Single "b", Cycle [ "a", "c" ] ]
+        , test "two cycles that share one" <|
+            \_ ->
+                groups [ ( "a", [ "b" ] ), ( "b", [ "a", "c" ] ), ( "c", [ "b" ] ) ]
+                    |> Expect.equal [ Cycle [ "a", "b", "c" ] ]
+        , test "the order stays, and what nobody has is left out" <|
+            \_ -> groups [ ( "b", [ "z" ] ), ( "a", [] ) ] |> Expect.equal [ Single "b", Single "a" ]
+        ]

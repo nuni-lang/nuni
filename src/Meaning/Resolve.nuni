@@ -1,0 +1,152 @@
+module Meaning.Resolve exposing (resolve)
+
+{-| Finds out what each name means (chapter 5 of the specification).
+
+A name means the nearest thing of that name: what the definition itself names, then what the module defines, then what comes with the language. nuni has no shadowing, so there is only one such thing among the first two, and
+a second one is a mistake.
+
+What is in a scope is found by walking down the tree, and the numbers of the names and the mistakes by going through it from left to right. So the first is a parameter here, and the second is the state.
+
+`Meaning.Resolve.Naming` has both. `Meaning.Resolve.Type` and `Meaning.Resolve.Expression` go through the tree, and here is what concerns the module as a whole.
+
+Afterwards no name has to be looked up again. The definitions are in groups, in the order in which their types can be found.
+
+@docs resolve
+
+-}
+
+import Dict
+import Graph exposing (Group(..))
+import Meaning exposing (..)
+import Meaning.Resolve.Expression as Expression
+import Meaning.Resolve.Naming exposing (Naming, boolean, constructorsOf, once, tell)
+import Meaning.Resolve.Type as Type
+import Problem exposing (Kind(..), Problem)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| What the names of a module mean, and what is wrong with them, by the place in the file.
+-}
+resolve : Syntax.Module -> ( Resolved, List Problem )
+resolve { declarations } =
+    let
+        ( program, { problems } ) =
+            State.run { next = 0, problems = [] } (inModule declarations)
+    in
+    ( program, List.reverse problems |> List.sortBy (\problem -> problem.span.from) )
+
+
+inModule : List Syntax.Declaration -> State Naming Resolved
+inModule declarations =
+    let
+        written =
+            List.filterMap unionOf declarations
+
+        defined =
+            List.filterMap definitionOf declarations
+
+        arities =
+            Dict.fromList (( "Int", 0 ) :: ( "String", 0 ) :: ( "Bool", 0 ) :: List.map (\{ name, parameters } -> ( name.text, List.length parameters )) written)
+    in
+    do
+        once NameClash "type" (List.map .name written)
+        once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
+        once NameClash "value" (List.map .name defined)
+        unions <- each (Type.union arities) written
+        let
+            all =
+                (boolean True).union :: unions
+
+            scope =
+                { constructors = Dict.fromList (List.concatMap constructorsOf all)
+                , tops = Dict.fromList (List.map (\{ name } -> ( name.text, name.span )) defined)
+                , locals = Dict.empty
+                }
+        definitions <- each (Expression.definition arities scope) defined
+        groups <- each group (Graph.groups .name needs definitions)
+        cycles definitions
+        succeed { unions = Dict.fromList (List.map (\known -> ( known.name, known )) all), groups = groups }
+
+
+unionOf : Syntax.Declaration -> Maybe Syntax.Union
+unionOf declaration =
+    case declaration of
+        Syntax.Declare declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+definitionOf : Syntax.Declaration -> Maybe Syntax.Definition
+definitionOf declaration =
+    case declaration of
+        Syntax.Define defined ->
+            Just defined
+
+        _ ->
+            Nothing
+
+
+
+-- WHAT NEEDS WHAT
+
+
+{-| What of the module a definition names, in the order it is written.
+-}
+needs : Definition name note Name about -> List String
+needs { body } =
+    uses body
+        |> List.filterMap
+            (\name ->
+                case name of
+                    Top text ->
+                        Just text
+
+                    _ ->
+                        Nothing
+            )
+
+
+group : Group (Definition String Span Name about) -> State Naming (List (Definition String Span Name about))
+group found =
+    case found of
+        Single one ->
+            succeed [ one ]
+
+        Cycle several ->
+            succeed several
+
+
+{-| Values that need each other could never be computed.
+
+If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. It takes a value that is computed when it is first read, which this compiler does not know.
+
+-}
+cycles : List (Definition String Span Name about) -> State Naming ()
+cycles definitions =
+    let
+        isValue { parameters } =
+            List.isEmpty parameters
+
+        told direct kind message found =
+            case found of
+                Cycle members ->
+                    case List.filter (\one -> isValue one && not (List.member one.name direct)) members of
+                        first :: _ ->
+                            do
+                                tell kind first.span ("`" ++ first.name ++ message)
+                                succeed (List.map .name members)
+
+                        [] ->
+                            succeed []
+
+                Single _ ->
+                    succeed []
+    in
+    do
+        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name needs (List.filter isValue definitions))
+        _ <- each (told (List.concat direct) NotYet "` needs itself through a function, and I do not know that yet") (Graph.groups .name needs definitions)
+        succeed ()

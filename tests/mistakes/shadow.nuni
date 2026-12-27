@@ -1,0 +1,20 @@
+module Main exposing (main)
+
+
+f x =
+    case x of
+        x ->
+            1
+
+
+g f =
+    1
+
+
+h a a =
+    2
+
+
+main : String
+main =
+    "a"

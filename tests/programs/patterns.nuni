@@ -1,0 +1,167 @@
+module Main exposing (main)
+
+-- Branches that several ways lead to, literals, texts, and the order of the first match.
+
+
+type Maybe a
+    = Nothing
+    | Just a
+
+
+type Colour
+    = Red
+    | Green
+    | Blue
+
+
+type Expression
+    = Number Int
+    | Add Expression Expression
+    | Times Expression Expression
+    | Named String
+
+
+simplify : Expression -> Expression
+simplify expression =
+    case expression of
+        Add (Number 0) e ->
+            simplify e
+
+        Add e (Number 0) ->
+            simplify e
+
+        Times (Number 1) e ->
+            simplify e
+
+        Times e (Number 1) ->
+            simplify e
+
+        Times (Number 0) _ ->
+            Number 0
+
+        Add a b ->
+            Add (simplify a) (simplify b)
+
+        Times a b ->
+            Times (simplify a) (simplify b)
+
+        _ ->
+            expression
+
+
+show : Expression -> String
+show expression =
+    case expression of
+        Number n ->
+            String.fromInt n
+
+        Add a b ->
+            "(" ++ show a ++ " + " ++ show b ++ ")"
+
+        Times a b ->
+            show a ++ " * " ++ show b
+
+        Named text ->
+            text
+
+
+both a b =
+    case a of
+        Nothing ->
+            0
+
+        Just n ->
+            case b of
+                Nothing ->
+                    n
+
+                Just m ->
+                    n * m
+
+
+word : String -> Int
+word s =
+    case s of
+        "one" ->
+            1
+
+        "two" ->
+            2
+
+        "" ->
+            0
+
+        _ ->
+            -1
+
+
+number : Int -> String
+number n =
+    case n of
+        0 ->
+            "zero"
+
+        0x10 ->
+            "sixteen"
+
+        7 ->
+            "seven"
+
+        _ ->
+            "many"
+
+
+next : Colour -> Colour
+next colour =
+    case colour of
+        Red ->
+            Green
+
+        Green ->
+            Blue
+
+        Blue ->
+            Red
+
+
+name : Colour -> String
+name colour =
+    case colour of
+        Red ->
+            "red"
+
+        other ->
+            if other == Green then
+                "green"
+
+            else
+                "blue"
+
+
+depth : Maybe (Maybe Int) -> Int
+depth m =
+    case m of
+        Just (Just n) ->
+            n
+
+        Just Nothing ->
+            -2
+
+        Nothing ->
+            -3
+
+
+line : String -> String
+line s =
+    s ++ "\n"
+
+
+main : String
+main =
+    line (show (simplify (Add (Number 0) (Times (Add (Named "x") (Number 0)) (Add (Times (Number 1) (Named "y")) (Number 3))))))
+        ++ line (show (simplify (Times (Number 0) (Named "z"))))
+        ++ line (String.fromInt (both (Just 6) (Just 7) + both Nothing (Just 1) + both (Just 100) Nothing))
+        ++ line (String.fromInt (word "one" + 10 * word "two" + 100 * word "" + 1000 * word "three"))
+        ++ line (number 0 ++ number 16 ++ number 7 ++ number 8)
+        ++ line (name (next Red) ++ name (next Green) ++ name (next Blue))
+        ++ line (String.fromInt (depth (Just (Just 5)) + depth (Just Nothing) + depth Nothing))

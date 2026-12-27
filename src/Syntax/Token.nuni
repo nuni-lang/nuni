@@ -1,0 +1,56 @@
+module Syntax.Token exposing (Mark(..), Token(..))
+
+{-| What a word of the language can be.
+
+@docs Token, Mark
+
+-}
+
+import Problem exposing (Kind)
+
+
+{-| A name has the modules in front of it: `Lower (Just "Json.Decode") "string"`.
+
+`Smallest` is 9223372036854775808. An `Int` can be that with a `-` in front of it, and not without.
+
+`Unreadable` is no word of nuni, and says why.
+
+-}
+type Token
+    = Lower (Maybe String) String
+    | Upper (Maybe String) String
+    | Number Int
+    | Smallest
+    | Quoted String
+    | Mark Mark
+    | Operator String
+    | Blank
+    | Comment
+    | Unreadable Kind String
+
+
+{-| The words and signs that hold the others together. None of them can be a name or an operator.
+-}
+type Mark
+    = If
+    | Then
+    | Else
+    | Case
+    | Of
+    | Let
+    | In
+    | Do
+    | Equals
+    | Bar
+    | Arrow
+    | Colon
+    | Dot
+    | Comma
+    | Backslash
+    | Underscore
+    | Open
+    | Close
+    | OpenList
+    | CloseList
+    | OpenRecord
+    | CloseRecord

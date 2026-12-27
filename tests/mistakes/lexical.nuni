@@ -1,0 +1,18 @@
+module Main exposing (main)
+
+
+f =
+    12ab
+
+
+g =
+    "a
+
+
+h =
+    "\q"
+
+
+main : String
+main =
+    "a"

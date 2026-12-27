@@ -1,0 +1,99 @@
+module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern)
+
+{-| The rules for patterns, such as `Just n`.
+
+@docs pattern, patternTerm, startsPattern
+
+-}
+
+import Problem exposing (Kind(..))
+import State exposing (succeed)
+import Syntax exposing (Pattern(..), PatternForm(..))
+import Syntax.Reader exposing (Reader, look, spanned, take)
+import Syntax.Rule exposing (broken, inParentheses, several, taking)
+import Syntax.Token exposing (Mark(..), Token(..))
+
+
+{-| Pattern = upper { PatternTerm } | PatternTerm
+-}
+pattern : Reader Pattern
+pattern =
+    do
+        found <- look
+        case found of
+            Just (Upper home name) ->
+                do
+                    ( span, parts ) <-
+                        spanned
+                            (do
+                                take
+                                several startsPattern patternTerm
+                            )
+                    succeed (Pattern span (Construct home name parts))
+
+            _ ->
+                patternTerm
+
+
+{-| PatternTerm = "\_" | lower | upper | number | text | "(" Pattern ")"
+-}
+patternTerm : Reader Pattern
+patternTerm =
+    do
+        found <- look
+        ( span, form ) <-
+            spanned
+                (case found of
+                    Just (Mark Underscore) ->
+                        taking Anything
+
+                    Just (Lower Nothing name) ->
+                        taking (Bind name)
+
+                    Just (Upper home name) ->
+                        taking (Construct home name [])
+
+                    Just (Number n) ->
+                        taking (WholePattern n)
+
+                    Just (Quoted text) ->
+                        taking (TextPattern text)
+
+                    Just (Mark Open) ->
+                        do
+                            (Pattern _ inner) <- inParentheses "tuples" pattern
+                            succeed inner
+
+                    Just (Mark other) ->
+                        if other == OpenList || other == OpenRecord then
+                            broken NotYet "I do not know patterns of lists and records yet" BrokenPattern
+
+                        else
+                            broken Syntax "expected a pattern" BrokenPattern
+
+                    _ ->
+                        broken Syntax "expected a pattern" BrokenPattern
+                )
+        succeed (Pattern span form)
+
+
+startsPattern : Token -> Bool
+startsPattern token =
+    case token of
+        Mark other ->
+            List.member other [ Underscore, Open, OpenList, OpenRecord ]
+
+        Lower Nothing _ ->
+            True
+
+        Upper _ _ ->
+            True
+
+        Number _ ->
+            True
+
+        Quoted _ ->
+            True
+
+        _ ->
+            False

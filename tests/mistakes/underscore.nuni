@@ -1,0 +1,15 @@
+module Main exposing (main)
+
+-- The other compiler also expects a `->` here.
+-- instead: 1011 9:9
+
+
+f x =
+    case x of
+        _y ->
+            1
+
+
+main : String
+main =
+    "a"

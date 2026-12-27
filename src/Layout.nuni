@@ -1,0 +1,23 @@
+module Layout exposing (Layout(..), Shape)
+
+{-| How a value is held. That is all that is left of a type once the program is computed, as a processor needs to know no more.
+
+@docs Layout, Shape
+
+-}
+
+
+{-| `Integer` has 64 bits. A type whose constructors have no parts is one too: the number says which of them it is.
+
+A `Reference` is what the runtime counts the holders of. It is the address of an object, or stands for a constructor without parts of a type where others have some, and then there is nothing to count.
+
+-}
+type Layout
+    = Integer
+    | Reference
+
+
+{-| A constructor of a type that is a `Reference`: its place there, and how each part is held, in the order they are declared. `False` has none, as it is an `Integer`.
+-}
+type alias Shape =
+    { tag : Int, parts : List Layout }

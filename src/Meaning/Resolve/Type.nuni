@@ -1,0 +1,120 @@
+module Meaning.Resolve.Type exposing (Arities, union, annotated)
+
+{-| The types that a module declares, and those it writes above its definitions.
+
+@docs Arities, union, annotated
+
+-}
+
+import Dict exposing (Dict)
+import Meaning exposing (..)
+import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| How many parameters each type has.
+-}
+type alias Arities =
+    Dict String Int
+
+
+{-| A type that the module declares.
+-}
+union : Arities -> Syntax.Union -> State Naming Union
+union known { name, parameters, constructors } =
+    let
+        own =
+            List.map .text parameters
+
+        constructor written =
+            do
+                fields <- each (annotation known (Just own)) written.fields
+                succeed { name = written.name.text, fields = fields }
+    in
+    do
+        once NameClash "parameter" parameters
+        found <- each constructor constructors
+        succeed { name = name.text, parameters = own, constructors = found }
+
+
+{-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
+-}
+annotation : Arities -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
+annotation known variables (Syntax.Type span form) =
+    let
+        again =
+            annotation known variables
+    in
+    case form of
+        Syntax.TypeVariable name ->
+            do
+                if Maybe.map (List.member name) variables == Just False then
+                    tell UnknownVariable span ("The type has no parameter `" ++ name ++ "`")
+
+                else
+                    succeed ()
+                succeed (Variable name)
+
+        Syntax.Arrow from to ->
+            do
+                left <- again from
+                right <- again to
+                succeed (Applied "->" [ left, right ])
+
+        Syntax.Named home name arguments ->
+            do
+                found <- each again arguments
+                case ( home, Dict.get name known ) of
+                    ( Nothing, Just count ) ->
+                        if count == List.length arguments then
+                            succeed (Applied name found)
+
+                        else
+                            mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural count "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
+
+                    _ ->
+                        mistaken UnknownType span ("I cannot find a type `" ++ qualified home name ++ "`")
+
+        Syntax.BrokenType ->
+            succeed Unclear
+
+
+mistaken : Kind -> Span -> String -> State Naming Annotation
+mistaken kind span message =
+    do
+        tell kind span message
+        succeed Unclear
+
+
+{-| The type above a definition, if there is one, and it has as many parameters as the definition.
+-}
+annotated : Arities -> Syntax.Definition -> State Naming (Maybe Annotation)
+annotated known written =
+    case written.annotation of
+        Nothing ->
+            succeed Nothing
+
+        Just type_ ->
+            do
+                found <- annotation known Nothing type_
+                if arrows found < List.length written.parameters then
+                    do
+                        tell BadAnnotation written.name.span ("The type of `" ++ written.name.text ++ "` has " ++ plural (arrows found) "parameter" ++ ", and here are " ++ String.fromInt (List.length written.parameters))
+
+                        succeed Nothing
+
+                else
+                    succeed (Just found)
+
+
+arrows : Annotation -> Int
+arrows type_ =
+    case type_ of
+        Applied "->" [ _, to ] ->
+            1 + arrows to
+
+        _ ->
+            0

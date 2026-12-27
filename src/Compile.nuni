@@ -1,0 +1,119 @@
+module Compile exposing (compile, check, Stages, stages)
+
+{-| The whole compiler on one page.
+
+A text becomes a program in C by going from one language to the next. Each has a module that says what it is, and each arrow is a module that says how it is done:
+
+    text
+      | Syntax.Word         cuts it into words
+      | Syntax.Parse        makes a tree of them
+    Syntax
+      | Meaning.Resolve     finds out what each name means
+      | Meaning.Infer       finds the type of everything
+      | Meaning.Cover       sees that no `case` forgets a value
+      | Meaning.Limits      refuses what comes next does not know yet
+    Meaning
+      | Term.Specialize     makes a copy for each type
+      | Term.Decide         makes questions of patterns
+    Term
+      | Block.Sequence      puts it into an order
+      | Block.Count         says who holds what
+    Block
+      | C                   writes it down
+
+`Term.Evaluate` and `Block.Check` are beside this way: they are how the tests know that it is right.
+
+@docs compile, check, Stages, stages
+
+-}
+
+import Block
+import Block.Count
+import Block.Sequence
+import C
+import Meaning exposing (Typed)
+import Meaning.Cover
+import Meaning.Infer
+import Meaning.Limits
+import Meaning.Resolve
+import Meaning.Type exposing (Types)
+import Problem exposing (Kind(..), Problem)
+import Syntax.Parse
+import Term
+import Term.Specialize
+
+
+{-| The program in C, or what is wrong with it.
+-}
+compile : String -> Result (List Problem) String
+compile source =
+    stages source |> Result.map (\{ block } -> C.print "Main" block)
+
+
+{-| A program without mistakes in each of the later languages.
+-}
+type alias Stages =
+    { term : Term.Program, block : Block.Program Block.Counted }
+
+
+{-| -}
+stages : String -> Result (List Problem) Stages
+stages source =
+    do
+        { program, types } <- check source
+        let
+            term =
+                Term.Specialize.specialize types program
+        Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+
+
+{-| The program with its types, if nothing is wrong with it.
+
+Each part goes on where the one before it found a mistake, so that all are told at once. But a tree with holes in it has names that seem to be missing, and an unknown type can seem to have values that are forgotten. So the
+syntax has to be right before we ask for names, and the types before we ask what is covered.
+
+-}
+check : String -> Result (List Problem) { program : Typed, types : Types }
+check source =
+    let
+        ( tree, syntax ) =
+            Syntax.Parse.parse source
+
+        ( resolved, names ) =
+            Meaning.Resolve.resolve tree
+
+        { program, types, problems } =
+            Meaning.Infer.infer resolved
+    in
+    do
+        without syntax
+        without (List.sortBy (\problem -> problem.span.from) (names ++ problems))
+        without (Meaning.Cover.check program)
+        without (Meaning.Limits.check program)
+        without (mainProblem program)
+        Ok { program = program, types = types }
+
+
+without : List Problem -> Result (List Problem) ()
+without problems =
+    if List.isEmpty problems then
+        Ok ()
+
+    else
+        Err problems
+
+
+{-| A program is started by its `main`, which is a text to print.
+-}
+mainProblem : Typed -> List Problem
+mainProblem { groups } =
+    case List.concat groups |> List.find (\{ name } -> name == "main") of
+        Nothing ->
+            [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `main`" } ]
+
+        Just { span, about } ->
+            if Meaning.Type.toString about.type_ == "String" then
+                []
+
+            else
+                [ { kind = BadMain, span = span, message = "`main` has to be a `String`, and this is `" ++ Meaning.Type.toString about.type_ ++ "`" } ]

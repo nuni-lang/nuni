@@ -1,0 +1,72 @@
+module Main exposing (main)
+
+
+type Shape
+    = Point
+    | Circle Int
+    | Box Int Int
+
+
+area : Shape -> Int
+area shape =
+    case shape of
+        Point ->
+            0
+
+        Circle r ->
+            3 * r * r
+
+        Box w h ->
+            w * h
+
+
+choose : Bool -> String -> String -> String
+choose first a b =
+    if first then
+        a
+
+    else
+        b
+
+
+count : Int -> Int -> Int
+count n sum =
+    if n == 0 then
+        sum
+
+    else
+        count (n - 1) (sum + n)
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+insert : Int -> Tree -> Tree
+insert x tree =
+    case tree of
+        Leaf ->
+            Node Leaf x Leaf
+
+        Node l y r ->
+            if x < y then
+                Node (insert x l) y r
+
+            else
+                Node l y (insert x r)
+
+
+total : Tree -> Int
+total tree =
+    case tree of
+        Leaf ->
+            0
+
+        Node l y r ->
+            total l + y + total r
+
+
+main : String
+main =
+    choose (area (Box 2 3) == 6) ("a" ++ String.fromInt (count 100 0)) (String.fromInt (total (insert 3 (insert 5 Leaf))))

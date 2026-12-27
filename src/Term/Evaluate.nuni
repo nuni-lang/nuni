@@ -1,0 +1,225 @@
+module Term.Evaluate exposing (evaluate, Value(..), Stop(..))
+
+{-| What a program means.
+
+This is the shortest exact answer to what a term is: it computes it, as one would by hand. It is slow, and no program is run like this. But the tests run each program both ways, here and through all that comes after this, and compare what they
+give (John Reynolds, _Definitional interpreters for higher-order programming languages_, 1972).
+
+@docs evaluate, Value, Stop
+
+-}
+
+import Dict exposing (Dict)
+import Primitive exposing (Primitive(..), Relation(..))
+import Term exposing (Function, Program, Term(..))
+
+
+{-| A constructor has its tag and its parts.
+-}
+type Value
+    = Integer Int
+    | Characters String
+    | Made Int (List Value)
+
+
+{-| Why a program can end without a result. `Broken` is a term that no program becomes, so then the compiler has a mistake.
+-}
+type Stop
+    = DivisionByZero
+    | Broken String
+
+
+{-| What names stand for: values, and for a `Join` what is done with the values it is given.
+-}
+type alias Scope =
+    { functions : Dict Int Function, values : Dict Int Value, locals : Dict Int Value, joins : Dict Int (List Value -> Result Stop Value) }
+
+
+{-| The value of `main`.
+-}
+evaluate : Program -> Result Stop Value
+evaluate { functions, values, main } =
+    let
+        compute scope rest =
+            case rest of
+                [] ->
+                    find "main" main.number scope.values
+
+                { name, body } :: others ->
+                    do
+                        found <- term scope body
+                        compute { scope | values = Dict.insert name.number found scope.values } others
+    in
+    compute { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, values = Dict.empty, locals = Dict.empty, joins = Dict.empty } values
+
+
+find : String -> Int -> Dict Int a -> Result Stop a
+find what number known =
+    Dict.get number known |> Result.fromMaybe (Broken ("no " ++ what ++ " " ++ String.fromInt number))
+
+
+all : (a -> Result x b) -> List a -> Result x (List b)
+all f list =
+    case list of
+        [] ->
+            Ok []
+
+        a :: rest ->
+            do
+                b <- f a
+                others <- all f rest
+                Ok (b :: others)
+
+
+term : Scope -> Term -> Result Stop Value
+term scope whole =
+    case whole of
+        Whole n ->
+            Ok (Integer n)
+
+        Text text ->
+            Ok (Characters text)
+
+        Get { number } ->
+            find "name" number scope.locals
+
+        Read { number } _ ->
+            find "value" number scope.values
+
+        Call { number } _ arguments ->
+            do
+                { parameters, body } <- find "function" number scope.functions
+                given <- all (term scope) arguments
+                term { scope | locals = names parameters given Dict.empty, joins = Dict.empty } body
+
+        Primitive primitive arguments ->
+            do
+                given <- all (term scope) arguments
+                apply primitive given
+
+        Make { tag } parts ->
+            do
+                given <- all (term scope) parts
+                Ok (Made tag given)
+
+        Tag value ->
+            do
+                found <- term scope value
+                case found of
+                    Made tag _ ->
+                        Ok (Integer tag)
+
+                    _ ->
+                        Err (Broken "a tag of what has none")
+
+        Part { tag } i value ->
+            do
+                found <- term scope value
+                case found of
+                    Made other parts ->
+                        if other == tag then
+                            List.get i parts |> Result.fromMaybe (Broken "a part that is not there")
+
+                        else
+                            Err (Broken "a part of another constructor")
+
+                    _ ->
+                        Err (Broken "a part of what has none")
+
+        Let local value body ->
+            do
+                found <- term scope value
+                term { scope | locals = names [ local ] [ found ] scope.locals } body
+
+        Switch value cases others ->
+            do
+                found <- term scope value
+                case List.find (\( number, _ ) -> found == Integer number) cases of
+                    Just ( _, next ) ->
+                        term scope next
+
+                    Nothing ->
+                        others |> Result.fromMaybe (Broken "a switch without its number") |> Result.andThen (term scope)
+
+        Join number parameters body rest ->
+            term { scope | joins = Dict.insert number (\given -> term { scope | locals = names parameters given scope.locals } body) scope.joins } rest
+
+        Go number arguments ->
+            do
+                join <- find "join" number scope.joins
+                given <- all (term scope) arguments
+                join given
+
+
+names : List Term.Local -> List Value -> Dict Int Value -> Dict Int Value
+names locals values known =
+    List.foldl (\( { number }, value ) -> Dict.insert number value) known (List.map2 Tuple.pair locals values)
+
+
+apply : Primitive -> List Value -> Result Stop Value
+apply primitive given =
+    case ( primitive, given ) of
+        ( Add, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a + b))
+
+        ( Subtract, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a - b))
+
+        ( Multiply, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a * b))
+
+        ( Quotient, [ Integer a, Integer b ] ) ->
+            if b == 0 then
+                Err DivisionByZero
+
+            else
+                Ok (Integer (a // b))
+
+        ( Negate, [ Integer a ] ) ->
+            Ok (Integer (negate a))
+
+        ( CompareInt relation, [ Integer a, Integer b ] ) ->
+            Ok (truth (holds relation (compare a b)))
+
+        ( CompareText relation, [ Characters a, Characters b ] ) ->
+            Ok (truth (holds relation (compare a b)))
+
+        ( Append, [ Characters a, Characters b ] ) ->
+            Ok (Characters (a ++ b))
+
+        ( TextOfInt, [ Integer a ] ) ->
+            Ok (Characters (String.fromInt a))
+
+        _ ->
+            Err (Broken "a primitive with other arguments")
+
+
+truth : Bool -> Value
+truth isTrue =
+    if isTrue then
+        Integer 1
+
+    else
+        Integer 0
+
+
+holds : Relation -> Order -> Bool
+holds relation order =
+    case relation of
+        Equal ->
+            order == EQ
+
+        Unequal ->
+            order /= EQ
+
+        Less ->
+            order == LT
+
+        AtMost ->
+            order /= GT
+
+        Greater ->
+            order == GT
+
+        AtLeast ->
+            order /= LT

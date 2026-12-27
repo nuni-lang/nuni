@@ -1,0 +1,210 @@
+module C.Value exposing (Names, global, variable, typeOf, atom, integer, value, object)
+
+{-| Names, types and values as C has them.
+
+@docs Names, global, variable, typeOf, atom, integer, value, object
+
+-}
+
+import Block exposing (Atom(..), Operation(..))
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), Shape)
+import Primitive exposing (Primitive(..), Relation(..))
+import Term exposing (Local, Name)
+
+
+
+-- NAMES AND TYPES
+
+
+{-| The module, and the number of each text that is written in the program.
+-}
+type alias Names =
+    { home : String, texts : Dict String Int }
+
+
+{-| `f` is for functions, `g` for the values of the program, and `m` for the functions that make those.
+-}
+global : Names -> Char -> Name -> String
+global { home } kind { number, text } =
+    "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" home ++ "$" ++ text
+
+
+{-| -}
+variable : Local -> String
+variable { number, text } =
+    "v"
+        ++ String.fromInt number
+        ++
+            (if String.isEmpty text then
+                ""
+
+             else
+                "$" ++ text
+            )
+
+
+{-| -}
+typeOf : Layout -> String
+typeOf layout =
+    case layout of
+        Integer ->
+            "int64_t"
+
+        Reference ->
+            "nuni_w"
+
+
+
+-- VALUES
+
+
+{-| -}
+atom : Names -> Atom -> String
+atom names one =
+    case one of
+        Held local ->
+            variable local
+
+        Whole n ->
+            integer n
+
+        Text text ->
+            "(nuni_w)&nu_s" ++ String.fromInt (Dict.get text names.texts |> Maybe.withDefault 0)
+
+        Read name _ ->
+            global names 'g' name
+
+
+{-| C has no number that is written as the smallest one.
+-}
+integer : Int -> String
+integer n =
+    if n == 0x8000000000000000 then
+        "INT64_MIN"
+
+    else
+        "INT64_C(" ++ String.fromInt n ++ ")"
+
+
+{-| What an operation gives.
+-}
+value : Names -> Operation -> String
+value names operation =
+    case operation of
+        Copy one ->
+            atom names one
+
+        Call name arguments ->
+            global names 'f' name ++ "(" ++ String.join ", " (List.map (atom names) arguments) ++ ")"
+
+        Primitive one arguments ->
+            primitive one (List.map (atom names) arguments)
+
+        Tag one ->
+            "nuni_tag(" ++ atom names one ++ ")"
+
+        Part shape i one ->
+            "(" ++ typeOf (List.get i shape.parts |> Maybe.withDefault Integer) ++ ")NUNI_F(" ++ atom names one ++ ")[" ++ String.fromInt (slot shape i) ++ "]"
+
+        Make shape _ ->
+            "(nuni_w)" ++ String.fromInt (2 * shape.tag + 1)
+
+
+primitive : Primitive -> List String -> String
+primitive one arguments =
+    let
+        call name =
+            name ++ "(" ++ String.join ", " arguments ++ ")"
+    in
+    case one of
+        Add ->
+            call "nuni_add"
+
+        Subtract ->
+            call "nuni_sub"
+
+        Multiply ->
+            call "nuni_mul"
+
+        Quotient ->
+            call "nuni_div"
+
+        Negate ->
+            call "nuni_negate"
+
+        Append ->
+            call "nuni_str_append"
+
+        TextOfInt ->
+            call "nuni_from_int"
+
+        CompareInt relation ->
+            "nuni_bool(" ++ String.join (" " ++ sign relation ++ " ") arguments ++ ")"
+
+        -- `nuni_str_compare` gives NUNI_LT, NUNI_EQ or NUNI_GT, which are in this order.
+        CompareText relation ->
+            "nuni_bool(" ++ call "nuni_str_compare" ++ " " ++ sign relation ++ " NUNI_EQ)"
+
+
+sign : Relation -> String
+sign relation =
+    case relation of
+        Equal ->
+            "=="
+
+        Unequal ->
+            "!="
+
+        Less ->
+            "<"
+
+        AtMost ->
+            "<="
+
+        Greater ->
+            ">"
+
+        AtLeast ->
+            ">="
+
+
+
+-- OBJECTS
+
+
+{-| Where a part is in the object. The runtime only looks at as many of the first ones as there are references, so these come first.
+-}
+slot : Shape -> Int -> Int
+slot { parts } i =
+    let
+        isBefore =
+            List.take i parts
+
+        referencesOf =
+            List.filter ((==) Reference) >> List.length
+    in
+    case List.get i parts of
+        Just Reference ->
+            referencesOf isBefore
+
+        _ ->
+            referencesOf parts + List.length isBefore - referencesOf isBefore
+
+
+{-| A constructor without parts is no object, but a number that is no address: these are odd.
+-}
+object : Names -> String -> Shape -> List Atom -> List String
+object names name shape parts =
+    if List.isEmpty parts then
+        [ name ++ " = " ++ value names (Make shape parts) ++ ";" ]
+
+    else
+        let
+            references =
+                List.filter ((==) Reference) shape.parts |> List.length
+
+            fill i part =
+                "NUNI_F(" ++ name ++ ")[" ++ String.fromInt (slot shape i) ++ "] = (nuni_w)" ++ atom names part ++ ";"
+        in
+        (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, references, List.length parts ]) ++ ");") :: List.indexedMap fill parts
