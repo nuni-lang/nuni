@@ -51,7 +51,7 @@ Node kinds: `File`, `ModuleHeader`, `ModuleName`, `Exposing`,
 ## 3.2 Declarations
 
 ```ebnf
-Decl       ::= DocComment? ( Value | TypeAlias | Custom | Class | Instance | Port )
+Decl       ::= DocComment? ( Value | TypeAlias | Custom | Class | Instance )
 Value      ::= ( lower ":" Qualified )? lower PatternTerm* "=" Expr
 TypeAlias  ::= "type" "alias" Upper lower* "=" Type
 Custom     ::= "type" Upper lower* "=" Variant ( "|" Variant )* Deriving?
@@ -155,7 +155,7 @@ Node kinds: `PVar`, `PAnything`, `PLiteral`, `PCtor` (with its arguments), `PCon
 
 ```ebnf
 Expr     ::= Let | If | Case | Lambda | Do
-           | Operand ( Operator ( Operand | Let | If | Case | Lambda | Do ) )*
+           | Operand ( Operator Operand )* ( Operator ( Let | If | Case | Lambda | Do ) )?
 Operand  ::= NegTerm ( Term | NegArg )*
 NegTerm  ::= "-" Term | Term                 /* the "-" touching the term */
 Term     ::= ( Var | Record | Paren ) ( "." field )* | String | Number | Char | List | "." field

@@ -239,3 +239,5 @@ nothing until they have run. It says now that it is building.
 | `nuni build --release` of 8,500 lines takes 37 s, nearly all of it in gcc, for 6.3 MB of C in one file | 1 | open: a development build takes a few seconds |
 | No `List.uniqueBy` | 1 | open |
 | A comment cannot speak of the sign that begins one, as comments nest | 2 | open: only the message could say so |
+| `format` writes over the old file, so a full disk in that moment leaves half a program. `File.write` beside it and `File.rename` would be safe, but the new file would not have the permissions of the old one, and `File` does not know them | 1 | open: permissions in `File`, or one function that replaces a file and keeps them. The Rust compiler does the latter |
+| A `let` runs at once, so a value that is only good after a check cannot be named above the check | 1 | as decided: the check comes first |

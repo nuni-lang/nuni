@@ -158,6 +158,8 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 6 | One optimization after the other, each with its measurement | programs as fast as today |
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
+Steps 1 to 3 are done (2026-12-27).
+
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
 
@@ -165,6 +167,19 @@ organization, while changing it still costs little.
 
 - **Where the library is.** Rust puts the library and the runtime into the program `nuni`; nuni has nothing for that. I recommend a directory beside the program, as Go has it.
   Until then `compiler` reads both from `nuni` next to it, so that nothing is there twice.
+
+## What step 3 does differently from the Rust compiler
+
+It reads and lays out all 3,280 files of nuni here as the Rust compiler does, but for these, which are meant so:
+
+- A carriage return without a line end after it counts as nothing, everywhere. In Rust that depends on where it is.
+- `infix` outside of the library is told by the part that finds names, and not by the grammar, so that the library itself can be read.
+- There is no limit of 512 levels.
+- `(..)` has no spaces inside, also with a comment there.
+- `::--` stays one word when it is laid out.
+- No type variable is called `where` or `deriving`, also not in `{ where | x : Int }`. The specification says so, and Rust allows this one.
+- Files that Rust refuses to lay out, with an "internal error", are laid out: where a text or a comment of several lines ends too far to the left for what follows it, and where a comment and a blank line come before an element of a list or
+  before the header.
 
 ## What can be promised, and what not
 
