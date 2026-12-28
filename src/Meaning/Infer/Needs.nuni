@@ -363,7 +363,7 @@ withDefaults level open waiting =
                 each (look Set.empty) waiting |> State.map (List.concat >> List.filterMap waitingFor)
 
 
-{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and the specification says `()`, which we do not know yet.
+{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and `()` is the simplest type there is.
 -}
 default : Declared -> List Global -> Maybe Global
 default declared classes =
@@ -371,8 +371,11 @@ default declared classes =
         isNumber_ =
             List.member Global.num classes && List.all (\class -> Dict.member ( class, Global.int ) declared.instances) classes
     in
-    if isNumber_ || List.all (\class -> List.member class [ Global.eq, Global.ord ]) classes then
+    if isNumber_ then
         Just Global.int
+
+    else if List.all (\class -> List.member class [ Global.eq, Global.ord ]) classes then
+        Just Global.unit
 
     else
         Nothing

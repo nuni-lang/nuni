@@ -244,14 +244,15 @@ toString =
 
 written : Int -> Type -> String
 written left type_ =
-    case shape type_ of
-        Mistaken ->
-            "_"
+    case ( applied type_, shape type_ ) of
+        ( Just ( name, arguments ), _ ) ->
+            if Global.isTuple name then
+                tuple left arguments
 
-        Unasked ->
-            "_"
+            else
+                String.join " " (name.name :: List.map (asArgument left) arguments)
 
-        Variable n ->
+        ( Nothing, Variable n ) ->
             (Char.fromCode (Char.toCode 'a' + modBy 26 n) |> String.fromChar)
                 ++
                     (if n < 26 then
@@ -261,10 +262,7 @@ written left type_ =
                         String.fromInt (n // 26)
                     )
 
-        Constructor { name } ->
-            name
-
-        Function from to ->
+        ( Nothing, Function from to ) ->
             (if isFunction from then
                 inParentheses left from
 
@@ -274,20 +272,45 @@ written left type_ =
                 ++ " -> "
                 ++ written left to
 
-        Apply function argument ->
-            written left function
-                ++ " "
-                ++
-                    (case shape argument of
-                        Apply _ _ ->
-                            inParentheses left argument
+        ( Nothing, Apply function argument ) ->
+            written left function ++ " " ++ asArgument left argument
 
-                        Function _ _ ->
-                            inParentheses left argument
+        _ ->
+            "_"
 
-                        _ ->
-                            written left argument
-                    )
+
+{-| `Maybe Int` is `(Maybe Int)` there, but a tuple needs no more parentheses than it has.
+-}
+asArgument : Int -> Type -> String
+asArgument left type_ =
+    case ( applied type_, shape type_ ) of
+        ( Just ( name, _ :: _ ), _ ) ->
+            if Global.isTuple name then
+                written left type_
+
+            else
+                inParentheses left type_
+
+        ( Nothing, Apply _ _ ) ->
+            inParentheses left type_
+
+        ( Nothing, Function _ _ ) ->
+            inParentheses left type_
+
+        _ ->
+            written left type_
+
+
+tuple : Int -> List Type -> String
+tuple left members =
+    if List.isEmpty members then
+        "()"
+
+    else if left == 0 then
+        "…"
+
+    else
+        "( " ++ String.join ", " (List.map (written (left - 1)) members) ++ " )"
 
 
 inParentheses : Int -> Type -> String

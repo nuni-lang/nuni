@@ -8,6 +8,7 @@ How that is found is in `Meaning.Exhaustive`. This module goes through the progr
 
 -}
 
+import Global
 import Meaning exposing (..)
 import Meaning.Exhaustive as Exhaustive exposing (missing, redundant)
 import Problem exposing (Kind(..), Problem)
@@ -109,11 +110,15 @@ listed patterns =
 toString : Exhaustive.Pattern -> String
 toString pattern =
     case pattern of
-        Exhaustive.Constructed _ { name } ((_ :: _) as parts) ->
-            String.join " " (name :: List.map part parts)
+        Exhaustive.Constructed _ { name } parts ->
+            if name == Global.unit.name then
+                "()"
 
-        Exhaustive.Constructed _ { name } [] ->
-            name
+            else if isTuple pattern then
+                "( " ++ String.join ", " (List.map toString parts) ++ " )"
+
+            else
+                String.join " " (name :: List.map part parts)
 
         Exhaustive.Literal (Whole n) ->
             String.fromInt n
@@ -125,11 +130,27 @@ toString pattern =
             "_"
 
 
+{-| The name of a constructor that a person has written begins with a capital letter, and that of a tuple does not.
+-}
+isTuple : Exhaustive.Pattern -> Bool
+isTuple pattern =
+    case pattern of
+        Exhaustive.Constructed _ { name } _ ->
+            List.member name [ Global.unit.name, Global.pair.name, Global.triple.name ]
+
+        _ ->
+            False
+
+
 part : Exhaustive.Pattern -> String
 part pattern =
     case pattern of
         Exhaustive.Constructed _ _ (_ :: _) ->
-            "(" ++ toString pattern ++ ")"
+            if isTuple pattern then
+                toString pattern
+
+            else
+                "(" ++ toString pattern ++ ")"
 
         _ ->
             toString pattern

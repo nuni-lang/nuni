@@ -3,7 +3,7 @@ module Meaning exposing
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
-    , variablesOf, replace, boolean, ordering, constructorsOf
+    , variablesOf, replace, constructorsOf
     , walkDefinition, Steps, uses, needs
     )
 
@@ -38,7 +38,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Constructors
 
-@docs boolean, ordering, constructorsOf
+@docs constructorsOf
 
 
 # Walking through a tree
@@ -326,41 +326,6 @@ type alias Used =
 
 
 -- CONSTRUCTORS
-
-
-{-| `True` or `False`. The runtime has 1 for `True` and 0 for `False`.
--}
-boolean : Bool -> Constructed
-boolean value =
-    let
-        no =
-            { name = "False", fields = [] }
-
-        yes =
-            { name = "True", fields = [] }
-
-        union =
-            { name = Global.bool, span = { from = 0, to = 0 }, parameters = [], constructors = [ no, yes ], derived = [] }
-    in
-    if value then
-        { union = union, constructor = yes, tag = 1 }
-
-    else
-        { union = union, constructor = no, tag = 0 }
-
-
-{-| What `compare` gives: `LT` is 0, `EQ` is 1 and `GT` is 2.
--}
-ordering : Int -> Constructed
-ordering tag =
-    let
-        constructors =
-            List.map (\name -> { name = name, fields = [] }) [ "LT", "EQ", "GT" ]
-    in
-    { union = { name = Global.order, span = { from = 0, to = 0 }, parameters = [], constructors = constructors, derived = [] }
-    , constructor = { name = List.get tag [ "LT", "EQ", "GT" ] |> Maybe.withDefault "GT", fields = [] }
-    , tag = tag
-    }
 
 
 {-| The constructors of a type by their names. They are numbered in the order they are written.

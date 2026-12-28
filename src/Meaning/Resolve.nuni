@@ -21,6 +21,7 @@ import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Declared exposing (Declared)
+import Meaning.Known as Known
 import Meaning.Operator exposing (Effect(..), Operator)
 import Meaning.Resolve.Class as Class
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
@@ -114,6 +115,14 @@ inModule home declared brought { imports, infixes, declarations } =
         known =
             { own = Dict.fromList (List.map knownAlias aliases ++ List.map typeOf written), classes = Dict.fromList (List.map knownClass classes), imported = brought, aliases = declared.aliases }
 
+        -- Nor are the tuples, which no name is for.
+        builtIn =
+            if home == Global.eq.home then
+                Known.tuples
+
+            else
+                []
+
         -- `List` is there without being defined, so it is not among what the module can expose.
         withList =
             { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [], isAlias = False } known.own }
@@ -176,7 +185,7 @@ inModule home declared brought { imports, infixes, declarations } =
                 Graph.groups .name (needs identity) definitions
         cycles home definitions groups
         succeed
-            ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions)
+            ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) (unions ++ builtIn))
               , aliases = newAliases
               , classes = newClasses
               , instances = List.map .instance made

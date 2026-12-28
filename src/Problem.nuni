@@ -60,6 +60,7 @@ type Kind
     | OpenAlias
     | NumberOfArguments
     | NumberOfParts
+    | LargeTuple
     | UnknownOperator
     | ParenthesesMissing
     | BadAnnotation
@@ -220,6 +221,9 @@ describe kind =
 
         NumberOfParts ->
             ( 3028, "WRONG NUMBER OF PARTS" )
+
+        LargeTuple ->
+            ( 3022, "LARGE TUPLE" )
 
         UnknownConstructor ->
             ( 3026, "UNKNOWN NAME" )

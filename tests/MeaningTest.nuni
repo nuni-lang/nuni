@@ -111,6 +111,10 @@ types =
         , test "one mistake is told once" <| \_ -> typesOf "f x = g (x + \"a\") x 1\ng a b c = a" |> Expect.equal (Err [ TypeMismatch ])
         , test "nor by those who have the same variable" <|
             \_ -> typesOf "same : a -> a -> a\nsame a b = a\nx : String\nx = same True \"\"" |> Expect.equal (Err [ TypeMismatch ])
+        , test "tuples" <| \_ -> typesOf "f ( a, b ) = ( b, (), Just ( a, 1 ) )" |> Expect.equal (Ok [ "f : Num c => ( a, b ) -> ( b, (), Maybe ( a, c ) )" ])
+        , test "are nothing applied to its parts" <| \_ -> typesOf "f : g a -> a -> a\nf _ a = a\nx = f ( 1, 2 ) 1" |> Expect.equal (Err [ TypeMismatch ])
+        , test "and have no more than three" <| \_ -> typesOf "x = ( 1, 2, 3, 4 )" |> Expect.equal (Err [ LargeTuple ])
+        , test "are complete with one branch" <| \_ -> typesOf "f x = case x of\n  ( _, () ) -> 1" |> Expect.equal (Ok [ "f : Num b => ( a, () ) -> b" ])
         , test "of itself" <| \_ -> typesOf "f x = x x" |> Expect.equal (Err [ InfiniteType ])
         , test "a type with a billion parts" <|
             \_ ->

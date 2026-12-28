@@ -158,12 +158,17 @@ takesValues count type_ =
                 Constructor name ->
                     do
                         { declared } <- get
-                        case Dict.get name declared.kinds |> Maybe.map (Kind.after count) of
-                            Just (Takes (Takes _ _) _) ->
-                                succeed False
+                        -- Nobody can write a tuple as something applied to its parts, so no variable stands for that.
+                        if Global.isTuple name then
+                            succeed False
 
-                            _ ->
-                                succeed True
+                        else
+                            case Dict.get name declared.kinds |> Maybe.map (Kind.after count) of
+                                Just (Takes (Takes _ _) _) ->
+                                    succeed False
+
+                                _ ->
+                                    succeed True
 
                 _ ->
                     succeed True

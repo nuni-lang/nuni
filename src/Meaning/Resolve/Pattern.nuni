@@ -7,8 +7,9 @@ module Meaning.Resolve.Pattern exposing (pattern)
 -}
 
 import Meaning exposing (..)
+import Meaning.Known exposing (tuple)
 import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fresh, plural, qualified, tell)
+import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -29,6 +30,18 @@ pattern scope (Syntax.Pattern span form) =
                 tell NotYet span ("I do not know " ++ what ++ " yet")
                 inner <- each (pattern scope) parts
                 make (Mistaken inner)
+
+        together parts =
+            do
+                inner <- each (pattern scope) parts
+                case tuple (List.length parts) of
+                    Just constructed ->
+                        make (Construct constructed inner)
+
+                    Nothing ->
+                        do
+                            largeTuple span
+                            make (Mistaken inner)
 
         named name =
             Syntax.Pattern name.span (Syntax.Bind name.text)
@@ -89,10 +102,10 @@ pattern scope (Syntax.Pattern span form) =
             notYet "single characters" []
 
         Syntax.UnitPattern ->
-            notYet "`()`" []
+            together []
 
         Syntax.TuplePattern parts ->
-            notYet "tuples" parts
+            together parts
 
         Syntax.ListPattern parts ->
             notYet "lists" parts

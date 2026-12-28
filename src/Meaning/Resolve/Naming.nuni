@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, tell, once, fresh
+    ( Naming, tell, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, tell, once, fresh
+@docs Naming, tell, once, fresh, largeTuple
 
 
 # Words for messages
@@ -94,3 +94,10 @@ qualified home name =
 
         Nothing ->
             name
+
+
+{-| For a person, four parts without a name are too many to tell apart.
+-}
+largeTuple : Span -> State Naming ()
+largeTuple span =
+    tell LargeTuple span "A tuple has two or three parts. A record can have more, and gives each a name"

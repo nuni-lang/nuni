@@ -32,6 +32,7 @@ import Global exposing (Global, Home)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Declared exposing (Declared)
+import Meaning.Known exposing (boolean, ordering)
 import Problem exposing (Kind(..), Problem)
 import Set exposing (Set)
 import Source exposing (Span)

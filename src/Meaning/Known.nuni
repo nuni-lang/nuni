@@ -1,0 +1,95 @@
+module Meaning.Known exposing (boolean, ordering, tuple, tuples)
+
+{-| Constructors that the language itself speaks of, whatever a module can name.
+
+A tuple is a type like any other. `( 1, "a" )` is what
+
+    type Pair a b = Pair a b
+
+would make, if anybody could write that name, and `()` is the only value of a type without parts. So nothing that asks what a type is, whether two are equal or how to compare them has to know of tuples. Only who reads what a person wrote does, and who writes something for one.
+
+@docs boolean, ordering, tuple, tuples
+
+-}
+
+import Global exposing (Global)
+import Meaning exposing (..)
+import Source exposing (Span)
+
+
+{-| Of no place in a file.
+-}
+nowhere : Span
+nowhere =
+    { from = 0, to = 0 }
+
+
+simple : Global -> List String -> Union
+simple name constructors =
+    { name = name, span = nowhere, parameters = [], constructors = List.map (\one -> { name = one, fields = [] }) constructors, derived = [] }
+
+
+{-| `True` or `False`. The runtime has 1 for `True` and 0 for `False`.
+-}
+boolean : Bool -> Constructed
+boolean value =
+    let
+        union =
+            simple Global.bool [ "False", "True" ]
+    in
+    if value then
+        { union = union, constructor = { name = "True", fields = [] }, tag = 1 }
+
+    else
+        { union = union, constructor = { name = "False", fields = [] }, tag = 0 }
+
+
+{-| What `compare` gives: `LT` is 0, `EQ` is 1 and `GT` is 2.
+-}
+ordering : Int -> Constructed
+ordering tag =
+    let
+        names =
+            [ "LT", "EQ", "GT" ]
+    in
+    { union = simple Global.order names
+    , constructor = { name = List.get tag names |> Maybe.withDefault "GT", fields = [] }
+    , tag = tag
+    }
+
+
+{-| The constructor of a tuple with this many parts, if there is such a tuple: `()` has none, and the others two or three.
+-}
+tuple : Int -> Maybe Constructed
+tuple size =
+    let
+        make global parameters =
+            let
+                constructor =
+                    { name = global.name, fields = List.map (\name -> Annotation nowhere (Variable name)) parameters }
+            in
+            Just
+                { union = { name = global, span = nowhere, parameters = parameters, constructors = [ constructor ], derived = [ { class = Global.eq, span = nowhere }, { class = Global.ord, span = nowhere } ] }
+                , constructor = constructor
+                , tag = 0
+                }
+    in
+    case size of
+        0 ->
+            make Global.unit []
+
+        2 ->
+            make Global.pair [ "a", "b" ]
+
+        3 ->
+            make Global.triple [ "a", "b", "c" ]
+
+        _ ->
+            Nothing
+
+
+{-| The types of all tuples. They are declared where `Eq` is, so that they can be compared wherever anything can.
+-}
+tuples : List Union
+tuples =
+    List.filterMap tuple [ 0, 2, 3 ] |> List.map .union

@@ -12,8 +12,9 @@ import Graph exposing (Group(..))
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Exposed exposing (KnownClass, KnownType)
+import Meaning.Known exposing (tuple)
 import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning, unknown)
-import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
 import State exposing (State, each, succeed)
@@ -170,6 +171,18 @@ inPlace known variables place (Syntax.Type span form) =
                 tell kind at message
                 make Unclear
 
+        together parts =
+            do
+                found <- each again parts
+                case tuple (List.length parts) of
+                    Just constructed ->
+                        appliedTo found (Annotation span (Named constructed.union.name))
+
+                    Nothing ->
+                        do
+                            largeTuple span
+                            make Unclear
+
         appliedTo arguments head =
             let
                 apply argument before =
@@ -225,10 +238,10 @@ inPlace known variables place (Syntax.Type span form) =
             make Unclear
 
         Syntax.UnitType ->
-            mistaken NotYet span "I do not know `()` yet"
+            together []
 
-        Syntax.TupleType _ ->
-            mistaken NotYet span "I do not know tuples yet"
+        Syntax.TupleType parts ->
+            together parts
 
         Syntax.RecordType _ _ ->
             mistaken NotYet span "I do not know records yet"

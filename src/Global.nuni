@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, mainOf, bool, int, order, char, string, list, num, eq, ord, and, or)
+module Global exposing (Global, Home, mainOf, isTuple, bool, int, order, char, string, list, unit, pair, triple, num, eq, ord, and, or)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,7 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, order, char, string, list, num, eq, ord, and, or
+@docs bool, int, order, char, string, list, unit, pair, triple, isTuple, num, eq, ord, and, or
 
 -}
 
@@ -101,6 +101,32 @@ string =
 list : Global
 list =
     core "List" "List"
+
+
+{-| The type of `()`. No module can define a type of this name, or of those of the other tuples.
+-}
+unit : Global
+unit =
+    core "Basics" "unit"
+
+
+{-| -}
+pair : Global
+pair =
+    core "Basics" "pair"
+
+
+{-| -}
+triple : Global
+triple =
+    core "Basics" "triple"
+
+
+{-| Whether this is the type of a tuple, of which `()` is one.
+-}
+isTuple : Global -> Bool
+isTuple global =
+    List.member global [ unit, pair, triple ]
 
 
 core : String -> String -> Global
