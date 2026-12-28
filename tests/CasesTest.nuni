@@ -29,7 +29,7 @@ import Test exposing (Test, describe, test)
 
 files : List String
 files =
-    [ "syntax", "names", "imports", "classes", "types", "patterns", "main", "mistakes" ]
+    [ "syntax", "names", "imports", "classes", "types", "patterns", "main", "mistakes", "documents" ]
 
 
 cases : Test
