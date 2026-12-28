@@ -135,7 +135,7 @@ instance known scope { home, classes, there } written =
                 do
                     given <- context known (variablesOf type_) written.context
                     if home /= found.name.home && home /= global.home then
-                        report (problem ForeignInstance written.head.span "An instance is in the module of its class or in that of its type" |> advised ("These are `" ++ found.name.home.name ++ "` and `" ++ global.home.name ++ "`."))
+                        report (problem ForeignInstance written.head.span "An instance is in the module of its class or in that of its type" |> advised (if found.name.home == global.home then "Both are in `" ++ global.home.name ++ "`." else "These are `" ++ found.name.home.name ++ "` and `" ++ global.home.name ++ "`."))
 
                     else if Dict.member ( found.name, global ) there then
                         tell SecondInstance written.head.span ("There is an instance of `" ++ found.name.name ++ "` for `" ++ global.name ++ "` already")
@@ -173,7 +173,7 @@ methodsOf found { head, methods } =
                 succeed ()
 
             missing ->
-                tell MissingMethod head.span ("This instance does not say what " ++ String.join " and " (List.map (\method -> "`" ++ method.name ++ "`") missing) ++ " is")
+                tell MissingMethod head.span ("This instance does not say what " ++ String.join " and " (List.map (\method -> "`" ++ method.name ++ "`") missing) ++ (if List.length missing == 1 then " is" else " are"))
         succeed right
 
 

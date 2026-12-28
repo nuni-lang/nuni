@@ -1,4 +1,4 @@
-module Project.Check exposing (Outcome(..), Learned, check, Earlier, beginning)
+module Project.Check exposing (Outcome(..), Learned, check, outcomeOf, Earlier, beginning)
 
 {-| Checks the modules of a project one after the other, each with what is known of those it imports.
 
@@ -8,7 +8,7 @@ module Project.Check exposing (Outcome(..), Learned, check, Earlier, beginning)
 
 What is wrong with `B` would be told once more in `A`, in other words and in a place where nobody can mend it. So there a note says which module to look at.
 
-@docs Outcome, Learned, check
+@docs Outcome, Learned, check, outcomeOf
 
 
 # Checking again
@@ -138,7 +138,7 @@ sameAtStart before now =
     List.map2 Tuple.pair before now |> List.takeWhile isSame |> List.length
 
 
-{-| `accepted` are the modules without mistakes. What is wrong with the imports of a module itself is more than a note, and comes first.
+{-| What becomes of a module after what was learned about it. `accepted` are the modules without mistakes. What is wrong with the imports of a module itself is more than a note, and comes first.
 -}
 outcomeOf : Set Home -> Module -> Learned a -> Outcome a
 outcomeOf accepted next { problems, found } =

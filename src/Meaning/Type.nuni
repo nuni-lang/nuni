@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString, toStringWith)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString, toStringWith, Names, constructors)
 
 {-| Types, once they are known.
 
@@ -37,13 +37,14 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # For messages
 
-@docs toString, toStringWith
+@docs toString, toStringWith, Names, constructors
 
 -}
 
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Meaning.Row as Row
+import Set
 import State exposing (State, eachNamed, optional, succeed)
 
 
@@ -300,51 +301,57 @@ closes outside =
 -- FOR MESSAGES
 
 
-{-| As a person writes it. `nameOf` has the names of the variables that somebody has named. The others are `a`, `b` and so on, and after `z` comes `a1`.
+{-| What variables are called, if somebody has named them, and how the name of a type is written.
+-}
+type alias Names =
+    { ofVariable : Int -> Maybe String, ofType : Global -> String }
+
+
+{-| As a person writes it. The variables that nobody has named are `a`, `b` and so on, and after `z` comes `a1`.
 
 What is in more than five parentheses is only `…`. Nobody reads that, and it could have a billion parts.
 
 -}
-toStringWith : (Int -> Maybe String) -> Type -> String
-toStringWith nameOf =
-    written nameOf 5
+toStringWith : Names -> Type -> String
+toStringWith names =
+    written names 5
 
 
 {-| The same if nobody has named them.
 -}
 toString : Type -> String
 toString =
-    toStringWith (\_ -> Nothing)
+    toStringWith { ofVariable = \_ -> Nothing, ofType = .name }
 
 
-written : (Int -> Maybe String) -> Int -> Type -> String
-written nameOf left type_ =
+written : Names -> Int -> Type -> String
+written names left type_ =
     case ( applied type_, shape type_ ) of
         ( Just ( name, arguments ), _ ) ->
             if Global.isTuple name then
-                tuple nameOf left arguments
+                tuple names left arguments
 
             else
-                String.join " " (name.name :: List.map (asArgument nameOf left) arguments)
+                String.join " " (names.ofType name :: List.map (asArgument names left) arguments)
 
         ( Nothing, Variable n ) ->
-            nameOf n |> Maybe.withDefault (letter n)
+            names.ofVariable n |> Maybe.withDefault (letter n)
 
         ( Nothing, Function from to ) ->
             (if isFunction from then
-                inParentheses nameOf left from
+                inParentheses names left from
 
              else
-                written nameOf left from
+                written names left from
             )
                 ++ " -> "
-                ++ written nameOf left to
+                ++ written names left to
 
         ( Nothing, Record fields rest ) ->
-            record nameOf left fields rest
+            record names left fields rest
 
         ( Nothing, Apply function argument ) ->
-            written nameOf left function ++ " " ++ asArgument nameOf left argument
+            written names left function ++ " " ++ asArgument names left argument
 
         _ ->
             "_"
@@ -364,28 +371,28 @@ letter n =
 
 {-| `Maybe Int` is `(Maybe Int)` there, but a tuple needs no more parentheses than it has.
 -}
-asArgument : (Int -> Maybe String) -> Int -> Type -> String
-asArgument nameOf left type_ =
+asArgument : Names -> Int -> Type -> String
+asArgument names left type_ =
     case ( applied type_, shape type_ ) of
         ( Just ( name, _ :: _ ), _ ) ->
             if Global.isTuple name then
-                written nameOf left type_
+                written names left type_
 
             else
-                inParentheses nameOf left type_
+                inParentheses names left type_
 
         ( Nothing, Apply _ _ ) ->
-            inParentheses nameOf left type_
+            inParentheses names left type_
 
         ( Nothing, Function _ _ ) ->
-            inParentheses nameOf left type_
+            inParentheses names left type_
 
         _ ->
-            written nameOf left type_
+            written names left type_
 
 
-tuple : (Int -> Maybe String) -> Int -> List Type -> String
-tuple nameOf left members =
+tuple : Names -> Int -> List Type -> String
+tuple names left members =
     if List.isEmpty members then
         "()"
 
@@ -393,17 +400,17 @@ tuple nameOf left members =
         "…"
 
     else
-        "( " ++ String.join ", " (List.map (written nameOf (left - 1)) members) ++ " )"
+        "( " ++ String.join ", " (List.map (written names (left - 1)) members) ++ " )"
 
 
-record : (Int -> Maybe String) -> Int -> List ( String, Type ) -> Maybe Type -> String
-record nameOf left fields rest =
+record : Names -> Int -> List ( String, Type ) -> Maybe Type -> String
+record names left fields rest =
     let
         one ( name, type_ ) =
-            name ++ " : " ++ written nameOf (left - 1) type_
+            name ++ " : " ++ written names (left - 1) type_
 
         before =
-            Maybe.map (\type_ -> written nameOf (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
+            Maybe.map (\type_ -> written names (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
     in
     if List.isEmpty fields && rest == Nothing then
         "{}"
@@ -415,13 +422,13 @@ record nameOf left fields rest =
         "{ " ++ before ++ String.join ", " (List.map one fields) ++ " }"
 
 
-inParentheses : (Int -> Maybe String) -> Int -> Type -> String
-inParentheses nameOf left type_ =
+inParentheses : Names -> Int -> Type -> String
+inParentheses names left type_ =
     if left == 0 then
         "…"
 
     else
-        "(" ++ written nameOf (left - 1) type_ ++ ")"
+        "(" ++ written names (left - 1) type_ ++ ")"
 
 
 isFunction : Type -> Bool
@@ -432,3 +439,23 @@ isFunction type_ =
 
         _ ->
             False
+
+
+{-| The names of all types that are somewhere in these. Each part is looked at once, in however many places it is.
+-}
+constructors : List Type -> List Global
+constructors types =
+    let
+        go type_ ( seen, found ) =
+            if Set.member (number type_) seen then
+                ( seen, found )
+
+            else
+                case shape type_ of
+                    Constructor name ->
+                        ( Set.insert (number type_) seen, name :: found )
+
+                    outside ->
+                        List.foldl go ( Set.insert (number type_) seen, found ) (parts outside)
+    in
+    List.foldl go ( Set.empty, [] ) types |> Tuple.second |> List.reverse

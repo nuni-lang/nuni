@@ -81,6 +81,7 @@ import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Check exposing (Learned, Outcome(..), beginning)
 import Project.Modules exposing (Import, Module)
+import Set
 import State exposing (State(..))
 import Term
 import Term.Optimize exposing (optimize)
@@ -146,6 +147,19 @@ Somebody who writes a module asks that at each key, and what becomes of those th
 again : Project -> Home -> String -> Report -> Maybe Report
 again project home text { modules, declared, facts } =
     let
+        accepted =
+            List.filterMap
+                (\( other, outcome ) ->
+                    case outcome of
+                        Accepted _ ->
+                            Just other.home
+
+                        _ ->
+                            Nothing
+                )
+                modules
+                |> Set.fromList
+
         exposedBy use =
             Dict.get use.home facts |> Maybe.map (\known -> ( use, { exposed = known.exposed, program = known.program, unused = [] } ))
     in
@@ -154,16 +168,11 @@ again project home text { modules, declared, facts } =
         let imports = List.filterMap exposedBy module_.imports
         if Dict.member home facts && List.length imports == List.length module_.imports then
             let
-                ( { problems, found }, known ) =
+                ( learned, known ) =
                     State.run { declared = without home declared, facts = facts } (one module_ imports)
 
                 outcome =
-                    case module_.problems ++ problems of
-                        [] ->
-                            Accepted found
-
-                        wrong ->
-                            Rejected wrong
+                    Project.Check.outcomeOf accepted module_ learned
 
                 replaced (( other, _ ) as there) =
                     if other.home == home then

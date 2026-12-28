@@ -1,4 +1,4 @@
-module Meaning.Class exposing (valueOf, methodOf, implementation, signature, signatureIn)
+module Meaning.Class exposing (valueOf, methodOf, implementation, written, signature, signatureIn)
 
 {-| What a class says about its methods.
 
@@ -12,7 +12,7 @@ module Meaning.Class exposing (valueOf, methodOf, implementation, signature, sig
 For everybody, `describe` has the type `Describe a => a -> String`. In this instance it has to be `Describe a => List a -> String`, so what the instance says is an ordinary definition with that annotation. It gets a name that nobody can write. What the class says itself, for instances that do not, is the definition of
 `describe`.
 
-@docs valueOf, methodOf, implementation, signature, signatureIn
+@docs valueOf, methodOf, implementation, written, signature, signatureIn
 
 -}
 
@@ -39,6 +39,13 @@ methodOf { methods } name =
 implementation : Instance -> String -> Global
 implementation { home, class, type_ } method =
     { home = home, name = String.join "." [ method, class.home.name, class.name, type_.home.name, type_.name ] }
+
+
+{-| The name of a definition as it stands in the program: that of the method, for what an instance says of it.
+-}
+written : Global -> String
+written { name } =
+    String.split "." name |> List.head |> Maybe.withDefault name
 
 
 {-| The type of a method for all who use it. The variable of the class is the first one, so that the first type of a use says which instance it is.

@@ -34,7 +34,7 @@ check home program =
                 []
 
             else
-                [ problem BadMain span ("`main` has to be a `Task String ()` or a `String`, and this is `" ++ Type.toString about.type_ ++ "`") ]
+                [ problem BadMain span ("`main` has to be a `Task String ()` or a `String`, and this is `" ++ schemeToString about ++ "`") ]
 
 
 {-| The definition that a program starts with, if it can start with this one, and what has to be added for that. A text is printed as it is. For a task there is its first step, after which the runtime goes on:

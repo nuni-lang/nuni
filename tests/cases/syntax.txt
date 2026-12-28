@@ -1,0 +1,992 @@
+# lex.comment.nested: a comment in a comment needs an end of its own
+x = 1
+{- a {- b -}
+=> 1004 2:1-3:1 This comment has no end: `-}` is missing
+
+# lex.comment.nested: both have one
+{- a {- b -} c --}
+x = 1
+
+# lex.comment.nested: an end without a beginning is an operator and no declaration
+x = 1
+-}
+=> 1001 2:1-2:2 Expected a declaration, such as `name = …`
+
+# lex.whitespace.tab-forbidden: a tab before a word
+x =
+	1
+=> 1002 2:1-2:2 This is a tab, and I only know spaces
+
+# lex.whitespace.tab-forbidden: a tab in a comment of several lines
+{- a	b -}
+x = 1
+=> 1002 1:5-1:6 There is a tab in this comment, and I only know spaces
+
+# lex.whitespace.tab-forbidden: a tab in a comment of one line and in a text
+-- a	b
+x = "a	b"
+
+# lex.number.form: a zero at the start
+x = 01
+=> 1012 1:5-1:7 A number does not begin with a 0
+
+# lex.number.form: a dot without a digit
+x = 1.
+=> 1012 1:6-1:7 After the `.` of a number I need a digit
+
+# lex.number.form: an exponent without a digit
+x = 1e
+=> 1012 1:6-1:7 After the `e` of a number I need digits, as in `1e6`
+
+# lex.number.form: an exponent with a sign and no digit
+x = 1e+
+=> 1012 1:6-1:8 After the `e` of a number I need digits, as in `1e6`
+
+# lex.number.form: a hexadecimal number without a digit
+x = 0x
+=> 1012 1:5-1:7 After `0x` I need hexadecimal digits, `0` to `9` and `a` to `f`
+
+# lex.number.form: a letter right after a number
+x = 1x
+=> 1012 1:5-1:7 This is no number, and a name cannot begin with a digit
+
+# lex.number.form: a zero with an exponent
+x = 0e5
+=> 1012 1:5-1:8 This is no number, and a name cannot begin with a digit
+
+# lex.number.form: a letter after a hexadecimal number
+x = 0xfg
+=> 1012 1:5-1:9 After `0x` I need hexadecimal digits, `0` to `9` and `a` to `f`
+
+# lex.number.form: all that is a number
+x = [ 0, 7, 0x1F, 0xff ]
+y = [ 0.5, 1.5e3, 2E-2, 3e+1, 0.0 ]
+
+# lex.number.range: one more than the largest
+x = 9223372036854775808
+=> 1012 1:5-1:24 This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`
+
+# lex.number.range: the largest and the smallest
+x = [ 9223372036854775807, -9223372036854775808 ]
+
+# lex.number.range: the smallest as what is taken away
+x = 1 - 9223372036854775808
+=> 1012 1:9-1:28 This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`
+
+# lex.number.range: one less than the smallest
+x = -9223372036854775809
+=> 1012 1:6-1:25 This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`
+
+# lex.number.range: more than a Float can hold
+x = 1e400
+=> 1012 1:5-1:10 This number is too large: the largest `Float` is about 1.8e308
+
+# lex.number.range: 17 hexadecimal digits
+x = 0x1FFFFFFFFFFFFFFFF
+=> 1012 1:5-1:24 This number is too large for an `Int`, which has 64 bits
+
+# lex.number.range: zeros in front of 16 hexadecimal digits
+x = 0x00FFFFFFFFFFFFFFFF
+
+# lex.number.range: too large in a pattern
+f x =
+    case x of
+        9223372036854775808 -> 1
+        _ -> 2
+=> 1012 3:9-3:28 This number is too large for an `Int`, which has 64 bits
+
+# lex.name.underscore: a name that begins with one
+_x = 1
+=> 1011 1:1-1:3 A name cannot begin with `_`
+
+# lex.name.underscore: in a pattern
+f _x = 1
+=> 1011 1:3-1:5 A name cannot begin with `_`
+
+# lex.name.underscore: with a digit
+f _1 = 1
+=> 1011 1:3-1:5 A name cannot begin with `_`
+
+# lex.name.underscore: later in a name
+a_b = 1
+f _ = 1
+
+# lex.name.start: letters of other languages
+été = 1
+x = été
+type Ünder = Ünder
+
+# lex.name.reserved: a word of the language as a name
+if = 1
+=> 1001 1:1-1:3 Expected a declaration, such as `name = …`
+
+# lex.name.reserved: as a parameter
+f of = 1
+=> 1001 1:3-1:5 Expected `=`, or another parameter
+
+# lex.name.reserved: as a field
+x = { if = 1, in = 2, do = 3 }
+y = x.if + x.in
+z = .do x
+
+# lex.name.reserved: other words are ordinary names
+alias = 1
+where = 2
+as = 3
+infix = alias + where + as
+type = 4
+module = 5
+import = type
+exposing = module
+f of_ = let as_ = of_ in as_
+
+# lex.name.reserved: a function `type` needs an annotation
+type n = n
+=> 1001 1:6-1:7 Expected a name with a capital letter
+
+# lex.name.reserved: a function `type` with one
+type : Int -> Int
+type n = n
+
+# lex.name.reserved: `as` is no argument of a constructor
+f x =
+    case x of
+        Just as -> 1
+        Nothing -> 2
+=> 1001 3:17-3:19 Expected a name with a small letter
+
+# lex.name.reserved: `where` is no type variable
+f : where -> Int
+f x = 1
+=> 1001 1:5-1:10 Expected a type
+
+# lex.name.qualified: a dot with nothing after it
+x = List. map
+=> 1011 1:9-1:10 After this `.` I need a name
+
+# lex.name.qualified: at the end of the file
+x = List.
+=> 1011 1:9-1:10 After this `.` I need a name
+
+# lex.name.qualified: a word of the language with a module
+x = List.if
+=> 3001 1:5-1:12 I cannot find a value `List.if`
+
+# lex.name.field: a space after the dot
+f r = r. x
+=> 1001 1:10-1:11 Expected the name of a field right after this `.`
+
+# lex.name.field: a capital letter after the dot of a record
+f r = (r).X
+=> 1001 1:11-1:12 Expected the name of a field
+
+# lex.string.form: no end on the line
+x = "abc
+=> 1005 1:5-1:9 This text has no end: `"` is missing
+
+# lex.string.form: no end in the file
+x = """abc
+def
+=> 1005 1:5-3:1 This text has no end: `"""` is missing
+
+# lex.string.form: a text of several lines
+x = """a "quoted" b
+c"""
+
+# lex.string.escape: an unknown one
+x = "a\qb"
+=> 1013 1:7-1:9 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lex.string.escape: a character beyond the last one
+x = "\u{110000}"
+=> 1013 1:6-1:8 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lex.string.escape: a half of a character
+x = "\u{D800}"
+=> 1013 1:6-1:8 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lex.string.escape: too few digits
+x = "\u{41}"
+=> 1013 1:6-1:8 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lex.string.escape: no digits at all
+x = "\u0041"
+=> 1013 1:6-1:8 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lex.string.escape: all there are
+x = "\n\r\t\"\'\\\u{0041}\u{10FFFF}"
+
+# lex.char.single: none
+x = ''
+=> 1014 1:5-1:7 Between single quotes there is exactly one character, and a text has double quotes
+
+# lex.char.single: two
+x = 'ab'
+=> 1014 1:5-1:9 Between single quotes there is exactly one character, and a text has double quotes
+
+# lex.char.single: no end
+x = 'a
+=> 1005 1:5-1:7 This character has no end: `'` is missing
+
+# lex.char.single: a quote and one that needs four bytes
+x = [ '"', '\'', '😀', '\u{1F600}' ]
+
+# lex.comment.doc: in an expression
+x = 1 + {-| a -} 2
+=> 1001 1:9-1:17 Expected an expression
+
+# lex.comment.doc: with no declaration after it
+x = 1
+{-| a -}
+=> 1001 2:9-2:9 Expected the declaration that this comment describes, on a line of its own
+
+# lex.comment.doc: on the line of the declaration
+{-| a -} x = 1
+=> 1001 1:10-1:11 Expected the declaration that this comment describes, on a line of its own
+
+# lex.whitespace.invalid-character: a sign that means nothing
+x = 1 # 2
+=> 1006 1:7-1:8 `#` means nothing here
+
+# lex.whitespace.invalid-character: a semicolon
+x = 1;
+=> 1006 1:6-1:7 `;` means nothing here
+
+# lex.whitespace.invalid-character: a space of another kind
+x = 1
+=> 1006 1:4-1:5 ` ` means nothing here
+
+# layout.top-level: a declaration that begins further right
+  x = 1
+=> 1009 1:3-1:4 Expected this at the start of the line
+
+# layout.top-level: the second one
+x = 1
+  y = 2
+=> 1001 2:5-2:6 I got stuck here: this does not continue the declaration
+
+# layout.top-level: the value at the first column
+x =
+1
+=> 1001 2:1-2:2 Expected an expression
+
+# layout.case: a branch further left than the first
+f x =
+    case x of
+        1 -> 1
+      _ -> 2
+=> 1001 4:7-4:8 I got stuck here: this does not continue the declaration
+
+# layout.case: a branch further right than the first
+f x =
+    case x of
+        1 -> 1
+         _ -> 2
+=> 1001 4:10-4:11 I got stuck here: this does not continue the declaration
+
+# layout.case: a branch that goes on at the column of the branches
+f x =
+    case x of
+        _ ->
+        2
+=> 1001 4:9-4:10 Expected an expression
+=> 1001 4:10-4:10 Expected `->`
+
+# layout.let: a definition left of the `let`
+f x =
+    if x then let
+        a = 1
+    in a else 0
+=> 1001 3:9-3:10 The definitions of a `let` are further to the right than the word itself
+
+# layout.let: a definition right of the first one
+f =
+    let a = 1
+         b = 2
+    in a
+=> 1001 3:12-3:13 Expected `in`, or another definition at the column of the first one
+
+# layout.let: all on one line and below
+f = let a = 1
+        b = 2 in a + b
+
+# layout.do: a line further left
+f x =
+    do
+        a <- x
+      b <- x
+        Just a
+=> 1001 3:9-3:15 The last line of a `do` says what it comes to, and so is an expression
+=> 1001 4:7-4:8 I got stuck here: this does not continue the declaration
+
+# layout.do: words that begin no line
+f x =
+    do
+        a <- if x
+        then Just 1
+        else Nothing
+        Just a
+
+# layout.block: a method further right than the first
+class C a where
+    one : a -> Int
+      two : a -> Int
+=> 1001 3:11-3:12 I got stuck in this type
+
+# grammar.module.header: no `exposing`
+module Main
+x = 1
+=> 1001 2:1-2:2 Expected `exposing` after the name of the module
+
+# grammar.module.header: no list
+module Main exposing
+x = 1
+=> 1001 2:1-2:2 Expected `(` and the names that others may use
+
+# grammar.module.header: an empty list
+module Main exposing ()
+x = 1
+=> 1001 1:23-1:24 Expected a name that others may use
+
+# grammar.module.header: a comma at the end
+module Main exposing (x, )
+x = 1
+=> 1001 1:26-1:27 Expected a name that others may use
+
+# grammar.module.header: no end
+module Main exposing (x
+x = 1
+=> 1001 2:1-2:2 Expected `)`, or `,` and another name
+
+# grammar.module.header: names of constructors
+module Main exposing (T(A))
+type T = A
+=> 1001 1:25-1:26 Expected `..`, for all constructors of the type
+
+# grammar.module.header: more after the two dots
+module Main exposing (.., x)
+x = 1
+=> 1001 1:25-1:26 Expected `)`
+
+# grammar.module.header: spaces around the dots
+module Main exposing (T ( .. ), x)
+type T = A
+x = A
+
+# grammar.module.header: a name with a small letter
+module main exposing (..)
+x = 1
+=> 1001 1:8-1:12 Expected the name of a module
+
+# grammar.module.header: an operator with spaces
+module Main exposing (( + ))
+x = 1
+=> 1001 1:25-1:26 Expected an operator and `)` right after `(`
+
+# grammar.module.import: after a declaration
+x = 1
+import Dict
+=> 1001 2:1-2:7 Imports come before all declarations and what describes them
+
+# grammar.module.import: no name
+import
+x = 1
+=> 1001 2:1-2:2 Expected the name of a module
+
+# grammar.module.import: a small name after `as`
+import Dict as d
+x = 1
+=> 1001 1:16-1:17 Expected a name with a capital letter
+
+# grammar.module.import: a name of several parts after `as`
+import Dict as A.B
+x = 1
+=> 1001 1:16-1:19 Expected a name with a capital letter
+
+# grammar.module.import: `exposing` before `as`
+import Dict exposing (Dict) as D
+x = 1
+=> 1001 1:29-1:31 I got stuck here: this does not belong to the line
+
+# grammar.module.import: all of it
+import Dict as D exposing (Dict, empty)
+x : Dict Int Int
+x = D.insert 1 2 empty
+
+# grammar.module.declarations: none
+module Main exposing (..)
+=> 1001 1:26-1:26 Expected a declaration, such as `name = …`
+
+# grammar.module.declarations: an empty file
+=> 1001 1:1-1:1 Expected a declaration, such as `name = …`
+
+# grammar.decl.annotation: another name
+f : Int
+g = 1
+=> 1003 2:1-2:2 The definition of `f` has to come right after its type
+
+# grammar.decl.annotation: no definition
+f : Int
+=> 1003 1:8-1:8 The definition of `f` has to come right after its type
+
+# grammar.decl.annotation: a comment that describes something between them
+f : Int
+{-| a -}
+f = 1
+=> 1003 2:1-2:9 The definition of `f` has to come right after its type
+
+# grammar.decl.annotation: another comment between them
+f : Int
+-- a
+f = 1
+
+# grammar.decl.annotation: no type
+f :
+f = 1
+=> 1001 2:1-2:2 Expected a type
+
+# grammar.decl.annotation: two of them
+f : Int
+f : Int
+f = 1
+=> 1001 2:3-2:4 Expected `=`, or another parameter
+
+# grammar.decl: no value
+x =
+y = 1
+=> 1001 2:1-2:2 Expected an expression
+
+# grammar.decl: no `=`
+x 1
+=> 1001 1:4-1:4 Expected `=`, or another parameter
+
+# grammar.decl: a capital letter
+X = 1
+=> 1001 1:1-1:2 Expected a declaration, such as `name = …`
+
+# grammar.decl: a number
+1 = x
+=> 1001 1:1-1:2 Expected a declaration, such as `name = …`
+
+# grammar.decl: an operator
+a + b = 1
+=> 1001 1:3-1:4 Expected `=`, or another parameter
+
+# grammar.decl.type: no name
+type = 
+=> 1001 1:7-1:7 Expected an expression
+
+# grammar.decl.type: a small name
+type t = A
+=> 1001 1:6-1:7 Expected a name with a capital letter
+
+# grammar.decl.type: a capital parameter
+type T A = A
+=> 1001 1:8-1:9 Expected `=` and the constructors of the type
+
+# grammar.decl.type: no constructors
+type T =
+x = 1
+=> 1001 2:1-2:2 Expected a name with a capital letter
+
+# grammar.decl.type: a small constructor
+type T = a
+=> 1001 1:10-1:11 Expected a name with a capital letter
+
+# grammar.decl.type: a bar at the end
+type T = A |
+=> 1001 1:13-1:13 Expected a name with a capital letter
+
+# grammar.decl.type: an alias without a type
+type alias T =
+x = 1
+=> 1001 2:1-2:2 Expected a type
+
+# grammar.decl.type: a function without parentheses in a constructor
+type T = A Int -> Int
+=> 1001 1:16-1:18 I got stuck here: this does not continue the declaration
+
+# grammar.decl.deriving: without parentheses
+type T = A deriving Ord
+=> 1001 1:21-1:24 Expected `(` and the names of classes
+
+# grammar.decl.deriving: nothing in them
+type T = A deriving ()
+=> 1001 1:22-1:23 Expected the name of a class, such as `Eq`
+
+# grammar.decl.deriving: of a module
+type T = A deriving (Basics.Ord, Codec.Encode)
+
+# grammar.decl.deriving: on an alias
+type alias T = Int deriving (Ord)
+=> 1001 1:20-1:28 A `type alias` needs no `deriving`: it has the instances of the type it stands for
+
+# grammar.decl.class: `where` and no methods
+class C a where
+x = 1
+=> 1001 2:1-2:2 A class without methods has no `where`
+
+# grammar.decl.class: no methods
+class C a
+x = 1
+
+# grammar.decl.class: no variable
+class C where
+    f : Int
+=> 1001 1:9-1:14 Expected the variable for the type that is in the class, such as `a`
+
+# grammar.decl.class: two variables
+class C a b where
+    f : a -> b
+=> 1001 1:11-1:12 I got stuck here: this does not continue the declaration
+
+# grammar.decl.class: a method without a type
+class C a where
+    f x = 1
+=> 1001 2:5-2:6 A method begins with its type, and may have a definition after that
+
+# grammar.decl.instance: an annotation
+type T = A
+class C a where
+    f : a -> Int
+instance C T where
+    f : T -> Int
+    f x = 1
+=> 1001 5:5-5:6 The type of this is in the class, and not written again in an instance
+
+# grammar.decl.instance: `where` and nothing after it
+type T = A
+class C a
+instance C T where
+x = 1
+=> 1001 4:1-4:2 An instance that defines nothing has no `where`
+
+# grammar.decl.instance: a class alone
+class C a
+instance C
+x = 1
+=> 1001 3:1-3:2 Expected a type
+
+# grammar.decl.instance: two types
+class C a
+instance C Int Int
+x = 1
+=> 1001 2:16-2:19 I got stuck here: this does not continue the declaration
+
+# grammar.decl.infix: only in the library
+infix left 5 (+++) = add
+add a b = a
+=> 1001 1:1-1:25 Only the library says what an operator is
+
+# grammar.type.unit: with a space
+f : ( ) -> Int
+f x = 1
+=> 1001 1:7-1:8 Expected a type, which is `()` if there is no value of interest
+
+# grammar.type.context: one in parentheses
+f : (Eq a) => a -> Int
+f x = 1
+=> 1001 1:5-1:11 In front of `=>` is one constraint, as in `Eq a =>`, or several in parentheses
+
+# grammar.type.context: several without parentheses
+f : Eq a, Ord a => a -> Int
+f x = 1
+=> 1001 1:9-1:10 Expected `=>` after what is required of the types
+
+# grammar.type.context: two after each other
+f : Eq a => Ord a => a -> Int
+f x = 1
+=> 1001 1:19-1:21 I got stuck in this type
+
+# grammar.type.context: a class without a type
+f : Eq => a -> Int
+f x = 1
+=> 1001 1:8-1:10 Expected a type
+
+# grammar.type.context: in a part of a type
+f : (Eq a => a) -> Int
+f x = 1
+=> 1001 1:11-1:13 Expected `)`, or `,` and what else is required
+
+# grammar.type: an arrow at the end
+f : Int ->
+f x = 1
+=> 1001 2:1-2:2 Expected a type
+
+# grammar.type: an arrow at the start
+f : -> Int
+f x = 1
+=> 1001 1:5-1:7 Expected a type
+
+# grammar.type: a record without a type
+f : { x }
+f = 1
+=> 1001 1:9-1:10 Expected `:` and the type of the field
+
+# grammar.type: a record with a comma at the end
+f : { x : Int, }
+f = 1
+=> 1001 1:16-1:17 Expected the name of a field
+
+# grammar.type: an extension without a field
+f : { r | }
+f = 1
+=> 1001 1:11-1:12 Expected the name of a field
+
+# grammar.type: an extension of a type
+f : { R | x : Int }
+f = 1
+=> 1001 1:7-1:8 Expected the name of a field
+
+# grammar.type: a list with brackets
+f : [Int]
+f = 1
+=> 1001 1:5-1:6 Expected a type
+
+# grammar.type: no end of the parentheses
+f : (Int -> Int
+f = 1
+=> 1001 2:1-2:2 Expected `)`
+
+# grammar.pattern.literal: a number with a fraction
+f x =
+    case x of
+        1.5 -> 1
+        _ -> 2
+=> 1001 3:9-3:12 A `Float` cannot be a pattern, as two of them that look the same may not be
+
+# grammar.pattern.literal: a negative number
+f x =
+    case x of
+        -1 -> 1
+        _ -> 2
+=> 1001 3:9-3:10 Expected a branch, such as `_ -> …`
+
+# grammar.pattern: unit with a space
+f ( ) = 1
+
+# grammar.pattern: a record with values
+f { x = 1 } = x
+=> 1001 1:7-1:8 Expected `}`, or `,` and another field
+
+# grammar.pattern: a parameter with a constructor needs parentheses
+type T = T Int
+f T x = x
+=> 3028 2:3-2:4 `T` has 1 part, and here are 0
+
+# grammar.pattern: a parameter with `as` needs them
+f (x as y) = y
+
+# grammar.pattern: a capital name after `as`
+f (x as Y) = 1
+=> 1001 1:9-1:10 Expected a name with a small letter
+
+# grammar.pattern: a comma at the end of a list
+f x =
+    case x of
+        [ a, ] -> 1
+        _ -> 2
+=> 1001 3:14-3:15 Expected a pattern
+
+# grammar.expr: `if` without `else`
+f x = if x then 1
+=> 1001 1:18-1:18 Expected `else`, which every `if` has
+
+# grammar.expr: `if` without `then`
+f x = if x 1 else 2
+=> 1001 1:14-1:18 Expected `then`, or an operator
+
+# grammar.expr: `case` without `of`
+f x =
+    case x
+        1 -> 2
+=> 1001 3:11-3:13 Expected `of`, or an operator
+
+# grammar.expr: `case` without a branch
+f x =
+    case x of
+=> 1001 2:14-2:14 Expected a branch, such as `_ -> …`
+
+# grammar.expr: a branch without an arrow
+f x =
+    case x of
+        1 = 2
+=> 1001 3:11-3:12 Expected `->`
+
+# grammar.expr: a branch without a value
+f x =
+    case x of
+        1 ->
+        _ -> 2
+=> 1001 4:9-4:10 Expected an expression
+
+# grammar.expr: `let` without `in`
+f =
+    let
+        a = 1
+    a
+=> 1001 4:5-4:6 Expected `in`, or another definition at the column of the first one
+
+# grammar.expr: `let` without a definition
+f = let in 1
+=> 1001 1:9-1:11 Expected a definition
+
+# grammar.expr: a function without a parameter
+f = \ -> 1
+=> 1001 1:7-1:9 Expected a parameter after `\`
+
+# grammar.expr: a function with `=`
+f = \x = x
+=> 1001 1:8-1:9 Expected `->`, or another parameter
+
+# grammar.expr: a list with a comma at the end
+f = [ 1, 2, ]
+=> 1001 1:13-1:14 Expected an expression
+
+# grammar.expr: a list without an end
+f = [ 1, 2
+=> 1001 1:11-1:11 Expected `]`, or `,` and another element
+
+# grammar.expr: a record with `:`
+f = { a : 1 }
+=> 1001 1:9-1:10 Expected `=` after the name of the field
+
+# grammar.expr: a record with a comma at the end
+f = { a = 1, }
+=> 1001 1:14-1:15 Expected the name of a field
+
+# grammar.expr: a change of what is no name
+f r = { r.a | b = 1 }
+=> 1001 1:10-1:11 Expected `=` after the name of the field
+
+# grammar.expr: a change that changes nothing
+f r = { r | }
+=> 1001 1:13-1:14 Expected the name of a field
+
+# grammar.expr: a change of something in a module
+f = { List.x | a = 1 }
+=> 1001 1:7-1:13 Expected the name of a field
+
+# grammar.expr: parentheses without an end
+f = (1 + 2
+=> 1001 1:11-1:11 Expected `)`, or an operator
+
+# grammar.expr: parentheses without a beginning
+f = 1 + 2)
+=> 1001 1:10-1:11 I got stuck here: this does not continue the declaration
+
+# grammar.expr: an operator at the end
+f = 1 +
+=> 1001 1:8-1:8 Expected an expression
+
+# grammar.expr: an operator at the start
+f = * 2
+=> 1001 1:5-1:6 Expected an expression
+
+# grammar.expr: two operators
+f = 1 + * 2
+=> 1001 1:9-1:10 Expected an expression
+
+# grammar.expr: only the last operand may be an `if`
+f x = if x then 1 else 2 + if x then 1 else 2 + 3 )
+=> 1001 1:51-1:52 I got stuck here: this does not continue the declaration
+
+# grammar.expr: a function as an argument needs parentheses
+f = List.map \x -> x [ 1 ]
+=> 1001 1:14-1:15 I got stuck here: this does not continue the declaration
+
+# grammar.expr: a function as the last operand
+f = [ 1 ] |> List.map (\x -> x) |> \x -> x
+
+# grammar.expr.do: `<-` in the last line
+f x =
+    do
+        a <- x
+=> 1001 3:9-3:15 The last line of a `do` says what it comes to, and so is an expression
+
+# grammar.expr.do: `let` in the last line
+f x =
+    do
+        a <- x
+        let b = a
+=> 1001 4:9-4:18 The last line of a `do` says what it comes to, and so is an expression
+
+# grammar.expr.do: nothing in it
+f = do
+=> 1001 1:7-1:7 Expected a line of this `do`, further to the right than what the `do` is in
+
+# grammar.expr.do: `=` without `let`
+f x =
+    do
+        a = 1
+        x
+=> 1001 3:11-3:12 In a `do`, a definition stands below a `let`, and `name <- …` names what a step finds
+
+# grammar.expr.do: `<-` outside of one
+f x = a <- x
+=> 3001 1:7-1:8 I cannot find a value `a`
+=> 3027 1:9-1:11 `<-` is only in the lines of a `do`, after a name for what a step finds: Hint: The word `do` may be missing above, or this line is too far to the right.
+
+# grammar.expr.do: only an expression
+f x =
+    do
+        Just x
+
+# grammar.expr.operator: the longest run of signs
+f a b = a =- b
+=> 3027 1:11-1:13 I cannot find an operator `=-`: Hint: Did you mean `-` or `==`?
+
+# grammar.expr.operator: a minus right after `=`
+f=-1
+g=\y->-y
+
+# grammar.expr.operator: one that begins with a dot
+f a b = a .| b
+=> 1001 1:11-1:13 Expected the name of a field right after this `.`
+
+# grammar.expr.operator: a colon
+f a b = a : b
+=> 1001 1:11-1:12 I got stuck here: this does not continue the declaration
+
+# grammar.expr.operator: a bar
+f a b = a | b
+=> 1001 1:11-1:12 I got stuck here: this does not continue the declaration
+
+# grammar.expr.operator: two dots in parentheses
+f = (..)
+=> 3027 1:5-1:9 I cannot find an operator `..`
+
+# grammar.expr.negation: a space after it
+f = - 1
+=> 1001 1:5-1:6 Expected an expression
+
+# grammar.expr.negation: before an `if`
+f g x = g -if x then 1 else 2
+=> 1001 1:12-1:14 Expected an expression
+
+# grammar.expr.negation: an argument and a difference
+f g a b = [ g -b, a - b, a-b ]
+
+# grammar.expr.negation: a negated call
+f g x = -(g x) + -x.a
+
+# grammar.expr.access: in a row
+f r = r.a.b + (g r).c + { a = 1 }.a
+g r = r
+
+# grammar.expr.access: an accessor as an argument
+f = List.map .x [ { x = 1 } ]
+
+# grammar.expr.paren: spaces around an operator
+f = ( + )
+=> 1001 1:7-1:8 Expected an expression
+
+# grammar.expr.paren: unit with a space
+f = ( )
+=> 1001 1:7-1:8 Expected an expression
+
+# grammar.expr.paren: a comma at the end
+f = ( 1, )
+=> 1001 1:10-1:11 Expected an expression
+
+# grammar.expr.operator: `!=` of other languages
+f a b = a != b
+=> 3027 1:11-1:13 I cannot find an operator `!=`: Hint: Did you mean `/=`, `<=` or `==`?
+
+# grammar.module.header: two
+module Main exposing (..)
+module Main exposing (..)
+x = 1
+=> 1001 2:1-2:26 A file has one header, and this is another one
+
+# grammar.module.header: after an import
+import Dict
+module Main exposing (..)
+x = 1
+=> 1001 2:1-2:7 The header has to be the first in a file
+
+# grammar.decl.deriving: at the start of a line
+type T = A
+deriving (Ord)
+=> 1001 2:1-2:9 `deriving` belongs to the type before it, and so has to be further to the right
+
+# grammar.decl.type: an alias without `=`
+type alias T Int
+=> 1001 1:14-1:17 Expected `=` and a type
+
+# grammar.decl.deriving: no end
+type T = A deriving (Ord
+x = 1
+=> 1001 2:1-2:2 Expected `)`, or `,` and another class
+
+# grammar.decl.instance: a definition that goes on where the next begins
+type T = A
+class C a where
+    f : a -> Int
+instance C T where
+    f x = 1
+      2 )
+=> 1001 6:9-6:10 I got stuck here: this does not continue the definition
+
+# grammar.expr: an annotation in a `let` without a type
+f =
+    let
+        g x : Int
+        g = 1
+    in
+    g
+=> 1001 3:13-3:14 Expected `=`, or another parameter
+
+# grammar.expr: a pattern in a `let` without `=`
+f x =
+    let
+        ( a, b ) x
+    in
+    a
+=> 1001 3:18-3:19 Expected `=` after this pattern
+
+# grammar.expr.do: a pattern without an arrow
+f x =
+    do
+        { a, b } = x
+        a
+=> 1001 3:18-3:19 In a `do`, a definition stands below a `let`, and `name <- …` names what a step finds
+
+# grammar.expr.do: a pattern that nothing is found for
+f x =
+    do
+        ( _, b ) x
+        b
+=> 1001 3:11-3:12 Expected an expression
+
+# grammar.pattern: a list without an end
+f x =
+    case x of
+        [ a, b -> 1
+        _ -> 2
+=> 1001 3:16-3:18 Expected `]`, or `,` and another pattern
+
+# grammar.decl.infix: how it groups is unknown
+infix up 5 (+) = add
+=> 1001 1:13-1:14 Expected a pattern
+
+# grammar.decl.infix: how tightly it binds is one digit
+infix left 10 (+) = add
+=> 1001 1:12-1:14 This has to be one digit, `0` to `9`
+=> 1001 1:24-1:24 Expected a declaration, such as `name = …`
+
+# grammar.decl.infix: no digit
+infix left (+) = add
+=> 1001 1:13-1:14 Expected a pattern
+
+# grammar.decl.infix: no operator
+infix left 5 add
+=> 1001 1:14-1:17 Expected an operator in parentheses
+
+# grammar.decl.infix: no function
+infix left 5 (+) = 1
+=> 1001 1:20-1:21 Expected a name with a small letter
+
+# grammar.decl.infix: no `=`
+infix left 5 (+) add
+=> 1001 1:18-1:21 Expected `=` and the name of a function

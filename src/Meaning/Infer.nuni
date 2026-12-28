@@ -313,7 +313,7 @@ expression scope expected (Expression span form) =
                     isAlone =
                         patternSpan parts == spanOf step
                 given <- expression scope (because (Step { isAlone = isAlone }) asked) step
-                others <- expression (addBound ofOneType [ taken ] scope) { expected | type_ = after } rest
+                others <- expression (addBound ofOneType [ taken ] scope) { type_ = after, reason = if expected.reason == Unsaid then LastStep else expected.reason } rest
                 found (Chain { name = name, at = at } taken given others)
 
         --  e : t, for each field
@@ -877,7 +877,7 @@ numberOf name =
 ofModule : Place Global
 ofModule =
     { generality = \_ -> OfAllTypes
-    , nameOf = .name
+    , nameOf = Class.written
     , add = \name scheme before -> { before | tops = Dict.insert name scheme before.tops }
     , groups = Graph.groups .name (needs identity) >> List.map Graph.members
     }

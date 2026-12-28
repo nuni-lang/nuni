@@ -1,0 +1,450 @@
+# imports.resolve: a module of the project
+@ A
+module A exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import A
+y = A.x + 1
+
+# grammar.module.name: another name than the file
+@ A
+module B exposing (x)
+x = 1
+=> A 1008 1:8-1:9 This file is called as `A` would be, and not as `B`
+
+# grammar.module.name: no header
+@ A
+x = 1
+=> A 1010 1:1-1:1 This module needs a header, such as `module A exposing (..)`
+
+# grammar.module.name: a name of two parts
+@ A.B
+module A.B exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import A.B
+y = A.B.x
+
+# imports.cycle: one that imports itself
+@ A
+module A exposing (x)
+import A
+x = 1
+=> A 2005 2:8-2:9 This module imports itself
+
+# imports.cycle: two
+@ A
+module A exposing (x)
+import B
+x = 1
+@ B
+module B exposing (y)
+import A
+y = 1
+=> A 2005 2:8-2:9 This import is part of a cycle of 2 modules, through `B`
+=> B 2005 2:8-2:9 This import is part of a cycle of 2 modules, through `A`
+
+# imports.cycle: three, and one that needs them
+@ A
+module A exposing (x)
+import B
+x = 1
+@ B
+module B exposing (y)
+import C
+y = 1
+@ C
+module C exposing (z)
+import A
+z = 1
+@ Main
+module Main exposing (..)
+import A
+x = 1
+=> A 2005 2:8-2:9 This import is part of a cycle of 3 modules, through `B`
+=> B 2005 2:8-2:9 This import is part of a cycle of 3 modules, through `C`
+=> C 2005 2:8-2:9 This import is part of a cycle of 3 modules, through `A`
+=> Main 2006 2:8-2:9 `A` has problems, so this module is not checked
+
+# imports.blocked: one with a mistake
+@ A
+module A exposing (x)
+x = y
+@ Main
+module Main exposing (..)
+import A
+z = q
+=> A 3001 2:5-2:6 I cannot find a value `y`
+=> Main 2006 2:8-2:9 `A` has problems, so this module is not checked
+
+# imports.blocked: another one goes on
+@ A
+module A exposing (x)
+x = y
+@ Main
+module Main exposing (..)
+z = q
+=> A 3001 2:5-2:6 I cannot find a value `y`
+=> Main 3001 2:5-2:6 I cannot find a value `q`
+
+# imports.ambiguous: a module with the name of one that is imported by itself
+@ String
+module String exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import String
+y = 1
+=> Main 2002 2:8-2:14 `String` is a module of this project, and one of the library that every module imports, so it needs another name
+
+# imports.ambiguous: a module with the name of another one of the library
+@ Dict
+module Dict exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import Dict
+y = Dict.x + 1
+
+# names.import.exposing: a type without its constructors
+@ A
+module A exposing (T)
+type T = B
+@ Main
+module Main exposing (..)
+import A exposing (..)
+x = B
+=> Main 3026 3:5-3:6 I cannot find a constructor `B`
+
+# names.import.exposing: `(..)` of a type that hides them
+@ A
+module A exposing (T)
+type T = B
+@ Main
+module Main exposing (..)
+import A exposing (T(..))
+x : Maybe T
+x = Nothing
+
+# names.import.exposing: the alias of a record brings its constructor
+@ A
+module A exposing (R)
+type alias R = { x : Int }
+@ Main
+module Main exposing (..)
+import A exposing (R)
+r : R
+r = R 1
+
+# names.import.exposing: an alias with `(..)`
+@ A
+module A exposing (R)
+type alias R = { x : Int }
+@ Main
+module Main exposing (..)
+import A exposing (R(..))
+r = 1
+=> Main 3025 2:20-2:21 `R` is an alias, and has no constructors that `(..)` could stand for
+
+# names.import.exposing: what the module does not expose
+@ A
+module A exposing (x)
+x = 1
+y = 2
+@ Main
+module Main exposing (..)
+import A
+z = A.y
+=> Main 3001 3:5-3:8 I cannot find a value `A.y`
+
+# names.import.ambiguous: a type
+@ A
+module A exposing (..)
+type T = A
+@ B
+module B exposing (..)
+type T = B
+@ Main
+module Main exposing (..)
+import A exposing (..)
+import B exposing (..)
+x : T
+x = A
+=> Main 3013 4:5-4:6 `T` can be that of `A` or of `B`
+
+# names.import.ambiguous: a constructor
+@ A
+module A exposing (..)
+type T = X
+@ B
+module B exposing (..)
+type U = X
+@ Main
+module Main exposing (..)
+import A exposing (..)
+import B exposing (..)
+x = X
+=> Main 3013 4:5-4:6 `X` can be that of `A` or of `B`
+
+# names.import.ambiguous: a constructor in a pattern
+@ A
+module A exposing (..)
+type T = X
+@ B
+module B exposing (..)
+type U = X
+@ Main
+module Main exposing (..)
+import A exposing (..)
+import B exposing (..)
+f x =
+    case x of
+        X -> 1
+=> Main 3013 6:9-6:10 `X` can be that of `A` or of `B`
+
+# names.import.ambiguous: a class
+@ A
+module A exposing (..)
+class C a where
+    f : a -> Int
+@ B
+module B exposing (..)
+class C a where
+    g : a -> Int
+@ Main
+module Main exposing (..)
+import A exposing (..)
+import B exposing (..)
+f : C a => a -> Int
+f x = 1
+=> Main 3013 4:5-4:6 `C` can be that of `A` or of `B`
+
+# names.import.ambiguous: the same thing by two ways
+@ A
+module A exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import A exposing (x)
+import A as B exposing (x)
+y = x + B.x
+=> Main 3048 3:25-3:26 Nothing here uses `x` of `A`
+
+# names.shadowing: a name of another module
+@ A
+module A exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import A exposing (x)
+f x = x
+=> Main 3048 2:1-2:22 Nothing here uses the import of `A`
+
+# names.instance.orphan: the class and the type are elsewhere
+@ A
+module A exposing (..)
+class C a where
+    f : a -> Int
+@ B
+module B exposing (..)
+type T = T
+@ Main
+module Main exposing (..)
+import A exposing (..)
+import B exposing (..)
+instance C T where
+    f x = 1
+=> Main 3045 4:10-4:13 An instance is in the module of its class or in that of its type: Hint: These are `A` and `B`.
+
+# names.instance.global: no import names it
+@ A
+module A exposing (..)
+class C a where
+    f : a -> Int
+@ B
+module B exposing (..)
+import A exposing (..)
+type T = T
+instance C T where
+    f x = 1
+@ D
+module D exposing (t)
+import B exposing (..)
+t = T
+@ Main
+module Main exposing (..)
+import A
+import D
+x = A.f D.t
+
+# names.instance.duplicate: with the class and with the type
+@ A
+module A exposing (..)
+type T = T
+@ B
+module B exposing (..)
+import A exposing (..)
+class C a where
+    f : a -> Int
+instance C T where
+    f x = 1
+instance C T where
+    f x = 2
+=> B 3046 7:10-7:13 There is an instance of `C` for `T` already
+
+# names.instance.methods: a method that is not in scope
+@ A
+module A exposing (C)
+class C a where
+    f : a -> Int
+@ Main
+module Main exposing (..)
+import A exposing (C)
+type T = T
+instance C T where
+    f x = 1
+
+# names.method: of a class without its methods
+@ A
+module A exposing (C)
+class C a where
+    f : a -> Int
+@ Main
+module Main exposing (..)
+import A exposing (C)
+x = f 1
+=> Main 3001 3:5-3:6 I cannot find a value `f`
+
+# names.method: `(..)` of a class that hides them
+@ A
+module A exposing (C)
+class C a where
+    f : a -> Int
+@ Main
+module Main exposing (..)
+import A exposing (C(..))
+x = 1
+=> Main 3034 2:20-2:25 The methods of `C` are not exposed by its module: Hint: `C` alone brings the class.
+
+# names.method: alone
+@ A
+module A exposing (C(..))
+class C a where
+    f : a -> Int
+@ Main
+module Main exposing (..)
+import A exposing (f)
+x = 1
+=> Main 3040 2:20-2:21 `f` is a method: Hint: `C(..)` stands for the class with all of them.
+
+# types.import: a type of another module does not fit
+@ A
+module A exposing (..)
+type T = T
+@ Main
+module Main exposing (..)
+import A
+type T = T
+x : T
+x = A.T
+=> Main 4001 5:5-5:8 This does not match the annotation of `x`: It is: A.T But the annotation says: Main.T
+
+# types.import: at several types
+@ A
+module A exposing (..)
+same x = x
+@ Main
+module Main exposing (..)
+import A
+x = ( A.same 1, A.same "a" )
+
+# types.kind: of an imported type
+@ A
+module A exposing (..)
+type T f = T (f Int)
+@ Main
+module Main exposing (..)
+import A
+x : A.T Int
+x = 1
+=> Main 4011 3:9-3:12 The kind of this type is `*`, and `* -> *` is needed here
+
+# patterns: constructors that are not exposed
+@ A
+module A exposing (T, one)
+type T = B | C
+one = B
+@ Main
+module Main exposing (..)
+import A
+f : A.T -> Int -> Int
+f t n =
+    case n of
+        1 -> 1
+=> Main 5002 5:5-6:15 This `case` has no branch for `_`
+
+# imports.ambiguous: two packages have it
+@ some/one Shape
+module Shape exposing (..)
+x = 1
+@ some/other Shape
+module Shape exposing (..)
+x = 1
+@ Main
+module Main exposing (..)
+import Shape
+y = Shape.x
+=> Main 2004 2:8-2:13 `Shape` is a module of some/one and of some/other: Hint: In `nuni.toml`, `modules = { Shape = "…" }` gives one of them another name for this project.
+
+# imports.ambiguous: that of the project goes before that of a package
+@ some/one Shape
+module Shape exposing (..)
+x = 1
+@ Shape
+module Shape exposing (..)
+x = "a"
+@ Main
+module Main exposing (..)
+import Shape
+y = Shape.x ++ ""
+
+# imports.debug: a package that is finished does not use it
+@ some/one Shape
+module Shape exposing (..)
+x = Debug.log "a" 1
+@ Main
+module Main exposing (..)
+import Shape
+y = Shape.x
+=> Shape 3032 2:11-2:14 A package cannot use `Debug`, which is for a program while it is being written
+=> Main 2006 2:8-2:13 `Shape` has problems, so this module is not checked
+
+# imports.debug: a project may
+@ Main
+module Main exposing (..)
+y = Debug.log "a" 1
+
+# names.shadowing: two types of one name from two modules
+@ A
+module A exposing (..)
+type T = T
+@ B
+module B exposing (..)
+type T = T
+@ Main
+module Main exposing (..)
+import A
+import B
+x = [ Just A.T, Just B.T ]
+=> Main 4001 4:17-4:25 This element of the list has another type than those before it: It is: Maybe B.T But those before it are: Maybe A.T The elements of a list all have one type.
+
+# imports.unused: a module and a name
+@ Main
+module Main exposing (..)
+import Dict exposing (Dict, empty)
+import Set
+x = empty
+=> Main 3048 2:23-2:27 Nothing here uses `Dict` of `Dict`
+=> Main 3048 3:1-3:11 Nothing here uses the import of `Set`

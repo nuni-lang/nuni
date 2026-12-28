@@ -517,7 +517,11 @@ operator scope place { span, text } =
 
             Unknown ->
                 do
-                    unknown UnknownOperator place "an operator" [] scope.imported.operators Nothing text
+                    if text == "<-" then
+                        report (problem UnknownOperator place "`<-` is only in the lines of a `do`, after a name for what a step finds" |> advised "The word `do` may be missing above, or this line is too far to the right.")
+
+                    else
+                        unknown UnknownOperator place "an operator" [] scope.imported.operators Nothing text
                     succeed Nothing
 
 

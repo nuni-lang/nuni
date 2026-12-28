@@ -282,18 +282,28 @@ shortened needs =
 
 
 {-| Does these steps, and gives back what they need and nobody can say yet. What is known not to be there is told.
+
+If there was a mistake in one of the steps, that can be why nobody can say it. If `double` is for all that is a `Container`, the mistake in `double 1.5` is the number, and not that a type is open. So nothing is asked for then.
+
 -}
 needing : Given -> Learning a -> Learning ( a, List Need )
 needing relied steps =
     do
-        { needs } <- get
+        { needs, problems } <- get
         change (\learned -> { learned | needs = [] })
         a <- steps
         found <- get
         change (\learned -> { learned | needs = needs })
         left <- each (look relied) (List.reverse found.needs) |> State.map List.concat
         _ <- each tellLeft left
-        succeed ( a, List.filterMap waitingFor left )
+        succeed
+            ( a
+            , if List.length found.problems > List.length problems then
+                []
+
+              else
+                List.filterMap waitingFor left
+            )
 
 
 {-| What becomes of the needs of a definition when all is known of it. The unknowns are those in its type.

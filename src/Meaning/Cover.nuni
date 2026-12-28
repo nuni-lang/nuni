@@ -30,7 +30,7 @@ check { groups } =
 -}
 single : String -> Pattern { note | span : Span } -> List Problem
 single what ((Pattern { span } _) as pattern) =
-    case missing 4 [ outline pattern ] of
+    case missing (most + 1) [ outline pattern ] of
         [] ->
             []
 
@@ -77,7 +77,7 @@ choice span patterns =
             [ problem RedundantPattern note.span "This branch is never reached, as those before it handle all that it matches" ]
 
         Nothing ->
-            case missing 4 outlines of
+            case missing (most + 1) outlines of
                 [] ->
                     []
 
@@ -117,9 +117,23 @@ outline (Pattern _ form) =
             Exhaustive.Constructed { constructors = List.map sized union.constructors } (sized constructor) (List.map outline parts)
 
 
+{-| So many examples are told, and whether there are more.
+-}
+most : Int
+most =
+    4
+
+
 listed : List Exhaustive.Pattern -> String
 listed patterns =
-    List.map (\pattern -> "`" ++ toString pattern ++ "`") patterns |> String.join ", "
+    (List.take most patterns |> List.map (\pattern -> "`" ++ toString pattern ++ "`") |> String.join ", ")
+        ++
+            (if List.length patterns > most then
+                " and others"
+
+             else
+                ""
+            )
 
 
 toString : Exhaustive.Pattern -> String

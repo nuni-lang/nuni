@@ -42,6 +42,7 @@ import Source exposing (Span)
   - `Called`: it takes one argument after those `before` it, of so many that it is given.
   - `Later`: it is one of several that all have one type, and those before it say which. `Among` are those whose type was needed from outside.
   - `Step`: it is a line of a `do`. `isAlone` if it has no name for what it finds.
+  - `LastStep`: it is the last line of a `do`, of which nothing was needed from outside.
   - `Block`: it is a whole `do`.
 
 -}
@@ -64,6 +65,7 @@ type Reason
     | OfPattern
     | Taken
     | Step { isAlone : Bool }
+    | LastStep
     | Block
 
 
@@ -284,6 +286,9 @@ explain { written, show } reason { is, wanted } =
                             Nothing ->
                                 told.more
                 }
+
+        LastStep ->
+            both "The last line of this `do` does not fit those before it" "It is:" "But here it must be:"
 
         Block ->
             { message = "A `do` gives something that has steps, such as a `Task` or a `Result`"

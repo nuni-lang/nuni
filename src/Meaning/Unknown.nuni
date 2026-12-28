@@ -530,6 +530,8 @@ settle type_ =
 
 {-| What is known of these types so far, for a message, and how each is written.
 
+If two different types have one name, each is written with its module.
+
 Nothing is written down, as learning goes on: an unknown that is `_` in the message can still become something. A number that can be of any type is an `Int` to a person.
 
 -}
@@ -566,7 +568,17 @@ seen types =
                             else
                                 Just name
                         )
-        succeed { types = found, show = Type.toStringWith nameOf }
+
+            all =
+                Type.constructors found
+
+            nameOfType { home, name } =
+                if List.any (\other -> other.name == name && other.home /= home) all then
+                    home.name ++ "." ++ name
+
+                else
+                    name
+        succeed { types = found, show = Type.toStringWith { ofVariable = nameOf, ofType = nameOfType } }
 
 
 {-| One type as it is written in a message.

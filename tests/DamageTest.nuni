@@ -1,0 +1,254 @@
+module DamageTest exposing (damage)
+
+{-| Real files with damage at random places: cut off, or with words that are gone, twice, exchanged or put somewhere else.
+
+Whatever a file says, the compiler comes to an end and tells mistakes at places that are in the file. And if by chance the text is still a program, laying it out does not change what it says, and doing so again changes nothing.
+
+The damage is the same each time, as it comes from numbers that do. `DAMAGE=100 nuni test tests/DamageTest.nuni` does a hundred times as much, with the files of this compiler as well.
+
+-}
+
+import Bytes
+import Command.Places exposing (places)
+import Command.Project
+import Compile exposing (Report)
+import Env
+import Expect
+import File
+import Format
+import Global exposing (Home)
+import Path
+import Problem exposing (Problem)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Source exposing (Span)
+import State exposing (State, change, get, succeed)
+import Syntax.Parse
+import Task
+import Test exposing (Test, describe)
+
+
+damage : Test
+damage =
+    describe "damaged files" (List.map holds [ "Basics", "List", "Dict", "Json.Decode", "Http.Server", "Task" ] ++ List.map isRead [ "src/Meaning/Infer.nuni", "src/Syntax/Parse/Expression.nuni", "src/Format.nuni", "src/Command/Server.nuni", "tests/cases/types.txt" ])
+
+
+{-| How many damaged texts are made of each file.
+-}
+count : Int
+count =
+    8 * (Env.get "DAMAGE" |> Maybe.andThen String.toInt |> Maybe.withDefault 1)
+
+
+{-| A module of the library, for the whole compiler up to the types and the patterns.
+-}
+holds : String -> Test
+holds name =
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            let
+                project =
+                    Project.alone library "Main.nuni" (Bytes.fromString ("import " ++ name ++ "\nx = 1\n"))
+
+                home =
+                    { package = Project.core, name = name }
+
+                before =
+                    Compile.check project
+
+                source =
+                    List.find (\( module_, _ ) -> module_.home == home) before.modules |> Maybe.map (Tuple.first >> .file >> .source) |> Maybe.withDefault ""
+            Task.succeed (damaged (String.length source) count source |> List.filterMap (wrongIn project home before) |> List.take 1 |> Expect.equal [])
+        )
+
+
+{-| What is not as it should be, with the text that shows it.
+-}
+wrongIn : Project -> Home -> Report -> String -> Maybe ( String, String )
+wrongIn project home before text =
+    case wrongAsText text of
+        Just wrong ->
+            Just wrong
+
+        Nothing ->
+            case Compile.again project home text before of
+                Nothing ->
+                    -- It imports something else now.
+                    Nothing
+
+                Just report ->
+                    let
+                        problems =
+                            List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map (Tuple.second >> problemsOf) |> Maybe.withDefault []
+                    in
+                    outside text problems
+
+
+problemsOf : Outcome a -> List Problem
+problemsOf outcome =
+    case outcome of
+        Accepted _ ->
+            []
+
+        Rejected problems ->
+            problems
+
+        Blocked problems ->
+            problems
+
+
+{-| A mistake that is told at no place in the text.
+-}
+outside : String -> List Problem -> Maybe ( String, String )
+outside text problems =
+    List.find (\{ span } -> span.from < 0 || span.to < span.from || span.to > String.length text) problems |> Maybe.map (\{ message } -> ( message, text ))
+
+
+{-| A file, only for what looks at the text.
+-}
+isRead : String -> Test
+isRead path =
+    Test.task path
+        (do
+            source <- File.read (Path.from path) |> Task.mapError File.errorToString
+            Task.succeed (damaged (String.length source) (4 * count) source |> List.filterMap wrongAsText |> List.take 1 |> Expect.equal [])
+        )
+
+
+wrongAsText : String -> Maybe ( String, String )
+wrongAsText text =
+    let
+        file =
+            Syntax.Parse.parse text
+
+        once =
+            Format.format file
+    in
+    if not (List.isEmpty file.problems) then
+        outside text file.problems
+
+    else if not (Format.isSameProgram file once) then
+        Just ( "it says something else when it is laid out", text )
+
+    else if (Format.format once).source /= once.source then
+        Just ( "it is laid out differently the second time", text )
+
+    else
+        Nothing
+
+
+
+-- AT RANDOM
+
+
+type alias Random a =
+    State Int a
+
+
+{-| A number from 0 up to this one, without it. (Stephen Park and Keith Miller, _Random number generators: good ones are hard to find_, 1988.)
+-}
+below : Int -> Random Int
+below limit =
+    do
+        change (\seed -> modBy 2147483647 (seed * 48271))
+        seed <- get
+        succeed (modBy (max 1 limit) (seed // 8))
+
+
+{-| So many texts, each with one to three kinds of damage.
+-}
+damaged : Int -> Int -> String -> List String
+damaged seed times source =
+    let
+        one i =
+            State.run (seed + i * 7919)
+                (do
+                    more <- below 3
+                    harmed (more + 1) source
+                )
+                |> Tuple.first
+    in
+    List.map one (List.range 1 times)
+
+
+harmed : Int -> String -> Random String
+harmed times text =
+    if times == 0 then
+        succeed text
+
+    else
+        do
+            next <- harm text
+            harmed (times - 1) next
+
+
+{-| One kind of damage, at one place or two.
+-}
+harm : String -> Random String
+harm text =
+    let
+        spans =
+            (Syntax.Parse.parse text).words |> List.map .span
+
+        word =
+            below (List.length spans) |> State.map (\i -> List.get i spans |> Maybe.withDefault { from = 0, to = 0 })
+    in
+    do
+        kind <- below 9
+        one <- word
+        other <- word
+        place <- below (String.length text)
+        let
+            ( first, second ) =
+                if one.from < other.from then
+                    ( one, other )
+
+                else
+                    ( other, one )
+        succeed
+            (case kind of
+                -- The text ends in the middle of a word, or behind one.
+                0 ->
+                    String.left place text
+
+                1 ->
+                    String.left one.to text
+
+                -- One character is gone.
+                2 ->
+                    String.left place text ++ String.dropLeft (place + 1) text
+
+                -- A word is gone, or there twice, or somewhere else too.
+                3 ->
+                    String.left one.from text ++ String.dropLeft one.to text
+
+                4 ->
+                    String.left one.to text ++ " " ++ String.dropLeft one.from text
+
+                5 ->
+                    String.left one.from text ++ at other text ++ " " ++ String.dropLeft one.from text
+
+                -- Two words are exchanged.
+                6 ->
+                    String.left first.from text ++ at second text ++ slice first.to second.from text ++ at first text ++ String.dropLeft second.to text
+
+                -- All between two words is gone.
+                7 ->
+                    String.left first.to text ++ String.dropLeft second.from text
+
+                -- A line begins before a word.
+                _ ->
+                    String.left one.from text ++ "\n" ++ String.repeat (modBy 9 place) " " ++ String.dropLeft one.from text
+            )
+
+
+at : Span -> String -> String
+at { from, to } =
+    slice from to
+
+
+slice : Int -> Int -> String -> String
+slice from to text =
+    String.left (max from to) text |> String.dropLeft from
