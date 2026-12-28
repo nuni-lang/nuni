@@ -51,14 +51,14 @@ mend ( { path, file }, changes ) =
 
 {-| Tells these mistakes and ends the program, which has failed.
 -}
-refuse : List ( Module, List Problem ) -> Task String ()
+refuse : List ( Module, List Problem ) -> Task String a
 refuse wrong =
     stop (told wrong)
 
 
 {-| Prints this and ends the program, which has failed.
 -}
-stop : List String -> Task String ()
+stop : List String -> Task String a
 stop lines =
     do
         Console.print (String.join "\n" lines)

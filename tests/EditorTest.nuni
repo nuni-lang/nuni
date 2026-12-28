@@ -11,6 +11,7 @@ import Editor.Complete exposing (complete)
 import Expect exposing (Expectation)
 import Meaning.Facts exposing (Role(..))
 import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
 import Small
 import Source exposing (Span)
 import Test exposing (Test, describe, test)
@@ -123,7 +124,7 @@ suggests expected { project, report, text, place } =
     \_ ->
         let
             all =
-                complete project report home text place |> List.map (\{ name, about } -> name ++ " : " ++ about)
+                complete project report home text place |> Maybe.withDefault [] |> List.map (\{ name, about } -> name ++ " : " ++ about)
 
             isRight line =
                 if String.startsWith "!" line then
@@ -174,6 +175,11 @@ editor =
             , test "a value of the library" (inB "List.ma§p" |> \asked () -> definition asked.report home asked.place |> Maybe.map (.home >> .name) |> Expect.equal (Just "List"))
             , test "in a module with a wrong type and half an expression" (changed "foo r = r.name" "foo r = r.name + gre§et (" |> leadsTo "A 6:1 greet")
             , test "nothing in a text" (inB "\"§a\")" |> leadsTo "")
+            , test "an operator in parentheses, on it and not beside it" <|
+                \_ ->
+                    List.map (ask [] >> (\asked -> definition asked.report home asked.place |> Maybe.map (.home >> .name))) [ "module B exposing (..)\nf = (§+)", "module B exposing (..)\nf = (+) §" ] |> Expect.equal [ Just "Basics", Nothing ]
+            , test "in a module that has no part in a cycle" <|
+                leadsTo "B 2:3 x" (ask [ ( "C", "module C exposing (..)\nimport D" ), ( "D", "module D exposing (..)\nimport C" ) ] "module B exposing (..)\nf x = x§")
             ]
         , describe "uses"
             [ test "of a value of another module, where it is imported too" <|
@@ -202,6 +208,8 @@ editor =
             , test "a parameter" (inB "foo r§" |> says [ "r : { name : String, size : Int }" ])
             , test "a field" (inB "r.na§me" |> says [ "String" ])
             , test "what has no name" (inB "\"§a\")" |> says [ "String" ])
+            , test "a parameter, whatever is derived for a type" <|
+                says [ "x : String" ] (ask [] "module B exposing (..)\ntype Foo = Foo Int\nf : String -> String\nf §x = x")
             ]
         , test "outline" <|
             \_ ->
@@ -223,7 +231,31 @@ editor =
                 suggests [ "say : String -> String", "who : String", "!name" ]
                     (ask [ ( "A", a ) ] "module B exposing (..)\nimport A exposing (greet)\nmessage who =\n    let\n        say : String -> String\n        say name = greet name\n    in\n    say who ++ §")
             , test "a module to import" (changed "import A as Lib" "import §A as Lib" |> suggests [ "A : module", "List : module", "!B" ])
-            , test "nothing in a text" (inB "\"§a\")" |> \{ project, report, text, place } () -> complete project report home text place |> Expect.equal [])
+            , test "a module to import, of which a part is there" <|
+                suggests [ "Read : module", "!Json.Read", "!Dict" ] (ask [ ( "Json.Read", "module Json.Read exposing (..)" ) ] "module B exposing (..)\nimport Json.Re§")
+            , test "what is not one thing is not there" <|
+                suggests [ "!hello" ] (ask [ ( "A", "module A exposing (..)\nhello = 1" ), ( "C", "module C exposing (..)\nhello = 1" ) ] "module B exposing (..)\nimport A exposing (..)\nimport C exposing (..)\nf = he§")
+            , test "a parameter hides what is imported" <|
+                \_ -> ask [] "module B exposing (..)\nf identity = ide§" |> (\{ project, report, text, place } -> complete project report home text place) |> Maybe.map (List.map .about) |> Expect.equal (Just [ "a" ])
+            , test "whatever names there are" (ask [] "module B exposing (..)\nf ma_here map = ma§" |> suggests [ "ma_here : a", "map : b" ])
+            , test "a field with a name like ours" (ask [] "module B exposing (..)\nf : { y_here : Int } -> Int\nf r = r.§" |> suggests [ "y_here : Int" ])
+            , test "types as they are now, and not as they were" <|
+                \_ ->
+                    let
+                        { project, report } =
+                            ask [] "module B exposing (..)\ntype Foo a = Foo"
+
+                        text =
+                            "module B exposing (..)\ntype Foo a = Foo a\nmine x y = Foo x == Foo y\nf = mi"
+                    in
+                    complete project report home text (String.length text) |> Maybe.map (List.filter (.name >> (==) "mine") >> List.map .about) |> Expect.equal (Just [ "Eq a => a -> a -> Bool" ])
+            , test "no answer where the report is too old" <|
+                \_ ->
+                    let
+                        { project, text, place } =
+                            ask [ ( "A", a ) ] "module B exposing (..)\nimport A\nf = A.§"
+                    in
+                    complete project (ask [] "module B exposing (..)").report home text place |> Expect.equal Nothing
             ]
         , describe "rename"
             [ test "in all modules" <|
@@ -238,6 +270,15 @@ editor =
                 becomes "size" "module B exposing (..)\nclass C a where\n    area : a -> Int\ninstance C Int where\n    area x = x\nf = are§a 1" "module B exposing (..)\nclass C a where\n    size : a -> Int\ninstance C Int where\n    size x = x\nf = size 1"
             , test "a class" <|
                 becomes "D" "module B exposing (..)\nclass C§ a where\n    area : a -> Int\ninstance C Int where\n    area x = x\nf : C a => a -> Int\nf x = area x" "module B exposing (..)\nclass D a where\n    area : a -> Int\ninstance D Int where\n    area x = x\nf : D a => a -> Int\nf x = area x"
+            , test "a parameter, whatever those of other modules are called" <|
+                \_ -> ask [ ( "A", "module A exposing (..)\ng x = x" ) ] "module B exposing (..)\nf x§ = x" |> renamed "arg" |> Expect.equal (Ok [ "module B exposing (..)\nf arg = arg" ])
+            , test "not what the program begins with" <|
+                \_ ->
+                    let
+                        project =
+                            Small.project [ ( "Main", "module Main exposing (main)\nmain = \"a\"" ) ]
+                    in
+                    rename project (Compile.check project) { package = "p", name = "Main" } 28 "start" |> Result.toMaybe |> Expect.equal Nothing
             , test "not to one that is there" (inB "-> gre§et y" |> refuses "y")
             , test "not to one that is there in the other module" (inB "-> gre§et y" |> refuses "private")
             , test "not to a word of the language" (inB "-> gre§et y" |> refuses "case")
@@ -259,8 +300,19 @@ editor =
                     project ( first, second ) =
                         Small.project [ ( "A", first ), ( "B", second ) ]
 
+                    problemsOf outcome =
+                        case outcome of
+                            Accepted { unused } ->
+                                List.map .problem unused
+
+                            Rejected problems ->
+                                problems
+
+                            Blocked problems ->
+                                problems
+
                     said { modules, facts, declared } =
-                        ( List.map (\( module_, outcome ) -> ( module_.home.name, Debug.toString outcome |> String.length )) modules
+                        ( List.map (\( module_, outcome ) -> ( module_.home.name, problemsOf outcome )) modules
                         , ( Dict.map (\_ { occurrences } -> occurrences) facts, declared.schemes )
                         )
 
@@ -280,6 +332,13 @@ editor =
                             changed "r.name" "gre§t r.name"
                     in
                     fixes report home { from = place, to = place } |> List.map (\{ title, change } -> ( title, String.contains "foo r = greet r.name" (Source.change [ change ] text) )) |> Expect.equal [ ( "Write `greet`", True ) ]
+            , test "a field, and not the point before it" <|
+                \_ ->
+                    let
+                        { report, text, place } =
+                            ask [] "module B exposing (..)\nname x = 1\nf = .na§em { name = \"right\" }"
+                    in
+                    fixes report home { from = place, to = place } |> List.map (\{ change } -> Source.change [ change ] text) |> Expect.equal [ "module B exposing (..)\nname x = 1\nf = .name { name = \"right\" }" ]
             , test "an import that is not used" <|
                 \_ ->
                     let

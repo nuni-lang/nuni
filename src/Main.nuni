@@ -5,6 +5,7 @@ module Main exposing (main)
     compiler check [--fix] [PATH]   tells what is wrong with a project, or with a file that is a program by itself, and with `--fix` removes imports that are not used
     compiler build [MODE] PATH OUT  makes a program, with `--release` a fast one, and with `--checked` one that watches its memory, for our own tests
     compiler format …               lays out files: `Command.Format` has the rest
+    compiler test …                 runs the tests of a project, and `compiler bench …` its benchmarks: `Command.Suite` has the rest
     compiler lsp                    answers an editor (`Command.Server`)
     compiler translate PATH OUT     only writes it in C, for our own tests
     compiler verdicts PATH          what becomes of each module, for our own tests
@@ -18,6 +19,7 @@ import Command.Check
 import Command.Format
 import Command.Read
 import Command.Server
+import Command.Suite
 import Command.Verdicts
 import Console
 import Env
@@ -53,6 +55,12 @@ main =
 
                 Nothing ->
                     Task.fail usage
+
+        "test" :: arguments ->
+            Command.Suite.test arguments
+
+        "bench" :: arguments ->
+            Command.Suite.bench arguments
 
         [ "translate", path, out ] ->
             Command.Build.translate (Path.from path) out
@@ -95,4 +103,4 @@ checkHere mends =
 
 usage : String
 usage =
-    "compiler check [--fix] [PATH]\ncompiler build [--release] PATH OUT\ncompiler format [--check] [PATH…]\ncompiler lsp"
+    "compiler check [--fix] [PATH]\ncompiler build [--release] PATH OUT\ncompiler test [--release] [--filter TEXT] [PATH…]\ncompiler bench [--filter TEXT] [PATH…]\ncompiler format [--check] [PATH…]\ncompiler lsp"

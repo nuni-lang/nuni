@@ -249,9 +249,9 @@ expression scope (Syntax.Expression span form) =
                 make meaning
 
         -- `(&&) a b` leaves out `b` as `a && b` does. Given to a function, `(&&)` is one like any other.
-        Syntax.Call (Syntax.Expression place (Syntax.OperatorName text)) [ first, second ] ->
+        Syntax.Call (Syntax.Expression place (Syntax.OperatorName name)) [ first, second ] ->
             do
-                known <- operator scope { span = place, text = text }
+                known <- operator scope place name
                 left <- again first
                 right <- again second
                 case known of
@@ -261,17 +261,15 @@ expression scope (Syntax.Expression span form) =
                     Nothing ->
                         make Mistake
 
+        -- `.x point` is `point.x`.
+        Syntax.Call (Syntax.Expression _ (Syntax.Accessor name)) [ value ] ->
+            again (Syntax.Expression span (Syntax.Access value name))
+
         Syntax.Call called_ arguments ->
             do
                 called <- again called_
                 given <- each again arguments
-                case ( called, given ) of
-                    -- `.x point` is `point.x`.
-                    ( Expression place (Accessor name), [ value ] ) ->
-                        make (Access value { name = name, span = place })
-
-                    _ ->
-                        make (Call called given)
+                make (Call called given)
 
         Syntax.Smallest ->
             impossible "it stands in a `Negate`"
@@ -316,9 +314,9 @@ expression scope (Syntax.Expression span form) =
         Syntax.Character c ->
             make (Literal (Character c))
 
-        Syntax.OperatorName text ->
+        Syntax.OperatorName name ->
             do
-                known <- operator scope { span = span, text = text }
+                known <- operator scope span name
                 make (Maybe.map (.effect >> functionOf >> Use) known |> Maybe.withDefault Mistake)
 
         Syntax.Accessor name ->
@@ -449,17 +447,20 @@ variable scope span home name =
                     succeed Mistake
 
 
-{-| All that can be written in an expression after this qualifier, or without one.
+{-| All that can be written in an expression after this qualifier, or without one. Without one, a name within the definition is nearer than all others.
 -}
 inExpression : Scope -> Maybe String -> List ( String, Symbol )
 inExpression { own, imported, locals } home =
+    let
+        known =
+            choices Facts.ofName own.values imported.values home
+    in
     (if home == Nothing then
-        Dict.toList locals |> List.map (Tuple.mapSecond Facts.Within)
+        List.map (Tuple.mapSecond Facts.Within) (Dict.toList locals) ++ List.filter (\( name, _ ) -> not (Dict.member name locals)) known
 
      else
-        []
+        known
     )
-        ++ choices Facts.ofName own.values imported.values home
         ++ choices Facts.ofName own.constructors imported.constructors home
 
 
@@ -475,7 +476,7 @@ operators scope span first others =
         find ( name, operand ) =
             do
                 found <- expression scope operand
-                known <- operator scope name
+                known <- operator scope name.span name
                 succeed (Maybe.map (\one -> ( ( name, one ), found )) known)
     in
     do
@@ -499,10 +500,10 @@ operators scope span first others =
                     succeed (combined (Operator.tree (Tuple.second >> .strength) start row))
 
 
-{-| What an operator means.
+{-| What an operator means. The place is that for a message, which for `(+)` has the parentheses too.
 -}
-operator : Scope -> Syntax.Name -> State Naming (Maybe Operator)
-operator scope { span, text } =
+operator : Scope -> Span -> Syntax.Name -> State Naming (Maybe Operator)
+operator scope place { span, text } =
     do
         means <- find (.effect >> functionOf >> Facts.ofName) Dict.empty scope.imported.operators { span = span, home = Nothing, text = text }
         case means of
@@ -511,12 +512,12 @@ operator scope { span, text } =
 
             Ambiguous homes ->
                 do
-                    tell AmbiguousName span (ambiguous Nothing text homes)
+                    tell AmbiguousName place (ambiguous Nothing text homes)
                     succeed Nothing
 
             Unknown ->
                 do
-                    unknown UnknownOperator span "an operator" [] scope.imported.operators Nothing text
+                    unknown UnknownOperator place "an operator" [] scope.imported.operators Nothing text
                     succeed Nothing
 
 

@@ -1,0 +1,147 @@
+module Suite exposing (Suite, tests, benchmarks, Found, found, runner, start)
+
+{-| Which tests does a project have, and what program runs them?
+
+A test is a value like any other, whose type is `Test`:
+
+    module SlugTest exposing (slugs)
+
+    slugs : Test
+    slugs =
+        test "is lowercase" (\_ -> Slug.from "The Host" |> Expect.equal "the-host")
+
+So nothing has to list them. They are looked for by their type, and this module is added to the project, whose `main` runs them:
+
+    module NuniTests exposing (main)
+
+    import Test.Runner
+    import SlugTest
+
+    main =
+        Test.Runner.run [ ( "SlugTest", SlugTest.slugs ) ]
+
+Benchmarks are the same with other names.
+
+@docs Suite, tests, benchmarks, Found, found, runner, start
+
+-}
+
+import Bytes
+import Compile exposing (Report)
+import Dict
+import Global exposing (Global)
+import Meaning exposing (Name(..), uses)
+import Meaning.Type as Type
+import Project exposing (Project, Source)
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+
+
+{-| `what` a person calls one of them, `directory` is where their modules are, `type_` is their type, and `runner` the module of the library that runs them. `program` is what the module that is made here is called.
+-}
+type alias Suite =
+    { what : String, directory : String, type_ : Global, runner : String, program : String }
+
+
+{-| -}
+tests : Suite
+tests =
+    { what = "test", directory = "tests", type_ = ofTesting "Test.Case" "Test", runner = "Test.Runner", program = "NuniTests" }
+
+
+{-| -}
+benchmarks : Suite
+benchmarks =
+    { what = "benchmark", directory = "benchmarks", type_ = ofTesting "Benchmark.Case" "Benchmark", runner = "Benchmark.Runner", program = "NuniBenchmarks" }
+
+
+ofTesting : String -> String -> Global
+ofTesting home name =
+    { home = { package = Project.testing, name = home }, name = name }
+
+
+{-| Those that run. The others are `hidden`: the module does not expose them and does nothing with them itself, so they would never run, and nobody would know.
+-}
+type alias Found =
+    { shown : List Global, hidden : List Global }
+
+
+{-| Looks through these modules, in the order of the report and of their texts.
+-}
+found : Suite -> (Module -> Bool) -> Report -> Found
+found suite isWanted { modules } =
+    let
+        inModule ( module_, outcome ) =
+            case outcome of
+                Accepted { exposed, program } ->
+                    if isWanted module_ then
+                        let
+                            all =
+                                List.concat program.groups
+
+                            used =
+                                List.concatMap (.body >> uses) all |> List.map .name
+
+                            isShown name =
+                                Dict.member name.name exposed.values
+                        in
+                        List.filter (\{ about } -> isOne about.type_) all
+                            |> List.sortBy (\{ span } -> span.from)
+                            |> List.map .name
+                            |> List.filterMap
+                                (\name ->
+                                    if isShown name then
+                                        Just ( True, name )
+
+                                    else if List.member (Top name) used then
+                                        Nothing
+
+                                    else
+                                        Just ( False, name )
+                                )
+
+                    else
+                        []
+
+                _ ->
+                    []
+
+        isOne type_ =
+            Type.applied type_ == Just ( suite.type_, [] )
+
+        ( shown, hidden ) =
+            List.concatMap inModule modules |> List.partition Tuple.first
+    in
+    { shown = List.map Tuple.second shown, hidden = List.map Tuple.second hidden }
+
+
+{-| The project with the module that runs these, whose name `Suite` says.
+-}
+runner : Suite -> List Global -> Project -> Project
+runner suite all ({ root } as project) =
+    let
+        homes =
+            List.map (.home >> .name) all |> List.unique
+
+        entry { home, name } =
+            "( \"" ++ home.name ++ "\", " ++ home.name ++ "." ++ name ++ " )"
+
+        text =
+            String.join "\n"
+                ([ "module " ++ suite.program ++ " exposing (main)", "", "import " ++ suite.runner ]
+                    ++ List.map ((++) "import ") homes
+                    ++ [ "", "", "main =", "    " ++ suite.runner ++ ".run [ " ++ String.join ", " (List.map entry all) ++ " ]", "" ]
+                )
+
+        source : Source
+        source =
+            { name = suite.program, path = suite.program ++ ".nuni", isForTests = True, needsHeader = True, content = Bytes.fromString text }
+    in
+    { project | root = { root | sources = root.sources ++ [ source ] } }
+
+
+{-| Where the program begins that `runner` adds.
+-}
+start : Suite -> Project -> Global
+start suite { root } =
+    { home = { package = root.manifest.name, name = suite.program }, name = "main" }

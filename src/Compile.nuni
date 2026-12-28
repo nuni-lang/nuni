@@ -66,7 +66,7 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (Typed)
 import Meaning.Cover
-import Meaning.Declared exposing (Declared, none)
+import Meaning.Declared exposing (Declared, none, settled, without)
 import Meaning.Derive
 import Meaning.Infer.Given exposing (synonyms)
 import Meaning.Exposed exposing (Exposed)
@@ -140,25 +140,24 @@ type alias Known =
     { declared : Declared, facts : Dict Home Facts }
 
 
-{-| What the report would be if a module of the project had this text, without another look at the others.
+{-| What the report would be if a module of the project had this text, without another look at the others. There is none if the module, or one that it imports now, was not in the project when that was checked.
 
-Somebody who writes a module asks that at each key, and what becomes of those that need it can wait. What the module declared before is still known, and what it declares now takes the place of that.
+Somebody who writes a module asks that at each key, and what becomes of those that need it can wait. What the module declared before is forgotten first, so that it is checked as if for the first time.
 
 -}
-again : Project -> Home -> String -> Report -> Report
-again project home text ({ modules, declared, facts } as before) =
+again : Project -> Home -> String -> Report -> Maybe Report
+again project home text { modules, declared, facts } =
     let
         exposedBy use =
             Dict.get use.home facts |> Maybe.map (\known -> ( use, { exposed = known.exposed, program = known.program, unused = [] } ))
-
-        looked module_ =
-            State.run { declared = declared, facts = facts } (one module_ (List.filterMap exposedBy module_.imports))
     in
-    case Project.Modules.again project home text of
-        Just module_ ->
+    do
+        module_ <- Project.Modules.again project home text
+        let imports = List.filterMap exposedBy module_.imports
+        if Dict.member home facts && List.length imports == List.length module_.imports then
             let
                 ( { problems, found }, known ) =
-                    looked module_
+                    State.run { declared = without home declared, facts = facts } (one module_ imports)
 
                 outcome =
                     case module_.problems ++ problems of
@@ -175,10 +174,10 @@ again project home text ({ modules, declared, facts } as before) =
                     else
                         there
             in
-            { modules = List.map replaced modules, declared = known.declared, facts = known.facts }
+            Just { modules = List.map replaced modules, declared = known.declared, facts = known.facts }
 
-        Nothing ->
-            before
+        else
+            Nothing
 
 
 {-| One module.
@@ -198,7 +197,7 @@ one { home, file } imports =
                     Meaning.Infer.Kinds.check before.declared resolved.program
 
                 derived =
-                    Meaning.Derive.derive home (synonyms kinds.program.aliases kinds.declared) kinds.program
+                    Meaning.Derive.derive home resolved.next (synonyms kinds.program.aliases kinds.declared) kinds.program
 
                 { program, declared, problems } =
                     Meaning.Infer.infer file.source derived.declared derived.program
@@ -211,7 +210,7 @@ one { home, file } imports =
                         ]
             in
             ( { problems = wrong, found = { exposed = resolved.exposed, program = program, unused = Meaning.Resolve.Unused.unused file.source resolved.used file.tree.imports } }
-            , { declared = declared, facts = Dict.insert home { occurrences = resolved.occurrences, missing = resolved.missing, exposed = resolved.exposed, program = program } before.facts }
+            , { declared = if List.isEmpty resolved.problems then declared else settled home { before = before.declared, after = declared }, facts = Dict.insert home { occurrences = resolved.occurrences, missing = resolved.missing, exposed = resolved.exposed, program = program } before.facts }
             )
         )
 
@@ -241,9 +240,6 @@ mistakes { modules } =
         (\( module_, outcome ) ->
             case outcome of
                 Rejected problems ->
-                    Just ( module_, problems )
-
-                Circular problems ->
                     Just ( module_, problems )
 
                 Accepted _ ->

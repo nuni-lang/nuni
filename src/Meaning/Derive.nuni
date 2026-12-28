@@ -48,10 +48,10 @@ import Source exposing (Span)
 import State exposing (State, each, succeed)
 
 
-{-| The module with its derived instances, which are declared now, and what cannot be derived.
+{-| The module with its derived instances, which are declared now, and what cannot be derived. The names in them get the numbers from this one on, so that none has that of a name somebody wrote.
 -}
-derive : Home -> Declared -> Resolved -> { declared : Declared, program : Resolved, problems : List Problem }
-derive home declared program =
+derive : Home -> Int -> Declared -> Resolved -> { declared : Declared, program : Resolved, problems : List Problem }
+derive home first declared program =
     let
         unions =
             Dict.values program.unions |> List.filter (\{ constructors } -> not (List.isEmpty constructors))
@@ -83,14 +83,14 @@ derive home declared program =
             List.filterMap (\key -> Dict.get key complete.instances) (Dict.keys contexts)
 
         definitions =
-            List.concatMap (definitionsOf declared all) instances
+            List.concatMap (definitionsOf first declared all) instances
 
         -- The library says that two lists are compared by the runtime, but that leaves it to us.
         ofLists =
             List.filter (\one -> home == Global.list.home && one.type_ == Global.list) program.instances
 
         rewritten =
-            List.concatMap (\one -> definitionsFor declared one (Shape.ofUnion Known.list)) ofLists |> List.map (\one -> ( one.name, one )) |> Dict.fromList
+            List.concatMap (\one -> definitionsFor first declared one (Shape.ofUnion Known.list)) ofLists |> List.map (\one -> ( one.name, one )) |> Dict.fromList
 
         written definition =
             case definition.body of
@@ -255,15 +255,15 @@ instanceOf home class context { name, span, type_ } =
     }
 
 
-definitionsOf : Declared -> Dict Global Union -> Instance -> List (Definition Global Span Name (Maybe Signature))
-definitionsOf declared unions instance =
-    Dict.get instance.type_ unions |> Maybe.map (Shape.ofUnion >> definitionsFor declared instance) |> Maybe.withDefault []
+definitionsOf : Int -> Declared -> Dict Global Union -> Instance -> List (Definition Global Span Name (Maybe Signature))
+definitionsOf first declared unions instance =
+    Dict.get instance.type_ unions |> Maybe.map (Shape.ofUnion >> definitionsFor first declared instance) |> Maybe.withDefault []
 
 
-{-| What this instance says for the values of this shape.
+{-| What this instance says for the values of this shape, with names from this number on.
 -}
-definitionsFor : Declared -> Instance -> Shape -> List (Definition Global Span Name (Maybe Signature))
-definitionsFor declared instance shape =
+definitionsFor : Int -> Declared -> Instance -> Shape -> List (Definition Global Span Name (Maybe Signature))
+definitionsFor first declared instance shape =
     let
         written one =
             case one of
@@ -282,7 +282,7 @@ definitionsFor declared instance shape =
         define class one method =
             let
                 ( ( parameters, body ), _ ) =
-                    State.run 0 (written one)
+                    State.run first (written one)
             in
             { name = Class.implementation instance method.name
             , span = shape.span
@@ -333,7 +333,7 @@ forProgram unions declared =
             }
 
         definitions =
-            List.concatMap (\( shape, instance ) -> definitionsFor with instance shape) all
+            List.concatMap (\( shape, instance ) -> definitionsFor 0 with instance shape) all
                 ++ List.map (\shape -> function shape (Global.hash shape.name) [ Global.int ] Global.int (Hash.hash shape)) shapes
                 ++ List.map (\shape -> function shape (Global.show shape.name) [ Global.bool ] Global.string (Show.show shape)) shapes
     in

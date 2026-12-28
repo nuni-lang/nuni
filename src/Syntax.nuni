@@ -210,7 +210,7 @@ type Form
     | Text String
     | Character Char
     | Variable (Maybe String) String
-    | OperatorName String
+    | OperatorName Name
     | Accessor Name
     | Access Expression Name
     | Call Expression (List Expression)

@@ -217,13 +217,10 @@ verdictOf source outcome =
             ( "accept", [] )
 
         Rejected problems ->
-            ( "reject", short problems )
+            ( if List.any (\{ kind } -> kind == Problem.ImportCycle) problems then "cycle" else "reject", short problems )
 
         Blocked problems ->
             ( "blocked", short problems )
-
-        Circular problems ->
-            ( "cycle", short problems )
 
 
 {-| The project without the lines that say what is expected.

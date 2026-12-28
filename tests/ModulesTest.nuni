@@ -16,15 +16,15 @@ import Test exposing (Test, describe, test)
 
 {-| The modules that are not of the library, in their order, each with the numbers and places of its problems.
 -}
-found : List ( String, String ) -> List Dependency -> List Package -> Result (List String) (List String)
+found : List ( String, String ) -> List Dependency -> List Package -> List String
 found files needs others =
     let
         root =
             package "p" needs files
     in
     inOrder { root = root, packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (library ++ others)) }
-        |> Result.map (List.filter (\{ home } -> home.package /= Project.core) >> List.map (\one -> shown one one.problems))
-        |> Result.mapError (List.map (\one -> shown one one.problems))
+        |> List.filter (\{ home } -> home.package /= Project.core)
+        |> List.map (\one -> shown one one.problems)
 
 
 shown : Module -> List Problem.Problem -> String
@@ -38,57 +38,57 @@ modules : Test
 modules =
     describe "modules"
         [ test "each comes after what it uses" <|
-            \_ -> found [ ( "M", "import A\nimport B" ), ( "A", "import B" ), ( "B", "" ) ] [] [] |> Expect.equal (Ok [ "p:B", "p:A", "p:M" ])
+            \_ -> found [ ( "M", "import A\nimport B" ), ( "A", "import B" ), ( "B", "" ) ] [] [] |> Expect.equal [ "p:B", "p:A", "p:M" ]
         , test "one that is not there" <|
-            \_ -> found [ ( "M", "import A" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@30" ])
+            \_ -> found [ ( "M", "import A" ) ] [] [] |> Expect.equal [ "p:M 2001@30" ]
         , test "the library is there, but not what it hides, nor what tests are written with" <|
-            \_ -> found [ ( "M", "import Dict\nimport Hidden\nimport Expect" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@42 2001@56" ])
+            \_ -> found [ ( "M", "import Dict\nimport Hidden\nimport Expect" ) ] [] [] |> Expect.equal [ "p:M 2001@42 2001@56" ]
         , test "tests see more" <|
-            \_ -> found [ ( "TestM", "import Expect\nimport T" ), ( "T", "" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal (Ok [ "nuni/test:Expect", "p:T", "p:TestM" ])
+            \_ -> found [ ( "TestM", "import Expect\nimport T" ), ( "T", "" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal [ "nuni/test:Expect", "p:T", "p:TestM" ]
         , test "a module cannot use a test, nor a package for tests" <|
-            \_ -> found [ ( "M", "import TestM\nimport T" ), ( "TestM", "import T" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal (Ok [ "p:M 2001@30 2001@43", "test/a:T", "p:TestM" ])
+            \_ -> found [ ( "M", "import TestM\nimport T" ), ( "TestM", "import T" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal [ "p:M 2001@30 2001@43", "test/a:T", "p:TestM" ]
         , test "a module cannot name the runtime" <|
-            \_ -> found [ ( "M", "import Nuni.Kernel.List" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@30" ])
+            \_ -> found [ ( "M", "import Nuni.Kernel.List" ) ] [] [] |> Expect.equal [ "p:M 2001@30" ]
         , test "nor have a module that is called like it" <|
-            \_ -> found [ ( "M", "import Nuni.Kernel.X" ), ( "Nuni.Kernel.X", "" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@30", "p:Nuni.Kernel.X" ])
-        , test "those that need each other, and nothing else is told" <|
-            \_ -> found [ ( "M", "import No\nimport A" ), ( "A", "import B" ), ( "B", "import M\nimport A" ), ( "C", "import No" ) ] [] [] |> Expect.equal (Err [ "p:M 2005@40", "p:A 2005@30", "p:B 2005@30" ])
+            \_ -> found [ ( "M", "import Nuni.Kernel.X" ), ( "Nuni.Kernel.X", "" ) ] [] [] |> Expect.equal [ "p:M 2001@30", "p:Nuni.Kernel.X" ]
+        , test "those that need each other, and nothing else is told of them" <|
+            \_ -> found [ ( "M", "import No\nimport A" ), ( "A", "import B" ), ( "B", "import M\nimport A" ), ( "C", "import No" ) ] [] [] |> Expect.equal [ "p:M 2005@40", "p:A 2005@30", "p:B 2005@30", "p:C 2001@30" ]
         , test "one that needs itself" <|
-            \_ -> found [ ( "M", "import M" ) ] [] [] |> Expect.equal (Err [ "p:M 2005@30" ])
+            \_ -> found [ ( "M", "import M" ) ] [] [] |> Expect.equal [ "p:M 2005@30" ]
         , test "one with a mistake in its syntax imports nothing" <|
-            \_ -> found [ ( "M", "import A\ny = (" ), ( "A", "import M" ) ] [] [] |> Expect.equal (Ok [ "p:M 1001@38", "p:A" ])
+            \_ -> found [ ( "M", "import A\ny = (" ), ( "A", "import M" ) ] [] [] |> Expect.equal [ "p:M 1001@38", "p:A" ]
         , test "a name that every module imports" <|
-            \_ -> found [ ( "M", "import List" ), ( "A", "" ), ( "List", "y = (" ) ] [] [] |> Expect.equal (Ok [ "p:M 2002@30", "p:A 2002@7", "p:List" ])
+            \_ -> found [ ( "M", "import List" ), ( "A", "" ), ( "List", "y = (" ) ] [] [] |> Expect.equal [ "p:M 2002@30", "p:A 2002@7", "p:List" ]
         , test "the project comes before a package, and that before the library" <|
             \_ ->
                 found [ ( "M", "import A\nimport Dict" ), ( "A", "" ) ] [ uses "a/a" ] [ package "a/a" [] [ ( "A", "" ), ( "Dict", "import A" ) ] ]
-                    |> Expect.equal (Ok [ "p:A", "a/a:A", "a/a:Dict", "p:M" ])
+                    |> Expect.equal [ "p:A", "a/a:A", "a/a:Dict", "p:M" ]
         , test "a package does not see the project, nor what another one uses" <|
             \_ ->
                 found [ ( "M", "import A" ), ( "N", "import B" ) ] [ uses "a/a" ] [ package "a/a" [ uses "b/b" ] [ ( "A", "import B\nimport M" ) ], package "b/b" [] [ ( "B", "" ) ] ]
-                    |> Expect.equal (Ok [ "b/b:B", "a/a:A 2001@39", "p:M", "p:N 2001@30" ])
+                    |> Expect.equal [ "b/b:B", "a/a:A 2001@39", "p:M", "p:N 2001@30" ]
         , test "another name for this project" <|
             \_ ->
                 found [ ( "M", "import A\nimport Other" ), ( "N", "import A" ) ] [ uses "a/a", { name = "b/b", origin = Directory "", renamed = [ ( "A", "Other" ) ] } ] [ package "a/a" [] [ ( "A", "" ) ], package "b/b" [] [ ( "A", "" ) ] ]
-                    |> Expect.equal (Ok [ "a/a:A", "b/b:A", "p:M", "p:N" ])
+                    |> Expect.equal [ "a/a:A", "b/b:A", "p:M", "p:N" ]
         , test "with another name, it is not there under its own" <|
             \_ ->
                 found [ ( "M", "import A" ) ] [ { name = "b/b", origin = Directory "", renamed = [ ( "A", "Other" ) ] } ] [ package "b/b" [] [ ( "A", "" ) ] ]
-                    |> Expect.equal (Ok [ "p:M 2001@30" ])
+                    |> Expect.equal [ "p:M 2001@30" ]
         , test "a package's own List is not read, whatever others call it" <|
             \_ ->
                 found [ ( "M", "import Other" ) ] [ { name = "b/b", origin = Directory "", renamed = [ ( "List", "Other" ) ] } ] [ package "b/b" [] [ ( "List", "y = (" ) ] ]
-                    |> Expect.equal (Ok [ "b/b:List", "p:M" ])
+                    |> Expect.equal [ "b/b:List", "p:M" ]
         , test "a file by itself is called as it says" <|
             \_ ->
                 let
                     called text =
                         inOrder (Project.alone (Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library)) "" (Bytes.fromString text))
-                            |> Result.mapError (List.concatMap (\one -> [ shown one one.problems ]))
-                            |> Result.map (List.map (\one -> shown one one.problems) >> List.filter (String.startsWith "program"))
+                            |> List.map (\one -> shown one one.problems)
+                            |> List.filter (String.startsWith "program")
                 in
                 List.map called [ "x = 1", "module Foo exposing (..)\nimport Foo\nx = 1", "module Foo exposing (..)\nimport Main\nx = 1" ]
-                    |> Expect.equal [ Ok [ "program:Main" ], Err [ "program:Foo 2005@32" ], Ok [ "program:Foo 2001@32" ] ]
+                    |> Expect.equal [ [ "program:Main" ], [ "program:Foo 2005@32" ], [ "program:Foo 2001@32" ] ]
         , test "what every module imports, and what of it" <|
             \_ ->
                 let
@@ -118,14 +118,13 @@ modules =
                                 String.join " " (name.text :: List.map entry names)
                 in
                 inOrder { root = package "p" [] [ ( "M", "" ) ], packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
-                    |> Result.withDefault []
                     |> List.filter (\{ home } -> home.name == "M")
                     |> List.concatMap (.imports >> List.map (.written >> said))
                     |> Expect.equal [ "Basics ..", "Debug", "List (::)", "Maybe Maybe(..)", "Result Result(..)", "String String", "Char Char", "Tuple", "Codec Encode Decode" ]
         , test "two packages have it" <|
             \_ ->
                 found [ ( "M", "import A" ) ] [ uses "a/a", uses "b/b" ] [ package "a/a" [] [ ( "A", "" ) ], package "b/b" [] [ ( "A", "" ) ] ]
-                    |> Expect.equal (Ok [ "p:M 2004@30" ])
+                    |> Expect.equal [ "p:M 2004@30" ]
         , test "the name is that of the path" <|
             \_ ->
                 let
@@ -139,7 +138,6 @@ modules =
                     { root = { manifest = manifest, sources = [ one "M" "module N exposing (..)\nx = 1", one "N" "x = 1" ] }
                     , packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library)
                     }
-                    |> Result.withDefault []
                     |> List.concatMap (.problems >> List.map (.kind >> Problem.code))
                     |> Expect.equal [ 1008, 1010 ]
         ]
@@ -178,9 +176,6 @@ outcomesOf bad files =
                 Blocked problems ->
                     "blocked " ++ shown module_ problems
 
-                Circular problems ->
-                    "circular " ++ shown module_ problems
-
         done =
             check one (beginning []) { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
     in
@@ -212,10 +207,36 @@ outcomes =
             \_ -> outcomesOf [ "Tuple" ] [ ( "M", "" ) ] |> Expect.equal ( [ "blocked p:M 2006@7" ], [ "p:M" ] )
         , test "and where it is written, if it is" <|
             \_ -> outcomesOf [ "Tuple" ] [ ( "M", "import Tuple" ) ] |> Expect.equal ( [ "blocked p:M 2006@30" ], [ "p:M" ] )
-        , test "in a cycle, nothing is looked at" <|
-            \_ -> outcomesOf [] [ ( "M", "import M" ), ( "A", "" ) ] |> Expect.equal ( [ "circular p:M 2005@30" ], [] )
+        , test "a cycle is told, and who has no part in it is checked" <|
+            \_ ->
+                outcomesOf [ "A" ] [ ( "A", "import B" ), ( "B", "import A" ), ( "C", "import A" ), ( "D", "" ) ]
+                    |> Expect.equal ( [ "rejected p:A 2005@30", "rejected p:B 2005@30", "blocked p:C 2006@30", "accepted p:D" ], [ "p:A", "p:B", "p:C", "p:D" ] )
         , test "a module with the name of one that all import is not read" <|
             \_ -> outcomesOf [] [ ( "List", "y = (" ) ] |> Expect.equal ( [ "blocked p:List" ], [ "p:List" ] )
+        , test "a check that goes on sees that a package calls its module something else now" <|
+            \_ ->
+                let
+                    -- Without a header, nobody is told that an import means nothing.
+                    source name text =
+                        { name = name, path = name, isForTests = False, needsHeader = True, content = Bytes.fromString text }
+
+                    { manifest } =
+                        package "p" [ { name = "b/b", origin = Directory "", renamed = [] } ] []
+
+                    called name last =
+                        { root = { manifest = { manifest | dependencies = [ { name = "b/b", origin = Directory "", renamed = [ ( "A", name ) ] } ] }, sources = [ source "M" "import X\nimport Y", source "Z" last ] }
+                        , packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (package "b/b" [] [ ( "A", "" ) ] :: library))
+                        }
+
+                    look { home } imports =
+                        do
+                            State.change (\before -> before ++ List.map (\( use, _ ) -> home.name ++ use.written.name.text) imports)
+                            State.succeed { problems = [], found = () }
+
+                    after steps =
+                        List.foldl (\step ( _, earlier ) -> check look earlier step |> (\done -> ( done.state, done.next ))) ( [], beginning [] ) steps |> Tuple.first
+                in
+                after [ called "X" "x = 1", called "X" "x = 2", called "Y" "x = 2" ] |> Expect.equal (after [ called "Y" "x = 2" ])
         ]
 
 

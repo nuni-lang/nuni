@@ -1,0 +1,195 @@
+module SuiteTest exposing (finding, following, measuring, running)
+
+{-| How tests are found and run, and what is said about them.
+-}
+
+import Bytes
+import Command.Suite
+import Compile
+import Dict
+import Expect
+import Files exposing (within, write)
+import Path
+import Project exposing (Project)
+import Small
+import Suite
+import Suite.Follow as Follow exposing (End(..), Event(..), Next(..), Step(..))
+import Suite.Measured as Measured
+import Task
+import Test exposing (Test, describe, test)
+
+
+{-| A project whose test has this text, with a small library for tests.
+-}
+with : String -> Project
+with text =
+    let
+        { root, packages } =
+            Small.project [ ( "Main", "module Main exposing (main)\nmain = \"a\"" ) ]
+
+        source name isForTests content =
+            { name = name, path = name ++ ".nuni", isForTests = isForTests, needsHeader = True, content = Bytes.fromString content }
+
+        testing =
+            { manifest = { name = Project.testing, since = Nothing, exposed = [ "Test.Case", "Test.Runner" ], dependencies = [], testDependencies = [] }
+            , sources = [ source "Test.Case" False "module Test.Case exposing (..)\ntype Test = Test", source "Test.Runner" False "module Test.Runner exposing (..)\nrun tests = \"ran\"" ]
+            }
+    in
+    { root = { root | sources = root.sources ++ [ source "ATest" True ("module ATest exposing (one, two)\nimport Test.Case exposing (Test(..))\n" ++ text) ] }
+    , packages = Dict.insert Project.testing testing packages
+    }
+
+
+finding : Test
+finding =
+    let
+        find text =
+            Suite.found Suite.tests (\{ path } -> path == "ATest.nuni") (Compile.check (with text)) |> (\{ shown, hidden } -> ( List.map .name shown, List.map .name hidden ))
+    in
+    describe "found"
+        [ test "by the type, in the order of the text" <|
+            \_ -> find "two = Test\none = Test" |> Expect.equal ( [ "two", "one" ], [] )
+        , test "nothing else that is exposed" <|
+            \_ -> find "two = [ Test ]\none : Int -> Test\none x = Test" |> Expect.equal ( [], [] )
+        , test "one that would never run" <|
+            \_ -> find "one = Test\ntwo = used\nused = Test\nlost = Test" |> Expect.equal ( [ "two", "one" ] |> List.reverse, [ "lost" ] )
+        , test "the program that runs them is right" <|
+            \_ ->
+                let
+                    project =
+                        with "one = Test\ntwo = Test"
+
+                    { shown } =
+                        Suite.found Suite.tests (\_ -> True) (Compile.check project)
+                in
+                Compile.check (Suite.runner Suite.tests shown project) |> Compile.mistakes |> List.length |> Expect.equal 0
+        ]
+
+
+begins : Int -> String -> Event
+begins number name =
+    Wrote ("\u{001E}{\"number\":" ++ String.fromInt number ++ ",\"names\":[\"ATest\",\"" ++ name ++ "\"]}")
+
+
+passes : Event
+passes =
+    Wrote "\u{001E}{\"passed\":true}"
+
+
+fails : Event
+fails =
+    Wrote "\u{001E}{\"passed\":false,\"message\":\"1\\n\\n2\"}"
+
+
+following : Test
+following =
+    let
+        after events =
+            List.foldl
+                (\event ( progress, steps ) -> Follow.follow event progress |> Tuple.mapSecond (\new -> steps ++ new))
+                ( Follow.start, [] )
+                events
+
+        counts { passed, failed } =
+            ( passed, failed )
+    in
+    describe "followed"
+        [ test "what passes is counted, and what fails is told" <|
+            \_ ->
+                after [ begins 0 "a", passes, begins 1 "b", fails ]
+                    |> Tuple.mapFirst counts
+                    |> Expect.equal ( ( 1, 1 ), [ Tell "✗ ATest > b\n\n    1\n\n    2\n" ] )
+        , test "what a test writes is passed on, also without the end of its line" <|
+            \_ ->
+                after [ begins 0 "a", Wrote "x", Noise "y", Wrote "z\u{001E}{\"passed\":true}" ]
+                    |> Tuple.mapFirst counts
+                    |> Expect.equal ( ( 1, 0 ), [ Pass "x\n", Pass "y", Pass "z" ] )
+        , test "a test may take a minute, and one after the other more" <|
+            \_ ->
+                let
+                    stops events =
+                        after events |> Tuple.second |> List.length
+                in
+                [ stops (begins 0 "a" :: List.repeat 59 Second), stops (begins 0 "a" :: List.repeat 60 Second), stops (begins 0 "a" :: List.repeat 40 Second ++ [ passes, begins 1 "b" ] ++ List.repeat 40 Second) ]
+                    |> Expect.equal [ 0, 1, 0 ]
+        , test "one that ends the program has failed, and the next one has its turn" <|
+            \_ ->
+                case Follow.next (Code 7) (after [ begins 4 "a", Closed ] |> Tuple.first) of
+                    GoOn number progress text ->
+                        ( number, counts progress, text ) |> Expect.equal ( 5, ( 0, 1 ), "✗ ATest > a\n\n    It ended the program with the code 7.\n" )
+
+                    other ->
+                        Expect.fail (Debug.toString other)
+        , test "an end between two tests" <|
+            \_ ->
+                let
+                    progress =
+                        after [ begins 0 "a", passes, Closed ] |> Tuple.first
+                in
+                [ Follow.next (Code 0) progress, Follow.next (Signal 9) progress ] |> Expect.equal [ Done, Broken "Outside of any test: The signal 9 ended the program." ]
+        ]
+
+
+measuring : Test
+measuring =
+    let
+        line names samples =
+            "\u{001E}{\"names\":" ++ Debug.toString names ++ ",\"samples\":" ++ Debug.toString samples ++ "}"
+
+        rows lines =
+            List.foldl
+                (\text ( last, all ) ->
+                    case Measured.line text last of
+                        Just ( next, row ) ->
+                            ( next, all ++ [ row ] )
+
+                        Nothing ->
+                            ( last, all ++ [ "?" ] )
+                )
+                ( Measured.start, [] )
+                lines
+                |> Tuple.second
+    in
+    describe "measured"
+        [ test "the middle, how far apart the quarters are, and the ratio to the first of the group" <|
+            \_ ->
+                rows [ line [ "A", "g", "x" ] [ 90, 95, 100, 105, 110 ], line [ "A", "g", "y" ] [ 1500, 1500, 1500 ], line [ "A", "h", "z" ] [ 2.5e9 ], "from a benchmark" ]
+                    |> Expect.equal
+                        [ "A > g\n  x                                   100 ns  ± 5.0 %"
+                        , "  y                                  1.50 µs  ± 0.0 %  15.00x"
+                        , "\nA > h\n  z                                   2.50 s  ± 0.0 %"
+                        , "?"
+                        ]
+        ]
+
+
+{-| The whole way, with a real program.
+-}
+running : Test
+running =
+    Test.task "a project whose tests pass, and what is wrong with a question"
+        (within "suite"
+            (\here ->
+                let
+                    asked arguments =
+                        Command.Suite.test arguments |> Task.attempt
+
+                    file =
+                        Path.toString (Path.join "tests/ATest.nuni" here)
+                in
+                do
+                    write (Path.join "nuni.toml" here) "[project]\nname = \"me/a\"\n"
+                    write (Path.join "src/A.nuni" here) "module A exposing (one)\n\n\none =\n    1\n"
+                    write (Path.from file) "module ATest exposing (all)\n\nimport A\nimport Expect\nimport Test exposing (Test, describe, test)\n\n\nall : Test\nall =\n    describe \"all\" [ test \"right\" (\\_ -> Expect.equal 1 A.one), test \"wrong\" (\\_ -> Expect.equal 2 A.one) ]\n"
+                    right <- asked [ "--filter", "right", file ]
+                    wrong <- asked [ "--filter", "nothing", Path.toString here ]
+                    none <- asked [ Path.toString (Path.join "src" here) ]
+                    unknown <- asked [ "--fast" ]
+                    left <- Files.names (Path.join ".nuni" here) |> Task.attempt
+                    Task.succeed
+                        (Expect.equal
+                            ( Ok (), [ Err "No test has `nothing` in its name.", Err ("There is no test in " ++ Path.toString (Path.join "src" here) ++ "."), Err "I do not know the option `--fast`" ], Ok [] )
+                            ( right, [ wrong, none, unknown ], left )
+                        )
+            )
+        )

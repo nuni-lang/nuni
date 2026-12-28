@@ -9,7 +9,7 @@ An editor starts the program in the background, tells it what is typed, and asks
     nothing for a moment, or a question
                     check all, and tell what is wrong
 
-There is one check at a time, and what comes meanwhile waits in the channel. When it is done, all of that is read before the next check, so nothing is checked that is old already. A check begins at the first module that is new (`Compile.checkAfter`), and does all from there again, so there is nothing to know about what depends on what.
+There is one check at a time, and what comes meanwhile waits in the channel. When it is done, all of that is read before the next check, so nothing is checked that is old already. A check can go on from what the last one knew (`Compile.checkAfter`), and does all from there again, so there is nothing to know about what depends on what.
 
 The messages are those of `Editor.Protocol`, and the answers come from `Editor.Answer`.
 
@@ -26,7 +26,7 @@ import Compile exposing (Earlier, Report, checkAfter, nothingYet)
 import Console
 import Dict exposing (Dict)
 import Duration
-import Editor.Answer exposing (answer, diagnostics)
+import Editor.Answer exposing (answer, diagnostics, layout)
 import Editor.Protocol as Protocol exposing (Message(..), Notice(..), Question(..), Topic(..))
 import Editor.Protocol.Frame exposing (framed, messages)
 import Editor.Protocol.Position exposing (Unit(..))
@@ -37,7 +37,7 @@ import Stream exposing (Stream)
 import Task exposing (Task)
 
 
-{-| `say` sends the editor a message. `known` has a checked project for each directory, or file, that is one. `told` has what the editor shows of each file, so that it hears only what is new. `isOld` says that something happened since the last check.
+{-| `say` sends the editor a message. `known` has a checked project for each directory, or file, that is one. `told` has what the editor shows of each file, so that it hears only what is new. `since` is what happened since the last check.
 -}
 type alias State =
     { places : Places
@@ -46,9 +46,17 @@ type alias State =
     , open : Dict String Document
     , known : Dict String Known
     , told : Dict String String
-    , isOld : Bool
+    , since : Since
     , isEnding : Bool
     }
+
+
+{-| Nothing, somebody wrote in this file and in no other, or more than that.
+-}
+type Since
+    = Quiet
+    | WroteIn String
+    | More
 
 
 type alias Document =
@@ -82,7 +90,7 @@ serve incoming write =
         found <- places
         events <- Channel.new 64
         Task.race
-            (go events { places = found, say = framed >> write, unit = Utf16, open = Dict.empty, known = Dict.empty, told = Dict.empty, isOld = False, isEnding = False })
+            (go events { places = found, say = framed >> write, unit = Utf16, open = Dict.empty, known = Dict.empty, told = Dict.empty, since = Quiet, isEnding = False })
             [ listen incoming events ]
 
 
@@ -104,7 +112,7 @@ go : Channel Event -> State -> Task String ()
 go events state =
     do
         next <-
-            if state.isOld then
+            if state.since /= Quiet then
                 Task.timeout (Duration.milliseconds 100) (Channel.receive events)
 
             else
@@ -144,13 +152,22 @@ noticed : Notice -> State -> State
 noticed notice state =
     case notice of
         Opened { path, version, text } ->
-            { state | open = Dict.insert path { version = version, text = text } state.open, isOld = True }
+            { state
+                | open = Dict.insert path { version = version, text = text } state.open
+                , since =
+                    -- That one is opened can mean that it was made just now.
+                    if Dict.member path state.open && List.member state.since [ Quiet, WroteIn path ] then
+                        WroteIn path
+
+                    else
+                        More
+            }
 
         Closed path ->
-            { state | open = Dict.remove path state.open, isOld = True }
+            { state | open = Dict.remove path state.open, since = More }
 
         Changed ->
-            { state | isOld = True }
+            { state | since = More }
 
         Leaves ->
             state
@@ -183,15 +200,17 @@ asked id question state =
 
         About path topic ->
             do
-                now <-
-                    if needsAll topic || Dict.isEmpty state.known then
-                        fresh state
+                root <- rootOf state path
+                let early = if isSoon state path topic then answered state root path topic else Err ""
+                ( now, answer_ ) <-
+                    case early of
+                        Ok _ ->
+                            Task.succeed ( state, early )
 
-                    else
-                        Task.succeed state
-                root <- rootOf now path
+                        Err _ ->
+                            fresh state |> Task.map (\newer -> ( newer, answered newer root path topic ))
                 state.say
-                    (case answered now root path topic of
+                    (case answer_ of
                         Ok value ->
                             Protocol.answered id value
 
@@ -201,34 +220,37 @@ asked id question state =
                 Task.succeed now
 
 
-{-| Whether the report has to be that of the texts as they are now. Completion looks at the module again itself, and layout only needs the text.
+{-| Whether the question may have an answer before the next check. Completion looks at the module again itself, if only that is new, and layout only needs the text. All others need a report of the texts as they are now.
 -}
-needsAll : Topic -> Bool
-needsAll topic =
+isSoon : State -> String -> Topic -> Bool
+isSoon { since } path topic =
     case topic of
         Complete _ ->
-            False
+            List.member since [ Quiet, WroteIn path ]
 
         Layout ->
-            False
+            True
 
         _ ->
-            True
+            False
 
 
 answered : State -> String -> String -> Topic -> Result String Value
 answered { unit, open, known } root path topic =
-    case ( Dict.get path open, Dict.get root known ) of
-        ( Just { text }, Just (Ok { project, report }) ) ->
-            answer unit project report { path = path, text = text } topic
-
-        ( Nothing, _ ) ->
+    case ( Dict.get path open, topic, Dict.get root known ) of
+        ( Nothing, _, _ ) ->
             Err "This file is not open"
 
-        ( _, Just (Err why) ) ->
+        ( Just { text }, Layout, _ ) ->
+            Ok (layout unit text)
+
+        ( Just { text }, _, Just (Ok { project, report }) ) ->
+            answer unit project report { path = path, text = text } topic
+
+        ( _, _, Just (Err why) ) ->
             Err why
 
-        ( _, Nothing ) ->
+        ( _, _, Nothing ) ->
             Err "This project is not known yet"
 
 
@@ -240,12 +262,12 @@ answered { unit, open, known } root path topic =
 -}
 fresh : State -> Task String State
 fresh state =
-    if state.isOld then
+    if state.since /= Quiet then
         do
             roots <- Task.sequence (List.map (rootOf state) (Dict.keys state.open))
             found <- Task.sequence (List.map (checked state) (List.unique roots))
             told <- tell state (List.concatMap (Tuple.second >> diagnosticsOf state.unit) found)
-            Task.succeed { state | known = Dict.fromList found, told = told, isOld = False }
+            Task.succeed { state | known = Dict.fromList found, told = told, since = Quiet }
 
     else
         Task.succeed state

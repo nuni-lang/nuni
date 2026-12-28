@@ -40,12 +40,12 @@ import State exposing (State, each, optional, succeed)
 import Syntax
 
 
-{-| What the names of a module mean, what of it others can name, what is wrong with its names, by the place in the file, and which of its imports it uses (`Meaning.Resolve.Unused`), and where each name is written (`Meaning.Facts`). The second argument is what the modules before it declare.
+{-| What the names of a module mean, what of it others can name, what is wrong with its names, by the place in the file, and which of its imports it uses (`Meaning.Resolve.Unused`), and where each name is written (`Meaning.Facts`). The names within its definitions have the numbers before `next`. The second argument is what the modules before it declare.
 -}
-resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem, used : Set Int, occurrences : List Occurrence, missing : List Missing }
+resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem, used : Set Int, occurrences : List Occurrence, missing : List Missing, next : Int }
 resolve home declared imports written =
     let
-        ( ( program, exposed ), { problems, used, occurrences, missing } ) =
+        ( ( program, exposed ), { problems, used, occurrences, missing, next } ) =
             State.run start
                 (do
                     ofLibraryOnly home written.infixes
@@ -63,7 +63,7 @@ resolve home declared imports written =
                     succeed ( found, given )
                 )
     in
-    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from), used = used, occurrences = occurrences, missing = missing }
+    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from), used = used, occurrences = occurrences, missing = missing, next = next }
 
 
 {-| What only the library may have.

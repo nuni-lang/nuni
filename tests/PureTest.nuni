@@ -43,7 +43,7 @@ pure =
             project <- Command.Project.read known (Path.from ".")
             let
                 own =
-                    Modules.inOrder project |> Result.withDefault [] |> List.filter isOwn
+                    Modules.inOrder project |> List.filter isOwn
 
                 isOwn { home, path } =
                     home.package == project.root.manifest.name && String.contains "src/" path

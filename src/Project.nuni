@@ -1,5 +1,5 @@
 module Project exposing
-    ( Project, Package, Source, alone, moduleName, withText
+    ( Project, Package, Source, alone, moduleName, start, withText
     , core, testing, defaults, isDefault, mistakes, nameHere
     )
 
@@ -7,7 +7,7 @@ module Project exposing
 
 This is what goes into the compiler. Whoever makes one has read the files, and nothing after it does.
 
-@docs Project, Package, Source, alone, moduleName, withText
+@docs Project, Package, Source, alone, moduleName, start, withText
 
 
 # The library
@@ -23,7 +23,7 @@ This is what goes into the compiler. Whoever makes one has read the files, and n
 
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
-import Global exposing (Home)
+import Global exposing (Global, Home)
 import Project.Manifest exposing (Dependency, Manifest, isModuleName)
 import Syntax
 import Syntax.Parse
@@ -63,6 +63,14 @@ alone library path content =
         }
     , packages = library
     }
+
+
+{-| What a program begins with: `main` in the module `Main` of a project, or in the file that is one by itself. A package has none.
+-}
+start : Project -> Maybe Global
+start { root } =
+    List.find (\{ name, needsHeader } -> name == "Main" || not needsHeader) root.sources
+        |> Maybe.map (\{ name } -> { home = { package = root.manifest.name, name = name }, name = "main" })
 
 
 {-| The project, if a module of it had this text.

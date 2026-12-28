@@ -1,10 +1,10 @@
-module Editor.Answer exposing (answer, diagnostics)
+module Editor.Answer exposing (answer, layout, diagnostics)
 
 {-| What is said to an editor, in the words of the protocol.
 
 `Editor` and the modules below it know the answers. Here places become lines and columns, and modules become files.
 
-@docs answer, diagnostics
+@docs answer, layout, diagnostics
 
 -}
 
@@ -24,7 +24,7 @@ import Project.Check exposing (Outcome(..))
 import Source exposing (Change, Span)
 
 
-{-| The answer to a question about the file under this path, or why there is none. The text is that of the file now, and only for completion and layout it may be newer than the report.
+{-| The answer to a question about the file under this path, or why there is none. The text is that of the file now, and only for completion it may be newer than the report, if that is not too old for it.
 -}
 answer : Unit -> Project -> Report -> { path : String, text : String } -> Topic -> Result String Value
 answer unit project report { path, text } topic =
@@ -67,13 +67,18 @@ answer unit project report { path, text } topic =
                 |> Result.map (workspaceEdit unit report)
 
         Complete point ->
-            about (\home -> complete project report home text (at point) |> Encode.list suggested)
+            case homeAt report path |> Maybe.andThen (\home -> complete project report home text (at point)) of
+                Just all ->
+                    Ok (Encode.list suggested all)
+
+                Nothing ->
+                    Err "This file was not there when the project was checked"
 
         Outline ->
             about (\home -> Editor.outline report home |> Encode.list (outlined unit lines))
 
         Layout ->
-            Editor.Change.formatted text |> Maybe.map List.singleton |> Maybe.withDefault [] |> Encode.list (edit unit lines) |> Ok
+            Ok (layout unit text)
 
         Fixes from to ->
             about
@@ -89,6 +94,13 @@ answer unit project report { path, text } topic =
                                     ]
                             )
                 )
+
+
+{-| The changes that lay out this text. It needs no project.
+-}
+layout : Unit -> String -> Value
+layout unit text =
+    Editor.Change.formatted text |> Maybe.map List.singleton |> Maybe.withDefault [] |> Encode.list (edit unit (linesOf text))
 
 
 homeAt : Report -> String -> Maybe Home
@@ -248,9 +260,6 @@ diagnostics unit project report =
                     problems
 
                 Blocked problems ->
-                    problems
-
-                Circular problems ->
                     problems
     in
     List.filter (\( { home }, _ ) -> home.package == project.root.manifest.name) report.modules

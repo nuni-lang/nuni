@@ -1,8 +1,8 @@
-module Command.Build exposing (run, translate)
+module Command.Build exposing (run, make, translate)
 
 {-| Makes a program of a project, or of a file that is one by itself.
 
-@docs run, translate
+@docs run, make, translate
 
 -}
 
@@ -11,7 +11,7 @@ import Command.Check
 import Command.Places exposing (Places, places)
 import Command.Project
 import Command.Vendor
-import Compile
+import Compile exposing (Report)
 import File
 import Global exposing (Global)
 import Path exposing (Path)
@@ -24,23 +24,38 @@ import Task exposing (Task)
 -}
 run : Mode -> Path -> String -> Task String ()
 run mode path out =
-    compiled path <|
-        \known { program, parts } ->
-            let
-                source =
-                    out ++ ".c"
-            in
-            do
-                write source program
-                { includes, objects } <- Command.Vendor.forParts known mode parts
-                Cc.run mode ([ "-I", Path.toString known.runtime ] ++ includes ++ [ source, "-o", out, "-static-libgcc" ] ++ objects ++ [ "-lm" ])
+    do
+        known <- places
+        project <- Command.Project.read known path
+        start <- startOf project
+        make known mode start (Compile.check project) out
+
+
+{-| The same for a project that was checked, and a program that begins with this definition.
+-}
+make : Places -> Mode -> Global -> Report -> String -> Task String ()
+make known mode start report out =
+    let
+        source =
+            out ++ ".c"
+    in
+    do
+        { program, parts } <- compiled start report
+        write source program
+        { includes, objects } <- Command.Vendor.forParts known mode parts
+        Cc.run mode ([ "-I", Path.toString known.runtime ] ++ includes ++ [ source, "-o", out, "-static-libgcc" ] ++ objects ++ [ "-lm" ])
 
 
 {-| Only writes it in C, for our own tests.
 -}
 translate : Path -> String -> Task String ()
 translate path out =
-    compiled path (\_ { program } -> write out program)
+    do
+        known <- places
+        project <- Command.Project.read known path
+        start <- startOf project
+        { program } <- compiled start (Compile.check project)
+        write out program
 
 
 write : String -> String -> Task String ()
@@ -48,27 +63,16 @@ write path text =
     File.write (Path.from path) text |> Task.mapError File.errorToString
 
 
-{-| Compiles the program that starts in the module `Main` of a project, or in the file, and goes on with what comes out.
--}
-compiled : Path -> (Places -> { program : String, parts : List Part } -> Task String ()) -> Task String ()
-compiled path next =
-    do
-        known <- places
-        project <- Command.Project.read known path
-        case startOf project of
-            Nothing ->
-                Task.fail "The project has no module `Main`, where a program starts"
+compiled : Global -> Report -> Task String { program : String, parts : List Part }
+compiled start report =
+    case Compile.compile start report of
+        Ok result ->
+            Task.succeed result
 
-            Just start ->
-                case Compile.compile start (Compile.check project) of
-                    Ok result ->
-                        next known result
-
-                    Err wrong ->
-                        Command.Check.refuse wrong
+        Err wrong ->
+            Command.Check.refuse wrong
 
 
-startOf : Project -> Maybe Global
-startOf { root } =
-    List.find (\{ name, needsHeader } -> name == "Main" || not needsHeader) root.sources
-        |> Maybe.map (\{ name } -> { home = { package = root.manifest.name, name = name }, name = "main" })
+startOf : Project -> Task String Global
+startOf project =
+    Project.start project |> Result.fromMaybe "The project has no module `Main`, where a program starts" |> Task.fromResult

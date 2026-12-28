@@ -10,12 +10,12 @@ One is compiled once, and its objects are kept in the user's cache. They are fou
 
 import Bytes
 import Command.Cc as Cc exposing (Mode(..))
+import Command.Own
 import Command.Places exposing (Places)
 import Command.Read
 import Crypto
 import File
 import Path exposing (Path)
-import Random
 import Runtime exposing (Part(..))
 import Task exposing (Task)
 
@@ -193,24 +193,23 @@ built places wanted { name, options, forFile } =
 
         else
             do
-                let
-                    own =
-                        places.built |> Path.join ("new-" ++ Bytes.toHex (Random.bytes 8))
-                File.makeDirectory own |> Task.mapError File.errorToString
-                fourAtOnce (List.map (compile own) sources)
-                -- Only now does it have its name, so nobody finds half of it. If another program was faster, its objects are as good.
-                moved <- Task.attempt (File.rename { from = own, to = kept })
-                wasFaster <- Command.Read.exists kept
-                case moved of
-                    Err problem ->
-                        if wasFaster then
-                            File.remove own |> Task.mapError File.errorToString
+                Command.Own.within places.built <|
+                    \own ->
+                        do
+                            fourAtOnce (List.map (compile own) sources)
+                            moved <- Task.attempt (File.rename { from = own, to = kept })
+                            isKept <- Command.Read.exists kept
+                            case moved of
+                                Err problem ->
+                                    -- If another program was faster, its objects are as good.
+                                    if isKept then
+                                        Task.succeed ()
 
-                        else
-                            Task.fail (File.errorToString problem)
+                                    else
+                                        Task.fail (File.errorToString problem)
 
-                    Ok () ->
-                        Task.succeed ()
+                                Ok () ->
+                                    Task.succeed ()
         Task.succeed (List.map (\file -> Path.toString (Path.join (objectOf file) kept)) sources)
 
 

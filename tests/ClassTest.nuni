@@ -1,4 +1,4 @@
-module ClassTest exposing (names, types, derived, numbers, endless)
+module ClassTest exposing (names, types, derived, numbers, endless, places)
 
 {-| Type classes: what they are called, where instances are, and what a definition needs.
 -}
@@ -198,3 +198,15 @@ endless =
         , test "nobody minds if the program does not use it" <|
             \_ -> codes "type L a = N | C a (L a)\nf : a -> Int -> Int\nf x n = if n == 0 then 0 else g (C x N) (n - 1)\ng : a -> Int -> Int\ng x n = f x n\nmain = \"\"" |> Expect.equal []
         ]
+
+
+{-| An instance in a module that must not have it is a mistake there, and helps nobody else.
+-}
+places : Test
+places =
+    test "an instance in the wrong place is nowhere else" <|
+        \_ ->
+            Compile.check (Small.project [ ( "A", "module A exposing (..)\ninstance Append Bool where\n    append x y = x" ), ( "B", "module B exposing (..)\nbad = True ++ False" ) ])
+                |> Compile.mistakes
+                |> List.map (\( { home }, problems ) -> ( home.name, List.map (.kind >> Problem.code) problems ))
+                |> Expect.equal [ ( "A", [ 3045 ] ), ( "B", [ 4007 ] ) ]

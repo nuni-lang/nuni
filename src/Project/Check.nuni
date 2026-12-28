@@ -13,7 +13,7 @@ What is wrong with `B` would be told once more in `A`, in other words and in a p
 
 # Checking again
 
-Somebody who writes a module changes that one all the time, and none of those before it in the order. So the next check can begin where the first change is.
+Somebody who writes a module changes that one all the time, and none of those before it in the order. So a check leaves one place in the order, that of its first change, and what was known there. The next one goes on from it if its own first change is not before that, and else begins anew.
 
 @docs Earlier, beginning
 
@@ -29,15 +29,11 @@ import State exposing (State)
 
 
 {-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked. A module that is not even read has no note, as what is wrong is told where somebody imports it.
-
-If modules are `Circular`, they are the only outcomes there are, as no order can be found for the others either.
-
 -}
 type Outcome a
     = Accepted a
     | Rejected (List Problem)
     | Blocked (List Problem)
-    | Circular (List Problem)
 
 
 {-| What was learned about a module, and what is wrong with it.
@@ -76,38 +72,36 @@ It looks at all of them, as an editor asks about modules with mistakes too, and 
 
 -}
 check : (Module -> List ( Import, a ) -> State s (Learned a)) -> Earlier s a -> Project -> { modules : List ( Module, Outcome a ), state : s, next : Earlier s a }
-check one ((Earlier { start, modules, before }) as earlier) project =
-    case inOrder project of
-        Ok all ->
-            let
-                known =
-                    sameAtStart modules all
+check one (Earlier { start, modules, before }) project =
+    let
+        all =
+            inOrder project
 
-                new =
-                    List.drop known all
+        known =
+            sameAtStart modules all
 
-                begin =
-                    if List.length before.done <= known then
-                        before
+        new =
+            List.drop known all
 
-                    else
-                        startWith start
+        begin =
+            if List.length before.done <= known then
+                before
 
-                atChange =
-                    List.foldl (step one) begin (List.take known all |> List.drop (List.length begin.done))
+            else
+                startWith start
 
-                end =
-                    List.foldl (step one) atChange new
-            in
-            { modules = List.reverse end.done
-            , state = end.state
+        atChange =
+            List.foldl (step one) begin (List.take known all |> List.drop (List.length begin.done))
 
-            -- If nothing is new, the place of the last change is still the one to begin at.
-            , next = Earlier { start = start, modules = all, before = if List.isEmpty new then begin else atChange }
-            }
+        end =
+            List.foldl (step one) atChange new
+    in
+    { modules = List.reverse end.done
+    , state = end.state
 
-        Err circular ->
-            { modules = List.map (\member -> ( member, Circular member.problems )) circular, state = start, next = earlier }
+    -- If nothing is new, the place of the last change is still the one to begin at.
+    , next = Earlier { start = start, modules = all, before = if List.isEmpty new then begin else atChange }
+    }
 
 
 step : (Module -> List ( Import, a ) -> State s (Learned a)) -> Module -> Progress s a -> Progress s a
@@ -130,13 +124,16 @@ step one next { state, found, accepted, done } =
     { state = newer, found = Dict.insert next.home learned.found found, accepted = right, done = ( next, outcome ) :: done }
 
 
-{-| How many modules at the start of both lists are the same.
+{-| How many modules at the start of both lists are the same. What an `import` means is no matter of the text alone: a package can call its module something else now.
 -}
 sameAtStart : List Module -> List Module -> Int
 sameAtStart before now =
     let
         isSame ( a, b ) =
-            a.home == b.home && a.path == b.path && a.isRead == b.isRead && a.file.source == b.file.source && a.problems == b.problems && List.map .home a.imports == List.map .home b.imports
+            a.home == b.home && a.path == b.path && a.isRead == b.isRead && a.file.source == b.file.source && a.problems == b.problems && List.map meant a.imports == List.map meant b.imports
+
+        meant { written, home, isDefault } =
+            ( written.name.span, home, isDefault )
     in
     List.map2 Tuple.pair before now |> List.takeWhile isSame |> List.length
 

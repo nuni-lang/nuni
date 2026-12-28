@@ -1,4 +1,4 @@
-module Meaning.Declared exposing (Declared, none)
+module Meaning.Declared exposing (Declared, none, without, settled)
 
 {-| What the modules of a program declare, as far as they were looked at.
 
@@ -6,12 +6,12 @@ A name can be known in one module and not in another. What it stands for cannot:
 
 A module cannot find something here that it could not know of. It asks for what it can name, and all that such a thing leads to is in modules it depends on.
 
-@docs Declared, none
+@docs Declared, none, without, settled
 
 -}
 
 import Dict exposing (Dict)
-import Global exposing (Global)
+import Global exposing (Global, Home)
 import Meaning exposing (Alias, Class, Instance, Scheme)
 import Meaning.Kind exposing (Kind)
 import Meaning.Type as Type exposing (Type, Types)
@@ -36,3 +36,37 @@ type alias Declared =
 none : Declared
 none =
     { types = Type.none, kinds = Dict.empty, aliases = Dict.empty, synonyms = Dict.empty, classes = Dict.empty, instances = Dict.empty, byParts = Set.empty, schemes = Dict.empty }
+
+
+{-| All but what this module declares.
+-}
+without : Home -> Declared -> Declared
+without home declared =
+    let
+        others : Dict Global a -> Dict Global a
+        others all =
+            Dict.filter (\name _ -> name.home /= home) all
+
+        isOfIt key =
+            Dict.get key declared.instances |> Maybe.map .home |> (==) (Just home)
+    in
+    { declared
+        | kinds = others declared.kinds
+        , aliases = others declared.aliases
+        , synonyms = others declared.synonyms
+        , classes = others declared.classes
+        , instances = Dict.filter (\_ one -> one.home /= home) declared.instances
+        , byParts = Set.filter (not << isOfIt) declared.byParts
+        , schemes = others declared.schemes
+    }
+
+
+{-| What is declared after this module, for the others. An instance that must not be in it is a mistake there, and nowhere else is it there: neither one for a class and a type of other modules, nor a second one.
+-}
+settled : Home -> { before : Declared, after : Declared } -> Declared
+settled home { before, after } =
+    let
+        isRight ( class, type_ ) one =
+            one.home /= home || class.home == home || type_.home == home
+    in
+    { after | instances = Dict.union before.instances (Dict.filter isRight after.instances) }

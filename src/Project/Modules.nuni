@@ -46,9 +46,9 @@ type alias Import =
     { written : Syntax.Import, home : Home, isDefault : Bool }
 
 
-{-| The modules in their order, or those that import each other. Each of these has a problem that says so, and nothing else is told then: what is wrong with a module can come from the wrong order.
+{-| The modules in their order. For those that import each other there is none, so each of these has a problem that says so, and no other: what else is wrong can come from that.
 -}
-inOrder : Project -> Result (List Module) (List Module)
+inOrder : Project -> List Module
 inOrder project =
     let
         ( _, found ) =
@@ -73,28 +73,15 @@ inOrder project =
                 Single _ ->
                     False
 
-        inCycle group =
+        told group =
             case group of
                 Cycle members ->
                     List.map (circular (List.map .home members)) members
 
-                Single _ ->
-                    []
-
-        alone group =
-            case group of
                 Single one ->
                     [ one ]
-
-                Cycle _ ->
-                    []
     in
-    case List.concatMap inCycle groups of
-        [] ->
-            Ok (List.concatMap alone groups)
-
-        members ->
-            Err members
+    List.concatMap told groups
 
 
 circular : List Home -> Module -> Module
@@ -149,9 +136,9 @@ again project home text =
     inPackage project home |> Maybe.map (\( package, source ) -> read project package { source | content = Bytes.fromString text } home |> Tuple.first)
 
 
-{-| All names that an `import` of this module can say.
+{-| All names that an `import` of this module can say, each with the module it means.
 -}
-importable : Project -> Home -> List String
+importable : Project -> Home -> List ( String, Home )
 importable project home =
     case inPackage project home of
         Just ( package, source ) ->
@@ -159,9 +146,12 @@ importable project home =
                 { used, library } =
                     others package source
             in
-            (List.filter (\other -> other.name /= home.name && (source.isForTests || not other.isForTests)) package.sources |> List.map .name)
+            (List.filter (\other -> other.name /= home.name && (source.isForTests || not other.isForTests)) package.sources |> List.map (\other -> ( other.name, { package = home.package, name = other.name } )))
                 ++ List.concatMap (offers project) (used ++ library)
-                |> List.unique
+                -- Of two with one name, the first is meant, as in `meaning`.
+                |> List.reverse
+                |> Dict.fromList
+                |> Dict.toList
 
         Nothing ->
             []
@@ -325,7 +315,7 @@ meaning project package source name =
                 Means other found
 
             ( Nothing, [], [] ) ->
-                Unknown (similar name (List.map .name package.sources ++ List.concatMap (offers project) used ++ List.concatMap (offers project) library))
+                Unknown (similar name (List.map .name package.sources ++ List.map Tuple.first (List.concatMap (offers project) (used ++ library))))
 
 
 {-| The packages that a file of this one can name modules of. The library comes after those it says it uses.
@@ -356,11 +346,11 @@ onlyIf condition list =
         []
 
 
-{-| The names of all modules that a package has for others.
+{-| The names of all modules that a package has for others, and what they are at home.
 -}
-offers : Project -> Offer -> List String
+offers : Project -> Offer -> List ( String, Home )
 offers { packages } use =
-    Dict.get use.name packages |> Maybe.map (\{ manifest } -> List.map (Project.nameHere use) manifest.exposed) |> Maybe.withDefault []
+    Dict.get use.name packages |> Maybe.map (\{ manifest } -> List.map (\name -> ( Project.nameHere use name, { package = manifest.name, name = name } )) manifest.exposed) |> Maybe.withDefault []
 
 
 {-| The modules that a package has for others under this name. One that got another name is not there under its own.

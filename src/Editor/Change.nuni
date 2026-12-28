@@ -48,11 +48,14 @@ rename project report home place new =
                         if not (isLike old new) then
                             Err ("`" ++ new ++ "` cannot be the name of this")
 
+                        else if Maybe.map Value (Project.start project) == Just symbol then
+                            Err "The program begins with `main`, so it has to be called that"
+
                         else if (homeOf symbol |> Maybe.withDefault home).package /= project.root.manifest.name then
                             Err "This is from a package, which stays as it is"
 
                         else
-                            changesOf project report home symbol old new |> Result.andThen (checked project report symbol new)
+                            changesOf project report home symbol old new |> Result.andThen (checked project report home symbol new)
                     )
 
         Nothing ->
@@ -144,10 +147,10 @@ occurrencesIn { facts } home =
     Dict.get home facts |> Maybe.map .occurrences |> Maybe.withDefault []
 
 
-{-| These changes, if every name means afterwards what it meant before, and nothing is wrong that was right.
+{-| These changes, if every name means afterwards what it meant before, and nothing is wrong that was right. The symbol is one that this module speaks of.
 -}
-checked : Project -> Report -> Symbol -> String -> Changes -> Result String Changes
-checked project report symbol new changes =
+checked : Project -> Report -> Home -> Symbol -> String -> Changes -> Result String Changes
+checked project report place symbol new changes =
     let
         after =
             Compile.check (List.foldl changed project changes)
@@ -162,12 +165,22 @@ checked project report symbol new changes =
             List.map Tuple.first report.modules |> List.map .home |> List.filter (\home -> home.package == project.root.manifest.name)
 
         meanings found =
-            List.map (\home -> meaningsIn found home) own
+            List.map (\home -> ( home, meaningsIn found home )) own
+
+        -- What is within a definition has a number, which stands for something else in another module.
+        expected ( home, before ) =
+            ( home
+            , if home == place || homeOf symbol /= Nothing then
+                List.map (renamed symbol new) before
+
+              else
+                before
+            )
     in
     if not (List.isEmpty (Compile.mistakes report)) then
         Err "The program has mistakes, so nobody can tell whether it would mean the same"
 
-    else if List.isEmpty (Compile.mistakes after) && meanings after == List.map (List.map (renamed symbol new)) (meanings report) then
+    else if List.isEmpty (Compile.mistakes after) && meanings after == List.map expected (meanings report) then
         Ok changes
 
     else
@@ -281,9 +294,6 @@ fixes report home part =
                     List.filter touches problems |> List.concatMap forProblem
 
                 Blocked _ ->
-                    []
-
-                Circular _ ->
                     []
     in
     List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map (Tuple.second >> ofOutcome) |> Maybe.withDefault []

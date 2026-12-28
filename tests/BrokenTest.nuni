@@ -4,7 +4,6 @@ module BrokenTest exposing (broken)
 -}
 
 import Compile exposing (Report)
-import Dict
 import Editor.Complete exposing (complete)
 import Expect
 import Project exposing (Project)
@@ -63,11 +62,13 @@ survives before ( text, place ) =
     let
         home =
             { package = "p", name = "B" }
-
-        report =
-            Compile.again (with program) home text before
     in
-    Dict.member home report.facts && List.length (complete (with text) report home text place) >= 0
+    case Compile.again (with program) home text before of
+        Just report ->
+            complete (with text) report home text place /= Nothing
+
+        Nothing ->
+            False
 
 
 broken : Test

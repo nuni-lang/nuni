@@ -303,6 +303,28 @@ server =
                             , answerTo "textDocument/completion" [ "result", "0", "label" ] all
                             ]
                         )
+        , withFiles "layout and completion at once, in a file of another project" [ manifest, ( "src/A.nuni", a ) ] <|
+            \here ->
+                let
+                    solo =
+                        Path.join "Solo.nuni" here
+                in
+                do
+                    all <-
+                        hears []
+                            [ opens (Path.join "src/A.nuni" here) a
+                            , waits (Path.join "src/A.nuni" here)
+                            , opens solo "hello=42\nother = hel\n"
+                            , Asks "textDocument/formatting" [ document solo [] ]
+                            , at "completion" solo 1 11 []
+                            ]
+                    Task.succeed
+                        (Expect.equal
+                            [ Just (Encode.string "hello = 42\n\n\nother = hel\n"), Just (Encode.string "hello") ]
+                            [ answerTo "textDocument/formatting" [ "result", "0", "newText" ] all
+                            , answerTo "textDocument/completion" [ "result", "0", "label" ] all
+                            ]
+                        )
         , withFiles "what is not known is refused, and what is no message too" [] <|
             \here ->
                 do

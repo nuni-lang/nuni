@@ -144,7 +144,7 @@ unknown kind span what own names qualifier name =
     report { told | more = [ Replaces (near own names qualifier name) ] }
 
 
-{-| All that can be written after this qualifier, or without one. The dictionary has what needs none.
+{-| All that can be written after this qualifier, or without one, and means one thing. The dictionary has what needs none.
 -}
 choices : (a -> Maybe Symbol) -> Dict String a -> Names a -> Maybe String -> List ( String, Symbol )
 choices symbolOf own (Names known) qualifier =
@@ -153,11 +153,12 @@ choices symbolOf own (Names known) qualifier =
             Dict.toList known
                 |> List.filterMap
                     (\( ( before, name ), { found } ) ->
-                        if before == Maybe.withDefault "" qualifier then
-                            List.head found |> Maybe.map (\{ what } -> ( name, what ))
+                        case ( before == Maybe.withDefault "" qualifier, found ) of
+                            ( True, [ { what } ] ) ->
+                                Just ( name, what )
 
-                        else
-                            Nothing
+                            _ ->
+                                Nothing
                     )
     in
     (if qualifier == Nothing then

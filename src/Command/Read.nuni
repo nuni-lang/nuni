@@ -1,13 +1,14 @@
-module Command.Read exposing (file, standardInput, below, exists, projectAround, plain)
+module Command.Read exposing (file, standardInput, below, exists, projectAround, plain, fromHere)
 
 {-| Reads files and directories, for all commands. What is in them is for others to understand.
 
-@docs file, standardInput, below, exists, projectAround, plain
+@docs file, standardInput, below, exists, projectAround, plain, fromHere
 
 -}
 
 import Bytes exposing (Bytes)
 import Console
+import Env
 import File exposing (Kind(..))
 import Path exposing (Path)
 import Stream
@@ -86,7 +87,7 @@ projectAround directory =
             projectAround (Path.parent directory)
 
 
-{-| A path without a `..` where one can do without: `a/b/../c` is `a/c`. So a file has one path, whoever asks for it.
+{-| A path without a `..` or a `.` where one can do without: `a/b/../c` is `a/c`. So a file has one path, whoever asks for it.
 -}
 plain : Path -> Path
 plain path =
@@ -100,7 +101,23 @@ plain path =
                     else
                         others
 
+                ( ".", _ :: _ ) ->
+                    before
+
                 _ ->
                     part :: before
     in
     Path.toString path |> String.split "/" |> List.foldl add [] |> List.reverse |> String.join "/" |> Path.from
+
+
+{-| What somebody means who writes this path, wherever it is looked at from.
+-}
+fromHere : String -> Path
+fromHere path =
+    plain
+        (if String.startsWith "/" path then
+            Path.from path
+
+         else
+            Path.join path Env.workingDirectory
+        )

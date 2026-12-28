@@ -1,4 +1,4 @@
-module Report exposing (Report(..), report, told)
+module Report exposing (Report(..), report, told, count)
 
 {-| What a person is told about a project.
 
@@ -10,7 +10,7 @@ module Report exposing (Report(..), report, told)
 
 It is only words here. `Command.Check` prints them and says with how the program ends that something is wrong.
 
-@docs Report, report, told
+@docs Report, report, told, count
 
 -}
 

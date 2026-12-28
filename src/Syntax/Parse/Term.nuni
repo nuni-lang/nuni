@@ -242,7 +242,7 @@ inParentheses expression =
         operator <- operatorIfThere
         case operator of
             Just name ->
-                succeed (OperatorName name.text)
+                succeed (OperatorName name)
 
             Nothing ->
                 if next == Just (Mark Close) && isTight then

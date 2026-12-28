@@ -13,6 +13,7 @@ After a value and a point, as in `person.na`, it is a field, and the type of the
 
 -}
 
+import Bytes
 import Compile exposing (Report)
 import Dict
 import Editor.Describe as Describe
@@ -33,9 +34,9 @@ type alias Suggestion =
     { name : String, symbol : Symbol, about : String }
 
 
-{-| All that begins with what is written before the cursor, by its name. The report is of this project, and the text is that of the module now, which can be newer.
+{-| All that begins with what is written before the cursor, by its name. The report is of this project, and the text is that of the module now, which can be newer. There is no answer if the report is too old for it (`Compile.again`).
 -}
-complete : Project -> Report -> Home -> String -> Int -> List Suggestion
+complete : Project -> Report -> Home -> String -> Int -> Maybe (List Suggestion)
 complete project report home text place =
     let
         word =
@@ -47,32 +48,55 @@ complete project report home text place =
         -- Where a name with a small letter would be a new one, only one with a capital can be meant.
         attempts =
             if begun == "" then
-                [ "x_here", "X_here" ]
+                [ "x", "X" ]
 
             else
-                [ begun ++ "_here" ]
+                [ begun ]
 
-        try name =
+        try start =
             let
+                name =
+                    fresh project text (start ++ "_here")
+
                 source =
                     Source.change [ { span = word, text = name } ] text
             in
-            suggestions project home { from = word.from, to = word.from + String.length name } (Compile.again project home source report)
+            Compile.again project home source report
+                |> Maybe.map (suggestions project home { from = word.from, to = word.from + String.length name } (\from -> String.slice from word.from text))
     in
     firstOf try attempts
-        |> List.filter (\{ name } -> String.startsWith (String.toLower begun) (String.toLower name))
-        |> List.sortBy .name
+        |> Maybe.map (List.filter (\{ name } -> String.startsWith (String.toLower begun) (String.toLower name)) >> List.sortBy .name)
 
 
-firstOf : (a -> List b) -> List a -> List b
+{-| This name, with something behind it if it stands anywhere in the project.
+-}
+fresh : Project -> String -> String -> String
+fresh ({ root, packages } as project) text name =
+    let
+        isIn { sources } =
+            List.any (\{ content } -> Bytes.indexOf (Bytes.fromString name) 0 content /= Nothing) sources
+    in
+    if String.contains name text || List.any isIn (root :: Dict.values packages) then
+        fresh project text (name ++ "_")
+
+    else
+        name
+
+
+{-| The first answer that has something in it, or else the last one.
+-}
+firstOf : (a -> Maybe (List b)) -> List a -> Maybe (List b)
 firstOf try attempts =
     case attempts of
         [] ->
-            []
+            Just []
+
+        [ last ] ->
+            try last
 
         first :: others ->
             case try first of
-                [] ->
+                Just [] ->
                     firstOf try others
 
                 found ->
@@ -93,40 +117,40 @@ wordAt text place =
     { from = place - List.length before, to = place + List.length after }
 
 
-{-| What can stand in the place of the name that was put here.
+{-| What can stand in the place of the name that was put here. `since` gives what is written from some place on up to it.
 -}
-suggestions : Project -> Home -> Span -> Report -> List Suggestion
-suggestions project home span report =
+suggestions : Project -> Home -> Span -> (Int -> String) -> Report -> List Suggestion
+suggestions project home span since report =
     let
         isIt other =
             other.to == span.to
+
+        -- Of a module's name, all but the last part can be there already: after `Json.` it is `Decode`.
+        modules from all =
+            List.filterMap
+                (\( name, one ) ->
+                    if String.startsWith (since from) name then
+                        Just { name = String.dropLeft (String.length (since from)) name, symbol = Module one, about = "module" }
+
+                    else
+                        Nothing
+                )
+                all
     in
     case ( Dict.get home report.facts, Describe.moduleOf report home ) of
         ( Just facts, Just { file, imports } ) ->
             case ( List.find (.name >> .span >> isIt) file.tree.imports, List.find (.span >> isIt) facts.missing ) of
-                ( Just _, _ ) ->
-                    importable project home |> List.map (ofModule { package = "", name = "" })
+                ( Just { name }, _ ) ->
+                    modules name.span.from (importable project home)
 
                 ( _, Just missing ) ->
-                    named report facts (missing.instead ())
-                        ++ -- What stands behind a point is no module.
-                            (if missing.span == span then
-                                List.map (\use -> ofModule use.home (qualifierOf use)) imports
-
-                             else
-                                []
-                            )
+                    named report facts (missing.instead ()) ++ modules missing.span.from (List.map (\use -> ( qualifierOf use, use.home )) imports)
 
                 _ ->
-                    fields facts span
+                    fields facts span (String.slice span.from span.to file.source)
 
         _ ->
             []
-
-
-ofModule : Home -> String -> Suggestion
-ofModule home name =
-    { name = name, symbol = Module home, about = "module" }
 
 
 {-| These names, each with its type.
@@ -154,10 +178,10 @@ named report facts all =
     List.map (\( name, symbol ) -> { name = name, symbol = symbol, about = about symbol }) all
 
 
-{-| The fields of the value before the point, if this is the name after one.
+{-| The fields of the value before the point, if this is the name after one, which was put here.
 -}
-fields : Facts -> Span -> List Suggestion
-fields { program } span =
+fields : Facts -> Span -> String -> List Suggestion
+fields { program } span put =
     let
         accessed ((Expression _ form) as whole) =
             case form of
@@ -181,7 +205,7 @@ fields { program } span =
 
         -- If the type of a value is still open, it has got the field that was put here.
         isNew ( name, _ ) =
-            String.length name == span.to - span.from && String.endsWith "_here" name
+            name == put
     in
     List.concat program.groups
         |> List.concatMap (.body >> accessed)

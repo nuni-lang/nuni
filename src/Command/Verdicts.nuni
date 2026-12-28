@@ -17,7 +17,7 @@ import Command.Project
 import Compile
 import Console
 import Path exposing (Path)
-import Problem exposing (Problem)
+import Problem exposing (Kind(..), Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
@@ -48,15 +48,23 @@ verdicts project =
                         []
 
                 Rejected problems ->
-                    lines "reject" one problems
+                    lines (rejected problems) one problems
 
                 Blocked problems ->
                     lines "blocked" one problems
-
-                Circular problems ->
-                    lines "cycle" one problems
     in
     List.concatMap verdict (Compile.check project).modules
+
+
+{-| Those that import each other are told apart.
+-}
+rejected : List Problem -> String
+rejected problems =
+    if List.any (\{ kind } -> kind == ImportCycle) problems then
+        "cycle"
+
+    else
+        "reject"
 
 
 lines : String -> Module -> List Problem -> List String
