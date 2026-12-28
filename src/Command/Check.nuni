@@ -8,8 +8,9 @@ module Command.Check exposing (run, input, refuse, stop)
 
 import Command.Own
 import Command.Places exposing (places)
+import Command.Program
 import Command.Project
-import Command.Read exposing (near, projectAround)
+import Command.Read exposing (fromHere, near, projectAround)
 import Console
 import Env
 import Path exposing (Path)
@@ -58,7 +59,7 @@ input =
     options >> Result.map .path
 
 
-{-| `check [--fix] [--json] [PATH]`. Without a path it is the project that we are in.
+{-| `check [--fix] [--json] [PATH]`. Without a path it is the project that we are in, and with a module of a project it is that project.
 -}
 run : List String -> Task String ()
 run arguments =
@@ -68,7 +69,7 @@ run arguments =
         path <-
             case ( asked.path, around ) of
                 ( Just path, _ ) ->
-                    Task.succeed (Path.from path)
+                    Command.Program.around (fromHere path) |> Task.map near
 
                 ( Nothing, Just directory ) ->
                     Task.succeed (near directory)

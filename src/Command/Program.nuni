@@ -1,4 +1,4 @@
-module Command.Program exposing (Program, find)
+module Command.Program exposing (Program, find, around)
 
 {-| Which program does somebody mean?
 
@@ -7,7 +7,7 @@ module Command.Program exposing (Program, find)
     nuni build src/Import.nuni      this module, with the rest of its project
     nuni build hello.nuni           a file in no project, which is a program by itself
 
-@docs Program, find
+@docs Program, find, around
 
 -}
 
@@ -37,8 +37,8 @@ find places asked =
     in
     do
         { kind } <- File.info path |> Task.mapError File.errorToString
-        around <- projectAround (if kind == File.Directory then path else Path.parent path)
-        case ( kind == File.Directory, around ) of
+        outside <- projectAround (if kind == File.Directory then path else Path.parent path)
+        case ( kind == File.Directory, outside ) of
             ( True, Just root ) ->
                 ofProject places root "Main"
 
@@ -46,7 +46,7 @@ find places asked =
                 Task.fail ("There is no project in " ++ Path.toString path ++ ". Which file?")
 
             ( False, Just root ) ->
-                case nameIn root path of
+                case nameIn "src" root path of
                     Just name ->
                         ofProject places root name
 
@@ -57,13 +57,37 @@ find places asked =
                 alone places path
 
 
-{-| The name of the module in this file, if it is one of those that the project's program can be made of.
+{-| What has to be read to understand this path: a file that is a module of a project needs the others there, and so it is the project. Anything else is what it is.
 -}
-nameIn : Path -> Path -> Maybe String
-nameIn root path =
+around : Path -> Task String Path
+around path =
+    do
+        { kind } <- File.info path |> Task.mapError File.errorToString
+        outside <- projectAround (Path.parent path)
+        Task.succeed
+            (case ( kind, outside ) of
+                ( File.Directory, _ ) ->
+                    path
+
+                ( _, Just root ) ->
+                    if List.any (\part -> nameIn part root path /= Nothing) Command.Project.parts then
+                        root
+
+                    else
+                        path
+
+                ( _, Nothing ) ->
+                    path
+            )
+
+
+{-| The name of the module in this file, if it is one in this part of the project, such as `src`.
+-}
+nameIn : String -> Path -> Path -> Maybe String
+nameIn part root path =
     let
         source =
-            Path.toString (Path.join "src" root) ++ "/"
+            Path.toString (Path.join part root) ++ "/"
     in
     if String.startsWith source (Path.toString path) then
         Project.moduleName (String.dropLeft (String.length source) (Path.toString path))

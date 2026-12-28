@@ -1,4 +1,4 @@
-module CommandTest exposing (formatting, fixing, answering, running, finding, naming)
+module CommandTest exposing (formatting, fixing, answering, running, finding, naming, belonging)
 
 {-| What `nuni format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
@@ -195,6 +195,23 @@ finding =
                     whole <- Command.Project.read known here
                     { project } <- Command.Program.find known (Just (Path.toString here))
                     Task.succeed (Expect.equal ( 1, 0 ) ( List.length (wrongIn whole), List.length (wrongIn project) ))
+
+
+{-| A module can only be checked with those it imports, and a file in no project is alone.
+-}
+belonging : Test
+belonging =
+    Test.task "a module is checked with its project, and any other file by itself" <|
+        within "belonging" <|
+            \here ->
+                do
+                    write (Path.join "nuni.toml" here) "[project]\nname = \"app\"\n"
+                    write (Path.join "src/Main.nuni" here) "module Main exposing (main)\n\nimport Shop.Till\n\nmain =\n    Shop.Till.name\n"
+                    write (Path.join "src/Shop/Till.nuni" here) "module Shop.Till exposing (name)\n\nname =\n    \"a\"\n"
+                    write (Path.join "tests/TillTest.nuni" here) "module TillTest exposing (x)\n\nimport Shop.Till\n\nx =\n    Shop.Till.name\n"
+                    write (Path.join "hello.nuni" here) "module Main exposing (main)\n\nmain =\n    \"a\"\n"
+                    found <- Task.sequence (List.map (\name -> Command.Program.around (Path.join name here)) [ "src/Main.nuni", "src/Shop/Till.nuni", "tests/TillTest.nuni", "hello.nuni" ])
+                    Task.succeed (Expect.equal [ here, here, here, Path.join "hello.nuni" here ] found)
 
 
 {-| The modules with mistakes.

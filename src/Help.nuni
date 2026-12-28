@@ -48,7 +48,7 @@ commands =
       , forms = [ "[--fix] [--json] [--watch] [PATH]" ]
       , short = "says what is wrong with a project"
       , long =
-            [ "Nothing is made. If nothing is wrong, it tells which imports are not used, and `--fix` removes those, unless a comment would be lost."
+            [ "Nothing is made. For a file in a project it is the whole project. If nothing is wrong, it tells which imports are not used, and `--fix` removes those, unless a comment would be lost."
             , "`--json` prints one object for each mistake and each import that is not used, on a line of its own, for other programs to read."
             ]
       }
