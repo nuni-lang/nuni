@@ -1,0 +1,195 @@
+module Random.Prelude exposing (text)
+
+{-| What each random program begins with: types of all shapes, a class, a type with steps for `do`, and functions that work for every type.
+
+@docs text
+
+-}
+
+
+{-| -}
+text : String
+text =
+    """module Main exposing (main)
+
+import Bitwise
+import Debug
+import Dict exposing (Dict)
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+type Shape
+    = Dot
+    | Circle Float
+    | Plate Int String (Maybe Int)
+    | Group (List Shape)
+    deriving (Ord)
+
+
+type Box a
+    = Empty
+    | One a
+    | Two a (Box a)
+
+
+type Colour
+    = Red
+    | Green
+    | Blue
+    deriving (Ord)
+
+
+type alias Person =
+    { name : String, age : Int, tags : List String, at : ( Int, Int ), best : Maybe Colour }
+
+
+type alias Point =
+    { x : Int, y : Float }
+
+
+class Sized a where
+    sizeOf : a -> Int
+
+    twiceAsLarge : a -> Int
+    twiceAsLarge a =
+        2 * sizeOf a
+
+
+instance Sized Int where
+    sizeOf n =
+        n
+
+
+instance Sized String where
+    sizeOf s =
+        String.length s
+
+    twiceAsLarge s =
+        String.length (s ++ s) + 1
+
+
+instance Sized Tree where
+    sizeOf tree =
+        case tree of
+            Leaf ->
+                1
+
+            Node left n right ->
+                sizeOf left + sizeOf n + twiceAsLarge right
+
+
+instance Sized a => Sized (List a) where
+    sizeOf list =
+        List.foldl (\\a sum -> sizeOf a + sum) 0 list
+
+
+instance Sized a => Sized (Maybe a) where
+    sizeOf value =
+        case value of
+            Just a ->
+                twiceAsLarge a
+
+            Nothing ->
+                0
+
+
+instance Sized a => Sized (Box a) where
+    sizeOf box =
+        case box of
+            Empty ->
+                0
+
+            One a ->
+                sizeOf a
+
+            Two a more ->
+                sizeOf a - sizeOf more
+
+
+type Step a
+    = Step (Int -> ( a, Int ))
+
+
+instance Chain Step where
+    andThen next (Step first) =
+        Step
+            (\\n ->
+                let
+                    ( a, after ) =
+                        first n
+
+                    (Step second) =
+                        next a
+                in
+                second after
+            )
+
+
+give : a -> Step a
+give a =
+    Step (\\n -> ( a, n ))
+
+
+tick : Int -> Step Int
+tick by =
+    Step (\\n -> ( n, n * 3 + by ))
+
+
+start : Int -> Step a -> ( a, Int )
+start n (Step step) =
+    step n
+
+
+again : (a -> a) -> a -> a
+again f a =
+    f (f a)
+
+
+swap : ( a, b ) -> ( b, a )
+swap ( a, b ) =
+    ( b, a )
+
+
+mapTree : (Int -> Int) -> Tree -> Tree
+mapTree f tree =
+    case tree of
+        Leaf ->
+            Leaf
+
+        Node left n right ->
+            Node (mapTree f left) (f n) (mapTree f right)
+
+
+insert : Int -> Tree -> Tree
+insert n tree =
+    case tree of
+        Leaf ->
+            Node Leaf n Leaf
+
+        Node left m right ->
+            if n < m then
+                Node (insert n left) m right
+
+            else if n > m then
+                Node left m (insert n right)
+
+            else
+                tree
+
+
+toList : Box a -> List a
+toList box =
+    case box of
+        Empty ->
+            []
+
+        One a ->
+            [ a ]
+
+        Two a more ->
+            a :: toList more
+"""

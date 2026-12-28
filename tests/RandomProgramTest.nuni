@@ -1,0 +1,127 @@
+module RandomProgramTest exposing (programs)
+
+{-| Programs made at random (`Random.Program`) mean the same after each pass (`Random.Judge`).
+
+There are many more than these, and any others can be asked for:
+
+    NUNI_RANDOM=1000-9000 nuni test tests/RandomProgramTest.nuni
+
+With `NUNI_RANDOM_OUT=DIRECTORY` each is written there too, for `long/src/RandomPrograms.nuni`: in `.out` what it says and prints, or in `.stop` what it says before it stops.
+
+One that was made smaller by hand is judged by its name:
+
+    NUNI_RANDOM=small.nuni nuni test tests/RandomProgramTest.nuni
+
+-}
+
+import Env
+import Expect exposing (Expectation)
+import File
+import Path
+import Random.Judge as Judge exposing (Judgement(..))
+import Random.Program
+import Task exposing (Task)
+import Test exposing (Test, describe)
+
+
+programs : Test
+programs =
+    let
+        asked =
+            Env.get "NUNI_RANDOM" |> Maybe.withDefault "1-150"
+    in
+    describe "programs made at random"
+        (case String.split "-" asked |> List.map String.toInt of
+            [ Just from, Just to ] ->
+                List.range 0 ((to - from) // 50)
+                    |> List.map (\i -> from + 50 * i)
+                    |> List.map (\begin -> Test.task (String.fromInt begin) (several (List.range begin (min to (begin + 49)))))
+
+            _ ->
+                [ Test.task asked (one asked) ]
+        )
+
+
+one : String -> Task String Expectation
+one name =
+    do
+        packages <- Judge.library
+        source <- File.read (Path.from name) |> Task.mapError File.errorToString
+        Task.succeed
+            (case Judge.judged (Judge.start packages source) source of
+                Wrong message ->
+                    Expect.fail message
+
+                _ ->
+                    Expect.pass
+            )
+
+
+several : List Int -> Task String Expectation
+several seeds =
+    do
+        packages <- Judge.library
+        -- Before anything is compiled, so that one that breaks the compiler is there too.
+        Task.forEach (\seed -> store seed ".nuni" (Random.Program.program seed)) seeds
+        let
+            known =
+                Judge.start packages (Random.Program.program 0)
+
+            found =
+                List.map (\seed -> ( seed, Judge.judged known (Random.Program.program seed) )) seeds
+
+            wrong =
+                List.filterMap
+                    (\( seed, judgement ) ->
+                        case judgement of
+                            Wrong message ->
+                                Just (String.fromInt seed ++ ": " ++ message)
+
+                            _ ->
+                                Nothing
+                    )
+                    found
+
+            unknown =
+                List.length (List.filter (Tuple.second >> Judge.isUnknown) found)
+        Task.forEach storeResult found
+        Task.succeed
+            (if List.isEmpty wrong && unknown > 10 then
+                Expect.fail ("Nobody can say what " ++ String.fromInt unknown ++ " of these mean")
+
+             else
+                Expect.equal [] wrong
+            )
+
+
+{-| Puts a file for a program where `NUNI_RANDOM_OUT` says, if it says so.
+-}
+store : Int -> String -> String -> Task String ()
+store seed ending content =
+    case Env.get "NUNI_RANDOM_OUT" of
+        Just directory ->
+            File.write (Path.from (directory ++ "/P" ++ String.fromInt seed ++ ending)) content |> Task.mapError File.errorToString
+
+        Nothing ->
+            Task.succeed ()
+
+
+storeResult : ( Int, Judgement ) -> Task String ()
+storeResult ( seed, judgement ) =
+    case judgement of
+        Prints { said, text } ->
+            store seed ".out" (lines said ++ text ++ "\n")
+
+        Stops said ->
+            store seed ".stop" (lines said)
+
+        Unknown reason ->
+            store seed ".unknown" (reason ++ "\n")
+
+        _ ->
+            Task.succeed ()
+
+
+lines : List String -> String
+lines =
+    List.map (\line -> line ++ "\n") >> String.concat

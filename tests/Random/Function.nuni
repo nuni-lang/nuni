@@ -1,0 +1,384 @@
+module Random.Function exposing (definitions)
+
+{-| The functions of a program. One that calls itself counts down, or goes through a list or a tree, and does so only a few times in one body: that is why the program ends.
+
+@docs definitions
+
+-}
+
+import Random.Choice exposing (Random, below, fresh, oneOf, often, times)
+import Random.Kind exposing (Kind(..), any, plain)
+import Random.Scope exposing (Scope, Callable, allow, kindOf)
+import Random.Write exposing (branches, choice, define, flow, letting, nest, parens)
+import Random.Expression exposing (calling, effect, expression)
+import State exposing (succeed)
+
+
+definitions : Int -> Scope -> List String -> Random ( List String, Scope )
+definitions left scope done =
+    if left <= 0 then
+        succeed ( List.reverse done, scope )
+
+    else
+        do
+            i <- below 10
+            ( source, more ) <-
+                if i == 0 then
+                    plainFunction scope
+
+                else if i == 1 then
+                    pair scope
+
+                else if i == 7 then
+                    curried scope
+
+                else if i == 8 then
+                    gathering scope
+
+                else if i == 9 then
+                    choosingFunction scope
+
+                else if i < 4 then
+                    overList scope
+
+                else if i < 5 then
+                    overTree scope
+
+                else
+                    countingDown scope
+            definitions (left - 1) { scope | functions = more ++ scope.functions } (source :: done)
+
+
+{-| Parameters of any types.
+-}
+parameters : Int -> Random (List ( String, Kind ))
+parameters most =
+    do
+        n <- below (most + 1)
+        times n
+            (do
+                name <- fresh "a"
+                kind <- any 2
+                succeed ( name, kind )
+            )
+
+
+callableOf : String -> List ( String, Kind ) -> Kind -> Callable
+callableOf name given gives =
+    { written = name, takes = List.map Tuple.second given, gives = gives, old = [] }
+
+
+plainFunction : Scope -> Random ( String, List Callable )
+plainFunction scope =
+    do
+        name <- fresh "plain"
+        a <- fresh "a"
+        others <- parameters 2
+        let
+            given =
+                ( a, Whole ) :: others
+        gives <- resultOf scope others
+        allow 1
+        body <- expression 4 { scope | values = given ++ scope.values } gives
+        succeed ( define name given gives body, [ callableOf name given gives ] )
+
+
+{-| A definition without parameters that is a function all the same, and does something between its first argument and its second.
+-}
+curried : Scope -> Random ( String, List Callable )
+curried scope =
+    do
+        name <- fresh "curried"
+        a <- fresh "x"
+        b <- fresh "y"
+        unused <- fresh "unused"
+        first <- plain 1
+        second <- plain 1
+        gives <- plain 1
+        allow 0
+        condition <- expression 1 scope Truth
+        between <- effect { scope | values = ( a, first ) :: scope.values }
+        body <- expression 2 { scope | values = [ ( a, first ), ( b, second ) ] ++ scope.values } gives
+        other <- expression 2 scope (Function first (Function second gives))
+        let
+            inner =
+                letting unused between ("\\" ++ b ++ " -> " ++ flow body)
+        succeed
+            ( define name [] (kindOf [ first, second ] gives) (choice condition ("\\" ++ a ++ " -> " ++ flow inner) other)
+            , [ { written = name, takes = [ first, second ], gives = gives, old = [] } ]
+            )
+
+
+{-| The loop that most programs have: through a list with one thing that grows, which is what it gives. `Term.Whole`, `Term.Build` and `Term.Hole` look for that.
+-}
+gathering : Scope -> Random ( String, List Callable )
+gathering scope =
+    do
+        name <- fresh "gather"
+        sum <- fresh "sum"
+        items <- fresh "list"
+        first <- fresh "x"
+        rest <- fresh "rest"
+        kind <- plain 1
+        isNumber <- often 50
+        other <- plain 1
+        allow 2
+        let
+            gives =
+                if isNumber then
+                    Whole
+
+                else
+                    other
+
+            itself =
+                { written = name ++ " " ++ rest, takes = [ gives ], gives = gives, old = [ sum ] }
+
+            inside =
+                { values = [ ( first, kind ), ( rest, Lists kind ), ( first, kind ), ( sum, gives ) ] ++ scope.values, functions = [] }
+        again <- calling 2 inside itself
+        middle <- effect inside
+        unused <- fresh "unused"
+        condition <- expression 1 inside Truth
+        skipped <- calling 2 inside itself
+        i <- below 3
+        let
+            next =
+                if i == 0 then
+                    again
+
+                else if i == 1 then
+                    letting unused middle again
+
+                else
+                    choice condition again skipped
+        succeed
+            ( define name [ ( items, Lists kind ), ( sum, gives ) ] gives (branches items [ ( "[]", sum ), ( first ++ " :: " ++ rest, next ) ])
+            , [ { written = name, takes = [ Lists kind, gives ], gives = gives, old = [] } ]
+            )
+
+
+{-| One that gives another function of the program, or one that is written there.
+-}
+choosingFunction : Scope -> Random ( String, List Callable )
+choosingFunction scope =
+    do
+        ( more, known ) <-
+            case List.find (.written >> String.startsWith "curried") scope.functions of
+                Just one ->
+                    succeed ( "", [ one ] )
+
+                Nothing ->
+                    curried scope
+        case List.head known of
+            Just one ->
+                do
+                    name <- fresh "choose"
+                    condition <- fresh "a"
+                    let
+                        gives =
+                            kindOf one.takes one.gives
+                    allow 1
+                    other <- expression 2 { scope | functions = List.filter (\two -> two.gives == one.gives) scope.functions } gives
+                    succeed
+                        ( more ++ "\n\n" ++ define name [ ( condition, Truth ) ] gives (choice condition other one.written)
+                        , { one | written = name, takes = Truth :: one.takes } :: known
+                        )
+
+            Nothing ->
+                gathering scope
+
+
+{-| `f n a b`, which calls itself with `n - 1` until that is 0.
+-}
+countingDown : Scope -> Random ( String, List Callable )
+countingDown scope =
+    do
+        name <- fresh "count"
+        n <- fresh "n"
+        others <- parameters 3
+        gives <- resultOf scope others
+        start <- expression 2 { scope | values = others ++ scope.values, functions = [] } gives
+        allow 2
+        let
+            itself =
+                { written = name ++ " (" ++ n ++ " - 1)", takes = List.map Tuple.second others, gives = gives, old = List.map Tuple.first others }
+        body <- step { scope | values = ( n, Whole ) :: others ++ scope.values } itself
+        succeed
+            ( define name (( n, Whole ) :: others) gives ("if " ++ n ++ " <= 0 then\n    " ++ nest start ++ "\n\nelse\n    " ++ nest body)
+            , [ { itself | written = name ++ " 3", old = [] }, { itself | written = name ++ " 1", old = [] } ]
+            )
+
+
+{-| The body of a function that calls itself. Often that call is the last thing it does, or a part of what it gives, as whole passes of the compiler are about those.
+-}
+step : Scope -> Callable -> Random String
+step scope itself =
+    let
+        own =
+            { scope | functions = [ itself ] }
+
+        some =
+            { scope | functions = itself :: scope.functions }
+
+        last =
+            do
+                i <- below 4
+                if i == 3 then
+                    do
+                        name <- fresh "unused"
+                        value <- effect scope
+                        rest <- calling 2 own itself
+                        succeed (letting name value rest)
+
+                else if i == 0 then
+                    do
+                        condition <- expression 1 scope Truth
+                        yes <- calling 2 own itself
+                        no <- calling 2 own itself
+                        succeed (choice condition yes no)
+
+                else if i == 1 then
+                    do
+                        name <- fresh "v"
+                        kind <- plain 1
+                        value <- expression 2 scope kind
+                        rest <- calling 2 { own | values = ( name, kind ) :: own.values } itself
+                        succeed (letting name value rest)
+
+                else
+                    calling 3 own itself
+
+        part =
+            case itself.gives of
+                Lists one ->
+                    do
+                        first <- expression 2 scope one
+                        rest <- calling 2 own itself
+                        isLeftOut <- often 30
+                        if isLeftOut then
+                            do
+                                condition <- expression 1 scope Truth
+                                other <- calling 1 own itself
+                                succeed (choice condition (parens first ++ " :: " ++ parens rest) other)
+
+                        else
+                            succeed (parens first ++ " :: " ++ parens rest)
+
+                Tree ->
+                    do
+                        n <- expression 1 scope Whole
+                        one <- calling 1 own itself
+                        other <- oneOf (calling 1 own itself) [ expression 1 scope Tree ]
+                        succeed ("Node " ++ parens one ++ " " ++ parens n ++ " " ++ parens other)
+
+                Box one ->
+                    do
+                        first <- expression 1 scope one
+                        rest <- calling 1 own itself
+                        succeed ("Two " ++ parens first ++ " " ++ parens rest)
+
+                Whole ->
+                    do
+                        n <- expression 1 scope Whole
+                        rest <- calling 1 own itself
+                        succeed (parens n ++ " + " ++ parens rest)
+
+                _ ->
+                    expression 4 some itself.gives
+    in
+    oneOf last [ last, part, part, expression 4 some itself.gives ]
+
+
+{-| Two functions that call each other.
+-}
+pair : Scope -> Random ( String, List Callable )
+pair scope =
+    do
+        one <- fresh "even"
+        other <- fresh "odd"
+        n <- fresh "n"
+        m <- fresh "n"
+        given <- parameters 2
+        given2 <- State.each (\( _, kind ) -> fresh "a" |> State.map (\a -> ( a, kind ))) given
+        gives <- resultOf scope given
+        start <- expression 2 { scope | values = given ++ scope.values, functions = [] } gives
+        start2 <- expression 2 { scope | values = given2 ++ scope.values, functions = [] } gives
+        let
+            calls name count =
+                { written = name ++ " " ++ count, takes = List.map Tuple.second given, gives = gives, old = [] }
+
+            body name count start_ rest =
+                define name (( count, Whole ) :: (if name == one then given else given2)) gives ("if " ++ count ++ " <= 0 then\n    " ++ nest start_ ++ "\n\nelse\n    " ++ nest rest)
+        allow 1
+        rest <- step { scope | values = ( n, Whole ) :: given ++ scope.values } (calls other ("(" ++ n ++ " - 1)"))
+        allow 1
+        rest2 <- step { scope | values = ( m, Whole ) :: given2 ++ scope.values } (calls one ("(" ++ m ++ " - 1)"))
+        succeed ( body one n start rest ++ "\n\n" ++ body other m start2 rest2, [ calls one "4", calls other "5" ] )
+
+
+overList : Scope -> Random ( String, List Callable )
+overList scope =
+    do
+        name <- fresh "walk"
+        items <- fresh "list"
+        first <- fresh "x"
+        others <- parameters 2
+        kind <- plain 1
+        gives <- resultOf scope others
+        rest <- fresh "rest"
+        start <- expression 2 { scope | values = others ++ scope.values, functions = [] } gives
+        allow 1
+        let
+            itself =
+                { written = name ++ " " ++ rest, takes = List.map Tuple.second others, gives = gives, old = List.map Tuple.first others }
+        body <- step { scope | values = [ ( first, kind ), ( rest, Lists kind ), ( first, kind ) ] ++ others ++ scope.values } itself
+        succeed
+            ( define name (( items, Lists kind ) :: others) gives (branches items [ ( "[]", start ), ( first ++ " :: " ++ rest, body ) ])
+            , [ { itself | written = name, takes = Lists kind :: itself.takes, old = [] } ]
+            )
+
+
+overTree : Scope -> Random ( String, List Callable )
+overTree scope =
+    do
+        name <- fresh "fold"
+        tree <- fresh "tree"
+        n <- fresh "n"
+        left <- fresh "left"
+        right <- fresh "right"
+        others <- parameters 2
+        gives <- resultOf scope others
+        start <- expression 2 { scope | values = others ++ scope.values, functions = [] } gives
+        allow 2
+        let
+            on side =
+                { written = name ++ " " ++ side, takes = List.map Tuple.second others, gives = gives, old = List.map Tuple.first others }
+
+            inside =
+                { scope | values = [ ( n, Whole ), ( left, Tree ), ( right, Tree ) ] ++ others ++ scope.values }
+        body <- step { inside | functions = on right :: inside.functions } (on left)
+        succeed
+            ( define name (( tree, Tree ) :: others) gives (branches tree [ ( "Leaf", start ), ( "Node " ++ left ++ " " ++ n ++ " " ++ right, body ) ])
+            , [ { written = name, takes = Tree :: List.map Tuple.second others, gives = gives, old = [] } ]
+            )
+
+
+{-| What a function gives: sometimes what it is given, or another function of the program.
+-}
+resultOf : Scope -> List ( String, Kind ) -> Random Kind
+resultOf scope given =
+    do
+        n <- below 10
+        i <- below (List.length given + 1)
+        other <- any 2
+        succeed
+            (if n < 4 then
+                List.get i given |> Maybe.map Tuple.second |> Maybe.withDefault other
+
+             else if n < 5 then
+                List.head scope.functions |> Maybe.map (\one -> kindOf one.takes one.gives) |> Maybe.withDefault other
+
+             else
+                other
+            )

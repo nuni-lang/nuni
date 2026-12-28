@@ -1,0 +1,394 @@
+module Random.Expression exposing (expression, called, calling, partially, effect)
+
+{-| An expression of a type, from what is in scope: names, calls, and all that can be done for any type. What belongs to the type is in `Random.Special`.
+
+@docs expression, called, calling, partially, effect
+
+-}
+
+import Random.Choice exposing (Random, below, fresh, often)
+import Random.Kind exposing (Kind(..), any, plain)
+import Random.Scope exposing (Scope, Callable, allow, forEach, kindOf)
+import Random.Write exposing (branches, choice, flow, letting, nest, parens)
+import Random.Literal exposing (derived, literal)
+import Random.Special exposing (choosing, special)
+import State exposing (change, get, succeed)
+
+
+{-| An expression of this type, of at most so many levels.
+-}
+expression : Int -> Scope -> Kind -> Random String
+expression depth scope kind =
+    let
+        known =
+            List.filter (\( _, one ) -> one == kind) scope.values
+    in
+    do
+        useKnown <-
+            often
+                (if List.isEmpty known then
+                    0
+
+                 else if depth <= 0 then
+                    85
+
+                 else
+                    30
+                )
+        if useKnown then
+            do
+                i <- below (List.length known)
+                succeed (List.get i known |> Maybe.map Tuple.first |> Maybe.withDefault "")
+
+        else if depth <= 0 then
+            do
+                isDerived <- often 60
+                if isDerived then
+                    derived scope kind
+
+                else
+                    literal kind
+
+        else
+            do
+                i <- below 20
+                if i < 8 then
+                    general depth scope kind
+
+                else
+                    special expression depth scope kind
+
+
+{-| What can be done for every type.
+-}
+general : Int -> Scope -> Kind -> Random String
+general depth scope kind =
+    let
+        smaller =
+            expression (depth - 1) scope
+
+        within more =
+            expression (depth - 1) { scope | values = more ++ scope.values }
+    in
+    do
+        i <- below 28
+        if i >= 26 then
+            applied depth scope kind
+
+        else if i >= 24 then
+            partially depth scope kind
+
+        else if i >= 22 then
+            do
+                -- Whoever computes this at another time, twice or never is found out.
+                label <- fresh "says"
+                value <- smaller kind
+                succeed ("Debug.log \"" ++ label ++ "\" " ++ parens value)
+
+        else if i >= 20 then
+            do
+                -- Nobody needs it, but it can stop the program or say something.
+                name <- fresh "unused"
+                value <- effect scope
+                body <- smaller kind
+                succeed (letting name value body)
+
+        else if i >= 18 then
+            do
+                -- What is in the list is not looked at.
+                label <- fresh "says"
+                item <- plain 0
+                value <- smaller item
+                full <- smaller kind
+                empty <- smaller kind
+                condition <- smaller Truth
+                succeed (branches (parens (choice condition ("[ Debug.log \"" ++ label ++ "\" " ++ parens value ++ " ]") "[]")) [ ( "[]", empty ), ( "_ :: _", full ) ])
+
+        else if i < 2 then
+            do
+                condition <- smaller Truth
+                yes <- smaller kind
+                no <- smaller kind
+                succeed (choice condition yes no)
+
+        else if i < 4 then
+            do
+                name <- fresh "v"
+                other <- any 1
+                value <- smaller other
+                body <- within [ ( name, other ), ( name, other ) ] kind
+                succeed (letting name value body)
+
+        else if i < 7 then
+            do
+                other <- plain 1
+                case List.find (\one -> one.gives == kind) scope.functions of
+                    Just _ ->
+                        called depth scope kind
+
+                    Nothing ->
+                        choosing expression depth scope other kind
+
+        else if i < 11 then
+            do
+                other <- plain 1
+                choosing expression depth scope other kind
+
+        else if i < 12 then
+            do
+                a <- fresh "v"
+                b <- fresh "v"
+                one <- plain 1
+                other <- plain 1
+                value <- smaller (Pair one other)
+                body <- within [ ( a, one ), ( b, other ) ] kind
+                succeed (letting ("( " ++ a ++ ", " ++ b ++ " )") value body)
+
+        else if i < 14 then
+            local depth scope kind
+
+        else if i < 15 then
+            do
+                function <- smaller (Function kind kind)
+                value <- smaller kind
+                succeed ("again " ++ parens function ++ " " ++ parens value)
+
+        else if i < 16 then
+            do
+                other <- plain 1
+                function <- smaller (Function other kind)
+                value <- smaller other
+                isPiped <- often 50
+                succeed
+                    (if isPiped then
+                        parens value ++ " |> " ++ parens function
+
+                     else
+                        parens function ++ " " ++ parens value
+                    )
+
+        else if i < 17 then
+            do
+                value <- smaller (Lists kind)
+                other <- smaller kind
+                succeed ("List.head " ++ parens value ++ " |> Maybe.withDefault " ++ parens other)
+
+        else
+            do
+                item <- plain 1
+                a <- fresh "x"
+                all <- fresh "all"
+                step_ <- expression (depth - 1) (forEach [ ( a, item ), ( all, kind ), ( all, kind ) ] scope) kind
+                begin <- smaller kind
+                items <- smaller (Lists item)
+                succeed ("List.foldl (\\" ++ a ++ " " ++ all ++ " -> " ++ flow step_ ++ ") " ++ parens begin ++ " " ++ parens items)
+
+
+{-| A call of a function of the program that gives this, if there is one and there may be more calls.
+-}
+called : Int -> Scope -> Kind -> Random String
+called depth scope kind =
+    let
+        fitting =
+            List.concatMap (\one -> List.range 0 (List.length one.takes) |> List.filter (\n -> kindOf (List.drop n one.takes) one.gives == kind) |> List.map (\n -> { one | takes = List.take n one.takes, gives = kind })) scope.functions
+    in
+    do
+        i <- below (max 1 (List.length fitting))
+        case List.get i fitting of
+            Just one ->
+                calling depth scope one
+
+            Nothing ->
+                literal kind
+
+
+calling : Int -> Scope -> Callable -> Random String
+calling depth scope { written, takes, gives, old } =
+    let
+        argument i kind =
+            do
+                n <- below 10
+                other <- expression (depth - 1) { scope | functions = [] } kind
+                succeed
+                    (case ( List.get i old, kind ) of
+                        ( Nothing, _ ) ->
+                            other
+
+                        ( Just name, Whole ) ->
+                            if n < 3 then
+                                name
+
+                            else if n < 7 then
+                                name ++ " + 1"
+
+                            else
+                                other
+
+                        ( Just name, Lists _ ) ->
+                            if n < 3 then
+                                name
+
+                            else if n < 5 then
+                                "List.take 1 " ++ parens other ++ " ++ " ++ name
+
+                            else
+                                other
+
+                        ( Just name, _ ) ->
+                            if n < 5 then
+                                name
+
+                            else
+                                other
+                    )
+    in
+    do
+        { calls } <- get
+        if calls <= 0 then
+            literal gives
+
+        else
+            do
+                change (\made -> { made | calls = made.calls - 1 })
+                arguments <- State.each identity (List.indexedMap argument takes)
+                succeed (String.join " " (written :: List.map parens arguments))
+
+
+{-| A call of a function that is a value here, with all it needs to give this.
+-}
+applied : Int -> Scope -> Kind -> Random String
+applied depth scope kind =
+    let
+        needed one =
+            if one == kind then
+                Just []
+
+            else
+                case one of
+                    Function from_ to ->
+                        needed to |> Maybe.map ((::) from_)
+
+                    _ ->
+                        Nothing
+
+        fitting =
+            List.filterMap (\( name, one ) -> needed one |> Maybe.map (Tuple.pair name)) scope.values |> List.filter (Tuple.second >> List.isEmpty >> not)
+    in
+    do
+        i <- below (max 1 (List.length fitting))
+        case List.get i fitting of
+            Just ( name, kinds ) ->
+                do
+                    arguments <- State.each (expression (depth - 1) scope) kinds
+                    succeed (String.join " " (name :: List.map parens arguments))
+
+            Nothing ->
+                called depth scope kind
+
+
+{-| A function that gets a part of its arguments once, and the others twice.
+-}
+partially : Int -> Scope -> Kind -> Random String
+partially depth scope kind =
+    let
+        fitting =
+            List.filter (\one -> one.gives == kind && List.length one.takes > 1) scope.functions
+    in
+    do
+        i <- below (max 1 (List.length fitting))
+        { calls } <- get
+        case ( List.get i fitting, calls > 0 ) of
+            ( Just one, True ) ->
+                do
+                    change (\made -> { made | calls = made.calls - 1 })
+                    count <- State.map ((+) 1) (below (List.length one.takes - 1))
+                    name <- fresh "part"
+                    first <- State.each (expression (depth - 1) { scope | functions = [] }) (List.take count one.takes)
+                    middle <- effect scope
+                    unused <- fresh "unused"
+                    let
+                        rest =
+                            State.each (expression (depth - 1) { scope | functions = [] }) (List.drop count one.takes) |> State.map (List.map parens >> (::) name >> String.join " ")
+                    a <- rest
+                    b <- rest
+                    condition <- expression 1 scope Truth
+                    held <- fresh "held"
+                    otherwise <- literal kind
+                    isHeld <- often 50
+                    let
+                        -- What is in a list could be any function, for all that the compiler knows.
+                        hidden body =
+                            if isHeld then
+                                branches ("[ " ++ one.written ++ " ]") [ ( "[]", otherwise ), ( held ++ " :: _", body ) ]
+
+                            else
+                                body
+                    succeed
+                        (letting name (String.join " " ((if isHeld then held else one.written) :: List.map parens first))
+                            (letting unused middle
+                                (case kind of
+                                    Whole ->
+                                        parens a ++ " + " ++ parens b
+
+                                    Words ->
+                                        parens a ++ " ++ " ++ parens b
+
+                                    Lists _ ->
+                                        parens a ++ " ++ " ++ parens b
+
+                                    _ ->
+                                        choice condition a b
+                                )
+                            )
+                            |> hidden
+                        )
+
+            _ ->
+                called depth scope kind
+
+
+{-| Something that can be seen even if nobody needs its value: it says something, or stops the program if it is given a 0.
+-}
+effect : Scope -> Random String
+effect scope =
+    do
+        isDivision <- often 25
+        if isDivision then
+            do
+                n <- expression 1 scope Whole
+                succeed ("10 // " ++ parens n)
+
+        else
+            do
+                label <- fresh "says"
+                kind <- plain 0
+                value <- expression 1 scope kind
+                succeed ("Debug.log \"" ++ label ++ "\" " ++ parens value)
+
+
+{-| A function of a `let` that is used once or more, and may need what is around it.
+-}
+local : Int -> Scope -> Kind -> Random String
+local depth scope kind =
+    do
+        name <- fresh "f"
+        given <- fresh "a"
+        n <- fresh "n"
+        takes <- any 1
+        gives <- plain 1
+        isLoop <- often 40
+        if isLoop then
+            do
+                allow 1
+                stop <- expression 1 (forEach [ ( given, takes ) ] scope) kind
+                rest <- calling 2 { values = [ ( n, Whole ), ( given, takes ) ] ++ scope.values, functions = [] } { written = name ++ " (" ++ n ++ " - 1)", takes = [ takes ], gives = kind, old = [ given ] }
+                begin <- expression (depth - 1) scope takes
+                succeed ("let\n    " ++ name ++ " " ++ n ++ " " ++ given ++ " =\n        " ++ nest (nest (choice (n ++ " <= 0") stop rest)) ++ "\nin\n" ++ name ++ " 4 " ++ parens begin)
+
+        else
+            do
+                body <- expression (depth - 1) (forEach [ ( given, takes ) ] scope) gives
+                rest <- expression (depth - 1) { scope | values = ( name, Function takes gives ) :: ( name, Function takes gives ) :: scope.values, functions = { written = name, takes = [ takes ], gives = gives, old = [] } :: scope.functions } kind
+                one <- expression 1 scope takes
+                result <- fresh "v"
+                succeed ("let\n    " ++ name ++ " " ++ given ++ " =\n        " ++ nest (nest body) ++ "\n\n    " ++ result ++ " =\n        " ++ name ++ " " ++ nest (nest (parens one)) ++ "\nin\n" ++ (if gives == kind then "if List.isEmpty [ " ++ result ++ " ] then\n    " ++ nest rest ++ "\n\nelse\n    " ++ result else rest))

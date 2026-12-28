@@ -1,0 +1,42 @@
+module Random.Scope exposing (Scope, Callable, allow, forEach, kindOf)
+
+{-| What is known where an expression stands.
+
+@docs Scope, Callable, allow, forEach, kindOf
+
+-}
+
+import Random.Choice exposing (Random)
+import Random.Kind exposing (Kind(..))
+import State exposing (change)
+
+
+{-| What can be used: values by their names, and functions, each with what is written to call it and what it is still to be given. Where a function calls itself, `old` are the names of what it was given: a loop leaves most of that as it is, or adds a little to it.
+-}
+type alias Scope =
+    { values : List ( String, Kind ), functions : List Callable }
+
+
+type alias Callable =
+    { written : String, takes : List Kind, gives : Kind, old : List String }
+
+
+{-| So many calls of functions of the program may still be written.
+-}
+allow : Int -> Random ()
+allow calls =
+    change (\made -> { made | calls = calls })
+
+
+{-| What is done for each element does not call functions of the program: it could do so too often.
+-}
+forEach : List ( String, Kind ) -> Scope -> Scope
+forEach more scope =
+    { values = more ++ scope.values, functions = [] }
+
+
+{-| What a function is that still takes these.
+-}
+kindOf : List Kind -> Kind -> Kind
+kindOf takes gives =
+    List.foldr Function gives takes

@@ -1,0 +1,141 @@
+module Random.Judge exposing (Judgement(..), Known, isUnknown, judged, library, start)
+
+{-| Whether the compiler leaves a program what it is.
+
+What a program means is what `Term.Evaluate` finds before anything was optimized: what it says with `Debug.log`, in that order, and its result or why it stops. It has to be the same after each pass on `Term`. After the last ones on `Block`, everybody holds what they should.
+
+@docs Judgement, isUnknown, Known, start, library, judged
+
+-}
+
+import Block.Check
+import Bytes
+import Command.Places exposing (Places)
+import Command.Project
+import Compile exposing (Earlier)
+import Dict exposing (Dict)
+import Path
+import Problem
+import Project exposing (Package)
+import Task exposing (Task)
+import Term.Evaluate exposing (Outcome, observeWithin)
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..))
+import Term.Optimize
+
+
+{-| The library, and what is known of it once a program was checked. So the next one is checked in no time.
+-}
+type alias Known =
+    { packages : Dict String Package, earlier : Earlier }
+
+
+{-| -}
+start : Dict String Package -> String -> Known
+start packages source =
+    { packages = packages, earlier = Compile.checkAfter Compile.nothingYet (alone packages source) |> Tuple.second }
+
+
+alone : Dict String Package -> String -> Project.Project
+alone packages source =
+    Project.alone packages "Main.nuni" (Bytes.fromString source)
+
+
+{-| -}
+library : Task String (Dict String Package)
+library =
+    Command.Project.read places (Path.from "tests/programs/walks.nuni") |> Task.map .packages
+
+
+{-| Where all is, seen from the directory of this project.
+-}
+places : Places
+places =
+    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", texts = Path.from "../nuni", fetched = Path.from "", built = Path.from "" }
+
+
+{-| What was found out about a program: what it prints, that it stops, or that `Term.Evaluate` does not know something that it does or takes too long.
+-}
+type Judgement
+    = Prints { said : List String, text : String }
+    | Stops (List String)
+    | Unknown String
+    | Wrong String
+
+
+{-| -}
+isUnknown : Judgement -> Bool
+isUnknown judgement =
+    case judgement of
+        Unknown _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| -}
+judged : Known -> String -> Judgement
+judged { packages, earlier } source =
+    let
+        ( report, _ ) =
+            Compile.checkAfter earlier (alone packages source)
+    in
+    case Compile.stages { home = { package = "program", name = "Main" }, name = "main" } report of
+        Err problems ->
+            -- With `twiceAsLarge []` nothing says of what type the list is.
+            if List.all (\one -> String.startsWith "Nothing says which instance" one.message) (List.concatMap Tuple.second problems) then
+                Unknown "a type is ambiguous"
+
+            else
+                Wrong ("has mistakes: " ++ String.join "; " (List.concatMap Tuple.second problems |> List.map (Problem.short source)))
+
+        Ok { term, block } ->
+            let
+                meant =
+                    observeWithin 20000 term
+
+                see name program before =
+                    case before of
+                        Nothing ->
+                            let
+                                now =
+                                    observeWithin 200000 program
+                            in
+                            if now == meant then
+                                Nothing
+
+                            else
+                                Just ("after " ++ name ++ " it is " ++ told now ++ " and not " ++ told meant)
+
+                        Just _ ->
+                            before
+            in
+            case meant.result of
+                Err Endless ->
+                    Unknown "it takes too long"
+
+                Err (Broken message) ->
+                    if String.startsWith "nobody computes" message then
+                        Unknown message
+
+                    else
+                        Wrong ("is broken from the start: " ++ message)
+
+                _ ->
+                    case ( Term.Optimize.watched see Nothing term |> Tuple.second, Block.Check.check block, meant.result ) of
+                        ( Just message, _, _ ) ->
+                            Wrong message
+
+                        ( Nothing, message :: _, _ ) ->
+                            Wrong ("counts wrongly: " ++ message)
+
+                        ( Nothing, [], Ok (Characters text) ) ->
+                            Prints { said = meant.written, text = text }
+
+                        _ ->
+                            Stops meant.written
+
+
+told : Outcome -> String
+told { written, result } =
+    Debug.toString written ++ " " ++ Debug.toString result

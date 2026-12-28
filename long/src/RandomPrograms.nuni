@@ -1,0 +1,121 @@
+module RandomPrograms exposing (main)
+
+{-| Builds programs that were made at random, and looks whether each does what the interpreter of the compiler says.
+
+    mkdir /tmp/programs
+    NUNI_RANDOM=1000-1100 NUNI_RANDOM_OUT=/tmp/programs nuni test tests/RandomProgramTest.nuni
+    nuni run long/src/RandomPrograms.nuni .nuni/Main /tmp/programs
+
+Each is built twice: with the checks of the compiler of C and of the runtime, which find an object that is used after it is freed, or never freed, and with all optimizations.
+
+Beside a program there is `.out`, with what it says and then prints, or `.stop`, if it ends before it prints anything. One with neither does something that the interpreter does not know.
+
+-}
+
+import Console
+import Duration
+import Env
+import File
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Stream
+import Task exposing (Task)
+
+
+type Expected
+    = Prints String
+    | Stops String
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        compiler :: directory :: options ->
+            do
+                files <- File.list (Path.from directory) |> Task.mapError File.errorToString
+                asked <- List.filterMap (expectation files) files |> Task.sequence
+                wrong <- Stream.fromList asked |> Stream.mapTask 4 (judged compiler (if List.isEmpty options then [ "--checked", "--release" ] else options)) |> Stream.map List.concat |> Stream.toList
+                Task.forEach Console.print (List.concat wrong)
+                Console.print (String.fromInt (List.length (List.filter List.isEmpty wrong)) ++ " of " ++ String.fromInt (List.length asked) ++ " right")
+                if List.all List.isEmpty wrong then
+                    Task.succeed ()
+
+                else
+                    Process.exit 1
+
+        _ ->
+            Task.fail "nuni run long/src/RandomPrograms.nuni COMPILER DIRECTORY [OPTION…]"
+
+
+{-| A program with what it has to do, if somebody knows that.
+-}
+expectation : List Path -> Path -> Maybe (Task String ( Path, Expected ))
+expectation files file =
+    let
+        beside ending =
+            Path.toString file |> String.replace ".nuni" ending |> Path.from
+
+        reads ending make =
+            if List.member (beside ending) files then
+                Just (File.read (beside ending) |> Task.mapError File.errorToString |> Task.map (\text -> ( file, make text )))
+
+            else
+                Nothing
+    in
+    if Path.extension file == Just "nuni" then
+        case reads ".out" Prints of
+            Just known ->
+                Just known
+
+            Nothing ->
+                reads ".stop" Stops
+
+    else
+        Nothing
+
+
+{-| What is wrong with it, built with each of the options.
+-}
+judged : String -> List String -> ( Path, Expected ) -> Task String (List (List String))
+judged compiler options ( file, expected ) =
+    Task.sequence (List.map (builtWith compiler file expected) options)
+
+
+builtWith : String -> Path -> Expected -> String -> Task String (List String)
+builtWith compiler file expected option =
+    let
+        out =
+            Path.toString file |> String.replace ".nuni" option
+
+        wrong message =
+            [ "-- " ++ Path.toString file ++ " with " ++ option ++ " " ++ message ]
+    in
+    do
+        built <- Process.run compiler [ "build", option, Path.toString file, "-o", out ] |> Task.mapError Process.errorToString
+        if built.exit /= Exited 0 then
+            Task.succeed (wrong ("is not built:\n" ++ built.stdout ++ built.stderr))
+
+        else
+            do
+                -- What it says and what it prints come in one, in their order.
+                found <- Process.run "sh" [ "-c", "NUNI_MEMORY=256M exec \"$0\" 2>&1", out ] |> Task.mapError Process.errorToString |> Task.timeout (Duration.seconds 20)
+                _ <- Process.run "rm" [ "-f", out ] |> Task.mapError Process.errorToString
+                Task.succeed
+                    (case ( found, expected ) of
+                        ( Nothing, _ ) ->
+                            wrong "does not end"
+
+                        ( Just { exit, stdout }, Prints text ) ->
+                            if exit == Exited 0 && stdout == text then
+                                []
+
+                            else
+                                wrong ("says\n" ++ stdout ++ "and not\n" ++ text)
+
+                        ( Just { exit, stdout }, Stops text ) ->
+                            if exit /= Exited 0 && String.startsWith (text ++ "nuni: trap") stdout then
+                                []
+
+                            else
+                                wrong ("says\n" ++ stdout ++ "and does not stop after\n" ++ text)
+                    )

@@ -64,11 +64,17 @@ nuni run long/src/Itself.nuni .nuni/Main        # it compiles itself, twice, and
 nuni run long/src/Library.nuni .nuni/Main       # the programs in `nuni/tests`, which use all of the library, and those in `tests/programs`, with checks for memory: many minutes; `run`, `core`, `host`, `programs` or names for a part
 nuni run long/src/Host.nuni .nuni/Main          # servers with many clients, TLS, signals, a terminal, six cores and the thread sanitizer: some minutes; names for a part
 nuni run long/src/Sessions.nuni .nuni/Main      # the commands, as somebody types them at a terminal: `long/sessions`
+
+# More programs made at random than those of `nuni test`, and what they do when they run:
+NUNI_RANDOM=1000-2000 NUNI_RANDOM_OUT=DIRECTORY nuni test tests/RandomProgramTest.nuni
+nuni run long/src/RandomPrograms.nuni .nuni/Main DIRECTORY
 ```
 
 `tests/cases` has a small program for each rule of the specification that is broken, and for each that is just kept, with everything that is said about it and where. `tests/CasesTest.nuni` checks them, and also that each kind of mistake has a case. A new case is written without its messages; `RECORD=1 nuni test tests/CasesTest.nuni` adds what is said now, and who does that reads all that has changed. `tests/recorded` has the trees and the layout of the files of the specification, and `tests/RecordedTest.nuni` records them in the same way. `tests/DamageTest.nuni` damages real files at random.
 
 `tests/programs` are programs, some of several modules, which have to print what is in the file `.out` beside them, and to say what is in `.err` on the standard error, and to end as they should; they also run once with checks for memory that is used too late or never freed.
+
+`Random.Program` makes programs at random, which have right types and an end. Each has to say and give the same after each pass on `Term` as before the first (`Random.Judge`).
 
 Two modules are only for tests. `Term.Evaluate` says what a term means, so that all that comes after can be compared with it. `Block.Check` finds a value that is let go too early, twice or never, without running anything.
 

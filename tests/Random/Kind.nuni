@@ -1,0 +1,196 @@
+module Random.Kind exposing (Kind(..), toText, isOrdered, isSized, any, plain)
+
+{-| The types that a random program has values of.
+
+@docs Kind, toText, isOrdered, isSized, any, plain
+
+-}
+
+import Random.Choice exposing (Random, below)
+import State exposing (succeed)
+
+
+{-| `Tree`, `Shape`, `Box`, `Colour`, `Person` and `Point` are of `Random.Prelude`.
+-}
+type Kind
+    = Whole
+    | Decimal
+    | Words
+    | Letter
+    | Truth
+    | Colour
+    | Point
+    | Person
+    | Tree
+    | Shape
+    | Box Kind
+    | Lists Kind
+    | Perhaps Kind
+    | Outcome Kind
+    | Pair Kind Kind
+    | Table Kind
+    | Step Kind
+    | Function Kind Kind
+
+
+{-| As it is written where a type is one word of a larger one.
+-}
+toText : Kind -> String
+toText kind =
+    let
+        with name one =
+            "(" ++ name ++ " " ++ toText one ++ ")"
+    in
+    case kind of
+        Whole ->
+            "Int"
+
+        Decimal ->
+            "Float"
+
+        Words ->
+            "String"
+
+        Letter ->
+            "Char"
+
+        Truth ->
+            "Bool"
+
+        Colour ->
+            "Colour"
+
+        Point ->
+            "Point"
+
+        Person ->
+            "Person"
+
+        Tree ->
+            "Tree"
+
+        Shape ->
+            "Shape"
+
+        Box one ->
+            with "Box" one
+
+        Lists one ->
+            with "List" one
+
+        Perhaps one ->
+            with "Maybe" one
+
+        Outcome one ->
+            with "Result String" one
+
+        Pair one other ->
+            "( " ++ toText one ++ ", " ++ toText other ++ " )"
+
+        Table one ->
+            with "Dict Int" one
+
+        Step one ->
+            with "Step" one
+
+        Function one other ->
+            "(" ++ toText one ++ " -> " ++ toText other ++ ")"
+
+
+{-| Whether `<` and `List.sort` do.
+-}
+isOrdered : Kind -> Bool
+isOrdered kind =
+    case kind of
+        Lists one ->
+            isOrdered one
+
+        Perhaps one ->
+            isOrdered one
+
+        Pair one other ->
+            isOrdered one && isOrdered other
+
+        _ ->
+            List.member kind [ Whole, Decimal, Words, Letter, Truth, Colour, Point, Person, Shape ]
+
+
+{-| Whether it is of the class `Sized`.
+-}
+isSized : Kind -> Bool
+isSized kind =
+    case kind of
+        Lists one ->
+            isSized one
+
+        Perhaps one ->
+            isSized one
+
+        Box one ->
+            isSized one
+
+        _ ->
+            List.member kind [ Whole, Words, Tree ]
+
+
+{-| Any type, also one of a function.
+-}
+any : Int -> Random Kind
+any depth =
+    do
+        n <- below 14
+        one <- plain (depth - 1)
+        if n == 0 then
+            State.map (Function one) (plain (depth - 1))
+
+        else if n == 1 then
+            succeed (Table one)
+
+        else if n == 2 then
+            do
+                other <- plain (depth - 1)
+                State.map (\last -> Function one (Function other last)) (plain (depth - 1))
+
+        else
+            plain depth
+
+
+{-| One whose values can be shown, and compared with `==`. A `Dict` is none, as its order is nobody's business.
+-}
+plain : Int -> Random Kind
+plain depth =
+    let
+        small =
+            [ Whole, Whole, Whole, Words, Words, Decimal, Letter, Truth, Colour, Point, Person, Tree, Shape ]
+
+        -- As a value it would be made at once, and had no end.
+        inner _ =
+            plain (depth - 1)
+    in
+    do
+        n <- below 25
+        case List.get n small of
+            Just one ->
+                succeed one
+
+            Nothing ->
+                if depth <= 0 then
+                    succeed Whole
+
+                else if n < 18 then
+                    State.map Lists (inner ())
+
+                else if n < 20 then
+                    State.map Perhaps (inner ())
+
+                else if n < 21 then
+                    State.map Outcome (inner ())
+
+                else if n < 22 then
+                    State.map Box (inner ())
+
+                else
+                    do
+                        one <- inner ()
+                        other <- inner ()
+                        succeed (Pair one other)
