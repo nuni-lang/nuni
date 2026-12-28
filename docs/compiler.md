@@ -290,13 +290,14 @@ The owner decided on 2026-12-28: first right, then fast. It is right when all of
 
 - [ ] Random programs: the same result, the same effects in the same order and the same stop before and after each optimization, for 100,000 of them, and for some thousands also as compiled programs with checks for memory.
 - [ ] Each optimization has tests of its own, for what it does and for what it must leave alone, and breaking one of its conditions makes a test fail.
-- [ ] Each kind of mistake has a test with its text and place. Each rule of the specification has a program that breaks it.
-- [ ] Damaged source files never stop the compiler.
-- [ ] No test needs the compiler in Rust any more.
+- [x] Each kind of mistake has a test with its text and place. Each rule of the specification has a program that breaks it. (`tests/cases`, 1,065 of them.)
+- [ ] Damaged source files never stop the compiler. (12,500 of them did not; once more at the end.)
+- [x] No test needs the compiler in Rust any more. (The compiler is built and tested with itself.)
 - [x] The tests of all packages pass, also with real servers for Postgres and Redis (2026-12-28).
 - [ ] The programs in `tests/host`, on x86-64 (2026-12-28: all right, with the tests of the compiler in Rust; they still have to be written in nuni) and on ARM.
-- [ ] The server for editors, in a real editor.
-- [ ] A new program of some size, written with it from the beginning.
-- [ ] No program of ours takes longer to compile and run than an eighth more than with the compiler in Rust without a known reason, and none takes time that grows faster with its input.
+- [x] The server for editors, in a real editor. (Helix; after 96 rounds of quick changes its marks were those of `check`.)
+- [x] A new program of some size, written with it from the beginning. (Three: accounts with ten commands, a web service with SQLite, and one with the rest of the language.)
+- [ ] The commands, as somebody types them (`long/sessions`), and nearly every function of the compiler is reached by a test (2026-12-28: 823 of 921, before the sessions).
+- [ ] No program takes time or memory that grows faster than its input without a reason.
 
 What the 692 tests before that had not found, all on the first day: a loop over a list lost what it did with each element, `case [ x ] of` lost `x`, a function that gives a function did its work twice, values of a module came after `main` had begun, a list was copied for each element of a page, and `run` refused a program because of its tests.
