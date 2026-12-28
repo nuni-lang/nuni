@@ -170,6 +170,8 @@ For the classes it was decided:
 - `Meaning.Library` is a short library in nuni, which is read as any module is. So `infix`, the names of the kernel and classes from another module are built once and for good, and the real library can take its place module by module.
 - A definition that needs copies at larger and larger types is found by following each line of uses: 32 times deeper is too often. The specification (types.termination) looks at the uses alone, and also refuses such a line that
   ends by itself, as the Rust compiler does. So a few programs are accepted here that it refuses. That is to be made the same before this compiler takes over.
+- Two things about the rest of a record are as in the Rust compiler, and could be stricter. A definition whose parameter has to be a record, but whose type does not show it, can be called with another type. And if an alias extends a record that has the same field, whether
+  a call is accepted can depend on the order of the arguments. Neither lets a program do something wrong.
 
 For what comes next it is decided, after a review by Codex:
 
