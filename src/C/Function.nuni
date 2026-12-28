@@ -7,16 +7,17 @@ module C.Function exposing (Function, parametersOf, function, head)
 -}
 
 import Block exposing (Block, Counted(..), End(..), Step(..))
-import C.Value exposing (Texts, assign, atom, global, integer, reference, typeOf, variable)
+import C.Value exposing (Texts, assign, atom, field, global, integer, reference, typeOf, variable)
 import Dict exposing (Dict)
-import Layout exposing (Layout)
+import Layout exposing (Layout, Shape, arranged, isCounted)
+import Set exposing (Set)
 import Term exposing (Local, Name)
 
 
 {-| Its parameters are those of the first block.
 -}
 type alias Function =
-    { name : Name, captures : Int, result : Layout, blocks : List (Block Counted) }
+    { name : Name, lent : Set Int, result : Layout, blocks : List (Block Counted) }
 
 
 {-| The captures, and then the parameters.
@@ -58,6 +59,9 @@ function texts kind one =
                 Do (Set local _) ->
                     Just local
 
+                Reuse local _ _ _ ->
+                    Just local
+
                 _ ->
                     Nothing
 
@@ -84,13 +88,69 @@ counted : Texts -> Counted -> List String
 counted texts step =
     case step of
         Share local ->
-            [ "nuni_dup(" ++ reference local.layout (variable local) ++ ");" ]
+            [ shared local ]
 
         Release local ->
             [ "nuni_drop(" ++ reference local.layout (variable local) ++ ");" ]
 
         Do (Set local operation) ->
             assign texts local operation
+
+        Open whole shape parts ->
+            [ open (variable whole) shape parts ]
+
+        Pass { list, first, isPlain, rest } ->
+            [ pass (variable list) first isPlain rest ]
+
+        Reuse local memory shape parts ->
+            C.Value.object texts (variable local) (Just (variable memory)) shape parts
+
+        Free memory ->
+            [ "nuni_free_token(" ++ variable memory ++ ");" ]
+
+
+{-| If we were the only one, the parts that do not go on lose their holder, and the others keep the one that they have.
+-}
+open : String -> Shape -> List ( Int, Local ) -> String
+open whole shape parts =
+    let
+        { places } =
+            arranged shape.parts
+
+        ends i layout words =
+            if isCounted layout && not (List.any (\( taken, _ ) -> taken == i) parts) then
+                List.take 1 words |> List.map (\place -> "nuni_drop(" ++ field whole place ++ "); ")
+
+            else
+                []
+
+        ended =
+            List.concat (List.map3 ends (List.range 0 (List.length places - 1)) shape.parts places)
+    in
+    "if (nuni_unique(" ++ whole ++ ")) { " ++ String.concat ended ++ "} else { " ++ String.concat (List.map (\( _, local ) -> shared local ++ " ") parts) ++ "nuni_unshare(" ++ whole ++ "); " ++ whole ++ " = 0; }"
+
+
+{-| A block of a list knows which of its elements are used, and is freed after the last one. The runtime has the element itself dropped if we do not take it.
+-}
+pass : String -> Maybe Local -> Bool -> Local -> String
+pass list first isPlain rest =
+    let
+        ended =
+            if isPlain || first /= Nothing then
+                ""
+
+            else
+                "nuni_list_trim(NUNI_BLOCK(" ++ list ++ ".block), " ++ list ++ ".at + 1); "
+
+        kept =
+            Maybe.map (\local -> shared local ++ " ") first |> Maybe.withDefault ""
+    in
+    "if (nuni_unique(" ++ list ++ ".block)) { " ++ ended ++ "nuni_list_pass(" ++ list ++ ".block, " ++ list ++ ".at); } else { " ++ kept ++ "if (" ++ variable rest ++ ".block != " ++ list ++ ".block) { " ++ shared rest ++ " nuni_unshare(" ++ list ++ ".block); } }"
+
+
+shared : Local -> String
+shared local =
+    "nuni_dup(" ++ reference local.layout (variable local) ++ ");"
 
 
 {-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.

@@ -7,6 +7,7 @@ module Block.Check exposing (check)
   - who takes one over, or releases it, needs that there is one;
   - who looks at a value needs that somebody holds it;
   - who shares a value needs that too, or that somebody holds what it is a part of;
+  - what a function is lent is alive all the time, and no reference to it is held;
   - at the end of the function, nothing is held;
   - a block finds the same from wherever it is reached.
 
@@ -26,30 +27,55 @@ It is for tests: the compiler does not run it for each program.
 -}
 
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
+import Block.Lend exposing (Lent, lentOf)
 import Dict exposing (Dict)
 import Layout exposing (isCounted)
 import Primitive
+import Set exposing (Set)
 import Term exposing (Local)
 
 
-{-| How many references are held to each name, and what a name is a part of.
+{-| How many references are held to each name, what a name is a part of, and which names stand for memory.
 -}
 type alias Books =
-    { held : Dict Int Int, partOf : Dict Int (Maybe Int) }
+    { held : Dict Int Int, partOf : Dict Int (Maybe Int), memory : Set Int }
 
 
 {-| The mistakes that were found: none, if the program is right.
 -}
 check : Program Counted -> List String
-check { functions, values } =
-    List.concatMap (\{ name, blocks } -> function name.copyOf.name blocks) functions ++ List.concatMap (\{ name, blocks } -> function name.copyOf.name blocks) values
-
-
-function : String -> List (Block Counted) -> List String
-function name blocks =
+check ({ functions, values } as program) =
     let
+        lent =
+            lentOf program
+    in
+    List.concatMap (\one -> function lent one.lent one.name.copyOf.name one.blocks) functions ++ List.concatMap (\{ name, blocks } -> function lent Set.empty name.copyOf.name blocks) values
+
+
+function : Lent -> Set Int -> String -> List (Block Counted) -> List String
+function lent own name blocks =
+    let
+        first =
+            List.head blocks |> Maybe.map .number |> Maybe.withDefault -1
+
         start =
-            List.head blocks |> Maybe.map (\first -> Dict.singleton first.number nothing) |> Maybe.withDefault Dict.empty
+            Dict.singleton first nothing
+
+        open one books =
+            if one.number == first then
+                List.foldl
+                    (\( place, local ) before ->
+                        if Set.member place own then
+                            { before | partOf = Dict.insert local.number Nothing before.partOf }
+
+                        else
+                            hold local before
+                    )
+                    books
+                    (List.indexedMap Tuple.pair one.parameters)
+
+            else
+                List.foldl hold books one.parameters
 
         follow one ( known, wrong ) =
             case Dict.get one.number known of
@@ -59,9 +85,9 @@ function name blocks =
                 Just books ->
                     let
                         opened =
-                            List.foldl hold books one.parameters
+                            open one books
                     in
-                    case all step one.steps opened |> Result.andThen (leave one.end) of
+                    case all (step lent) one.steps opened |> Result.andThen (leave { number = first, own = own } one.end) of
                         Err message ->
                             ( known, (name ++ ", block " ++ String.fromInt one.number ++ ": " ++ message) :: wrong )
 
@@ -74,7 +100,7 @@ function name blocks =
                     ( Dict.insert target books known, wrong )
 
                 Just other ->
-                    if other.held == books.held then
+                    if other.held == books.held && other.memory == books.memory then
                         ( known, wrong )
 
                     else
@@ -85,7 +111,7 @@ function name blocks =
 
 nothing : Books
 nothing =
-    { held = Dict.empty, partOf = Dict.empty }
+    { held = Dict.empty, partOf = Dict.empty, memory = Set.empty }
 
 
 hold : Local -> Books -> Books
@@ -102,8 +128,8 @@ all f list books =
     List.foldl (\a -> Result.andThen (f a)) (Ok books) list
 
 
-step : Counted -> Books -> Result String Books
-step counted books =
+step : Lent -> Counted -> Books -> Result String Books
+step lent counted books =
     case counted of
         Share local ->
             if isAlive local.number books then
@@ -115,13 +141,33 @@ step counted books =
         Release local ->
             take (Held local) books
 
+        Open whole _ parts ->
+            do
+                after <- divide whole (List.map Tuple.second parts) books
+                if List.length (List.unique (List.map Tuple.first parts)) < List.length parts then
+                    Err ("gives a part of " ++ called whole ++ " away twice")
+
+                else
+                    Ok { after | memory = Set.insert whole.number after.memory }
+
+        Pass { list, first, rest } ->
+            divide list (List.filterMap identity [ first, Just rest ]) books
+
+        Reuse local memory shape parts ->
+            do
+                after <- free memory books
+                step lent (Do (Set local (Make shape parts))) after
+
+        Free memory ->
+            free memory books
+
         Do (Set local operation) ->
             case operation of
                 Copy value ->
                     take value books |> Result.map (hold local)
 
-                Call _ arguments ->
-                    all take arguments books |> Result.map (hold local)
+                Call { number } arguments ->
+                    given (Dict.get number lent |> Maybe.withDefault Set.empty) arguments books |> Result.map (hold local)
 
                 Force _ ->
                     Ok (hold local books)
@@ -159,6 +205,52 @@ step counted books =
 
                             _ ->
                                 Ok { after | partOf = Dict.insert local.number Nothing after.partOf }
+
+
+{-| Each of these has to be a part of the whole, which is alive, and gets a holder. Then the whole is released.
+-}
+divide : Local -> List Local -> Books -> Result String Books
+divide whole parts books =
+    if List.all (\part -> Dict.get part.number books.partOf == Just (Just whole.number)) parts then
+        take (Held whole) (List.foldl hold books parts)
+
+    else
+        Err ("takes parts from " ++ called whole ++ " that are not its own")
+
+
+free : Local -> Books -> Result String Books
+free local books =
+    if Set.member local.number books.memory then
+        Ok { books | memory = Set.remove local.number books.memory }
+
+    else
+        Err (called local ++ " stands for no memory")
+
+
+{-| Takes what is given, and then looks at what is lent, which has to be there still.
+-}
+given : Set Int -> List Atom -> Books -> Result String Books
+given places arguments books =
+    let
+        ( seen, taken ) =
+            List.indexedMap Tuple.pair arguments |> List.partition (\( place, _ ) -> Set.member place places)
+    in
+    all take (List.map Tuple.second taken) books |> Result.andThen (all look (List.map Tuple.second seen))
+
+
+{-| Whether a name is alive as long as the function runs: it is lent, or it is a part of what is.
+-}
+isLent : Int -> Books -> Bool
+isLent number books =
+    case Dict.get number books.partOf of
+        Just (Just whole) ->
+            isLent whole books
+
+        Just Nothing ->
+            True
+
+        Nothing ->
+            False
 
 
 {-| Takes one reference over. It has to be there: that the whole is alive is not enough for a part.
@@ -226,22 +318,47 @@ called { number, text } =
 
 {-| Where the block goes, and what is held there. The first block of a function is known already, and has to find nothing but its parameters.
 -}
-leave : End -> Books -> Result String (List ( Int, Books ))
-leave end books =
+leave : { number : Int, own : Set Int } -> End -> Books -> Result String (List ( Int, Books ))
+leave start end books =
     case end of
         Return value ->
             do
-                { held } <- take value books
-                if Dict.isEmpty held then
+                { held, memory } <- take value books
+                if Dict.isEmpty held && Set.isEmpty memory then
                     Ok []
+
+                else if Dict.isEmpty held then
+                    Err "ends and still has memory"
 
                 else
                     Err ("ends and still holds " ++ String.join ", " (List.map String.fromInt (List.sort (Dict.keys held))))
 
         Jump target arguments ->
-            do
-                after <- all take arguments books
-                Ok [ ( target, after ) ]
+            if target == start.number then
+                let
+                    stays ( place, atom ) =
+                        case atom of
+                            Held { number, layout } ->
+                                not (Set.member place start.own) || not (isCounted layout) || isLent number books
+
+                            _ ->
+                                True
+                in
+                do
+                    after <- given start.own arguments books
+                    if not (Set.isEmpty after.memory) then
+                        Err "begins again and still has memory"
+
+                    else if List.all stays (List.indexedMap Tuple.pair arguments) then
+                        Ok [ ( target, { after | partOf = Dict.empty } ) ]
+
+                    else
+                        Err "lends its next turn what is not lent to it"
+
+            else
+                do
+                    after <- all take arguments books
+                    Ok [ ( target, after ) ]
 
         Branch value cases others ->
             do

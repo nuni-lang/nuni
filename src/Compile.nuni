@@ -41,6 +41,8 @@ A text becomes a program in C by going from one language to the next. Each has a
 
 import Block
 import Block.Count
+import Block.Lend
+import Block.Reuse
 import Block.Sequence
 import C
 import Dict
@@ -255,7 +257,7 @@ stages start report =
                         simple =
                             optimize term
                     in
-                    Ok { term = term, simple = simple, block = Block.Sequence.sequence simple |> Block.Count.count }
+                    Ok { term = term, simple = simple, block = Block.Sequence.sequence simple |> Block.Lend.lend |> Block.Count.count |> Block.Reuse.reuse }
 
                 Err { home, problem } ->
                     Err (at home problem)

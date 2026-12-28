@@ -1,4 +1,4 @@
-module Term.Simplify exposing (simplify)
+module Term.Simplify exposing (simplify, simplifyOnly)
 
 {-| Makes a program do less, which does the same.
 
@@ -8,7 +8,7 @@ A program is written in small functions that say what they mean, and `Maybe.andT
 
 Each function comes after those that it calls, so what is copied is as simple as it can be.
 
-@docs simplify
+@docs simplify, simplifyOnly
 
 -}
 
@@ -21,10 +21,15 @@ import Term.Simplify.Rewrite as Rewrite exposing (Copied, rewrite)
 import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
 
 
-{-| What is known of the functions that are done.
+{-| -}
+type alias Meant =
+    { isMeant : Int -> Bool, isCopied : Int -> Bool }
+
+
+{-| What is known of the functions that are done. `meant` says which are to be simplified and which can be copied.
 -}
 type alias Done =
-    { functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int, quiet : Set Int, uses : Dict Int Int, simple : List Function }
+    { meant : Meant, functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int, quiet : Set Int, uses : Dict Int Int, simple : List Function }
 
 
 {-| A function of at most this size is copied wherever it is called.
@@ -43,7 +48,22 @@ large =
 
 {-| -}
 simplify : Program -> Program
-simplify { functions, values, main } =
+simplify =
+    simplifyThose { isMeant = \_ -> True, isCopied = \_ -> True }
+
+
+{-| The same for some of the functions and values, by their numbers. The others are as simple already as they can be.
+
+Those that are meant are not copied yet. `Term.Fuse` has just made them, and only when they are simple does it find the calls in them that are calls of themselves. If they were copied before that, the copy would have the same in it as was there before, and that had no end.
+
+-}
+simplifyOnly : (Int -> Bool) -> Program -> Program
+simplifyOnly isMeant =
+    simplifyThose { isMeant = isMeant, isCopied = isMeant >> not }
+
+
+simplifyThose : Meant -> Program -> Program
+simplifyThose meant { functions, values, main } =
     let
         literal { name, body } =
             case body of
@@ -56,11 +76,15 @@ simplify { functions, values, main } =
                 Text _ ->
                     Just ( name.number, body )
 
+                Close _ [] ->
+                    Just ( name.number, body )
+
                 _ ->
                     Nothing
 
         begin =
-            { functions = Dict.empty
+            { meant = meant
+            , functions = Dict.empty
             , counts = Dict.fromList (List.map (\one -> ( one.name.number, List.length one.captures + List.length one.parameters )) functions)
             , literals = Dict.fromList (List.filterMap literal values)
             , onRead = List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
@@ -73,11 +97,15 @@ simplify { functions, values, main } =
             Graph.groups (.name >> .number) (.body >> names >> List.map .number) functions |> List.foldl group begin
 
         simpleValue one =
-            let
-                ( body, next ) =
-                    simpler done [] one.size one.body
-            in
-            { one | body = body, size = next }
+            if meant.isMeant one.name.number then
+                let
+                    ( body, next ) =
+                        simpler done [] one.size one.body
+                in
+                { one | body = body, size = next }
+
+            else
+                one
     in
     needed { functions = List.reverse done.simple, values = List.map simpleValue values, main = main } { functions = done.quiet, onRead = done.onRead }
 
@@ -100,15 +128,15 @@ group together done =
                 isUsedOnce =
                     Dict.get one.name.number done.uses == Just 1
 
-                isCopied =
-                    size simple.body
-                        <=
-                            (if isUsedOnce then
-                                large
+                limit =
+                    if isUsedOnce then
+                        large
 
-                             else
-                                small
-                            )
+                    else
+                        small
+
+                isCopied =
+                    done.meant.isCopied number && size simple.body <= limit
 
                 number =
                     one.name.number
@@ -135,11 +163,15 @@ group together done =
 
 simpleFunction : Done -> Function -> Function
 simpleFunction done one =
-    let
-        ( body, next ) =
-            simpler done (one.captures ++ one.parameters) one.size one.body
-    in
-    { one | body = body, size = next }
+    if done.meant.isMeant one.name.number then
+        let
+            ( body, next ) =
+                simpler done (one.captures ++ one.parameters) one.size one.body
+        in
+        { one | body = body, size = next }
+
+    else
+        one
 
 
 {-| How often the two take turns at most.

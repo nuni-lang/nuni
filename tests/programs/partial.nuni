@@ -1,0 +1,45 @@
+module Main exposing (main)
+
+-- Functions that get their arguments in several places, some too few and some too many.
+
+
+between : Int -> Int -> Int -> Bool
+between low high n =
+    low <= n && n <= high
+
+
+pick : Bool -> Int -> Int -> Int
+pick isLarger =
+    if isLarger then
+        max
+
+    else
+        min
+
+
+join : String -> List String -> String -> String
+join by parts end =
+    String.join by parts ++ end
+
+
+operators : List ( String, Int -> Int -> Int )
+operators =
+    [ ( "+", (+) ), ( "*", (*) ), ( "max", pick True ), ( "min", pick False ) ]
+
+
+main : String
+main =
+    let
+        inside =
+            between 2
+
+        commas =
+            join ", " [ "a", "b" ]
+    in
+    [ List.range 0 9 |> List.filter (inside 5) |> List.map String.fromInt |> String.join " "
+    , List.map (\( name, f ) -> name ++ String.fromInt (f 3 4)) operators |> String.join " "
+    , List.map commas [ "!", "?" ] |> String.concat
+    , String.fromInt (pick (inside 3 2) 7 8)
+    , [ [ 1, 2 ], [ 3 ] ] |> List.map (List.map (between 2 3)) |> List.concat |> List.filter identity |> List.length |> String.fromInt
+    ]
+        |> String.join "; "

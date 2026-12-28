@@ -4,7 +4,11 @@ module Term.Optimize exposing (optimize)
 
 `Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls.
 
+`Term.Fuse` joins a function that makes a list with the one that takes it apart. That needs the copies: only there is it known what is done with each element.
+
 Then `Term.Whole` finds loops that count a list. What it puts in their place is small, so it can be copied to where it is called.
+
+`Term.Hole` takes elements out of their list while they are changed. It comes late, as a hole would tell the others something wrong about the element.
 
 Last, `Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
 
@@ -12,10 +16,13 @@ Last, `Term.Build` turns functions that make a list into loops. Nothing before i
 
 -}
 
+import Set
 import Term exposing (Program)
 import Term.Build exposing (inLoops)
 import Term.Copy exposing (forFunctions)
-import Term.Simplify exposing (simplify)
+import Term.Fuse as Fuse exposing (Fused, fuse)
+import Term.Hole exposing (withHoles)
+import Term.Simplify exposing (simplify, simplifyOnly)
 import Term.Whole exposing (wholeLists)
 
 
@@ -26,7 +33,34 @@ turns =
     3
 
 
+{-| How many links of a chain are joined.
+-}
+links : Int
+links =
+    12
+
+
 {-| -}
 optimize : Program -> Program
 optimize program =
-    List.foldl (\_ -> forFunctions >> simplify) (simplify program) (List.range 1 turns) |> wholeLists |> simplify |> inLoops
+    List.foldl (\_ -> forFunctions >> simplify) (simplify program) (List.range 1 turns)
+        |> withoutLists links Fuse.none
+        |> wholeLists
+        |> simplify
+        |> withHoles
+        |> inLoops
+
+
+{-| Each time, one link of every chain is joined to the next. `Term.Fuse` makes no function of more than a few others, so there is an end, but we do not wait for more links than that either.
+-}
+withoutLists : Int -> Fused -> Program -> Program
+withoutLists left fused program =
+    let
+        next =
+            fuse fused program
+    in
+    if left == 0 || Set.isEmpty next.changed then
+        program
+
+    else
+        simplifyOnly (\number -> Set.member number next.changed) next.program |> withoutLists (left - 1) next.fused

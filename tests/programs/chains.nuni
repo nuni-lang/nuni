@@ -1,0 +1,67 @@
+module Main exposing (main)
+
+-- Lists that are made only to be taken apart. No link of a chain may be lost or change places with another one.
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+grow : Int -> Tree
+grow n =
+    if n == 0 then
+        Leaf
+
+    else
+        Node (grow (n - 1)) n (grow (n - 2 |> max 0))
+
+
+sum : Tree -> Int
+sum tree =
+    case tree of
+        Leaf ->
+            0
+
+        Node left n right ->
+            sum left + n + sum right
+
+
+{-| It stops before the list ends.
+-}
+until : Int -> List Int -> List Int
+until end list =
+    case list of
+        [] ->
+            []
+
+        n :: rest ->
+            if n > end then
+                []
+
+            else
+                n :: until end rest
+
+
+{-| Two ends of the chain need the same list, so somebody has to make it.
+-}
+twice : Int -> Int
+twice n =
+    let
+        list =
+            List.range 1 n |> List.map (\i -> i * i)
+    in
+    List.sum list + List.foldl max 0 list
+
+
+main : String
+main =
+    [ List.range 1 10 |> List.map (\n -> n * 3) |> List.filter (\n -> modBy 2 n == 0) |> List.sum
+    , List.range 1 100 |> List.map (\n -> n * n) |> until 50 |> List.foldl (\n all -> all * 2 + n) 0
+    , twice 5
+    , sum (grow 6)
+    , [ 3, 1, 2 ] |> List.map ((+) 1) |> List.reverse |> List.foldl (\n all -> all * 10 + n) 0
+    , List.range 1 4 |> List.concatMap (\n -> List.range 1 n) |> List.length
+    ]
+        |> List.map String.fromInt
+        |> String.join " "

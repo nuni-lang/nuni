@@ -1,0 +1,245 @@
+module Term.Hole exposing (withHoles)
+
+{-| Takes an element out of its list while it is changed.
+
+    let
+        part = at i list                part = at i list
+                                        hollow = put i hole list
+        changed = insert x part         changed = insert x part
+    in
+    put i changed list                  put i changed hollow
+
+On the left, `insert` gets something that has two holders, `part` and the list, so it has to copy what it changes. But nobody looks at the list before the new element is there. So we put something else in that place first. If nobody else holds the list, that costs next to nothing, and `part` has one holder. If somebody does, the list is copied, which `put` at the end would have done anyway.
+
+The hole is a value that is no object, so nobody has to count it.
+
+
+# Where that is right
+
+From the hole on, on each way to the end, the first that anything does with the list has to be to put an element in this place, and after that nobody may need the old list. A way that does nothing with the list is not right: if somebody else holds it, it would be copied there for nothing. If that is not so after `part` is read, it can still be so in some branches further on, and then the hole is made there.
+
+@docs withHoles
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), isCounted)
+import Primitive exposing (Primitive(..))
+import State exposing (eachNamed, optional, succeed)
+import Term exposing (Local, Numbering, Program, Term(..), fresh, rebuild, within)
+
+
+{-| -}
+withHoles : Program -> Program
+withHoles program =
+    let
+        better one =
+            let
+                ( body, { next } ) =
+                    State.run { next = one.size } (inTerm Dict.empty one.body)
+            in
+            { one | body = body, size = next }
+    in
+    { program | functions = List.map better program.functions }
+
+
+{-| `joins` has the code of the joins around a term.
+-}
+inTerm : Dict Int Term -> Term -> Numbering {} Term
+inTerm joins term =
+    case term of
+        Let local ((Primitive (At element) [ Get list, place ]) as value) body ->
+            do
+                after <- inTerm joins body
+                if isCounted element && isAtom place then
+                    State.map (Let local value) (hollow { list = list, place = place, element = element } joins after)
+
+                else
+                    succeed (Let local value after)
+
+        Join number parameters body rest ->
+            do
+                last <- inTerm joins body
+                State.map (Join number parameters last) (inTerm (Dict.insert number last joins) rest)
+
+        _ ->
+            rebuild (inTerm joins) term
+
+
+isAtom : Term -> Bool
+isAtom term =
+    case term of
+        Get _ ->
+            True
+
+        Whole _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A place in a list, and how the elements are held.
+-}
+type alias Place =
+    { list : Local, place : Term, element : Layout }
+
+
+{-| What a term does with the list: nothing, first of all it puts an element in this place and that is all, or something else.
+-}
+type Use
+    = None
+    | Fills
+    | Other
+    deriving (Ord)
+
+
+{-| Makes the hole where it is right: here, or in some of the branches.
+-}
+hollow : Place -> Dict Int Term -> Term -> Numbering {} Term
+hollow place joins term =
+    let
+        deeper =
+            hollow place joins
+    in
+    case ( useOf place (Dict.map (\_ -> afterwards place) joins) term, term ) of
+        ( Fills, _ ) ->
+            do
+                new <- fresh place.list.text Slice
+                State.map (Let new (Primitive (Put place.element) [ Get place.list, place.place, hole place.element ])) (instead place.list new term)
+
+        ( None, _ ) ->
+            succeed term
+
+        ( Other, Let local value body ) ->
+            State.map (Let local value) (deeper body)
+
+        ( Other, Switch asked cases others ) ->
+            do
+                some <- eachNamed deeper cases
+                State.map (Switch asked some) (optional deeper others)
+
+        ( Other, Join number parameters body rest ) ->
+            do
+                last <- deeper body
+                State.map (Join number parameters last) (hollow place (Dict.insert number body joins) rest)
+
+        _ ->
+            succeed term
+
+
+{-| A constructor without parts is a number and no object, and so is an empty list.
+-}
+hole : Layout -> Term
+hole element =
+    case element of
+        Slice ->
+            Primitive (MakeList Integer) []
+
+        _ ->
+            Make { tag = 0, parts = [] } []
+
+
+{-| What a join outside of the hole does. It would not see the list with the hole, so it may not need any.
+-}
+afterwards : Place -> Term -> Use
+afterwards { list } term =
+    if mentions list term then
+        Other
+
+    else
+        None
+
+
+mentions : Local -> Term -> Bool
+mentions local term =
+    case term of
+        Get { number } ->
+            number == local.number
+
+        _ ->
+            List.any (mentions local) (within term)
+
+
+{-| `joins` has what each join does that the term can go to.
+-}
+useOf : Place -> Dict Int Use -> Term -> Use
+useOf place joins term =
+    let
+        go =
+            useOf place joins
+    in
+    case term of
+        Get { number } ->
+            if number == place.list.number then
+                Other
+
+            else
+                None
+
+        Primitive (Put _) [ Get { number }, at, value ] ->
+            if number == place.list.number && at == place.place then
+                and Fills (go value)
+
+            else
+                List.foldl (\one before -> and (go one) before) None (within term)
+
+        Let _ value body ->
+            and (go body) (go value)
+
+        Switch asked cases others ->
+            and (either (List.map (Tuple.second >> go) cases ++ List.filterMap (Maybe.map go) [ others ])) (go asked)
+
+        Join number _ body rest ->
+            useOf place (Dict.insert number (go body) joins) rest
+
+        Go number arguments ->
+            List.foldl (\one before -> and (go one) before) None arguments |> and (Dict.get number joins |> Maybe.withDefault Other)
+
+        _ ->
+            List.foldl (\one before -> and (go one) before) None (within term)
+
+
+{-| What two do of which the second here comes first: `value |> go |> and later`.
+-}
+and : Use -> Use -> Use
+and later before =
+    case ( before, later ) of
+        ( None, _ ) ->
+            later
+
+        ( _, None ) ->
+            before
+
+        _ ->
+            Other
+
+
+{-| What is done whichever way it goes, if that is the same on all of them.
+-}
+either : List Use -> Use
+either uses =
+    case List.unique uses of
+        [ one ] ->
+            one
+
+        _ ->
+            Other
+
+
+{-| The term with another name for the list.
+-}
+instead : Local -> Local -> Term -> Numbering {} Term
+instead old new term =
+    case term of
+        Get { number } ->
+            succeed
+                (if number == old.number then
+                    Get new
+
+                 else
+                    term
+                )
+
+        _ ->
+            rebuild (instead old new) term

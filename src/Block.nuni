@@ -22,6 +22,7 @@ later part can take the one for the other.
 
 import Layout exposing (Layout(..), Projection, Shape)
 import Primitive exposing (Primitive)
+import Set exposing (Set)
 import Term exposing (Local, Name, Start)
 
 
@@ -30,13 +31,13 @@ type alias Program step =
     { functions : List (Function step), values : List (Value step), main : Name }
 
 
-{-| The first block is where it starts, and has the parameters of the function, of which so many at the start are captures. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
+{-| The first block is where it starts, and has the parameters of the function. `lent` are the places of those that the function only looks at (`Block.Lend`): who calls it goes on holding them. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
 
 A block sees what was named on every way to it.
 
 -}
 type alias Function step =
-    { name : Name, captures : Int, result : Layout, blocks : List (Block step) }
+    { name : Name, lent : Set Int, result : Layout, blocks : List (Block step) }
 
 
 {-| How a value of the whole program is computed.
@@ -56,11 +57,21 @@ type Step
     = Set Local Operation
 
 
-{-| -}
+{-| A step, and what is done for those who hold values. `Block.Count` finds where to `Share` and to `Release`, and `Block.Reuse` puts the others in the place of some of these.
+
+`Open` is for an object that we are done with, of which these parts go on. It does what a `Share` of each part and a `Release` of the object do, and then the name of the object stands for its memory, or for none if somebody else holds the object still. `Reuse` makes the object with the first name in the memory that the second one stands for, or in new memory, and `Free` gives it back.
+
+`Pass` goes past the first element of a list in the same way. There is no memory to be had, as the others are in it too.
+
+-}
 type Counted
     = Do Step
     | Share Local
     | Release Local
+    | Open Local Shape (List ( Int, Local ))
+    | Pass { list : Local, first : Maybe Local, isPlain : Bool, rest : Local }
+    | Reuse Local Local Shape (List Atom)
+    | Free Local
 
 
 {-| `Branch` goes to the block of this number, or to the one for all others if there is none. A block it goes to has no parameters, and is reached from there only.
@@ -71,7 +82,7 @@ type End
     | Branch Atom (List ( Int, Int )) (Maybe Int)
 
 
-{-| Who holds what: `Copy`, `Call`, `Close`, `Apply`, `Make` and `Jump` take over the references they get, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
+{-| Who holds what: `Copy`, `Call`, `Close`, `Apply`, `Make` and `Jump` take over the references they get, but for what a function is lent, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
 -}
 type Operation
     = Copy Atom

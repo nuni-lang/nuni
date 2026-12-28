@@ -91,7 +91,7 @@ and others, _Compiling without continuations_, 2017.)
 
 `Switch` goes on with the term of this number, or with the one for all others if there is none. Where that is missing too, the numbers are all there can be.
 
-A function as a value is a `Close`: it holds what the function captures, and `Apply` gives it arguments. If those are too few, that is a function again that waits for the others, and if they are too many, the result is one that takes the rest. `Call` is for a function that is known, with a value for each capture and each parameter.
+A function as a value is a `Close`: it holds what the function captures, and perhaps some of its arguments, and `Apply` gives it arguments. If those are too few, that is a function again that waits for the others, and if they are too many, the result is one that takes the rest. `Call` is for a function that is known, with a value for each capture and each parameter.
 
 `Read` is for a value of the whole program. `Make` is for a `Reference`: a constructor that is an `Integer` is a `Whole`. `Part` is only for a value that has this part.
 
@@ -120,21 +120,24 @@ type Term
 names : Term -> List Name
 names term =
     let
-        own =
-            case term of
-                Call name _ _ ->
-                    [ name ]
+        add one found =
+            List.foldl add
+                (case one of
+                    Call name _ _ ->
+                        name :: found
 
-                Close name _ ->
-                    [ name ]
+                    Close name _ ->
+                        name :: found
 
-                Read name _ ->
-                    [ name ]
+                    Read name _ ->
+                        name :: found
 
-                _ ->
-                    []
+                    _ ->
+                        found
+                )
+                (within one)
     in
-    own ++ List.concatMap names (within term)
+    add term [] |> List.reverse
 
 
 {-| The terms that a term is made of.

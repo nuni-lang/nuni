@@ -21,7 +21,7 @@ What has to be computed first gets a name of its own (`float`), and stays in its
 -}
 
 import Dict exposing (Dict)
-import Layout exposing (Layout, Projection(..), given)
+import Layout exposing (Layout(..), Projection(..), given)
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
@@ -29,7 +29,7 @@ import Term exposing (Function, Local, Name, Term(..), fresh, freshNumber, layou
 import Term.Evaluate.Primitive as Evaluate
 
 
-{-| What is known at a place. `functions` are those that can be copied, `counts` how many captures and parameters each function has, `literals` the values of the program that are only a number or a text, and `onRead` those that a read has to compute.
+{-| What is known at a place. `functions` are those that can be copied, `counts` how many captures and parameters each function has, `literals` the values of the program that are only a number, a text or a function, and `onRead` those that a read has to compute.
 
 `atoms` has what the names stand for that we read, and `joins` the same for joins. `known` is about the names that we write. `goes` says how often each join of the code we read is gone to, and `depth` how many copies we are within.
 
@@ -60,7 +60,7 @@ type Code
     | Written (List Local) Term { atoms : Dict Int Term, joins : Dict Int Code, goes : Dict Int Int }
 
 
-{-| What we know of the value of a name. `Answers` has the answer to the question that a `Switch` asks of it, which is its number, its tag, or whether a list has a first element, if we know it, and those of its parts that we know. `Does` is a function with what it captures.
+{-| What we know of the value of a name. `Answers` has the answer to the question that a `Switch` asks of it, which is its number, its tag, or whether a list has a first element, if we know it, and those of its parts that we know. `Does` is a function with what it holds.
 -}
 type Known
     = Answers (Maybe Int) (List ( Projection, Term ))
@@ -496,19 +496,35 @@ call here name layout values =
                 succeed (Call name layout values)
 
 
-{-| If we know which function it is and it gets all its arguments, it is an ordinary call.
+{-| If we know which function it is and it gets all its arguments, it is an ordinary call. With fewer, as in `List.map f` before `|>` gives it the list, it is a function that holds those too, and with more, the result gets the rest.
 -}
 apply : Here -> Term -> Layout -> List Term -> State Work Term
 apply here function layout values =
     case knownOf here function of
-        Just (Does name captured) ->
-            if Dict.get name.number here.counts == Just (List.length captured + List.length values) then
-                do
-                    found
-                    call here name layout (captured ++ values)
+        Just (Does name held) ->
+            let
+                all =
+                    held ++ values
 
-            else
-                succeed (Apply function layout values)
+                wanted =
+                    Dict.get name.number here.counts |> Maybe.withDefault 0
+            in
+            do
+                found
+                case compare (List.length all) wanted of
+                    LT ->
+                        succeed (Close name all)
+
+                    EQ ->
+                        call here name layout all
+
+                    -- All arguments are computed before the first call.
+                    GT ->
+                        floatAll here (List.map (\one -> ( { number = 0, text = "", layout = layoutOf one }, one )) all) <|
+                            \inner atoms ->
+                                do
+                                    called <- call inner name Reference (List.take wanted atoms)
+                                    float inner "" called (\last atom -> apply last atom layout (List.drop wanted atoms))
 
         _ ->
             succeed (Apply function layout values)

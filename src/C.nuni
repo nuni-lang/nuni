@@ -54,11 +54,14 @@ print ({ functions, values, main } as program) =
             List.indexedMap (\i text -> ( text, i )) texts |> Dict.fromList
 
         makers =
-            List.map (\{ name, layout, blocks } -> { name = name, captures = 0, result = layout, blocks = blocks }) values
+            List.map (\{ name, layout, blocks } -> { name = name, lent = Set.empty, result = layout, blocks = blocks }) values
 
-        -- The functions that are values somewhere.
+        -- The functions that are values somewhere, with how many values they hold there.
         closed =
             List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap (.steps >> List.filterMap closedIn) |> Set.fromList
+
+        byNumber =
+            List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
 
         heads =
             List.map (\one -> head 'f' one ++ ";") functions ++ List.map (\one -> head 'm' one ++ ";") makers
@@ -73,7 +76,7 @@ print ({ functions, values, main } as program) =
         , heads
         , List.concatMap reader onRead
         , helpers
-        , List.filter (\one -> Set.member one.name.number closed) functions |> List.concatMap entrance
+        , List.filterMap (\( number, held ) -> Dict.get number byNumber |> Maybe.map (entrance held)) (List.sort (Set.toList closed)) |> List.concat
         , List.concatMap (function numbers 'f') functions
         , List.concatMap (function numbers 'm') makers
         , [ "static void nuni_program(void) {" ]
@@ -97,11 +100,11 @@ print ({ functions, values, main } as program) =
 
 {-| The number of the function that a step makes a value of.
 -}
-closedIn : Counted -> Maybe Int
+closedIn : Counted -> Maybe ( Int, Int )
 closedIn step =
     case step of
-        Do (Set _ (Close { number } _)) ->
-            Just number
+        Do (Set _ (Close { number } held)) ->
+            Just ( number, List.length held )
 
         _ ->
             Nothing
@@ -259,6 +262,9 @@ atomsIn step =
     case step of
         Do (Set _ operation) ->
             Block.atomsOf operation
+
+        Reuse _ _ _ parts ->
+            parts
 
         _ ->
             []

@@ -259,9 +259,9 @@ parameter originals ( local, given ) =
     case given of
         This number inner ->
             case Dict.get number originals of
-                Just { name, captures } ->
+                Just { name, captures, parameters } ->
                     do
-                        locals <- each (\one -> Term.fresh one.text one.layout) captures
+                        locals <- each (\one -> Term.fresh one.text one.layout) (List.take (List.length inner) (captures ++ parameters))
                         parts <- each (parameter originals) (List.map2 Tuple.pair locals inner)
                         succeed { takes = List.concatMap .takes parts, makes = List.concatMap .makes parts ++ [ ( local, Close name (List.map Get locals) ) ] }
 

@@ -50,7 +50,7 @@ sequence { functions, values, main } =
         onRead =
             List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
     in
-    { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, captures = List.length captures, result = result, blocks = blocks onRead name size (captures ++ parameters) body }) functions
+    { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, lent = Set.empty, result = result, blocks = blocks onRead name size (captures ++ parameters) body }) functions
     , values = List.map (\one -> { name = one.name, start = one.start, layout = one.layout, blocks = blocks onRead one.name one.size [] one.body }) values
     , main = main
     }

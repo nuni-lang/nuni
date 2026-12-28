@@ -1,0 +1,550 @@
+module Term.Fuse exposing (Fused, none, fuse)
+
+{-| Joins a function that makes a list with the one that takes it apart, so that nobody makes the list.
+
+    List.foldl (+) 0 (List.map double list)
+
+Here `map` makes a list, and `foldl` takes it apart at once. Let `both total list` be the whole of that. It is the code of `map` with a `foldl` around each result:
+
+    both total list =
+        case list of
+            [] -> foldl total []
+            x :: rest -> foldl total (double x :: map rest)
+
+What `foldl` does with a list that is there to be seen can be worked out, which `Term.Simplify` does:
+
+            [] -> total
+            x :: rest -> foldl (total + double x) (map rest)
+
+And there is the same again: a `foldl` of a `map`, which is `both (total + double x) rest`. What is left is one loop without a list. (Philip Wadler, _Deforestation: transforming programs to eliminate trees_, 1990.)
+
+`both` can be joined with another one in turn. So a chain of `|>` becomes one loop, link by link.
+
+
+# Where that is right
+
+The elements are now made one by one between the steps of the other function, and not at all if that stops early. So whoever makes them may do nothing that somebody could see, and nobody else may need the list.
+
+@docs Fused, none, fuse
+
+-}
+
+import Dict exposing (Dict)
+import Graph
+import Primitive exposing (Primitive(..))
+import Set exposing (Set)
+import State exposing (State, change, each, eachNamed, get, optional, succeed)
+import Term exposing (Function, Local, Name, Program, Start(..), Term(..), names, rebuild, size, within)
+import Term.Simplify.Unused exposing (Quiet, isQuiet)
+
+
+{-| The functions that were made so far, by who takes apart, at which place it gets that, and who makes it. `links` says of how many functions each of them is made.
+-}
+type alias Fused =
+    { names : Dict ( Int, Int, Int ) Name, links : Dict Int Int }
+
+
+{-| -}
+none : Fused
+none =
+    { names = Dict.empty, links = Dict.empty }
+
+
+{-| How many functions one is made of at most, and how large it may be at first.
+-}
+limits : { links : Int, size : Int }
+limits =
+    { links = 12, size = 4000 }
+
+
+type alias Work =
+    { fused : Fused, next : Int, made : List Function, changed : Bool }
+
+
+{-| `makers` are the functions that make something piece by piece, and `takers` those that take an argument apart, with its place.
+-}
+type alias Here =
+    { functions : Dict Int Function, quiet : Quiet, makers : Set Int, takers : Set ( Int, Int ) }
+
+
+{-| Joins each such pair, but only one link of a chain. Also gives the numbers of the functions and values that are to be simplified now.
+-}
+fuse : Fused -> Program -> { program : Program, fused : Fused, changed : Set Int }
+fuse before { functions, values, main } =
+    let
+        onRead =
+            List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+
+        here =
+            { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
+            , quiet = { functions = harmless onRead functions, onRead = onRead }
+            , makers = List.filter makes functions |> List.map (.name >> .number) |> Set.fromList
+            , takers = List.concatMap takenApart functions |> Set.fromList
+            }
+
+        numbers =
+            List.map (.name >> .number) functions ++ List.map (.name >> .number) values
+
+        there =
+            Set.fromList numbers
+
+        start =
+            { fused = { before | names = Dict.filter (\_ name -> Set.member name.number there) before.names }
+            , next = 1 + List.foldl max 0 numbers
+            , made = []
+            , changed = False
+            }
+
+        inside one =
+            do
+                change (\work -> { work | changed = False })
+                body <- joined here one.body
+                { changed } <- get
+                succeed ( { one | body = body }, changed )
+
+        ( ( ours, computed ), end ) =
+            State.run start
+                (do
+                    some <- each inside functions
+                    others <- each inside values
+                    succeed ( some, others )
+                )
+
+        changedOf list =
+            List.filter Tuple.second list |> List.map (Tuple.first >> .name >> .number)
+    in
+    { program = { functions = List.map Tuple.first ours ++ List.reverse end.made, values = List.map Tuple.first computed, main = main }
+    , fused = end.fused
+    , changed = Set.fromList (changedOf ours ++ changedOf computed ++ List.map (.name >> .number) end.made)
+    }
+
+
+{-| The functions that do nothing that could be seen, but perhaps have no end. Each comes after those that it calls. Those that call each other are harmless if they would be as long as the others are.
+-}
+harmless : Set Int -> List Function -> Set Int
+harmless onRead functions =
+    let
+        group together before =
+            let
+                members =
+                    Graph.members together
+
+                all =
+                    List.foldl (.name >> .number >> Set.insert) before members
+            in
+            if List.all (\one -> isQuiet { functions = all, onRead = onRead } one.body) members then
+                all
+
+            else
+                before
+    in
+    Graph.groups (.name >> .number) (.body >> names >> List.map .number) functions |> List.foldl group Set.empty
+
+
+
+-- FINDING
+
+
+joined : Here -> Term -> State Work Term
+joined here term =
+    case term of
+        Let local value body ->
+            if isMade here value && usesOf here local body == Once then
+                joined here (instead local value body)
+
+            else
+                rebuild (joined here) term
+
+        Call name layout arguments ->
+            case List.indexedMap Tuple.pair arguments |> List.find (\( i, one ) -> isMade here one && takesApart here name i) of
+                Just ( i, Call maker _ given ) ->
+                    do
+                        both <- join here name i maker
+                        case both of
+                            Just other ->
+                                do
+                                    change (\work -> { work | changed = True })
+                                    Call other layout (List.take i arguments ++ given ++ List.drop (i + 1) arguments) |> rebuild (joined here)
+
+                            Nothing ->
+                                rebuild (joined here) term
+
+                _ ->
+                    rebuild (joined here) term
+
+        _ ->
+            rebuild (joined here) term
+
+
+{-| Whether this is a call that makes something piece by piece, which can also be done later.
+-}
+isMade : Here -> Term -> Bool
+isMade here term =
+    case term of
+        Call { number } _ _ ->
+            Set.member number here.makers && isQuiet here.quiet term
+
+        _ ->
+            False
+
+
+{-| Whether one of its results is an object or a list that holds what its own call gives.
+-}
+makes : Function -> Bool
+makes { name, body } =
+    let
+        isOwn calls term =
+            case term of
+                Call { number } _ _ ->
+                    number == name.number
+
+                Get { number } ->
+                    Set.member number calls
+
+                _ ->
+                    False
+
+        holds calls term =
+            case term of
+                Let local value rest ->
+                    holds
+                        (if isOwn calls value then
+                            Set.insert local.number calls
+
+                         else
+                            calls
+                        )
+                        rest
+
+                Switch _ cases others ->
+                    List.any (Tuple.second >> holds calls) cases || (Maybe.map (holds calls) others |> Maybe.withDefault False)
+
+                Join _ _ last rest ->
+                    holds calls last || holds calls rest
+
+                Primitive (Cons _) [ _, rest ] ->
+                    isOwn calls rest || holds calls rest
+
+                Make _ parts ->
+                    List.any (isOwn calls) parts
+
+                _ ->
+                    False
+    in
+    holds Set.empty body
+
+
+takesApart : Here -> Name -> Int -> Bool
+takesApart here { number } place =
+    Set.member ( number, place ) here.takers
+
+
+{-| The places of the arguments that a function begins to ask about, if it calls itself.
+-}
+takenApart : Function -> List ( Int, Int )
+takenApart { name, captures, parameters, body } =
+    if List.any (\{ number } -> number == name.number) (names body) then
+        List.indexedMap Tuple.pair (captures ++ parameters) |> List.filter (\( _, local ) -> asksFirst local body) |> List.map (\( place, _ ) -> ( name.number, place ))
+
+    else
+        []
+
+
+asksFirst : Local -> Term -> Bool
+asksFirst local body =
+    case body of
+        Switch (Primitive HasFirst [ Get { number } ]) _ _ ->
+            number == local.number
+
+        Switch (Tag (Get { number })) _ _ ->
+            number == local.number
+
+        _ ->
+            False
+
+
+{-| How a term uses a name: not at all, once at most on each way and only as an argument that is taken apart, or in another way.
+-}
+type Uses
+    = Never
+    | Once
+    | Otherwise
+
+
+usesOf : Here -> Local -> Term -> Uses
+usesOf here local term =
+    let
+        go =
+            usesOf here local
+
+        both one other =
+            case ( one, other ) of
+                ( Never, _ ) ->
+                    other
+
+                ( _, Never ) ->
+                    one
+
+                _ ->
+                    Otherwise
+
+        oneOf one other =
+            if one == Once && other == Once then
+                Once
+
+            else
+                both one other
+
+        isIt one =
+            case one of
+                Get { number } ->
+                    number == local.number
+
+                _ ->
+                    False
+    in
+    case term of
+        Get _ ->
+            if isIt term then
+                Otherwise
+
+            else
+                Never
+
+        Call name _ arguments ->
+            List.indexedMap
+                (\i one ->
+                    if isIt one && takesApart here name i then
+                        Once
+
+                    else
+                        go one
+                )
+                arguments
+                |> List.foldl both Never
+
+        Switch asked cases others ->
+            both (go asked) (List.map (Tuple.second >> go) cases ++ List.filterMap (Maybe.map go) [ others ] |> List.foldl oneOf Never)
+
+        _ ->
+            List.foldl (go >> both) Never (within term)
+
+
+{-| The term with a value in the place of a name. Where that is on several ways, each has it once.
+-}
+instead : Local -> Term -> Term -> Term
+instead local value term =
+    State.run () (put local value term) |> Tuple.first
+
+
+put : Local -> Term -> Term -> State () Term
+put local value term =
+    case term of
+        Get { number } ->
+            succeed
+                (if number == local.number then
+                    value
+
+                 else
+                    term
+                )
+
+        _ ->
+            rebuild (put local value) term
+
+
+
+-- JOINING
+
+
+{-| The function that is `taker` of what `maker` makes, if it does not get too large. Its parameters are those of `taker` with those of `maker` in the place of that one.
+-}
+join : Here -> Name -> Int -> Name -> State Work (Maybe Name)
+join here taker place maker =
+    do
+        { fused, next } <- get
+        let
+            key =
+                ( taker.number, place, maker.number )
+
+            linksOf { number } =
+                Dict.get number fused.links |> Maybe.withDefault 1
+
+            links =
+                linksOf taker + linksOf maker
+        case ( Dict.get key fused.names, Dict.get taker.number here.functions, Dict.get maker.number here.functions ) of
+            ( Just name, _, _ ) ->
+                succeed (Just name)
+
+            ( Nothing, Just outer, Just inner ) ->
+                if links > limits.links || size inner.body + pieces inner.body * size outer.body > limits.size then
+                    succeed Nothing
+
+                else
+                    let
+                        name =
+                            { number = next, copyOf = taker.copyOf }
+                    in
+                    do
+                        change
+                            (\work ->
+                                { work
+                                    | next = next + 1
+                                    , made = around name outer place inner :: work.made
+                                    , fused = { names = Dict.insert key name work.fused.names, links = Dict.insert next links work.fused.links }
+                                }
+                            )
+                        succeed (Just name)
+
+            _ ->
+                succeed Nothing
+
+
+{-| How many of the results are there to be seen.
+-}
+pieces : Term -> Int
+pieces term =
+    case term of
+        Let _ _ body ->
+            pieces body
+
+        Switch _ cases others ->
+            List.map (Tuple.second >> pieces) cases ++ List.filterMap (Maybe.map pieces) [ others ] |> List.sum
+
+        Join _ _ body rest ->
+            pieces body + pieces rest
+
+        _ ->
+            if isPiece term then
+                1
+
+            else
+                0
+
+
+isPiece : Term -> Bool
+isPiece term =
+    case term of
+        Primitive (Cons _) _ ->
+            True
+
+        Primitive (MakeList _) _ ->
+            True
+
+        Make _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The code of `inner` with `outer` around each of its results.
+-}
+around : Name -> Function -> Int -> Function -> Function
+around name outer place inner =
+    let
+        taken =
+            outer.captures ++ outer.parameters
+
+        given =
+            List.map (moved inner.size) taken
+
+        ( body, { next } ) =
+            State.run { next = inner.size + outer.size } (results name outer place inner.name given inner.body)
+    in
+    { name = name
+    , size = next
+    , captures = []
+    , parameters = List.take place given ++ inner.captures ++ inner.parameters ++ List.drop (place + 1) given
+    , result = outer.result
+    , body = body
+    }
+
+
+{-| `given` are the parameters that the new function has from `outer`.
+-}
+results : Name -> Function -> Int -> Name -> List Local -> Term -> Term.Numbering {} Term
+results name outer place inner given term =
+    let
+        go =
+            results name outer place inner given
+
+        before =
+            List.take place given |> List.map Get
+
+        after =
+            List.drop (place + 1) given |> List.map Get
+    in
+    case term of
+        Let local value body ->
+            State.map (Let local value) (go body)
+
+        Switch asked cases others ->
+            do
+                some <- eachNamed go cases
+                State.map (Switch asked some) (optional go others)
+
+        Join number parameters body rest ->
+            do
+                last <- go body
+                State.map (Join number parameters last) (go rest)
+
+        Go _ _ ->
+            succeed term
+
+        Call { number } _ arguments ->
+            succeed
+                (if number == inner.number then
+                    Call name outer.result (before ++ arguments ++ after)
+
+                 else
+                    Call outer.name outer.result (before ++ term :: after)
+                )
+
+        _ ->
+            if isPiece term then
+                do
+                    { next } <- get
+                    change (\_ -> { next = next + outer.size })
+                    let
+                        locals =
+                            List.map (moved next) (outer.captures ++ outer.parameters)
+                    succeed (List.foldr (\( local, value ) -> Let local value) (shifted next outer.body) (List.map2 Tuple.pair locals (before ++ term :: after)))
+
+            else
+                succeed (Call outer.name outer.result (before ++ term :: after))
+
+
+moved : Int -> Local -> Local
+moved by local =
+    { local | number = local.number + by }
+
+
+{-| The same term with other numbers for all of its names and joins.
+-}
+shifted : Int -> Term -> Term
+shifted by term =
+    State.run () (shift by term) |> Tuple.first
+
+
+shift : Int -> Term -> State () Term
+shift by term =
+    case term of
+        Get local ->
+            succeed (Get (moved by local))
+
+        Let local value body ->
+            do
+                first <- shift by value
+                State.map (Let (moved by local) first) (shift by body)
+
+        Join number parameters body rest ->
+            do
+                last <- shift by body
+                State.map (Join (number + by) (List.map (moved by) parameters) last) (shift by rest)
+
+        Go number arguments ->
+            State.map (Go (number + by)) (each (shift by) arguments)
+
+        _ ->
+            rebuild (shift by) term

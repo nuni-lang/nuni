@@ -1,8 +1,8 @@
-module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, assign, fill, field, asWord, ofWord, ofWords)
+module C.Value exposing (Texts, global, entranceName, variable, typeOf, reference, atom, integer, assign, object, fill, field, asWord, ofWord, ofWords)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, variable, typeOf, reference, atom, integer, assign, fill, field, asWord, ofWord, ofWords
+@docs Texts, global, entranceName, variable, typeOf, reference, atom, integer, assign, object, fill, field, asWord, ofWord, ofWords
 
 -}
 
@@ -22,6 +22,13 @@ import Term exposing (Local, Name)
 -}
 type alias Texts =
     Dict String Int
+
+
+{-| The same for what belongs to a function as a value that holds so many values already.
+-}
+entranceName : Char -> Name -> Int -> String
+entranceName kind name count =
+    global kind name ++ "$" ++ String.fromInt count
 
 
 {-| `f` is for functions, `g` for the values of the program, `m` for the functions that make those, and `r` for those that read one which may have to be made. `C.Closure` has more.
@@ -186,16 +193,16 @@ assign texts local operation =
         Force value ->
             is (global 'r' value ++ "()")
 
-        -- A function that captures nothing is there from the start.
+        -- A function that holds nothing is there from the start.
         Close function [] ->
-            is ("(nuni_w)&" ++ global 'c' function)
+            is ("(nuni_w)&" ++ entranceName 'c' function 0)
 
         Close function captured ->
             let
                 { places, counted, width } =
                     arranged (List.map layoutOf captured)
             in
-            (name ++ " = nuni_closure(&" ++ global 'i' function ++ ", " ++ String.fromInt counted ++ ", " ++ String.fromInt width ++ ");")
+            (name ++ " = nuni_closure(&" ++ entranceName 'i' function (List.length captured) ++ ", " ++ String.fromInt counted ++ ", " ++ String.fromInt width ++ ");")
                 :: List.concat (List.map2 (\at one -> fill texts (\place -> field name (place + 1)) at (layoutOf one) one) places captured)
 
         Apply function arguments ->
@@ -271,7 +278,7 @@ assign texts local operation =
             is ("(nuni_w)" ++ String.fromInt (2 * tag + 1))
 
         Make shape parts ->
-            object texts name shape parts
+            object texts name Nothing shape parts
 
 
 {-| A value as the one word that a function gets or gives if nobody knows which function it is. Then a list is in an object of its own (`C.Closure`).
@@ -448,15 +455,26 @@ sign relation =
 -- OBJECTS AND LISTS
 
 
-{-| A constructor with its parts.
+{-| A constructor with its parts, in the memory that this name stands for if there is some.
 -}
-object : Texts -> String -> Shape -> List Atom -> List String
-object texts name shape parts =
+object : Texts -> String -> Maybe String -> Shape -> List Atom -> List String
+object texts name memory shape parts =
     let
         { places, counted, width } =
             arranged shape.parts
+
+        new =
+            name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");"
+
+        first =
+            case memory of
+                Just old ->
+                    "if (" ++ old ++ ") { " ++ name ++ " = " ++ old ++ "; nuni_reuse(" ++ String.join ", " (name :: List.map String.fromInt [ shape.tag, counted ]) ++ "); } else " ++ new
+
+                Nothing ->
+                    new
     in
-    (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");")
+    first
         :: List.concat (List.map3 (fill texts (field name)) places shape.parts parts)
 
 

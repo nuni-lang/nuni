@@ -30,7 +30,20 @@ stagesOf project =
 {-| The counting of the first function of a program, block by block: `+x` for a `Share`, `-x` for a `Release`, and `.` for a step.
 -}
 counts : String -> Result String (List String)
-counts source =
+counts =
+    -- Before it is simplified, as there the function would be copied to where it is called.
+    countsAfter (.term >> Sequence.sequence >> Count.count)
+
+
+{-| The same as it is in the end, where what a function only looks at is lent to it, and memory is used again. One that calls itself is still there.
+-}
+countsLent : String -> Result String (List String)
+countsLent =
+    countsAfter .block
+
+
+countsAfter : (Compile.Stages -> Block.Program Counted) -> String -> Result String (List String)
+countsAfter prepare source =
     let
         name { text } =
             if text == "" then
@@ -49,11 +62,22 @@ counts source =
 
                 Release local ->
                     "-" ++ name local
+
+                Open local _ _ ->
+                    "open " ++ name local
+
+                Pass { list } ->
+                    "pass " ++ name list
+
+                Reuse _ memory _ _ ->
+                    "in " ++ name memory
+
+                Free memory ->
+                    "free " ++ name memory
     in
     stagesOf (Small.alone source)
         |> Result.mapError (List.map .message >> String.join ", ")
-        -- Before it is simplified, as there the function would be copied to where it is called.
-        |> Result.map (\{ term } -> List.head (Count.count (Sequence.sequence term)).functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
+        |> Result.map (\stages -> List.head (prepare stages).functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
 
 
 counting : Test
@@ -67,6 +91,12 @@ counting =
             \_ -> counts "f : List String -> List String\nf s =\n  case s of\n    _ :: t -> t\n    t -> t\nmain =\n  case f [ \"a\" ] of\n    [] -> \"\"\n    _ -> \"b\"" |> Expect.equal (Ok [ "", ". .", ". . +case -case", "", "", "" ])
         , test "one that nobody uses at once" <|
             \_ -> counts "f : String -> Int\nf s = 1\nmain = if f \"a\" == 1 then \"\" else \"b\"" |> Expect.equal (Ok [ "", "-s" ])
+        , test "nobody counts for a list that is only gone through" <|
+            \_ -> countsLent "f : Int -> List Int -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> f (n + x) rest\nmain = if f 0 [ 1 ] == 1 then \"\" else \"b\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
+        , test "a record that changes stays where it is" <|
+            \_ -> countsLent "f : Int -> { a : Int, b : String } -> { a : Int, b : String }\nf n r = if n == 0 then r else f (n - 1) { r | a = r.a + n }\nmain = (f 9 { a = 1, b = \"x\" }).b" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".")) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
+        , test "what is given back is not lent" <|
+            \_ -> countsLent "f : Int -> String -> String\nf n s = if n == 0 then s else f (n - 1) s\nmain = f 1 \"a\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
         ]
 
 
@@ -129,7 +159,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "aliases", "builds", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
+            [ "again", "aliases", "builds", "chains", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
         )
 
 

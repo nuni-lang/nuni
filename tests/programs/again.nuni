@@ -1,0 +1,40 @@
+module Main exposing (main)
+
+-- The same part is read twice and both are kept, so it needs two holders though its object had one.
+
+
+type alias Pair =
+    { first : String, second : String, count : Int }
+
+
+double : Int -> Pair -> Pair
+double n pair =
+    if n == 0 then
+        pair
+
+    else
+        double (n - 1) { first = pair.first, second = pair.first, count = pair.count + 1 }
+
+
+heads : List String -> List String
+heads list =
+    case list of
+        first :: _ ->
+            case list of
+                other :: rest ->
+                    first :: other :: heads rest
+
+                [] ->
+                    []
+
+        [] ->
+            []
+
+
+main : String
+main =
+    let
+        pair =
+            double 5 { first = "a" ++ String.fromInt 1, second = "b", count = 0 }
+    in
+    pair.first ++ pair.second ++ String.fromInt pair.count ++ String.concat (heads (List.map String.fromInt [ 4, 5, 6 ]))
