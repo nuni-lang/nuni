@@ -1,0 +1,50 @@
+module Main exposing (main)
+
+-- Functions that nobody knows, which got a value of several words and wait for more. They are used twice, so somebody has to count the value.
+
+
+add : ( Int, Int ) -> Int -> List Int -> String
+add =
+    if Debug.toString 1 == "1" then
+        \( a, b ) c list -> String.fromInt (a + b + c + List.length list)
+
+    else
+        \_ _ _ -> ""
+
+
+or : Maybe Int -> Int -> Int
+or =
+    if Debug.toString 1 == "1" then
+        \first second ->
+            case first of
+                Just n ->
+                    n
+
+                Nothing ->
+                    second
+
+    else
+        \_ n -> n
+
+
+main : String
+main =
+    case ( [ add ], [ or ] ) of
+        ( f :: _, g :: _ ) ->
+            let
+                some =
+                    f ( 1, 2 )
+
+                more =
+                    some 3
+
+                known =
+                    g (Just 4)
+
+                unknown =
+                    g Nothing
+            in
+            String.join " " [ some 1 [], more [ 1 ], more [ 1, 2 ], some 2 [ 7 ], String.fromInt (known 5 + known 6), String.fromInt (unknown 5 + unknown 6) ]
+
+        _ ->
+            ""
