@@ -95,6 +95,11 @@ names =
         [ test "are all different" <|
             \_ ->
                 Result.map2 (\{ functions } numbers -> (Set.toList numbers |> List.map Tuple.first |> Set.fromList |> Set.size) == List.length functions) (program [ "all xs = sum (each more xs) + sum (each less xs) + sum (each count xs)" ]) after |> Expect.equal (Ok True)
+        , test "also of copies that nothing tells apart but that one adds and the other multiplies" <|
+            \_ ->
+                program [ "all xs = sum (each (\\x -> x + 7) xs) + sum (each (\\x -> x * 7) xs)" ]
+                    |> Result.map (C.Part.named >> .functions >> List.map (.name >> .number) >> (\all -> List.length all - Set.size (Set.fromList all)))
+                    |> Expect.equal (Ok 0)
         , test "stay when there is another copy of a function" <|
             \_ -> Result.map2 (\old new -> Set.toList (Set.diff old new) |> List.length) before after |> Expect.equal (Ok 0)
         , test "and there is one" <| \_ -> Result.map2 (\old new -> Set.size new > Set.size old) before after |> Expect.equal (Ok True)
