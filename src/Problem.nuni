@@ -6,6 +6,7 @@ module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, 
 
 -}
 
+import Similar exposing (didYouMean)
 import Source exposing (Span)
 
 
@@ -15,12 +16,13 @@ type alias Problem =
     { kind : Kind, span : Span, message : String, more : List Detail }
 
 
-{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`.
+{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`. `Replaces` has what may have been meant instead of what stands at the place of the problem.
 -}
 type Detail
     = Says String
     | Shows String
     | Advises String
+    | Replaces (List String)
 
 
 {-| One of which there is no more to say.
@@ -403,6 +405,9 @@ toString { path, source } { kind, span, message, more } =
 
                 Advises sentence ->
                     [ wrapped ("Hint: " ++ sentence), "" ]
+
+                Replaces names ->
+                    didYouMean names |> Maybe.map (\sentence -> [ wrapped ("Hint: " ++ sentence), "" ]) |> Maybe.withDefault []
     in
     [ String.padRight (80 - String.length place) '-' head ++ place
     , ""

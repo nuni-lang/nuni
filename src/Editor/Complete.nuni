@@ -1,0 +1,189 @@
+module Editor.Complete exposing (Suggestion, complete)
+
+{-| What can be written at the cursor?
+
+    greet names = List.ma
+                         ^
+
+Half a program is hardly ever right, but it is with a name at the cursor. So one is put there that nobody has, `List.ma_here`, and the module is checked again with it (`Compile.again`). The search for what the name means fails, and has to know then what would have been found instead: `Meaning.Facts.Missing`. That there are names of a `let` around, or that only a type can stand here, needs no rule of its own.
+
+After a value and a point, as in `person.na`, it is a field, and the type of the value says which there are.
+
+@docs Suggestion, complete
+
+-}
+
+import Compile exposing (Report)
+import Dict
+import Editor.Describe as Describe
+import Global exposing (Home)
+import Meaning exposing (Expression(..), Form(..), schemeToString, within)
+import Meaning.Facts exposing (Facts, Symbol(..), localTypes)
+import Meaning.Type as Type
+import Meaning.Resolve.Import exposing (qualifierOf)
+import Project exposing (Project)
+import Project.Modules exposing (importable)
+import Source exposing (Span)
+import Syntax.Word.Character exposing (isInName)
+
+
+{-| `about` is the type of a value, or a word for what has none.
+-}
+type alias Suggestion =
+    { name : String, symbol : Symbol, about : String }
+
+
+{-| All that begins with what is written before the cursor, by its name. The report is of this project, and the text is that of the module now, which can be newer.
+-}
+complete : Project -> Report -> Home -> String -> Int -> List Suggestion
+complete project report home text place =
+    let
+        word =
+            wordAt text place
+
+        begun =
+            String.slice word.from place text
+
+        -- Where a name with a small letter would be a new one, only one with a capital can be meant.
+        attempts =
+            if begun == "" then
+                [ "x_here", "X_here" ]
+
+            else
+                [ begun ++ "_here" ]
+
+        try name =
+            let
+                source =
+                    Source.change [ { span = word, text = name } ] text
+            in
+            suggestions project home { from = word.from, to = word.from + String.length name } (Compile.again project home source report)
+    in
+    firstOf try attempts
+        |> List.filter (\{ name } -> String.startsWith (String.toLower begun) (String.toLower name))
+        |> List.sortBy .name
+
+
+firstOf : (a -> List b) -> List a -> List b
+firstOf try attempts =
+    case attempts of
+        [] ->
+            []
+
+        first :: others ->
+            case try first of
+                [] ->
+                    firstOf try others
+
+                found ->
+                    found
+
+
+{-| The word that the cursor is in, or behind.
+-}
+wordAt : String -> Int -> Span
+wordAt text place =
+    let
+        before =
+            String.left place text |> String.toList |> List.reverse |> List.takeWhile isInName
+
+        after =
+            String.dropLeft place text |> String.toList |> List.takeWhile isInName
+    in
+    { from = place - List.length before, to = place + List.length after }
+
+
+{-| What can stand in the place of the name that was put here.
+-}
+suggestions : Project -> Home -> Span -> Report -> List Suggestion
+suggestions project home span report =
+    let
+        isIt other =
+            other.to == span.to
+    in
+    case ( Dict.get home report.facts, Describe.moduleOf report home ) of
+        ( Just facts, Just { file, imports } ) ->
+            case ( List.find (.name >> .span >> isIt) file.tree.imports, List.find (.span >> isIt) facts.missing ) of
+                ( Just _, _ ) ->
+                    importable project home |> List.map (ofModule { package = "", name = "" })
+
+                ( _, Just missing ) ->
+                    named report facts (missing.instead ())
+                        ++ -- What stands behind a point is no module.
+                            (if missing.span == span then
+                                List.map (\use -> ofModule use.home (qualifierOf use)) imports
+
+                             else
+                                []
+                            )
+
+                _ ->
+                    fields facts span
+
+        _ ->
+            []
+
+
+ofModule : Home -> String -> Suggestion
+ofModule home name =
+    { name = name, symbol = Module home, about = "module" }
+
+
+{-| These names, each with its type.
+-}
+named : Report -> Facts -> List ( String, Symbol ) -> List Suggestion
+named report facts all =
+    let
+        locals =
+            localTypes facts.program
+
+        about symbol =
+            case symbol of
+                Within { number } ->
+                    Dict.get number locals |> Maybe.map schemeToString |> Maybe.withDefault ""
+
+                Type _ ->
+                    "type"
+
+                Class _ ->
+                    "class"
+
+                _ ->
+                    Describe.typeOf report symbol |> Maybe.withDefault ""
+    in
+    List.map (\( name, symbol ) -> { name = name, symbol = symbol, about = about symbol }) all
+
+
+{-| The fields of the value before the point, if this is the name after one.
+-}
+fields : Facts -> Span -> List Suggestion
+fields { program } span =
+    let
+        accessed ((Expression _ form) as whole) =
+            case form of
+                Access (Expression { type_ } _) field ->
+                    if field.span == span then
+                        fieldsOf type_
+
+                    else
+                        List.concatMap accessed (within whole)
+
+                _ ->
+                    List.concatMap accessed (within whole)
+
+        fieldsOf type_ =
+            case Type.shape type_ of
+                Type.Record all rest ->
+                    all ++ (Maybe.map fieldsOf rest |> Maybe.withDefault [])
+
+                _ ->
+                    []
+
+        -- If the type of a value is still open, it has got the field that was put here.
+        isNew ( name, _ ) =
+            String.length name == span.to - span.from && String.endsWith "_here" name
+    in
+    List.concat program.groups
+        |> List.concatMap (.body >> accessed)
+        |> List.filter (not << isNew)
+        |> List.map (\( name, type_ ) -> { name = name, symbol = Field name, about = Type.toString type_ })

@@ -5,7 +5,7 @@ import Dict
 import Expect
 import Problem
 import Project exposing (Package)
-import Project.Check exposing (Outcome(..), check)
+import Project.Check exposing (Learned, Outcome(..), check)
 import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
 import State
@@ -145,7 +145,7 @@ modules =
         ]
 
 
-{-| What becomes of these modules, if those named first have a mistake that is found when they are checked. An accepted module is known by its full name, and each says what it was given for its imports, without those of the library. The second list has the modules that were checked.
+{-| What becomes of these modules, if those named first have a mistake that is found when they are checked. An accepted module is known by its full name, and each says what it was given for its imports, without those of the library. The second list has the modules that were looked at.
 -}
 outcomesOf : List String -> List ( String, String ) -> ( List String, List String )
 outcomesOf bad files =
@@ -153,17 +153,19 @@ outcomesOf bad files =
         fullName home =
             home.package ++ ":" ++ home.name
 
-        one : Module -> List ( Project.Modules.Import, ( String, List String ) ) -> State.State (List String) (Result (List Problem.Problem) ( String, List String ))
+        one : Module -> List ( Project.Modules.Import, ( String, List String ) ) -> State.State (List String) (Learned ( String, List String ))
         one { home } imports =
             do
                 State.change (\before -> before ++ [ fullName home ])
                 State.succeed
-                    (if List.member home.name bad then
-                        Err [ Problem.problem Problem.TypeMismatch { from = 5, to = 6 } "" ]
+                    { problems =
+                        if List.member home.name bad then
+                            [ Problem.problem Problem.TypeMismatch { from = 5, to = 6 } "" ]
 
-                     else
-                        Ok ( fullName home, List.map (\( use, ( given, _ ) ) -> use.written.name.text ++ "=" ++ given) imports |> List.filter (not << String.contains "nuni/core") )
-                    )
+                        else
+                            []
+                    , found = ( fullName home, List.map (\( use, ( given, _ ) ) -> use.written.name.text ++ "=" ++ given) imports |> List.filter (not << String.contains "nuni/core") )
+                    }
 
         said ( module_, outcome ) =
             case outcome of
@@ -193,26 +195,28 @@ outcomes =
             \_ ->
                 outcomesOf [] [ ( "M", "import B\nimport A" ), ( "A", "import B" ), ( "B", "" ) ]
                     |> Expect.equal ( [ "accepted p:B", "accepted p:A B=p:B", "accepted p:M B=p:B A=p:A" ], [ "p:B", "p:A", "p:M" ] )
-        , test "one that needs a wrong one is not checked, nor one that needs that" <|
+        , test "of one that needs a wrong one no mistake is told, nor of one that needs that, but all are looked at" <|
             \_ ->
                 outcomesOf [ "Bad", "M" ] [ ( "M", "import A" ), ( "A", "import Bad" ), ( "Bad", "" ), ( "C", "" ) ]
-                    |> Expect.equal ( [ "rejected p:Bad 4001@5", "blocked p:A 2006@30", "blocked p:M 2006@30", "accepted p:C" ], [ "p:Bad", "p:C" ] )
+                    |> Expect.equal ( [ "rejected p:Bad 4001@5", "blocked p:A 2006@30", "blocked p:M 2006@30", "accepted p:C" ], [ "p:Bad", "p:A", "p:M", "p:C" ] )
         , test "a note for each module, at its first import" <|
             \_ ->
                 outcomesOf [ "Bad", "Worse" ] [ ( "M", "import Worse\nimport Bad\nimport Worse as W" ), ( "Bad", "" ), ( "Worse", "" ) ]
-                    |> Expect.equal ( [ "rejected p:Worse 4001@5", "rejected p:Bad 4001@5", "blocked p:M 2006@30 2006@43" ], [ "p:Worse", "p:Bad" ] )
+                    |> Expect.equal ( [ "rejected p:Worse 4001@5", "rejected p:Bad 4001@5", "blocked p:M 2006@30 2006@43" ], [ "p:Worse", "p:Bad", "p:M" ] )
         , test "the syntax of an imported module" <|
-            \_ -> outcomesOf [] [ ( "M", "import A" ), ( "A", "y = (" ) ] |> Expect.equal ( [ "rejected p:A 1001@29", "blocked p:M 2006@30" ], [] )
+            \_ -> outcomesOf [] [ ( "M", "import A" ), ( "A", "y = (" ) ] |> Expect.equal ( [ "rejected p:A 1001@29", "blocked p:M 2006@30" ], [ "p:A", "p:M" ] )
+        , test "one with a mistake in its syntax makes no cycle" <|
+            \_ -> outcomesOf [] [ ( "M", "import A" ), ( "A", "import M\ny = (" ) ] |> Expect.equal ( [ "rejected p:A 1001@38", "blocked p:M 2006@30" ], [ "p:A", "p:M" ] )
         , test "what is wrong with its own imports is told, and no note" <|
-            \_ -> outcomesOf [ "Bad" ] [ ( "M", "import Bad\nimport No" ), ( "Bad", "" ) ] |> Expect.equal ( [ "rejected p:Bad 4001@5", "rejected p:M 2001@41" ], [ "p:Bad" ] )
+            \_ -> outcomesOf [ "Bad" ] [ ( "M", "import Bad\nimport No" ), ( "Bad", "" ) ] |> Expect.equal ( [ "rejected p:Bad 4001@5", "rejected p:M 2001@41" ], [ "p:Bad", "p:M" ] )
         , test "an import that nobody wrote is told at the name of the module" <|
-            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "" ) ] |> Expect.equal ( [ "blocked p:M 2006@7" ], [] )
+            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "" ) ] |> Expect.equal ( [ "blocked p:M 2006@7" ], [ "p:M" ] )
         , test "and where it is written, if it is" <|
-            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "import Tuple" ) ] |> Expect.equal ( [ "blocked p:M 2006@30" ], [] )
-        , test "in a cycle, nothing is checked" <|
+            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "import Tuple" ) ] |> Expect.equal ( [ "blocked p:M 2006@30" ], [ "p:M" ] )
+        , test "in a cycle, nothing is looked at" <|
             \_ -> outcomesOf [] [ ( "M", "import M" ), ( "A", "" ) ] |> Expect.equal ( [ "circular p:M 2005@30" ], [] )
         , test "a module with the name of one that all import is not read" <|
-            \_ -> outcomesOf [] [ ( "List", "y = (" ) ] |> Expect.equal ( [ "blocked p:List" ], [] )
+            \_ -> outcomesOf [] [ ( "List", "y = (" ) ] |> Expect.equal ( [ "blocked p:List" ], [ "p:List" ] )
         ]
 
 

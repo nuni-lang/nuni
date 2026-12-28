@@ -1,4 +1,4 @@
-module Compile exposing (check, Report, Checked, mistakes, unused, compile, stages, Stages)
+module Compile exposing (check, Report, Checked, mistakes, unused, again, compile, stages, Stages)
 
 {-| The whole compiler on one page.
 
@@ -38,7 +38,7 @@ A text becomes a program in C by going from one language to the next. Each has a
 
 # Checking
 
-@docs check, Report, Checked, mistakes
+@docs check, Report, Checked, mistakes, again
 
 
 # Translating
@@ -57,14 +57,15 @@ import Block.Refill
 import Block.Reuse
 import Block.Sequence
 import C
-import Dict
-import Global exposing (Global)
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
 import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Declared exposing (Declared, none)
 import Meaning.Derive
 import Meaning.Infer.Given exposing (synonyms)
 import Meaning.Exposed exposing (Exposed)
+import Meaning.Facts exposing (Facts)
 import Meaning.Infer
 import Meaning.Infer.Kinds
 import Meaning.Kind exposing (taking)
@@ -74,7 +75,7 @@ import Meaning.Resolve
 import Meaning.Resolve.Unused exposing (Unused)
 import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
-import Project.Check exposing (Outcome(..))
+import Project.Check exposing (Learned, Outcome(..))
 import Project.Modules exposing (Import, Module)
 import Runtime exposing (Part)
 import State exposing (State(..))
@@ -87,10 +88,10 @@ import Term.Specialize
 -- CHECKING
 
 
-{-| What became of each module, and all that they declare.
+{-| What became of each module, all that they declare, and what was learned about each, also about those with mistakes.
 -}
 type alias Report =
-    { modules : List ( Module, Outcome Checked ), declared : Declared }
+    { modules : List ( Module, Outcome Checked ), declared : Declared, facts : Dict Home Facts }
 
 
 {-| A module without mistakes: what others can name of it, what it does, and what it imports for nothing.
@@ -103,51 +104,109 @@ type alias Checked =
 check : Project -> Report
 check project =
     let
-        ( modules, declared ) =
-            State.run { none | kinds = Dict.singleton Global.list (taking 1) } (Project.Check.check one project)
+        ( modules, { declared, facts } ) =
+            State.run { declared = { none | kinds = Dict.singleton Global.list (taking 1) }, facts = Dict.empty } (Project.Check.check one project)
     in
-    { modules = modules, declared = declared }
+    { modules = modules, declared = declared, facts = facts }
 
 
-{-| One module, whose syntax and imports are right.
+{-| What is known of the modules that were looked at so far.
+-}
+type alias Known =
+    { declared : Declared, facts : Dict Home Facts }
+
+
+{-| What the report would be if a module of the project had this text, without another look at the others.
+
+Somebody who writes a module asks that at each key, and what becomes of those that need it can wait. What the module declared before is still known, and what it declares now takes the place of that.
+
+-}
+again : Project -> Home -> String -> Report -> Report
+again project home text ({ modules, declared, facts } as before) =
+    let
+        exposedBy use =
+            Dict.get use.home facts |> Maybe.map (\known -> ( use, { exposed = known.exposed, program = known.program, unused = [] } ))
+
+        looked module_ =
+            State.run { declared = declared, facts = facts } (one module_ (List.filterMap exposedBy module_.imports))
+    in
+    case Project.Modules.again project home text of
+        Just module_ ->
+            let
+                ( { problems, found }, known ) =
+                    looked module_
+
+                outcome =
+                    case module_.problems ++ problems of
+                        [] ->
+                            Accepted found
+
+                        wrong ->
+                            Rejected wrong
+
+                replaced (( other, _ ) as there) =
+                    if other.home == home then
+                        ( module_, outcome )
+
+                    else
+                        there
+            in
+            { modules = List.map replaced modules, declared = known.declared, facts = known.facts }
+
+        Nothing ->
+            before
+
+
+{-| One module.
 
 Each part goes on where the one before it found a mistake, so that all are told at once. But an unknown type can seem to have values that are forgotten, so the types have to be right before we ask what is covered.
 
 -}
-one : Module -> List ( Import, Checked ) -> State Declared (Result (List Problem) Checked)
+one : Module -> List ( Import, Checked ) -> State Known (Learned Checked)
 one { home, file } imports =
     State
         (\before ->
             let
                 resolved =
-                    Meaning.Resolve.resolve home before (List.map (Tuple.mapSecond .exposed) imports) file.tree
+                    Meaning.Resolve.resolve home before.declared (List.map (Tuple.mapSecond .exposed) imports) file.tree
 
                 kinds =
-                    Meaning.Infer.Kinds.check before resolved.program
+                    Meaning.Infer.Kinds.check before.declared resolved.program
 
                 derived =
                     Meaning.Derive.derive home (synonyms kinds.program.aliases kinds.declared) kinds.program
 
                 { program, declared, problems } =
                     Meaning.Infer.infer file.source derived.declared derived.program
+
+                wrong =
+                    firstOf
+                        [ \_ -> List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems)
+                        , \_ -> Meaning.Cover.check program
+                        , \_ -> Meaning.Main.check home program
+                        ]
             in
-            ( do
-                without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems))
-                without (Meaning.Cover.check program)
-                without (Meaning.Main.check home program)
-                Ok { exposed = resolved.exposed, program = program, unused = Meaning.Resolve.Unused.unused file.source resolved.used file.tree.imports }
-            , declared
+            ( { problems = wrong, found = { exposed = resolved.exposed, program = program, unused = Meaning.Resolve.Unused.unused file.source resolved.used file.tree.imports } }
+            , { declared = declared, facts = Dict.insert home { occurrences = resolved.occurrences, missing = resolved.missing, exposed = resolved.exposed, program = program } before.facts }
             )
         )
 
 
-without : List Problem -> Result (List Problem) ()
-without problems =
-    if List.isEmpty problems then
-        Ok ()
+{-| The first of these that finds something.
+-}
+firstOf : List (() -> List Problem) -> List Problem
+firstOf looks =
+    case looks of
+        [] ->
+            []
 
-    else
-        Err problems
+        look :: others ->
+            case look () of
+                [] ->
+                    firstOf others
+
+                problems ->
+                    problems
 
 
 {-| What is wrong, with the module where it is. A module that was not checked because of another has nothing wrong.

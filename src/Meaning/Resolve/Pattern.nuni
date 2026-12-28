@@ -10,8 +10,9 @@ import Dict
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, report, tell)
+import Meaning.Facts as Facts
+import Meaning.Resolve.Import exposing (Meant(..), choices, ambiguous, find, unknown)
+import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, miss, note, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..), advised, problem)
 import Source exposing (Span)
@@ -51,6 +52,7 @@ pattern scope (Syntax.Pattern span form) =
         Syntax.Bind name ->
             do
                 made <- fresh name
+                note Facts.Defines span (Facts.Within made)
                 make (Bind made)
 
         Syntax.WholePattern n ->
@@ -60,9 +62,14 @@ pattern scope (Syntax.Pattern span form) =
             make (Match (Text text))
 
         Syntax.Construct home name parts ->
+            let
+                -- What it is applied to is not part of the name.
+                at =
+                    { span | to = span.from + String.length (qualified home name) }
+            in
             do
                 inner <- each (pattern scope) parts
-                means <- find scope.own.constructors scope.imported.constructors home name
+                means <- find Facts.ofName scope.own.constructors scope.imported.constructors { span = at, home = home, text = name }
                 case means of
                     Means (Make constructed) ->
                         let
@@ -84,8 +91,8 @@ pattern scope (Syntax.Pattern span form) =
 
                     Unknown ->
                         do
-                            -- What it is applied to is not wrong.
-                            unknown UnknownConstructor { from = span.from, to = span.from + String.length (qualified home name) } "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
+                            miss at (\_ -> choices Facts.ofName scope.own.constructors scope.imported.constructors home)
+                            unknown UnknownConstructor at "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
                             make (Mistaken inner)
 
                     Ambiguous homes ->
@@ -129,6 +136,7 @@ pattern scope (Syntax.Pattern span form) =
 
         Syntax.RecordPattern names ->
             do
+                _ <- each (\name -> note Facts.Names name.span (Facts.Field name.text)) names
                 fields <- eachNamed (pattern scope) (List.map (\name -> ( name.text, named name )) names)
                 make (Fields fields)
 

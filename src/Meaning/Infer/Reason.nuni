@@ -97,7 +97,10 @@ explain { written, show } reason { is, wanted } =
         only message =
             { message = message, more = [ Says "It is:", Shows (show is) ] }
 
-        lacks message names =
+        also details told =
+            { told | more = told.more ++ details }
+
+        lacks message =
             { message = message
             , more =
                 [ Says
@@ -109,8 +112,10 @@ explain { written, show } reason { is, wanted } =
                             "It has " ++ String.join ", " (List.map (\name -> "`" ++ name ++ "`") has) ++ "."
                     )
                 ]
-                    ++ (List.concatMap (\name -> similar name (fieldsOf is)) names |> List.unique |> didYouMean |> Maybe.map Advises |> Maybe.map List.singleton |> Maybe.withDefault [])
             }
+
+        near name =
+            similar name (fieldsOf is)
     in
     case reason of
         Unsaid ->
@@ -229,7 +234,7 @@ explain { written, show } reason { is, wanted } =
 
         HasField name ->
             if isRecord is then
-                lacks ("This record has no field `" ++ name ++ "`") [ name ]
+                lacks ("This record has no field `" ++ name ++ "`") |> also [ Replaces (near name) ]
 
             else
                 only ("This is no record, so it has no field `" ++ name ++ "`")
@@ -240,7 +245,8 @@ explain { written, show } reason { is, wanted } =
                     missing =
                         List.filter (\name -> not (List.member name (fieldsOf is))) names
                 in
-                lacks ("The record that is changed has no field " ++ String.join " and no " (List.map (\name -> "`" ++ name ++ "`") missing)) missing
+                lacks ("The record that is changed has no field " ++ String.join " and no " (List.map (\name -> "`" ++ name ++ "`") missing))
+                    |> also (List.concatMap near missing |> List.unique |> didYouMean |> Maybe.map (\hint -> [ Advises hint ]) |> Maybe.withDefault [])
 
             else
                 only "Only a record can be changed in this way"

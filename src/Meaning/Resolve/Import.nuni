@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), find, ambiguous, unknown)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), Written, find, ambiguous, unknown, choices, qualifierOf)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, Meant, find, ambiguous, unknown
+@docs Imported, Names, imported, Meant, Written, find, ambiguous, unknown, choices, qualifierOf
 
 -}
 
@@ -22,15 +22,16 @@ import Dict exposing (Dict)
 import Global exposing (Home)
 import Meaning exposing (Name)
 import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
+import Meaning.Facts as Facts exposing (Symbol)
 import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
-import Meaning.Resolve.Naming exposing (Naming, qualified, report)
-import Problem exposing (Kind, advised, problem)
+import Meaning.Resolve.Naming exposing (Naming, note, qualified, report)
+import Problem exposing (Detail(..), Kind, problem)
 import Project.Modules exposing (Import)
-import Similar exposing (didYouMean, similar)
+import Similar exposing (similar)
 import Source exposing (Span)
 import Set
-import State exposing (State, change, each, succeed)
+import State exposing (State, change, each, optional, succeed)
 import Syntax
 
 
@@ -73,28 +74,53 @@ type Meant a
     | Ambiguous (List Home)
 
 
-{-| What this name means, with `Json` for `Json.encode`. The first argument has what the module defines itself. That comes before all else, and has nothing before its name.
+{-| A name as it is written, with `Json` for `Json.encode`.
+-}
+type alias Written =
+    { span : Span, home : Maybe String, text : String }
 
-What an import brought is noted as used.
+
+{-| What this name means. The second argument has what the module defines itself. That comes before all else, and has nothing before its name.
+
+What an import brought is noted as used, and the name as an occurrence of its symbol. What stands before the point is one of the module.
 
 -}
-find : Dict String a -> Names a -> Maybe String -> String -> State Naming (Meant a)
-find own (Names known) qualifier name =
+find : (a -> Maybe Symbol) -> Dict String a -> Names a -> Written -> State Naming (Meant a)
+find symbolOf own (Names known) { span, home, text } =
     let
         brought =
-            Dict.get ( Maybe.withDefault "" qualifier, name ) known |> Maybe.map .found |> Maybe.withDefault []
+            Dict.get ( Maybe.withDefault "" home, text ) known |> Maybe.map .found |> Maybe.withDefault []
+
+        means what =
+            do
+                case symbolOf what of
+                    Just symbol ->
+                        note Facts.Names { span | from = span.to - String.length text } symbol
+
+                    Nothing ->
+                        succeed ()
+                succeed (Means what)
+
+        isUsed from =
+            change (\naming -> { naming | used = Set.insert from naming.used })
     in
-    case ( qualifier, Dict.get name own, brought ) of
+    case ( home, Dict.get text own, brought ) of
         ( Nothing, Just found, _ ) ->
-            succeed (Means found)
+            means found
 
         ( _, _, [] ) ->
             succeed Unknown
 
-        ( _, _, [ { from, what } ] ) ->
+        ( Nothing, _, [ one ] ) ->
             do
-                change (\naming -> { naming | used = Set.insert from naming.used })
-                succeed (Means what)
+                isUsed one.from
+                means one.what
+
+        ( Just before, _, [ one ] ) ->
+            do
+                isUsed one.from
+                note Facts.Names { span | to = span.from + String.length before } (Facts.Module one.home)
+                means one.what
 
         ( _, _, several ) ->
             succeed (Ambiguous (List.map .home several))
@@ -115,7 +141,32 @@ unknown kind span what own names qualifier name =
         told =
             problem kind span ("I cannot find " ++ what ++ " `" ++ qualified qualifier name ++ "`")
     in
-    report (near own names qualifier name |> didYouMean |> Maybe.map (\hint -> advised hint told) |> Maybe.withDefault told)
+    report { told | more = [ Replaces (near own names qualifier name) ] }
+
+
+{-| All that can be written after this qualifier, or without one. The dictionary has what needs none.
+-}
+choices : (a -> Maybe Symbol) -> Dict String a -> Names a -> Maybe String -> List ( String, Symbol )
+choices symbolOf own (Names known) qualifier =
+    let
+        brought =
+            Dict.toList known
+                |> List.filterMap
+                    (\( ( before, name ), { found } ) ->
+                        if before == Maybe.withDefault "" qualifier then
+                            List.head found |> Maybe.map (\{ what } -> ( name, what ))
+
+                        else
+                            Nothing
+                    )
+    in
+    (if qualifier == Nothing then
+        Dict.toList own ++ List.filter (\( name, _ ) -> not (Dict.member name own)) brought
+
+     else
+        brought
+    )
+        |> List.filterMap (\( name, what ) -> symbolOf what |> Maybe.map (Tuple.pair name))
 
 
 {-| What somebody may have meant, if this name means nothing. That is one of just this name that needs that of its module before it, or else one that is written nearly the same. The first argument has what can be written there without a module.
@@ -174,6 +225,15 @@ imported imports =
         isDisplaced use =
             use.isDefault && List.member (qualifierOf use) taken
 
+        named use =
+            if use.isDefault then
+                succeed Nothing
+
+            else
+                do
+                    note Facts.Names use.written.name.span (Facts.Module use.home)
+                    optional (\{ span } -> note Facts.Names span (Facts.Module use.home)) use.written.alias
+
         bring ( use, exposed ) =
             let
                 qualified =
@@ -207,6 +267,7 @@ imported imports =
                         succeed (\before -> List.foldl (\step -> step) (qualified before) steps)
     in
     do
+        _ <- each (Tuple.first >> named) imports
         steps <- each bring imports
         succeed (List.foldl (\step before -> step before) { types = none, classes = none, constructors = none, values = none, operators = none } steps)
 

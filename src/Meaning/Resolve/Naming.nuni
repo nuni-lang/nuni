@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, start, tell, report, once, fresh, largeTuple
+    ( Naming, note, miss, start, tell, report, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, start, tell, report, once, fresh, largeTuple
+@docs Naming, start, note, miss, tell, report, once, fresh, largeTuple
 
 
 # Words for messages
@@ -19,6 +19,7 @@ module Meaning.Resolve.Naming exposing
 
 import Dict
 import Meaning exposing (Local)
+import Meaning.Facts exposing (Missing, Occurrence, Role, Symbol)
 import Problem exposing (Kind(..), Problem, problem, advised)
 import Set exposing (Set)
 import Source exposing (Span)
@@ -29,13 +30,27 @@ import Syntax
 {-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the places of what brought the names that were used (`Meaning.Resolve.Import`).
 -}
 type alias Naming =
-    { next : Int, problems : List Problem, used : Set Int }
+    { next : Int, problems : List Problem, used : Set Int, occurrences : List Occurrence, missing : List Missing }
 
 
 {-| -}
 start : Naming
 start =
-    { next = 0, problems = [], used = Set.empty }
+    { next = 0, problems = [], used = Set.empty, occurrences = [], missing = [] }
+
+
+{-| Writes down that this thing is defined or named here.
+-}
+note : Role -> Span -> Symbol -> State Naming ()
+note role span symbol =
+    change (\naming -> { naming | occurrences = { span = span, symbol = symbol, role = role } :: naming.occurrences })
+
+
+{-| Writes down what can be written in the place of a name that means nothing.
+-}
+miss : Span -> (() -> List ( String, Symbol )) -> State Naming ()
+miss span instead =
+    change (\naming -> { naming | missing = { span = span, instead = instead } :: naming.missing })
 
 
 {-| -}

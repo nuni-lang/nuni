@@ -12,7 +12,9 @@ other names.
 import Dict
 import Meaning exposing (Name(..))
 import Meaning.Exposed as Exposed exposing (Exposed)
-import Meaning.Resolve.Naming exposing (Naming, report, tell)
+import Meaning.Facts as Facts
+import Meaning.Operator exposing (functionOf)
+import Meaning.Resolve.Naming exposing (Naming, note, report, tell)
 import Problem exposing (Kind(..), advised, problem)
 import Set exposing (Set)
 import State exposing (State, each, succeed)
@@ -60,6 +62,13 @@ entry whose all written =
                 notThere whose all name
                 succeed nothing
 
+        named name symbol =
+            if whose == OfEveryModule then
+                succeed ()
+
+            else
+                note Facts.Names name.span symbol
+
         typeWith choose name =
             case Dict.get name.text all.types of
                 Just known ->
@@ -71,11 +80,13 @@ entry whose all written =
                             else
                                 choose known.constructors
                     in
-                    succeed
-                        { nothing
-                            | types = Dict.singleton name.text { known | constructors = chosen }
-                            , constructors = Dict.filter (\constructor _ -> List.member constructor chosen) all.constructors
-                        }
+                    do
+                        named name (Facts.Type known.global)
+                        succeed
+                            { nothing
+                                | types = Dict.singleton name.text { known | constructors = chosen }
+                                , constructors = Dict.filter (\constructor _ -> List.member constructor chosen) all.constructors
+                            }
 
                 Nothing ->
                     missing name
@@ -89,7 +100,9 @@ entry whose all written =
                         succeed nothing
 
                 Just value ->
-                    succeed { nothing | values = Dict.singleton name.text value }
+                    do
+                        _ <- State.optional (named name) (Facts.ofName value)
+                        succeed { nothing | values = Dict.singleton name.text value }
 
                 Nothing ->
                     missing name
@@ -97,7 +110,9 @@ entry whose all written =
         Syntax.ExposedOperator name ->
             case Dict.get name.text all.operators of
                 Just operator ->
-                    succeed { nothing | operators = Dict.singleton name.text operator }
+                    do
+                        _ <- State.optional (named name) (Facts.ofName (functionOf operator.effect))
+                        succeed { nothing | operators = Dict.singleton name.text operator }
 
                 Nothing ->
                     missing name
@@ -105,7 +120,9 @@ entry whose all written =
         Syntax.ExposedType name ->
             case Dict.get name.text all.classes of
                 Just class ->
-                    succeed { nothing | classes = Dict.singleton name.text class }
+                    do
+                        named name (Facts.Class class.global)
+                        succeed { nothing | classes = Dict.singleton name.text class }
 
                 Nothing ->
                     typeWith (\_ -> []) name
@@ -132,6 +149,7 @@ entry whose all written =
 
                         else
                             succeed ()
+                        named name (Facts.Class class.global)
                         succeed { nothing | classes = Dict.singleton name.text class, values = methods }
 
 

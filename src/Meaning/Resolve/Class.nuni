@@ -11,9 +11,10 @@ import Global exposing (Global, Home)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Class exposing (implementation, methodOf)
+import Meaning.Facts as Facts
 import Meaning.Resolve.Expression as Expression
 import Meaning.Resolve.Import exposing (Meant(..), find)
-import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, report, tell)
+import Meaning.Resolve.Naming exposing (Naming, note, once, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Meaning.Resolve.Type exposing (Known, classNamed, context, longEnough, partial, signature)
 import Problem exposing (Kind(..), advised, problem)
@@ -166,6 +167,7 @@ methodsOf found { head, methods } =
     do
         _ <- each (\{ name } -> tell NoMethod name.span ("`" ++ found.name.name ++ "` has no method `" ++ name.text ++ "`")) wrong
         once MethodTwice "method" (List.map .name right)
+        _ <- each (\{ name } -> note Facts.Names name.span (Facts.Method found.name name.text)) right
         case List.filter isMissing found.methods of
             [] ->
                 succeed ()
@@ -191,7 +193,8 @@ headOf known ((Syntax.Type span form) as written) =
 
         Syntax.Named home name arguments ->
             do
-                means <- find known.own known.imported.types home name
+                -- `partial` finds it once more, and that is what writes it down.
+                means <- find (\_ -> Nothing) known.own known.imported.types { span = span, home = home, text = name }
                 case ( means, distinctVariables arguments ) of
                     ( Means { isAlias, global, parameters }, areDistinct ) ->
                         if isAlias then

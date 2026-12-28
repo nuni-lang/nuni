@@ -1,5 +1,5 @@
 module Project exposing
-    ( Project, Package, Source, alone, moduleName
+    ( Project, Package, Source, alone, moduleName, withText
     , core, testing, defaults, isDefault, mistakes, nameHere
     )
 
@@ -7,7 +7,7 @@ module Project exposing
 
 This is what goes into the compiler. Whoever makes one has read the files, and nothing after it does.
 
-@docs Project, Package, Source, alone, moduleName
+@docs Project, Package, Source, alone, moduleName, withText
 
 
 # The library
@@ -23,6 +23,7 @@ This is what goes into the compiler. Whoever makes one has read the files, and n
 
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
+import Global exposing (Home)
 import Project.Manifest exposing (Dependency, Manifest, isModuleName)
 import Syntax
 import Syntax.Parse
@@ -62,6 +63,28 @@ alone library path content =
         }
     , packages = library
     }
+
+
+{-| The project, if a module of it had this text.
+-}
+withText : Home -> String -> Project -> Project
+withText home text project =
+    let
+        inSource source =
+            if source.name == home.name then
+                { source | content = Bytes.fromString text }
+
+            else
+                source
+
+        inPackage package =
+            { package | sources = List.map inSource package.sources }
+    in
+    if project.root.manifest.name == home.package then
+        { project | root = inPackage project.root }
+
+    else
+        { project | packages = Dict.update home.package (Maybe.map inPackage) project.packages }
 
 
 {-| The name of the module in the file under this path in a source directory, if it can be one: `A/B.nuni` is `A.B`.

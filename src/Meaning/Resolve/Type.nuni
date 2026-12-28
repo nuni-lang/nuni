@@ -13,8 +13,9 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Exposed exposing (KnownClass, KnownType)
 import Meaning.Known exposing (tuple)
-import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, plural, qualified, tell)
+import Meaning.Facts as Facts
+import Meaning.Resolve.Import exposing (Imported, Meant(..), choices, ambiguous, find, unknown)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, miss, note, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
 import State exposing (State, each, eachNamed, optional, succeed)
@@ -229,6 +230,9 @@ type Place
 inPlace : Known -> Maybe (List String) -> Place -> Syntax.Type -> State Naming Annotation
 inPlace known variables place (Syntax.Type span form) =
     let
+        typeOf =
+            .global >> Facts.Type >> Just
+
         again =
             inPlace known variables Complete
 
@@ -286,7 +290,7 @@ inPlace known variables place (Syntax.Type span form) =
         Syntax.Named home name arguments ->
             do
                 found <- each (inPlace known variables Partial) arguments
-                means <- find known.own known.imported.types home name
+                means <- find typeOf known.own known.imported.types { span = wordAt span (qualified home name), home = home, text = name }
                 case means of
                     Means { isAlias, global, parameters } ->
                         if isAlias && parameters == List.length arguments then
@@ -300,6 +304,7 @@ inPlace known variables place (Syntax.Type span form) =
 
                     Unknown ->
                         do
+                            miss (wordAt span (qualified home name)) (\_ -> choices typeOf known.own known.imported.types home)
                             unknown UnknownType (wordAt span (qualified home name)) "a type" (Dict.keys known.own) known.imported.types home name
                             make Unclear
 
@@ -318,6 +323,7 @@ inPlace known variables place (Syntax.Type span form) =
         Syntax.RecordType extended fields ->
             do
                 once FieldTwice "field" (List.map Tuple.first fields)
+                _ <- each (\( name, _ ) -> note Facts.Names name.span (Facts.Field name.text)) fields
                 rest <- optional (\variable -> again (Syntax.Type variable.span (Syntax.TypeVariable variable.text []))) extended
                 found <- eachNamed again (List.map (Tuple.mapFirst .text) fields)
                 make (RecordType found rest)
@@ -429,15 +435,20 @@ variableIn (Syntax.Type _ form) =
 {-| The class of this name, if there is one, or else that is told.
 -}
 classNamed : Known -> Syntax.ClassName -> State Naming (Maybe KnownClass)
-classNamed known { span, home, text } =
+classNamed known ({ span, home, text } as written) =
+    let
+        classOf =
+            .global >> Facts.Class >> Just
+    in
     do
-        means <- find known.classes known.imported.classes home text
+        means <- find classOf known.classes known.imported.classes written
         case means of
             Means class ->
                 succeed (Just class)
 
             Unknown ->
                 do
+                    miss span (\_ -> choices classOf known.classes known.imported.classes home)
                     unknown UnknownClass span "a class" (Dict.keys known.classes) known.imported.classes home text
                     succeed Nothing
 

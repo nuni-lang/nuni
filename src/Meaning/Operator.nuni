@@ -1,4 +1,4 @@
-module Meaning.Operator exposing (Operator, Effect(..), tree, Tree(..), clash)
+module Meaning.Operator exposing (Operator, Effect(..), functionOf, tree, Tree(..), clash)
 
 {-| Which operands belong to which operator.
 
@@ -8,10 +8,11 @@ module Meaning.Operator exposing (Operator, Effect(..), tree, Tree(..), clash)
     a ++ b ++ c     a ++ (b ++ c)       right
     a == b == c     nobody knows        neither
 
-@docs Operator, Effect, tree, Tree, clash
+@docs Operator, Effect, functionOf, tree, Tree, clash
 
 -}
 
+import Global
 import Meaning exposing (Name(..))
 import Syntax exposing (Side(..))
 import Syntax.Operator exposing (Strength)
@@ -28,6 +29,21 @@ type Effect
     = Function Name
     | And
     | Or
+
+
+{-| An operator as a function, which gets both operands computed.
+-}
+functionOf : Effect -> Name
+functionOf effect =
+    case effect of
+        Function name ->
+            name
+
+        And ->
+            Top Global.and
+
+        Or ->
+            Top Global.or
 
 
 {-| -}

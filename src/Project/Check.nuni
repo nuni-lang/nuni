@@ -1,22 +1,23 @@
-module Project.Check exposing (Outcome(..), check)
+module Project.Check exposing (Outcome(..), Learned, check)
 
 {-| Checks the modules of a project one after the other, each with what is known of those it imports.
 
     B       has a mistake       Rejected
-    A       imports B           Blocked, and is not looked at
+    A       imports B           Blocked, and nothing is told of it
     Main    imports nothing     Accepted
 
-If `A` were checked nevertheless, what is wrong with `B` would be told once more, in other words and in a place where nobody can mend it. So there a note says which module to look at.
+What is wrong with `B` would be told once more in `A`, in other words and in a place where nobody can mend it. So there a note says which module to look at.
 
-@docs Outcome, check
+@docs Outcome, Learned, check
 
 -}
 
-import Dict exposing (Dict)
+import Dict
 import Global exposing (Home)
 import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Modules exposing (Import, Module, inOrder)
+import Set exposing (Set)
 import State exposing (State, succeed)
 
 
@@ -32,69 +33,71 @@ type Outcome a
     | Circular (List Problem)
 
 
-{-| The outcome of each module, each after those it imports. The first argument checks one, and is only asked if all that it imports was accepted.
+{-| What was learned about a module, and what is wrong with it.
 -}
-check : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> Project -> State s (List ( Module, Outcome a ))
+type alias Learned a =
+    { problems : List Problem, found : a }
+
+
+{-| The outcome of each module, each after those it imports. The first argument looks at one.
+
+It looks at all of them, as an editor asks about modules with mistakes too, and about those that need them. But of a module that builds on a mistake nobody can say what is wrong, so then that is not told.
+
+-}
+check : (Module -> List ( Import, a ) -> State s (Learned a)) -> Project -> State s (List ( Module, Outcome a ))
 check one project =
     let
-        go known done rest =
+        go known accepted done rest =
             case rest of
                 [] ->
                     succeed (List.reverse done)
 
                 next :: others ->
                     do
-                        outcome <- outcomeOf one known next
-                        go
-                            (case outcome of
-                                Accepted found ->
-                                    Dict.insert next.home found known
+                        learned <- one next (List.filterMap (\use -> Dict.get use.home known |> Maybe.map (Tuple.pair use)) next.imports)
+                        let
+                            outcome =
+                                outcomeOf accepted next learned
 
-                                _ ->
-                                    known
-                            )
-                            (( next, outcome ) :: done)
-                            others
+                            right =
+                                case outcome of
+                                    Accepted _ ->
+                                        Set.insert next.home accepted
+
+                                    _ ->
+                                        accepted
+                        go (Dict.insert next.home learned.found known) right (( next, outcome ) :: done) others
     in
     case inOrder project of
         Ok modules ->
-            go Dict.empty [] modules
+            go Dict.empty Set.empty [] modules
 
         Err circular ->
             succeed (List.map (\member -> ( member, Circular member.problems )) circular)
 
 
-{-| `known` has the modules that were accepted. What is wrong with the imports of a module itself is more than a note, and comes first.
+{-| `accepted` are the modules without mistakes. What is wrong with the imports of a module itself is more than a note, and comes first.
 -}
-outcomeOf : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> Dict Home a -> Module -> State s (Outcome a)
-outcomeOf one known next =
+outcomeOf : Set Home -> Module -> Learned a -> Outcome a
+outcomeOf accepted next { problems, found } =
     let
-        found =
-            List.filterMap (\use -> Dict.get use.home known |> Maybe.map (Tuple.pair use)) next.imports
-
         missing =
-            List.filter (\use -> not (Dict.member use.home known)) next.imports
+            List.filter (\use -> not (Set.member use.home accepted)) next.imports
     in
     if not next.isRead then
-        succeed (Blocked [])
+        Blocked []
 
     else if not (List.isEmpty next.problems) then
-        succeed (Rejected next.problems)
+        Rejected next.problems
 
     else if not (List.isEmpty missing) then
-        succeed (Blocked (notes missing))
+        Blocked (notes missing)
+
+    else if List.isEmpty problems then
+        Accepted found
 
     else
-        do
-            result <- one next found
-            succeed
-                (case result of
-                    Ok accepted ->
-                        Accepted accepted
-
-                    Err problems ->
-                        Rejected problems
-                )
+        Rejected problems
 
 
 {-| One for each module, at the first `import` of it. An import that is written nowhere is at the name of the module, which says less, so it is only taken if there is no other.

@@ -14,16 +14,17 @@ import Global
 import Graph exposing (Group(..))
 import Impossible exposing (impossible)
 import Meaning exposing (..)
-import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
+import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..), functionOf)
+import Meaning.Facts as Facts exposing (Symbol)
 import Meaning.Known exposing (boolean, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, report, tell)
+import Meaning.Resolve.Import exposing (Meant(..), choices, ambiguous, find, unknown)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, miss, note, once, report, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, enter)
 import Meaning.Resolve.Type exposing (annotated)
 import Problem exposing (Kind(..), advised, problem)
 import Source exposing (Span)
-import State exposing (State, each, eachNamed, succeed)
+import State exposing (State, each, eachNamed, optional, succeed)
 import Syntax
 import Syntax.Word.Character exposing (isCapital)
 
@@ -82,6 +83,7 @@ local scope span bindings inner =
             case ( binding, form ) of
                 ( Syntax.Defined written, Bind name ) ->
                     do
+                        _ <- optional (\above -> note Facts.Names above.name.span (Facts.Within name)) written.annotation
                         about <- annotated scope.types scope.variables written
                         definition inside name about written.equation |> State.map Defines
 
@@ -265,8 +267,8 @@ expression scope (Syntax.Expression span form) =
                 given <- each again arguments
                 case ( called, given ) of
                     -- `.x point` is `point.x`.
-                    ( Expression place (Accessor field), [ value ] ) ->
-                        make (Access value { name = field, span = place })
+                    ( Expression place (Accessor name), [ value ] ) ->
+                        make (Access value { name = name, span = place })
 
                     _ ->
                         make (Call called given)
@@ -319,12 +321,15 @@ expression scope (Syntax.Expression span form) =
                 known <- operator scope { span = span, text = text }
                 make (Maybe.map (.effect >> functionOf >> Use) known |> Maybe.withDefault Mistake)
 
-        Syntax.Accessor { text } ->
-            make (Accessor text)
+        Syntax.Accessor name ->
+            do
+                field name
+                make (Accessor name.text)
 
         Syntax.Access value name ->
             do
                 found <- again value
+                field name
                 make (Access found { name = name.text, span = name.span })
 
         Syntax.Do before last ->
@@ -363,8 +368,8 @@ expression scope (Syntax.Expression span form) =
 fieldsIn : Scope -> List Syntax.Field -> State Naming (List ( String, Named ))
 fieldsIn scope fields =
     let
-        parts field =
-            case field of
+        parts written =
+            case written of
                 Syntax.Assigned name value ->
                     ( name, value )
 
@@ -373,7 +378,13 @@ fieldsIn scope fields =
     in
     do
         once FieldTwice "field" (List.map (parts >> Tuple.first) fields)
+        _ <- each (parts >> Tuple.first >> field) fields
         eachNamed (expression scope) (List.map (parts >> Tuple.mapFirst .text) fields)
+
+
+field : Syntax.Name -> State Naming ()
+field { span, text } =
+    note Facts.Names span (Facts.Field text)
 
 
 branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )
@@ -390,26 +401,31 @@ branch scope ( wanted, body ) =
 variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Signature))
 variable scope span home name =
     let
+        written =
+            { span = span, home = home, text = name }
+
         isConstructor =
             String.any isCapital (String.left 1 name)
 
         found =
             case ( isConstructor, home, Dict.get name scope.locals ) of
                 ( True, _, _ ) ->
-                    find scope.own.constructors scope.imported.constructors home name
+                    find Facts.ofName scope.own.constructors scope.imported.constructors written
 
                 ( False, Just before, _ ) ->
                     if scope.isOfNuni && String.startsWith "Nuni.Kernel." before then
                         succeed (Means (Kernel (String.dropLeft (String.length "Nuni.Kernel.") before ++ "." ++ name)))
 
                     else
-                        find scope.own.values scope.imported.values home name
+                        find Facts.ofName scope.own.values scope.imported.values written
 
                 ( False, Nothing, Just local_ ) ->
-                    succeed (Means (Here local_))
+                    do
+                        note Facts.Names span (Facts.Within local_)
+                        succeed (Means (Here local_))
 
                 _ ->
-                    find scope.own.values scope.imported.values home name
+                    find Facts.ofName scope.own.values scope.imported.values written
     in
     do
         means <- found
@@ -419,6 +435,7 @@ variable scope span home name =
 
             Unknown ->
                 do
+                    miss span (\_ -> inExpression scope home)
                     if isConstructor then
                         unknown UnknownConstructor span "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
 
@@ -430,6 +447,20 @@ variable scope span home name =
                 do
                     tell AmbiguousName span (ambiguous home name homes)
                     succeed Mistake
+
+
+{-| All that can be written in an expression after this qualifier, or without one.
+-}
+inExpression : Scope -> Maybe String -> List ( String, Symbol )
+inExpression { own, imported, locals } home =
+    (if home == Nothing then
+        Dict.toList locals |> List.map (Tuple.mapSecond Facts.Within)
+
+     else
+        []
+    )
+        ++ choices Facts.ofName own.values imported.values home
+        ++ choices Facts.ofName own.constructors imported.constructors home
 
 
 
@@ -473,7 +504,7 @@ operators scope span first others =
 operator : Scope -> Syntax.Name -> State Naming (Maybe Operator)
 operator scope { span, text } =
     do
-        means <- find Dict.empty scope.imported.operators Nothing text
+        means <- find (.effect >> functionOf >> Facts.ofName) Dict.empty scope.imported.operators { span = span, home = Nothing, text = text }
         case means of
             Means known ->
                 succeed (Just known)
@@ -506,21 +537,6 @@ apply effect place left right =
 
         Operator.Function _ ->
             Call (use (functionOf effect)) [ left, right ]
-
-
-{-| An operator as a function, which gets both operands computed.
--}
-functionOf : Effect -> Name
-functionOf effect =
-    case effect of
-        Operator.Function name ->
-            name
-
-        Operator.And ->
-            Top Global.and
-
-        Operator.Or ->
-            Top Global.or
 
 
 combined : Tree ( Syntax.Name, Operator ) Named -> Named

@@ -1,0 +1,311 @@
+module Editor.Change exposing (Changes, Fix, rename, fixes, formatted)
+
+{-| Which changes to the text do what somebody asks for?
+
+A change says what another text stands for at one place (`Source.Change`). Nothing is written here: an editor shows them, and one can undo them.
+
+@docs Changes, Fix, rename, fixes, formatted
+
+-}
+
+import Compile exposing (Report)
+import Dict
+import Editor exposing (occurrenceAt)
+import Format
+import Global exposing (Home)
+import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
+import Problem exposing (Detail(..), Problem)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Source exposing (Change, Span)
+import Syntax.Parse
+import Syntax.Token exposing (reserved)
+import Syntax.Word.Character exposing (isCapital, isInName, isSmall)
+
+
+{-| Those of each module that has some.
+-}
+type alias Changes =
+    List ( Home, List Change )
+
+
+
+-- ANOTHER NAME
+
+
+{-| Gives the thing at this place another name wherever it is named, or says why not.
+
+The report is that of the project. Nobody has to work out whether the new name would mean something else somewhere, or hide another: the project is checked again with it, and each name has to mean what it did.
+
+-}
+rename : Project -> Report -> Home -> Int -> String -> Result String Changes
+rename project report home place new =
+    case occurrenceAt report home place of
+        Just { symbol } ->
+            nameOf symbol
+                |> Result.andThen
+                    (\old ->
+                        if not (isLike old new) then
+                            Err ("`" ++ new ++ "` cannot be the name of this")
+
+                        else if (homeOf symbol |> Maybe.withDefault home).package /= project.root.manifest.name then
+                            Err "This is from a package, which stays as it is"
+
+                        else
+                            changesOf project report home symbol old new |> Result.andThen (checked project report symbol new)
+                    )
+
+        Nothing ->
+            Err "There is no name here"
+
+
+nameOf : Symbol -> Result String String
+nameOf symbol =
+    case symbol of
+        Module _ ->
+            Err "A module has the name of its file"
+
+        Field _ ->
+            Err "Other records can have a field of this name, and nobody can tell which are meant"
+
+        Type { name } ->
+            Ok name
+
+        Class { name } ->
+            Ok name
+
+        Constructor { name } ->
+            Ok name
+
+        Value { name } ->
+            Ok name
+
+        Method _ name ->
+            Ok name
+
+        Within { name } ->
+            Ok name
+
+
+{-| Whether the new name is one, and begins as the old one does.
+-}
+isLike : String -> String -> Bool
+isLike old new =
+    let
+        begins look name =
+            String.any look (String.left 1 name)
+    in
+    ((begins isCapital old && begins isCapital new) || (begins isSmall old && begins isSmall new))
+        && String.all isInName new
+        && reserved new == Nothing
+
+
+changesOf : Project -> Report -> Home -> Symbol -> String -> String -> Result String Changes
+changesOf project report home symbol old new =
+    let
+        speaksOfIt module_ =
+            module_.home.package == project.root.manifest.name && (homeOf symbol /= Nothing || module_.home == home)
+
+        -- An operator names a function too, and in another way.
+        isNamed module_ { span } =
+            String.slice span.from span.to module_.file.source == old
+
+        named module_ =
+            let
+                fields =
+                    List.filter (\one -> one.symbol == Field old) (occurrencesIn report module_.home) |> List.map .span
+            in
+            List.filter (\one -> one.symbol == symbol && isNamed module_ one) (occurrencesIn report module_.home)
+                |> List.map (\{ span, role } -> { span = span, role = role, isField = List.member span fields })
+
+        change { span, isField } =
+            { span = span
+            , text =
+                -- The field keeps its name: `{ old }` is `{ old = new }`.
+                if isField then
+                    old ++ " = " ++ new
+
+                else
+                    new
+            }
+
+        all =
+            List.map Tuple.first report.modules |> List.filter speaksOfIt |> List.map (\module_ -> ( module_.home, named module_ ))
+    in
+    if List.any (Tuple.second >> List.any (\{ role, isField } -> role == Defines && isField)) all then
+        Err ("In a pattern, `" ++ old ++ "` is the name of a field too, which cannot get another one there")
+
+    else
+        Ok (List.map (Tuple.mapSecond (List.map change)) all |> List.filter (\( _, changes ) -> not (List.isEmpty changes)))
+
+
+occurrencesIn : Report -> Home -> List Occurrence
+occurrencesIn { facts } home =
+    Dict.get home facts |> Maybe.map .occurrences |> Maybe.withDefault []
+
+
+{-| These changes, if every name means afterwards what it meant before, and nothing is wrong that was right.
+-}
+checked : Project -> Report -> Symbol -> String -> Changes -> Result String Changes
+checked project report symbol new changes =
+    let
+        after =
+            Compile.check (List.foldl changed project changes)
+
+        changed ( home, some ) before =
+            Project.withText home (Source.change some (sourceOf home)) before
+
+        sourceOf home =
+            List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map (\( module_, _ ) -> module_.file.source) |> Maybe.withDefault ""
+
+        own =
+            List.map Tuple.first report.modules |> List.map .home |> List.filter (\home -> home.package == project.root.manifest.name)
+
+        meanings found =
+            List.map (\home -> meaningsIn found home) own
+    in
+    if not (List.isEmpty (Compile.mistakes report)) then
+        Err "The program has mistakes, so nobody can tell whether it would mean the same"
+
+    else if List.isEmpty (Compile.mistakes after) && meanings after == List.map (List.map (renamed symbol new)) (meanings report) then
+        Ok changes
+
+    else
+        Err ("There is something else that is called `" ++ new ++ "` where this is named")
+
+
+{-| What the names of a module mean, in the order of its text.
+-}
+meaningsIn : Report -> Home -> List Symbol
+meaningsIn report home =
+    let
+        -- `{ x }` has a field and a value at one place, and `{ x = y }` the field first.
+        isValue { symbol } =
+            case symbol of
+                Field _ ->
+                    0
+
+                _ ->
+                    1
+    in
+    occurrencesIn report home |> List.sortBy (\one -> ( one.span.from, isValue one )) |> List.map .symbol
+
+
+{-| What a symbol is when one has got another name. The methods of a class are known by it.
+-}
+renamed : Symbol -> String -> Symbol -> Symbol
+renamed symbol new other =
+    case ( symbol, other ) of
+        ( Class class, Method of_ name ) ->
+            if of_ == class then
+                Method { class | name = new } name
+
+            else
+                other
+
+        _ ->
+            if other == symbol then
+                withName new other
+
+            else
+                other
+
+
+withName : String -> Symbol -> Symbol
+withName new symbol =
+    case symbol of
+        Module _ ->
+            symbol
+
+        Field _ ->
+            symbol
+
+        Type global ->
+            Type { global | name = new }
+
+        Class global ->
+            Class { global | name = new }
+
+        Constructor global ->
+            Constructor { global | name = new }
+
+        Value global ->
+            Value { global | name = new }
+
+        Method class _ ->
+            Method class new
+
+        Within one ->
+            Within { one | name = new }
+
+
+
+-- WHAT A PROBLEM OFFERS
+
+
+{-| Something that would solve a problem, with a sentence for who chooses.
+-}
+type alias Fix =
+    { title : String, problem : Problem, change : Change }
+
+
+{-| What can be done about the problems of a module that are in this part of its text.
+-}
+fixes : Report -> Home -> Span -> List Fix
+fixes report home part =
+    let
+        touches { span } =
+            span.from <= part.to && part.from <= span.to
+
+        forProblem one =
+            List.concatMap
+                (\detail ->
+                    case detail of
+                        Replaces names ->
+                            List.map (\name -> { title = "Write `" ++ name ++ "`", problem = one, change = { span = one.span, text = name } }) names
+
+                        _ ->
+                            []
+                )
+                one.more
+
+        forUnused { problem, change } =
+            Maybe.map (\without -> [ { title = "Remove what is not used", problem = problem, change = without } ]) change |> Maybe.withDefault []
+
+        ofOutcome outcome =
+            case outcome of
+                Accepted { unused } ->
+                    List.filter (.problem >> touches) unused |> List.concatMap forUnused
+
+                Rejected problems ->
+                    List.filter touches problems |> List.concatMap forProblem
+
+                Blocked _ ->
+                    []
+
+                Circular _ ->
+                    []
+    in
+    List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map (Tuple.second >> ofOutcome) |> Maybe.withDefault []
+
+
+
+-- LAYOUT
+
+
+{-| The text as `Format` lays it out, or nothing if it is so already or is not right.
+-}
+formatted : String -> Maybe Change
+formatted source =
+    let
+        file =
+            Syntax.Parse.parse source
+
+        new =
+            Format.format file
+    in
+    if List.isEmpty file.problems && new.source /= source && Format.isSameProgram file new then
+        Just { span = { from = 0, to = String.length source }, text = new.source }
+
+    else
+        Nothing
