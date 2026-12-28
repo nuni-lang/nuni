@@ -9,9 +9,11 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 
 -}
 
+import Dict
+import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Unknown exposing (Learning, Type(..), behind, bind, last, known, levelOf, lower, opened, within)
-import State exposing (each, succeed)
+import State exposing (each, get, succeed)
 
 
 {-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end.
@@ -79,7 +81,15 @@ unifyShapes left right =
             succeed Fits
 
         ( Apply function argument, Apply other given ) ->
-            both ( function, other ) ( argument, given )
+            do
+                a <- known function
+                b <- known other
+                isRight <- canBeApplied a b
+                if isRight then
+                    both ( function, other ) ( argument, given )
+
+                else
+                    succeed Differs
 
         ( Function from to, Function start end ) ->
             both ( from, start ) ( to, end )
@@ -95,6 +105,60 @@ unifyShapes left right =
 
         _ ->
             succeed Differs
+
+
+{-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`).
+-}
+canBeApplied : Type -> Type -> Learning Bool
+canBeApplied left right =
+    case ( left, right ) of
+        ( Unknown _, Unknown _ ) ->
+            succeed True
+
+        ( Unknown _, _ ) ->
+            takesValues 0 right
+
+        ( _, Unknown _ ) ->
+            takesValues 0 left
+
+        _ ->
+            succeed True
+
+
+{-| Whether the next argument of this type is a type of values, if it has this many more already.
+-}
+takesValues : Int -> Type -> Learning Bool
+takesValues count type_ =
+    let
+        ofShape shape =
+            case shape of
+                Apply function _ ->
+                    do
+                        next <- known function
+                        takesValues (count + 1) next
+
+                Constructor name ->
+                    do
+                        { types } <- get
+                        case Dict.get name (Type.kinds types) |> Maybe.map (Kind.after count) of
+                            Just (Takes (Takes _ _) _) ->
+                                succeed False
+
+                            _ ->
+                                succeed True
+
+                _ ->
+                    succeed True
+    in
+    case type_ of
+        Shaped shape ->
+            ofShape shape
+
+        Settled found ->
+            ofShape (opened found)
+
+        Unknown _ ->
+            succeed True
 
 
 {-| The second two are only looked at if the first two fit, so that one mistake is told once.

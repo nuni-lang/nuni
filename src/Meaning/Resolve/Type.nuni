@@ -60,41 +60,70 @@ union known global { name, parameters, constructors } =
 {-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
 -}
 annotation : Known -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
-annotation known variables (Syntax.Type span form) =
+annotation known variables =
+    inPlace known variables Complete
+
+
+{-| `Partial` is a place where a type can be that takes others still, such as the `Maybe` in `Holder Maybe`. Whether it has to be one is a question for `Meaning.Kind`.
+-}
+type Place
+    = Complete
+    | Partial
+    deriving (Eq)
+
+
+inPlace : Known -> Maybe (List String) -> Place -> Syntax.Type -> State Naming Annotation
+inPlace known variables place (Syntax.Type span form) =
     let
         again =
-            annotation known variables
+            inPlace known variables Complete
+
+        make found =
+            succeed (Annotation span found)
+
+        mistaken kind at message =
+            do
+                tell kind at message
+                make Unclear
+
+        appliedTo arguments head =
+            let
+                apply argument before =
+                    Annotation { from = span.from, to = (spanOf argument).to } (Applied before argument)
+            in
+            succeed (List.foldl apply head arguments)
     in
     case form of
-        Syntax.TypeVariable name [] ->
+        Syntax.TypeVariable name arguments ->
             do
                 if Maybe.map (List.member name) variables == Just False then
                     tell UnknownVariable span ("The type has no parameter `" ++ name ++ "`")
 
                 else
                     succeed ()
-                succeed (Variable name)
+                found <- each again arguments
+                appliedTo found (Annotation (wordAt span name) (Variable name))
 
         Syntax.Arrows parts ->
             do
                 found <- each again parts
                 case List.reverse found of
                     result :: before ->
-                        succeed (List.foldl Arrow result before)
+                        succeed (List.foldl (\from to -> Annotation { from = (spanOf from).from, to = (spanOf to).to } (Arrow from to)) result before)
 
                     [] ->
                         impossible "an arrow has two sides"
 
         Syntax.ParenthesesType inner ->
-            again inner
+            inPlace known variables place inner
 
         Syntax.Named home name arguments ->
             do
-                found <- each again arguments
+                found <- each (inPlace known variables Partial) arguments
                 case meaning known.own known.imported.types home name of
                     Means { global, parameters } ->
-                        if parameters == List.length arguments then
-                            succeed (Named global found)
+                        if parameters == List.length arguments || place == Partial && parameters > List.length arguments then
+                            appliedTo found (Annotation (wordAt span (qualified home name)) (Named global))
 
                         else
                             mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
@@ -106,10 +135,7 @@ annotation known variables (Syntax.Type span form) =
                         mistaken AmbiguousName span (ambiguous home name homes)
 
         Syntax.BrokenType ->
-            succeed Unclear
-
-        Syntax.TypeVariable _ _ ->
-            mistaken NotYet span "I do not know variables that take types yet"
+            make Unclear
 
         Syntax.UnitType ->
             mistaken NotYet span "I do not know `()` yet"
@@ -121,11 +147,16 @@ annotation known variables (Syntax.Type span form) =
             mistaken NotYet span "I do not know records yet"
 
 
-mistaken : Kind -> Span -> String -> State Naming Annotation
-mistaken kind span message =
-    do
-        tell kind span message
-        succeed Unclear
+spanOf : Annotation -> Span
+spanOf (Annotation span _) =
+    span
+
+
+{-| The place of a word that something begins with.
+-}
+wordAt : Span -> String -> Span
+wordAt { from } word =
+    { from = from, to = from + String.length word }
 
 
 {-| The type above a definition, if there is one, and it has as many parameters as the definition.
@@ -161,8 +192,8 @@ annotated known written =
 {-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.
 -}
 allows : Int -> Annotation -> Bool
-allows count type_ =
-    case type_ of
+allows count (Annotation _ form) =
+    case form of
         Arrow _ to ->
             count == 0 || allows (count - 1) to
 

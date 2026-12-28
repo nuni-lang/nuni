@@ -1,0 +1,51 @@
+module Meaning.Kind exposing (Kind(..), taking, after)
+
+{-| Which types take other types, and how many.
+
+`Int` is the type of values. `Maybe` is not: only `Maybe Int` is. So a type has a _kind_, which is to a type what a type is to a value. The kind of `Int` is written `*`, that of `Maybe` is `* -> *` and that of `Result` is `* -> * -> *`. A type can also take one that takes others: after
+
+    type Holder f
+        = Holder (f Int)
+
+there is `Holder Maybe` and no `Holder Int`, as the kind of `Holder` is `(* -> *) -> *`.
+
+Nobody writes kinds, and `Meaning.Infer.Kinds` finds them. (Mark P. Jones, _A system of constructor classes: overloading and implicit higher-order polymorphism_, 1993.)
+
+@docs Kind, taking, after
+
+-}
+
+
+{-| `Values` is `*`, the kind of all types that have values. `Takes a b` is `a -> b`.
+-}
+type Kind
+    = Values
+    | Takes Kind Kind
+    deriving (Eq)
+
+
+{-| The kind of a type that takes this many others, which take none themselves.
+-}
+taking : Int -> Kind
+taking count =
+    if count == 0 then
+        Values
+
+    else
+        Takes Values (taking (count - 1))
+
+
+{-| What is left of a kind when the type has this many others already: `Result String` is `Result` after one.
+-}
+after : Int -> Kind -> Kind
+after count kind =
+    case kind of
+        Takes _ rest ->
+            if count == 0 then
+                kind
+
+            else
+                after (count - 1) rest
+
+        Values ->
+            Values

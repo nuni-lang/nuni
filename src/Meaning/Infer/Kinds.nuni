@@ -1,0 +1,225 @@
+module Meaning.Infer.Kinds exposing (check)
+
+{-| Finds the kinds of types (`Meaning.Kind`), and sees that each type stands where one of its kind has to be.
+
+They are found as types are, and by the same means: a type that takes others is a function from types to types, so here a kind is written as such a function, and `Meaning.Unify` does the rest.
+
+@docs check
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning exposing (..)
+import Meaning.Kind exposing (Kind(..))
+import Meaning.Type as Type exposing (Types)
+import Meaning.Unify exposing (Match(..), poison, unify)
+import Meaning.Unknown as Unknown exposing (Learning, Type(..), bind, describe, tell, unknown, within)
+import Problem exposing (Problem)
+import Source exposing (Span)
+import State exposing (each, get, succeed)
+
+
+{-| The kinds of the types that a module declares, and what is wrong with the types it writes. The table has the kinds of all types that were declared before, and gets those of this module.
+
+A type that is wrong is `Unclear` in the program that comes out, so that nobody speaks of it again.
+
+-}
+check : Types -> Resolved -> { types : Types, program : Resolved, problems : List Problem }
+check types program =
+    let
+        unions =
+            -- Any order does, but it has to be the same each time: if two places do not fit, it says which of them is told.
+            Dict.values program.unions |> List.sortBy .name
+
+        ( ( kinds, new ), learned ) =
+            -- The kinds are written as types, but these are not types of the program, so they get a table of their own.
+            State.run (Unknown.start Type.none []) (declarations types unions program.groups)
+    in
+    { types = Type.declare (Dict.fromList kinds) types, program = new, problems = List.reverse learned.problems }
+
+
+{-| All types of a module together, as each can use the others, and then what is written above the definitions.
+-}
+declarations : Types -> List Union -> List (List Annotated) -> Learning ( List ( Global, Kind ), Resolved )
+declarations types unions groups =
+    do
+        parameters <- each (\{ parameters } -> each (\_ -> unknown) parameters) unions
+        let
+            own =
+                List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) unions parameters
+
+            kinds =
+                Dict.union (Dict.fromList own) (Dict.map (\_ kind -> asType kind) (Type.kinds types))
+        newUnions <- each (\( one, taken ) -> union kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one) (List.map2 Tuple.pair unions parameters)
+        open <- within (List.map Tuple.second own)
+        -- What a type does with this parameter says nothing of its kind.
+        _ <- each (\i -> bind i values) open
+        newGroups <- each (each (annotated kinds)) groups
+        found <-
+            each
+                (\( name, type_ ) ->
+                    do
+                        settled <- Unknown.settle type_
+                        succeed ( name, asKind settled )
+                )
+                own
+        succeed ( found, { unions = List.map (\one -> ( one.name, one )) newUnions |> Dict.fromList, groups = newGroups } )
+
+
+union : Dict Global Type -> Dict String Type -> Union -> Learning Union
+union kinds variables found =
+    do
+        constructors <-
+            each
+                (\constructor ->
+                    do
+                        fields <- each (ofValues kinds variables) constructor.fields
+                        succeed { constructor | fields = fields }
+                )
+                found.constructors
+        succeed { found | constructors = constructors }
+
+
+type alias Annotated =
+    Definition Global Span Name (Maybe Annotation)
+
+
+annotated : Dict Global Type -> Annotated -> Learning Annotated
+annotated kinds definition =
+    case definition.about of
+        Nothing ->
+            succeed definition
+
+        Just type_ ->
+            let
+                names =
+                    variablesOf type_
+            in
+            do
+                variables <- each (\_ -> unknown) names
+                found <- ofValues kinds (Dict.fromList (List.map2 Tuple.pair names variables)) type_
+                succeed { definition | about = Just found }
+
+
+
+-- ONE TYPE
+
+
+{-| A type that stands where one of values has to be. If anything in it is wrong, it is `Unclear` afterwards.
+-}
+ofValues : Dict Global Type -> Dict String Type -> Annotation -> Learning Annotation
+ofValues kinds variables ((Annotation span _) as written) =
+    do
+        before <- get
+        kind <- kindOf kinds variables written
+        expect span values kind
+        after <- get
+        succeed
+            (if List.length after.problems == List.length before.problems then
+                written
+
+             else
+                Annotation span Unclear
+            )
+
+
+kindOf : Dict Global Type -> Dict String Type -> Annotation -> Learning Type
+kindOf kinds variables (Annotation span form) =
+    let
+        again =
+            kindOf kinds variables
+
+        mistaken =
+            Shaped Type.Mistaken
+    in
+    case form of
+        Unclear ->
+            succeed mistaken
+
+        Variable name ->
+            succeed (Dict.get name variables |> Maybe.withDefault mistaken)
+
+        Named name ->
+            succeed (Dict.get name kinds |> Maybe.withDefault mistaken)
+
+        --  a : *    b : *
+        -- ────────────────
+        --  a -> b : *
+        Arrow ((Annotation fromSpan _) as from) ((Annotation toSpan _) as to) ->
+            do
+                left <- again from
+                expect fromSpan values left
+                right <- again to
+                expect toSpan values right
+                succeed values
+
+        --  f : k -> l    a : k
+        -- ─────────────────────
+        --  f a : l
+        Applied function ((Annotation place _) as argument) ->
+            do
+                taker <- again function
+                given <- again argument
+                needed <- unknown
+                result <- unknown
+                expect span taker (Unknown.function [ needed ] result)
+                expect place needed given
+                succeed result
+
+
+expect : Span -> Type -> Type -> Learning ()
+expect span needed kind =
+    do
+        match <- unify needed kind
+        case match of
+            Fits ->
+                succeed ()
+
+            Differs ->
+                do
+                    wanted <- describe needed
+                    is <- describe kind
+                    tell Problem.KindMismatch span ("The kind of this type is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
+                    poison needed
+
+            Endless ->
+                do
+                    tell Problem.KindMismatch span "This type would have to take itself"
+                    poison needed
+
+
+
+-- KINDS AS TYPES
+
+
+{-| `*`
+-}
+values : Type
+values =
+    Unknown.applied star []
+
+
+star : Global
+star =
+    { home = { package = "", name = "" }, name = "*" }
+
+
+asType : Kind -> Type
+asType kind =
+    case kind of
+        Values ->
+            values
+
+        Takes from to ->
+            Unknown.function [ asType from ] (asType to)
+
+
+asKind : Type.Type -> Kind
+asKind type_ =
+    case Type.shape type_ of
+        Type.Function from to ->
+            Takes (asKind from) (asKind to)
+
+        _ ->
+            Values

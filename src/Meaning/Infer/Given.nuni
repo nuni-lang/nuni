@@ -88,51 +88,29 @@ promise : Annotation -> Learning Scheme
 promise annotation =
     let
         names =
-            variablesOf annotation |> List.foldl appendNew []
+            variablesOf annotation
     in
     do
         numbers <- Unknown.variables (List.length names)
         succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) names numbers)) annotation }
 
 
-variablesOf : Annotation -> List String
-variablesOf annotation =
-    case annotation of
-        Variable name ->
-            [ name ]
-
-        Unclear ->
-            []
-
-        Named _ parts ->
-            List.concatMap variablesOf parts
-
-        Arrow from to ->
-            variablesOf from ++ variablesOf to
-
-
-appendNew : String -> List String -> List String
-appendNew name known =
-    if List.member name known then
-        known
-
-    else
-        known ++ [ name ]
-
-
 {-| A type as it was written, with these types for its variables.
 -}
 written : Dict String Type -> Annotation -> Type
-written images annotation =
-    case annotation of
+written images (Annotation _ form) =
+    case form of
         Variable name ->
             Dict.get name images |> Maybe.withDefault wrong
 
         Unclear ->
             wrong
 
-        Named name parts ->
-            Unknown.applied name (List.map (written images) parts)
+        Named name ->
+            Unknown.applied name []
+
+        Applied function argument ->
+            Shaped (Type.Apply (written images function) (written images argument))
 
         Arrow from to ->
             Unknown.function [ written images from ] (written images to)

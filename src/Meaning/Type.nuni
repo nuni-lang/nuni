@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, parts, eachPart, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, parts, eachPart, Types, none, declare, kinds, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -27,7 +27,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # Making types
 
-@docs Types, none, make
+@docs Types, none, declare, kinds, make
 
 
 # For messages
@@ -38,6 +38,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 import Dict exposing (Dict)
 import Global exposing (Global)
+import Meaning.Kind exposing (Kind)
 import State exposing (State, succeed)
 
 
@@ -157,16 +158,30 @@ eachPart step outside =
 -- MAKING TYPES
 
 
-{-| All types there are so far. As the parts of a type are made before it, their numbers say which they are.
+{-| All types there are so far, and the kinds of those that were declared. As the parts of a type are made before it, their numbers say which they are.
 -}
 type Types
-    = Types (Dict (Shape Int) Type)
+    = Types (Dict Global Kind) (Dict (Shape Int) Type)
 
 
 {-| -}
 none : Types
 none =
-    Types Dict.empty
+    Types Dict.empty Dict.empty
+
+
+{-| These types are declared, and are of these kinds.
+-}
+declare : Dict Global Kind -> Types -> Types
+declare new (Types known made) =
+    Types (Dict.union new known) made
+
+
+{-| Which types are declared.
+-}
+kinds : Types -> Dict Global Kind
+kinds (Types known _) =
+    known
 
 
 {-| The type of this shape.
@@ -174,21 +189,21 @@ none =
 make : Shape Type -> State Types Type
 make outside =
     State.State
-        (\(Types known) ->
+        (\(Types declared known) ->
             let
                 key =
                     State.run () (eachPart (number >> succeed) outside) |> Tuple.first
             in
             case Dict.get key known of
                 Just type_ ->
-                    ( type_, Types known )
+                    ( type_, Types declared known )
 
                 Nothing ->
                     let
                         type_ =
                             Type (Dict.size known) (closes outside) outside
                     in
-                    ( type_, Types (Dict.insert key type_ known) )
+                    ( type_, Types declared (Dict.insert key type_ known) )
         )
 
 

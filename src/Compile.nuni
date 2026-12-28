@@ -11,6 +11,7 @@ A text becomes a program in C by going from one language to the next. Each has a
       | Syntax.Parse        makes a tree of them
     Syntax
       | Meaning.Resolve     finds out what each name means
+      | Meaning.Infer.Kinds sees which types take others
       | Meaning.Infer       finds the type of everything
       | Meaning.Cover       sees that no `case` forgets a value
       | Meaning.Main        looks at `main`
@@ -46,6 +47,7 @@ import Global exposing (Global)
 import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Infer
+import Meaning.Infer.Kinds
 import Meaning.Interface exposing (Interface)
 import Meaning.Library
 import Meaning.Limits
@@ -82,7 +84,7 @@ check : Project -> Report
 check project =
     let
         ( modules, types ) =
-            State.run Type.none (Project.Check.check one project)
+            State.run (Type.declare Meaning.Library.kinds Type.none) (Project.Check.check one project)
     in
     { modules = modules, types = types }
 
@@ -105,17 +107,20 @@ one { home, file } imports =
                         resolved =
                             Meaning.Resolve.resolve home (List.map (Tuple.mapSecond .interface) imports) file.tree
 
+                        kinds =
+                            Meaning.Infer.Kinds.check before resolved.program
+
                         known =
                             List.foldl (\( _, { interface } ) -> Dict.union interface.schemes) Dict.empty imports
 
                         { program, types, problems } =
-                            Meaning.Infer.infer before known resolved.program
+                            Meaning.Infer.infer kinds.types known kinds.program
 
                         schemes =
                             List.concat program.groups |> List.map (\{ name, about } -> ( name, about )) |> Dict.fromList
                     in
                     ( do
-                        without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ problems))
+                        without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ problems))
                         without (Meaning.Cover.check program)
                         without (Meaning.Main.check home program)
                         Ok { interface = { exposed = resolved.exposed, schemes = schemes }, program = program }

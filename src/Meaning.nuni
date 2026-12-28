@@ -1,8 +1,8 @@
 module Meaning exposing
-    ( Program, Definition, Annotation(..), Union, Constructor, Constructed
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Union, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Resolved, Typed, Used, Scheme
-    , boolean, constructorsOf
+    , variablesOf, boolean, constructorsOf
     , walkDefinition, Steps, uses, needs
     )
 
@@ -17,7 +17,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, Union, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, Union, Constructor, Constructed
 
 
 # Expressions
@@ -64,10 +64,46 @@ type alias Definition name note use about =
 {-| A type as it was written, with its names understood. It is an ordinary tree: nobody writes a type that is too large to walk through. `Unclear` is where a mistake is that has been told.
 -}
 type Annotation
+    = Annotation Span AnnotationForm
+
+
+{-| A type takes one other at a time, as in `Meaning.Type`: `Result String Int` is `Result String`, applied to `Int`.
+-}
+type AnnotationForm
     = Variable String
-    | Named Global (List Annotation)
+    | Named Global
+    | Applied Annotation Annotation
     | Arrow Annotation Annotation
     | Unclear
+
+
+{-| The variables of a type, each once, in the order in which they are written.
+-}
+variablesOf : Annotation -> List String
+variablesOf annotation =
+    let
+        add (Annotation _ form) known =
+            case form of
+                Variable name ->
+                    if List.member name known then
+                        known
+
+                    else
+                        known ++ [ name ]
+
+                Applied function argument ->
+                    add argument (add function known)
+
+                Arrow from to ->
+                    add to (add from known)
+
+                Named _ ->
+                    known
+
+                Unclear ->
+                    known
+    in
+    add annotation []
 
 
 {-| A type with its constructors, in the order in which they are declared.

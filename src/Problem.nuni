@@ -62,6 +62,7 @@ type Kind
     | BadAnnotation
     | TypeMismatch
     | InfiniteType
+    | KindMismatch
     | RedundantPattern
     | MissingBranches
     | UnsafePattern
@@ -207,6 +208,9 @@ describe kind =
 
         InfiniteType ->
             ( 4002, "INFINITE TYPE" )
+
+        KindMismatch ->
+            ( 4011, "KIND MISMATCH" )
 
         RedundantPattern ->
             ( 5001, "REDUNDANT PATTERN" )

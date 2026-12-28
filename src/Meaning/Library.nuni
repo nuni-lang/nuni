@@ -1,8 +1,8 @@
-module Meaning.Library exposing (interface, unions)
+module Meaning.Library exposing (interface, unions, kinds)
 
 {-| What this compiler knows of the library, until it can read the library itself. Then this module goes.
 
-@docs interface, unions
+@docs interface, unions, kinds
 
 -}
 
@@ -10,6 +10,7 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (..)
 import Meaning.Interface as Interface exposing (Exposed, Interface)
+import Meaning.Kind exposing (Kind(..), taking)
 import Meaning.Operator exposing (Effect(..), Operator)
 import Primitive exposing (Relation(..))
 import Project
@@ -33,15 +34,32 @@ unions : Dict Global Union
 unions =
     let
         maybe =
-            { name = global "Maybe" "Maybe", parameters = [ "a" ], constructors = [ { name = "Just", fields = [ Variable "a" ] }, { name = "Nothing", fields = [] } ] }
+            { name = global "Maybe" "Maybe", parameters = [ "a" ], constructors = [ { name = "Just", fields = [ variable "a" ] }, { name = "Nothing", fields = [] } ] }
 
         result =
             { name = global "Result" "Result"
             , parameters = [ "x", "a" ]
-            , constructors = [ { name = "Ok", fields = [ Variable "a" ] }, { name = "Err", fields = [ Variable "x" ] } ]
+            , constructors = [ { name = "Ok", fields = [ variable "a" ] }, { name = "Err", fields = [ variable "x" ] } ]
             }
     in
     List.map (\union -> ( union.name, union )) [ (boolean True).union, maybe, result ] |> Dict.fromList
+
+
+{-| Which of its types take others.
+-}
+kinds : Dict Global Kind
+kinds =
+    ( Global.list, taking 1 )
+        :: List.map (\union -> ( union.name, taking (List.length union.parameters) )) (Dict.values unions)
+        ++ List.map (\name -> ( name, Values )) [ Global.int, global "Basics" "Float", Global.string, global "Char" "Char" ]
+        |> Dict.fromList
+
+
+{-| No type of the library has a place in a file yet.
+-}
+variable : String -> Annotation
+variable name =
+    Annotation { from = 0, to = 0 } (Variable name)
 
 
 global : String -> String -> Global
