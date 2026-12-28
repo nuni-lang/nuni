@@ -13,6 +13,7 @@ import Dict
 import Editor exposing (occurrenceAt)
 import Format
 import Global exposing (Home)
+import Manual
 import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
 import Problem exposing (Detail(..), Problem)
 import Project exposing (Project)
@@ -132,14 +133,45 @@ changesOf project report home symbol old new =
                     new
             }
 
+        -- Nothing is wrong where a comment has the old name, but the documentation would lose its place.
+        listed module_ =
+            if homeOf symbol == Just module_.home && isListed symbol then
+                List.filter (\one -> one.text == old) (Manual.listed module_.file) |> List.map (\{ span } -> { span = span, text = new })
+
+            else
+                []
+
+        speaking =
+            List.map Tuple.first report.modules |> List.filter speaksOfIt
+
         all =
-            List.map Tuple.first report.modules |> List.filter speaksOfIt |> List.map (\module_ -> ( module_.home, named module_ ))
+            List.map (\module_ -> ( module_.home, named module_ )) speaking
     in
     if List.any (Tuple.second >> List.any (\{ role, isField } -> role == Defines && isField)) all then
         Err ("In a pattern, `" ++ old ++ "` is the name of a field too, which cannot get another one there")
 
     else
-        Ok (List.map (Tuple.mapSecond (List.map change)) all |> List.filter (\( _, changes ) -> not (List.isEmpty changes)))
+        List.map2 (\module_ ( there, some ) -> ( there, listed module_ ++ List.map change some )) speaking all
+            |> List.filter (\( _, changes ) -> not (List.isEmpty changes))
+            |> Ok
+
+
+{-| Whether `@docs` can name it. A constructor and a method are part of something that it names.
+-}
+isListed : Symbol -> Bool
+isListed symbol =
+    case symbol of
+        Value _ ->
+            True
+
+        Type _ ->
+            True
+
+        Class _ ->
+            True
+
+        _ ->
+            False
 
 
 occurrencesIn : Report -> Home -> List Occurrence

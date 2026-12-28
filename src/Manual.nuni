@@ -1,4 +1,4 @@
-module Manual exposing (Page, page, contents, look, comment)
+module Manual exposing (Page, page, contents, look, comment, listed)
 
 {-| What do modules say of themselves?
 
@@ -13,7 +13,7 @@ A module has a comment, and so has each thing that it exposes. Together with the
 
 `compiler doc` shows such a page, a list of all, or one thing with everything that is written about it.
 
-@docs Page, page, contents, look, comment
+@docs Page, page, contents, look, comment, listed
 
 -}
 
@@ -21,7 +21,7 @@ import Global exposing (Home)
 import Project
 import Similar exposing (didYouMean, similar)
 import Source exposing (Span)
-import Syntax exposing (Declaration, DeclarationForm(..), Exposed(..), Exposing(..), Infix, Type(..), TypeForm(..), exposedName)
+import Syntax exposing (Declaration, DeclarationForm(..), Exposed(..), Exposing(..), Infix, Name, Type(..), TypeForm(..), exposedName)
 import Syntax.Parse exposing (File)
 
 
@@ -203,6 +203,43 @@ look wanted pages =
 whole : String -> Entry -> String
 whole module_ { code, about } =
     String.join "\n" ([ "-- " ++ module_, code ] ++ (if about == "" then [] else [ "", about ]))
+
+
+{-| The names that the comment of a module lists with `@docs`, at their places in the source.
+-}
+listed : File -> List Name
+listed { source, tree } =
+    let
+        go lines place found =
+            case lines of
+                [] ->
+                    List.reverse found
+
+                line :: others ->
+                    go others (place + String.length line + 1) (if String.startsWith "@docs " (String.trimLeft line) then parts (String.split "," line) place found else found)
+
+        -- Of the first one, `@docs` is still before the name.
+        parts texts place found =
+            case texts of
+                [] ->
+                    found
+
+                part :: others ->
+                    let
+                        name =
+                            String.words part |> List.last |> Maybe.withDefault ""
+
+                        from =
+                            place + String.length (String.trimRight part) - String.length name
+                    in
+                    parts others (place + String.length part + 1) ({ span = { from = from, to = from + String.length name }, text = name } :: found)
+    in
+    case Maybe.andThen .documentation tree.header of
+        Just { from, to } ->
+            go (String.split "\n" (String.slice from to source)) from []
+
+        Nothing ->
+            []
 
 
 {-| The comment of the module, with each entry where `@docs` names it, and behind it those that it does not name.

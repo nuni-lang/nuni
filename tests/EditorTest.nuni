@@ -264,6 +264,8 @@ editor =
                         |> renamed "welcome"
                         |> Expect.equal (Ok [ String.replace "greet" "welcome" a, String.replace "greet" "welcome" b ])
             , test "a type" (\_ -> inB "val : Th§ing" |> renamed "Box" |> Expect.equal (Ok [ String.replace "Thing" "Box" a, String.replace "Thing" "Box" b ]))
+            , test "also where the comment of the module lists it" <|
+                becomes "sum" "module B exposing (Total, total)\n{-| The total.\n\n@docs Total, total\n  @docs total\n\nWhat a total is.\n-}\ntype Total = T\ntotal§ = T" "module B exposing (Total, sum)\n{-| The total.\n\n@docs Total, sum\n  @docs sum\n\nWhat a total is.\n-}\ntype Total = T\nsum = T"
             , test "a name that is a field too keeps the field" <|
                 becomes "title" "module B exposing (..)\nf na§me = { name, both = [ name ] }\ng = (f 1).name" "module B exposing (..)\nf title = { name = title, both = [ title ] }\ng = (f 1).name"
             , test "a method, in its class and its instances" <|
