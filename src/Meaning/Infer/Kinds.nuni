@@ -155,7 +155,7 @@ instance kinds found =
             variablesOf found.head
     in
     do
-        before <- get
+        before <- mistakes
         taken <- each (\_ -> unknown) names
         let
             variables =
@@ -163,8 +163,8 @@ instance kinds found =
         kind <- kindOf kinds variables found.head
         expect found.span (Dict.get found.class kinds |> Maybe.withDefault kind) kind
         _ <- each (constraint kinds variables) found.context
-        after <- get
-        succeed (List.length after.problems == List.length before.problems)
+        after <- mistakes
+        succeed (after == before)
 
 
 constraint : Dict Global Type -> Dict String Type -> Constraint -> Learning ()
@@ -231,7 +231,7 @@ annotated kinds ofMethods definition =
 signature : Dict Global Type -> Dict String Type -> Signature -> Learning Signature
 signature kinds known written =
     do
-        before <- get
+        before <- mistakes
         taken <- each (\_ -> unknown) written.variables
         let
             variables =
@@ -241,9 +241,9 @@ signature kinds known written =
                 written.type_
         type_ <- ofValues kinds variables written.type_
         _ <- each (constraint kinds variables) written.context
-        after <- get
+        after <- mistakes
         succeed
-            (if List.length after.problems == List.length before.problems then
+            (if after == before then
                 { written | type_ = type_ }
 
              else
@@ -255,17 +255,24 @@ signature kinds known written =
 -- ONE TYPE
 
 
+{-| How many mistakes were found so far. Who asks before and after something knows if it was right.
+-}
+mistakes : Learning Int
+mistakes =
+    get |> State.map (.problems >> List.length)
+
+
 {-| A type that stands where one of values has to be. If anything in it is wrong, it is `Unclear` afterwards.
 -}
 ofValues : Dict Global Type -> Dict String Type -> Annotation -> Learning Annotation
 ofValues kinds variables ((Annotation span _) as written) =
     do
-        before <- get
+        before <- mistakes
         kind <- kindOf kinds variables written
         expect span values kind
-        after <- get
+        after <- mistakes
         succeed
-            (if List.length after.problems == List.length before.problems then
+            (if after == before then
                 written
 
              else

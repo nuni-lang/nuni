@@ -139,9 +139,10 @@ need new =
 unknown : Learning Type
 unknown =
     do
-        { cells, level } <- get
-        change (\learned -> { learned | cells = List.push (Open { level = level, sort = OfAll }) learned.cells })
-        succeed (Unknown (List.length cells))
+        -- Only the number is kept. Who kept the table would make `List.push` copy it.
+        number <- get |> State.map (.cells >> List.length)
+        change (\learned -> { learned | cells = List.push (Open { level = learned.level, sort = OfAll }) learned.cells })
+        succeed (Unknown number)
 
 
 {-| This many new variables, by their numbers.
