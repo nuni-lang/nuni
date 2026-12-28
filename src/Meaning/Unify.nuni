@@ -13,7 +13,7 @@ import Dict
 import Global
 import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learning, Type(..), behind, bind, isNumber, last, known, levelOf, number, lower, opened, within)
+import Meaning.Unknown exposing (Learning, Sort(..), Type(..), asRest, behind, bind, known, last, levelOf, lower, opened, restrict, sortOf, unknown, within)
 import State exposing (each, get, succeed)
 
 
@@ -95,6 +95,12 @@ unifyShapes left right =
         ( Function from to, Function start end ) ->
             both ( from, start ) ( to, end )
 
+        ( Record fields rest, Record others end ) ->
+            do
+                left_ <- row fields rest
+                right_ <- row others end
+                unifyRows left_ right_
+
         ( Constructor name, Constructor other ) ->
             succeed (fitsIf (name == other))
 
@@ -106,6 +112,150 @@ unifyShapes left right =
 
         _ ->
             succeed Differs
+
+
+{-| The fields of a record and its rest, which is no record that is known already.
+-}
+type alias Row =
+    { fields : List ( String, Type ), rest : Maybe Type }
+
+
+row : List ( String, Type ) -> Maybe Type -> Learning Row
+row fields rest =
+    case rest of
+        Nothing ->
+            succeed { fields = fields, rest = Nothing }
+
+        Just type_ ->
+            do
+                outside <- known type_
+                case outside of
+                    Shaped (Record others further) ->
+                        row (Type.joined fields others) further
+
+                    Settled found ->
+                        case opened found of
+                            Record others further ->
+                                row (Type.joined fields others) further
+
+                            _ ->
+                                succeed { fields = fields, rest = rest }
+
+                    _ ->
+                        succeed { fields = fields, rest = rest }
+
+
+{-| Two records are the same if the fields that both have are, and if what only one has is in the rest of the other:
+
+    { r | x : Int }     { s | y : String }
+
+These are the same if `r` is `{ t | y : String }` and `s` is `{ t | x : Int }`, for some `t` that nobody knows yet. All fields of both are looked at even after one was different, as each says something about what others are.
+
+-}
+unifyRows : Row -> Row -> Learning Match
+unifyRows left right =
+    let
+        { shared, onlyLeft, onlyRight } =
+            compared left.fields right.fields
+
+        -- The rest of one side is what only the other has, and something more.
+        isRest rest fields more =
+            if List.isEmpty fields then
+                unify rest more
+
+            else
+                unify rest (Shaped (Record fields (Just more)))
+    in
+    do
+        matches <- each (\( one, other ) -> unify one other) shared
+        rests <-
+            case ( left.rest, right.rest ) of
+                ( Nothing, Nothing ) ->
+                    succeed (fitsIf (List.isEmpty onlyLeft && List.isEmpty onlyRight))
+
+                ( Just rest, Nothing ) ->
+                    if List.isEmpty onlyLeft then
+                        unify rest (Shaped (Record onlyRight Nothing))
+
+                    else
+                        succeed Differs
+
+                ( Nothing, Just rest ) ->
+                    if List.isEmpty onlyRight then
+                        unify rest (Shaped (Record onlyLeft Nothing))
+
+                    else
+                        succeed Differs
+
+                ( Just rest, Just end ) ->
+                    do
+                        isSame <- isOneRest rest end
+                        if isSame then
+                            succeed (fitsIf (List.isEmpty onlyLeft && List.isEmpty onlyRight))
+
+                        else if List.isEmpty onlyLeft then
+                            isRest rest onlyRight end
+
+                        else if List.isEmpty onlyRight then
+                            isRest end onlyLeft rest
+
+                        else
+                            do
+                                more <- unknown
+                                asRest more
+                                first <- isRest rest onlyRight more
+                                second <- isRest end onlyLeft more
+                                succeed (worst [ first, second ])
+        succeed (worst (matches ++ [ rests ]))
+
+
+{-| Two rests that are one already cannot make up for different fields.
+-}
+isOneRest : Type -> Type -> Learning Bool
+isOneRest left right =
+    do
+        a <- known left
+        b <- known right
+        succeed
+            (case ( a, b ) of
+                ( Unknown i, Unknown j ) ->
+                    i == j
+
+                ( Shaped (Variable i), Shaped (Variable j) ) ->
+                    i == j
+
+                _ ->
+                    False
+            )
+
+
+worst : List Match -> Match
+worst matches =
+    List.find ((/=) Fits) matches |> Maybe.withDefault Fits
+
+
+{-| The fields that both have, and those that only one has. Both are in the order of the names.
+-}
+compared : List ( String, a ) -> List ( String, a ) -> { shared : List ( a, a ), onlyLeft : List ( String, a ), onlyRight : List ( String, a ) }
+compared left right =
+    let
+        go shared onlyLeft onlyRight lefts rights =
+            case ( lefts, rights ) of
+                ( (( name, a ) as one) :: others, (( other, b ) as two) :: rest ) ->
+                    case compare name other of
+                        LT ->
+                            go shared (one :: onlyLeft) onlyRight others rights
+
+                        GT ->
+                            go shared onlyLeft (two :: onlyRight) lefts rest
+
+                        EQ ->
+                            go (( a, b ) :: shared) onlyLeft onlyRight others rest
+
+                _ ->
+                    { shared = List.reverse shared, onlyLeft = List.reverse onlyLeft ++ lefts, onlyRight = List.reverse onlyRight ++ rights }
+    in
+    go [] [] [] left right
 
 
 {-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`). It is the same for each argument of `f a b`.
@@ -216,13 +366,8 @@ learn i type_ =
     do
         level <- levelOf i
         unknowns <- within [ type_ ]
-        needsNumber <- isNumber i
-        isRight <-
-            if needsNumber then
-                canBeNumber type_
-
-            else
-                succeed True
+        sort <- sortOf i
+        isRight <- canBe sort type_
         if List.member i unknowns then
             succeed Endless
 
@@ -236,32 +381,42 @@ learn i type_ =
                 succeed Fits
 
 
-{-| Whether this can be a type of numbers, which it is known to be from now on. Of a variable, the context above the definition says it, and who looks for instances tells if it does not.
+{-| Whether this can be a type of the sort, which it is known to be from now on. Of a variable, the context above the definition says that it is a type of numbers, and who looks for instances tells if it does not.
 -}
-canBeNumber : Type -> Learning Bool
-canBeNumber type_ =
+canBe : Sort -> Type -> Learning Bool
+canBe sort type_ =
     do
         outside <- known type_
         { declared } <- get
         let
             ofShape shape =
-                case shape of
-                    Apply function _ ->
-                        canBeNumber function
+                case ( sort, shape ) of
+                    ( OfAll, _ ) ->
+                        succeed True
 
-                    Constructor name ->
+                    ( OfNumbers, Apply function _ ) ->
+                        canBe sort function
+
+                    ( OfNumbers, Constructor name ) ->
                         succeed (Dict.member ( Global.num, name ) declared.instances)
 
-                    Function _ _ ->
-                        succeed False
+                    ( OfRecords, Record _ _ ) ->
+                        succeed True
+
+                    ( _, Variable _ ) ->
+                        succeed True
+
+                    ( _, Mistaken ) ->
+                        succeed True
+
+                    ( _, Unasked ) ->
+                        succeed True
 
                     _ ->
-                        succeed True
+                        succeed False
         case outside of
             Unknown i ->
-                do
-                    number i
-                    succeed True
+                restrict sort i
 
             Shaped shape ->
                 ofShape shape

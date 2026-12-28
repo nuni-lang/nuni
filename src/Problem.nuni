@@ -61,6 +61,9 @@ type Kind
     | NumberOfArguments
     | NumberOfParts
     | LargeTuple
+    | FieldTwice
+    | ConstructorOfRecord
+    | BadExtension
     | UnknownOperator
     | ParenthesesMissing
     | BadAnnotation
@@ -224,6 +227,15 @@ describe kind =
 
         LargeTuple ->
             ( 3022, "LARGE TUPLE" )
+
+        FieldTwice ->
+            ( 3021, "NAME CLASH" )
+
+        ConstructorOfRecord ->
+            ( 3029, "BAD PATTERN" )
+
+        BadExtension ->
+            ( 4004, "BAD EXTENSION" )
 
         UnknownConstructor ->
             ( 3026, "UNKNOWN NAME" )

@@ -1,0 +1,85 @@
+module Term.Specialize.Record exposing (comparison)
+
+{-| How two records are compared.
+
+An instance belongs to a type with a name, and a record has none. There are as many of them as there are records in a program, so nobody writes them down before. But here a type is known, and for one record it is an ordinary definition:
+
+    eq a b =
+        if a.name == b.name then
+            a.size == b.size
+        else
+            False
+
+Each field is compared as its own type says. The fields are looked at in the order of their names, for `compare` too.
+
+@docs comparison
+
+-}
+
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Meaning exposing (..)
+import Meaning.Derive exposing (inOrder)
+import Meaning.Type as Type exposing (Type)
+import State exposing (State)
+import Term.Specialize.Copy exposing (Making, Node, made)
+
+
+{-| `eq` or `compare` for this type of records. It is a definition for one type only. That type is given as its variable all the same, as copies are told apart by the types they are used at.
+-}
+comparison : Global -> String -> Type -> State Making (Definition Global Node Used (Scheme Type))
+comparison class method record =
+    let
+        fields =
+            case Type.shape record of
+                Type.Record known _ ->
+                    known
+
+                _ ->
+                    impossible "other types have a name, and so an instance"
+
+        nowhere =
+            { from = 0, to = 0 }
+
+        a =
+            { number = 0, name = "a" }
+
+        b =
+            { number = 1, name = "b" }
+
+        parameter local =
+            Pattern { span = nowhere, type_ = record } (Bind local)
+    in
+    do
+        result <-
+            made
+                (Type.Constructor
+                    (if method == "eq" then
+                        Global.bool
+
+                     else
+                        Global.order
+                    )
+                )
+        let
+            at type_ =
+                Expression { span = nowhere, type_ = type_ }
+
+            plain name =
+                { name = name, at = [] }
+
+            part local ( name, type_ ) =
+                at type_ (Access (at record (Use (plain (Here local)))) { name = name, span = nowhere })
+
+            ask (( _, type_ ) as field) =
+                at result (Call (at result (Use { name = OfClass class method, at = [ type_ ] })) [ part a field, part b field ])
+
+            ( body, _ ) =
+                State.run 2 (inOrder { span = nowhere, type_ = result } plain method (List.map ask fields))
+        State.succeed
+            { name = { class | name = method ++ ".record" }
+            , span = nowhere
+            , about = { variables = [ 0 ], context = [], type_ = record }
+            , parameters = [ parameter a, parameter b ]
+            , body = body
+            }

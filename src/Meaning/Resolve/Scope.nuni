@@ -56,6 +56,9 @@ bound (Pattern span form) =
         Construct _ parts ->
             List.concatMap bound parts
 
+        Fields fields ->
+            List.concatMap (Tuple.second >> bound) fields
+
         Mistaken parts ->
             List.concatMap bound parts
 

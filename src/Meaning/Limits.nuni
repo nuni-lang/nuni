@@ -58,6 +58,9 @@ expression known (Expression { span, type_ } form) =
             if isFunction type_ then
                 notYet span "functions that are values"
 
+            else if isLarge type_ then
+                notYet span "records with more than 255 fields"
+
             else
                 []
     in
@@ -82,6 +85,15 @@ expression known (Expression { span, type_ } form) =
 
                 Let definitions body ->
                     again (List.map .body definitions) ++ again [ body ]
+
+                Record fields ->
+                    again (List.map Tuple.second fields)
+
+                Access value _ ->
+                    again [ value ]
+
+                Update value fields ->
+                    again (value :: List.map Tuple.second fields)
 
                 _ ->
                     []
@@ -115,6 +127,9 @@ takes known name =
         Make { constructor } ->
             List.length constructor.fields
 
+        MakeRecord alias_ ->
+            fieldsOf alias_ |> Maybe.map List.length |> Maybe.withDefault 0
+
         Kernel _ ->
             0
 
@@ -125,12 +140,27 @@ pattern (Pattern { span, type_ } form) =
         Construct _ parts ->
             List.concatMap pattern parts
 
+        Fields fields ->
+            List.concatMap (Tuple.second >> pattern) fields
+
         _ ->
             if isFunction type_ then
                 notYet span "functions that are values"
 
             else
                 []
+
+
+{-| An object of the runtime has a byte for the number of its parts.
+-}
+isLarge : Type -> Bool
+isLarge type_ =
+    case Type.shape type_ of
+        Type.Record fields _ ->
+            List.length fields > 255
+
+        _ ->
+            False
 
 
 isFunction : Type -> Bool

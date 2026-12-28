@@ -1,4 +1,4 @@
-module Meaning.Derive exposing (derive)
+module Meaning.Derive exposing (derive, inOrder)
 
 {-| Instances that nobody writes.
 
@@ -23,7 +23,7 @@ What comes out is what a person would write, an instance with its definitions, a
                         other -> other
                     _ -> …
 
-@docs derive
+@docs derive, inOrder
 
 -}
 
@@ -134,14 +134,15 @@ ofUnion declared unions known class type_ =
 ofType : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Global -> Annotation -> Result Obstacle Context
 ofType declared unions known class annotation =
     let
+        together =
+            Result.sequence >> Result.map (List.foldl Set.union Set.empty)
+
         needsOf parameters arguments context =
             let
                 images =
                     Dict.fromList (List.map2 Tuple.pair parameters arguments)
             in
-            List.filterMap (\( needed, variable ) -> Dict.get variable images |> Maybe.map (ofType declared unions known needed)) context
-                |> Result.sequence
-                |> Result.map (List.foldl Set.union Set.empty)
+            together (List.filterMap (\( needed, variable ) -> Dict.get variable images |> Maybe.map (ofType declared unions known needed)) context)
     in
     case spine declared.aliases annotation [] of
         ( Annotation _ (Variable name), [] ) ->
@@ -160,6 +161,13 @@ ofType declared unions known class annotation =
 
                 _ ->
                     Err (NoneFor annotation)
+
+        ( Annotation _ (RecordType fields rest), _ ) ->
+            if List.member class [ Global.eq, Global.ord ] then
+                together (List.map (ofType declared unions known class) (List.map Tuple.second fields ++ List.filterMap identity [ rest ]))
+
+            else
+                Err (NoneFor annotation)
 
         ( Annotation _ Unclear, _ ) ->
             Ok Set.empty
@@ -291,44 +299,18 @@ body union method =
         order tag =
             use (Make (ordering tag))
 
-        -- For two values with the same constructor, by their parts.
-        sameParts pairs =
-            case ( method, pairs ) of
-                ( "eq", [] ) ->
-                    succeed (use (Make (boolean True)))
+        ask ( x, y ) =
+            if method == "eq" then
+                call (OfClass Global.eq "eq") [ x, y ]
 
-                ( "eq", [ ( x, y ) ] ) ->
-                    succeed (call (OfClass Global.eq "eq") [ x, y ])
-
-                ( "eq", ( x, y ) :: others ) ->
-                    do
-                        rest <- sameParts others
-                        succeed (at (If (call (OfClass Global.eq "eq") [ x, y ]) rest (use (Make (boolean False)))))
-
-                ( _, [] ) ->
-                    succeed (order 1)
-
-                ( _, [ ( x, y ) ] ) ->
-                    succeed (call (OfClass Global.ord "compare") [ x, y ])
-
-                ( _, ( x, y ) :: others ) ->
-                    do
-                        other <- fresh "other"
-                        rest <- sameParts others
-                        succeed
-                            (at
-                                (Choose (call (OfClass Global.ord "compare") [ x, y ])
-                                    [ ( pattern (Construct (ordering 1) []), rest )
-                                    , ( pattern (Bind other), use (Here other) )
-                                    ]
-                                )
-                            )
+            else
+                call (OfClass Global.ord "compare") [ x, y ]
 
         compared a b differ one =
             do
                 xs <- each (\_ -> fresh "x") one.constructor.fields
                 ys <- each (\_ -> fresh "y") one.constructor.fields
-                same <- sameParts (List.map2 (\x y -> ( use (Here x), use (Here y) )) xs ys)
+                same <- inOrder union.span identity method (List.map2 (\x y -> ask ( use (Here x), use (Here y) )) xs ys)
                 let
                     with locals =
                         pattern (Construct one (List.map (Bind >> pattern) locals))
@@ -377,3 +359,46 @@ body union method =
                                 { name = place, span = union.span, about = Nothing, parameters = [], body = at (Choose (use (Here b)) (List.map hidden constructed)) }
                         succeed (at (Let [ placeOf ] inner))
         succeed ( [ pattern (Bind a), pattern (Bind b) ], found )
+
+
+{-| What comes out for two values from what comes out for each pair of their parts: they are equal if all parts are, and the first pair that is not says which is smaller.
+
+All of this has one note, and `use` makes of a name what a program has at this step.
+
+-}
+inOrder : note -> (Name -> use) -> String -> List (Expression note use about) -> State Int (Expression note use about)
+inOrder note use method pairs =
+    let
+        at =
+            Expression note
+
+        constant constructed =
+            at (Use (use (Make constructed)))
+    in
+    case ( method, pairs ) of
+        ( "eq", [] ) ->
+            succeed (constant (boolean True))
+
+        ( _, [] ) ->
+            succeed (constant (ordering 1))
+
+        ( _, [ last ] ) ->
+            succeed last
+
+        ( "eq", first :: others ) ->
+            do
+                rest <- inOrder note use method others
+                succeed (at (If first rest (constant (boolean False))))
+
+        ( _, first :: others ) ->
+            do
+                other <- fresh "other"
+                rest <- inOrder note use method others
+                succeed
+                    (at
+                        (Choose first
+                            [ ( Pattern note (Construct (ordering 1) []), rest )
+                            , ( Pattern note (Bind other), at (Use (use (Here other))) )
+                            ]
+                        )
+                    )

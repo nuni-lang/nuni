@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, joined, field, Types, none, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -25,6 +25,11 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 @docs parts, mapParts, eachPart
 
 
+# Records
+
+@docs joined, field
+
+
 # Making types
 
 @docs Types, none, make
@@ -38,7 +43,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 import Dict exposing (Dict)
 import Global exposing (Global)
-import State exposing (State, succeed)
+import State exposing (State, each, eachNamed, succeed)
 
 
 {-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
@@ -52,6 +57,9 @@ type Type
 A type is applied to one other at a time: `Result String Int` is `Result String`, applied to `Int`. So a variable can stand for the first part of it, as `f` does in `f Int`, and nothing has to be said about that anywhere (Mark P. Jones, _A system of constructor classes_, 1993). A function is
 no such type, and a `Function` takes one parameter after the other.
 
+A `Record` has its fields in the order of their names. If it has a rest, that is a type too: in `{ r | x : Int }` it is a variable, and it can be another record, which has the other fields. So whoever looks at the parts of a type sees it as well, and nobody needs a second kind of variable (Didier Rémy, _Type inference
+for records in a natural extension of ML_, 1994).
+
 The number of a `Variable` is unique within a definition of the module. `Unasked` is what nobody ever asked for: if a program only looks whether `Nothing` is `Nothing`, it is a `Maybe` of what? Any type would do. `Mistaken` is where a mistake is that was told.
 
 -}
@@ -59,6 +67,7 @@ type Shape part
     = Constructor Global
     | Apply part part
     | Function part part
+    | Record (List ( String, part )) (Maybe part)
     | Variable Int
     | Unasked
     | Mistaken
@@ -110,6 +119,18 @@ applied type_ =
     go [] (shape type_)
 
 
+{-| The type of this field, if it is a record that has it.
+-}
+field : String -> Type -> Maybe Type
+field name type_ =
+    case shape type_ of
+        Record fields _ ->
+            List.find (\( other, _ ) -> other == name) fields |> Maybe.map Tuple.second
+
+        _ ->
+            Nothing
+
+
 
 -- THE PARTS OF A SHAPE
 
@@ -124,6 +145,9 @@ parts outside =
 
         Function from to ->
             [ from, to ]
+
+        Record fields rest ->
+            List.map Tuple.second fields ++ List.filterMap identity [ rest ]
 
         Constructor _ ->
             []
@@ -163,6 +187,12 @@ eachPart step outside =
                 newTo <- step to
                 succeed (Function newFrom newTo)
 
+        Record fields rest ->
+            do
+                newFields <- eachNamed step fields
+                newRest <- each step (List.filterMap identity [ rest ])
+                succeed (Record newFields (List.head newRest))
+
         Constructor name ->
             succeed (Constructor name)
 
@@ -192,13 +222,40 @@ none =
     Types Dict.empty
 
 
+{-| All fields of a record whose rest is another one. They are in the order of their names, so that a record is one type however it came together. If both have a field of one name, it is that of the outer one, as the inner one could never be asked for.
+-}
+joined : List ( String, part ) -> List ( String, part ) -> List ( String, part )
+joined outer inner =
+    List.sortBy Tuple.first (outer ++ List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) outer)) inner)
+
+
+{-| A record without a record as its rest.
+-}
+flat : Shape Type -> Shape Type
+flat outside =
+    case outside of
+        Record fields (Just rest) ->
+            case shape rest of
+                Record others further ->
+                    Record (joined fields others) further
+
+                _ ->
+                    outside
+
+        _ ->
+            outside
+
+
 {-| The type of this shape.
 -}
 make : Shape Type -> State Types Type
-make outside =
+make new =
     State.State
         (\(Types known) ->
             let
+                outside =
+                    flat new
+
                 key =
                     mapParts number outside
             in
@@ -272,6 +329,9 @@ written left type_ =
                 ++ " -> "
                 ++ written left to
 
+        ( Nothing, Record fields rest ) ->
+            record left fields rest
+
         ( Nothing, Apply function argument ) ->
             written left function ++ " " ++ asArgument left argument
 
@@ -311,6 +371,25 @@ tuple left members =
 
     else
         "( " ++ String.join ", " (List.map (written (left - 1)) members) ++ " )"
+
+
+record : Int -> List ( String, Type ) -> Maybe Type -> String
+record left fields rest =
+    let
+        one ( name, type_ ) =
+            name ++ " : " ++ written (left - 1) type_
+
+        before =
+            Maybe.map (\type_ -> written (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
+    in
+    if List.isEmpty fields && rest == Nothing then
+        "{}"
+
+    else if left == 0 then
+        "…"
+
+    else
+        "{ " ++ before ++ String.join ", " (List.map one fields) ++ " }"
 
 
 inParentheses : Int -> Type -> String

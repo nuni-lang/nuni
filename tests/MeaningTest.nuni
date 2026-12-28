@@ -1,4 +1,4 @@
-module MeaningTest exposing (levels, limits, operators, types)
+module MeaningTest exposing (levels, limits, operators, records, types)
 
 import Compile
 import Expect
@@ -128,6 +128,35 @@ types =
             \_ ->
                 typesOf ("type P a b = P a b\nf =\n  let\n    x0 = 1\n" ++ String.concat (List.map (\i -> "    x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)) ++ "  in\n  x0")
                     |> Expect.equal (Ok [ "f : Num a => a" ])
+        ]
+
+
+records : Test
+records =
+    describe "records"
+        [ test "a field that is asked for" <| \_ -> typesOf "f r = { r | x = r.y }" |> Expect.equal (Ok [ "f : { b | x : a, y : a } -> { b | x : a, y : a }" ])
+        , test "the order does not matter" <| \_ -> typesOf "f : { a : Int, b : Int } -> { b : Int, a : Int }\nf r = r" |> Expect.equal (Ok [ "f : { a : Int, b : Int } -> { a : Int, b : Int }" ])
+        , test "each brings what the other lacks" <|
+            \_ -> typesOf "s a b = if True then a else b\nf a b = s { a | x = 1 } { b | y = \"\" }" |> Expect.equal (Ok [ "s : a -> a -> a", "f : Num a => { b | x : a, y : String } -> { b | x : a, y : String } -> { b | x : a, y : String }" ])
+        , test "a rest cannot make up for itself" <|
+            \_ -> typesOf "f : { r | x : Int } -> { r | y : Int } -> Bool\nf a b = a == b" |> Expect.equal (Err [ TypeMismatch ])
+        , test "one without a rest has no more fields" <| \_ -> typesOf "f r = r.b\nx = f { a = 1 }" |> Expect.equal (Err [ TypeMismatch ])
+        , test "a rest is a record, wherever else it is" <|
+            \_ -> typesOf "f : { r | x : Int } -> r -> Int\nf _ _ = 1\ny r = f r 5" |> Expect.equal (Err [ TypeMismatch ])
+        , test "no record is a part of itself" <| \_ -> typesOf "f r = { r | x = r }" |> Expect.equal (Err [ InfiniteType ])
+        , test "comparing one says something of its rest" <|
+            \_ -> typesOf "f a b = a.x == 1 && a == b" |> Expect.equal (Ok [ "f : (Eq a, Num a, Eq b) => { b | x : a } -> { b | x : a } -> Bool" ])
+        , test "which the annotation has to say" <| \_ -> typesOf "f : { r | x : Int } -> { r | x : Int } -> Bool\nf a b = a == b" |> Expect.equal (Err [ MissingContext ])
+        , test "other classes have none" <| \_ -> typesOf "class D a where\n  d : a -> Int\nx = d { a = 1 }" |> Expect.equal (Err [ NoInstance ])
+        , test "an alias of one makes it" <|
+            \_ -> typesOf "type alias B a = { value : a, count : Int }\nx = B \"\"  1" |> Expect.equal (Ok [ "x : { count : Int, value : String }" ])
+        , test "but not if it has a rest" <| \_ -> typesOf "type alias N r = { r | n : Int }\nx = N 1" |> Expect.equal (Err [ UnknownConstructor ])
+        , test "only a record can be extended" <| \_ -> typesOf "type alias N r = { r | n : Int }\ntype alias M r = List (N r)\nf : M (Maybe Int) -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
+        , test "the outer field is the one that is there" <| \_ -> typesOf "type alias N r = { r | n : String }\nf : N { n : Int } -> String\nf r = r.n\nx = f { n = \"\" }" |> Expect.ok
+        , test "with a billion parts" <|
+            \_ ->
+                typesOf ("x0 = \"\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = { a = x" ++ String.fromInt (i - 1) ++ ", b = x" ++ String.fromInt (i - 1) ++ " }\n") (List.range 1 30)) ++ "y = x30 == x30")
+                    |> Expect.ok
         ]
 
 

@@ -13,7 +13,7 @@ import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, quali
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
-import State exposing (State, each, succeed)
+import State exposing (State, each, eachNamed, succeed)
 import Syntax
 
 
@@ -68,7 +68,7 @@ pattern scope (Syntax.Pattern span form) =
             do
                 inner <- each (pattern scope) parts
                 case meaning scope.own.constructors scope.imported.constructors home name of
-                    Means constructed ->
+                    Means (Make constructed) ->
                         let
                             wanted =
                                 List.length constructed.constructor.fields
@@ -80,6 +80,11 @@ pattern scope (Syntax.Pattern span form) =
                             do
                                 tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
                                 make (Mistaken inner)
+
+                    Means _ ->
+                        do
+                            tell ConstructorOfRecord span ("`" ++ name ++ "` makes a record. A pattern for one is `{ x, y }`, with the fields that are needed")
+                            make (Mistaken inner)
 
                     Unknown ->
                         do
@@ -114,4 +119,6 @@ pattern scope (Syntax.Pattern span form) =
             notYet "lists" parts
 
         Syntax.RecordPattern names ->
-            notYet "records" (List.map named names)
+            do
+                fields <- eachNamed (pattern scope) (List.map (\name -> ( name.text, named name )) names)
+                make (Fields fields)

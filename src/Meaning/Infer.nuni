@@ -27,16 +27,16 @@ import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
-import Meaning.Infer.Given as Given exposing (literalType, made, wrong)
+import Meaning.Infer.Given as Given exposing (literalType, made, madeRecord, wrong)
 import Meaning.Infer.Needs as Needs exposing (Given, decide, needing)
 import Meaning.Infer.Open as Open
 import Meaning.Scheme as Scheme exposing (Scheme, generalize, instantiate, one)
 import Meaning.Unify exposing (Match(..), poison, unify)
-import Meaning.Unknown as Unknown exposing (Learning, Need, Type(..), deeper, describe, tell, unknown, within)
+import Meaning.Unknown as Unknown exposing (Learning, Need, Type(..), asRest, deeper, describe, tell, unknown, within)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 import Set
-import State exposing (each, get, succeed)
+import State exposing (each, eachNamed, get, succeed)
 
 
 {-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `given` is what the definitions around say of their variables. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
@@ -205,10 +205,61 @@ expression scope expected (Expression span form) =
                 rest <- expression inside expected body
                 found (Let defined rest)
 
+        --  e : t, for each field
+        -- ───────────────────────
+        --  { x = e } : { x : t }
+        Record fields ->
+            do
+                types <- eachNamed (\_ -> unknown) fields
+                expect span expected (Unknown.record types Nothing)
+                values <- each (\( ( _, type_ ), ( name, value ) ) -> expression scope type_ value |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                found (Record values)
+
+        --  .x : { r | x : t } -> t
+        Accessor field ->
+            do
+                type_ <- unknown
+                from <- having [ ( field, type_ ) ]
+                expect span expected (Unknown.function [ from ] type_)
+                found (Accessor field)
+
+        --  e : { r | x : t }
+        -- ───────────────────
+        --  e.x : t
+        Access value field ->
+            do
+                from <- unknown
+                looked <- expression scope from value
+                wanted <- having [ ( field.name, expected ) ]
+                expect field.span wanted from
+                found (Access looked field)
+
+        --  a : { r | x : t }    e : t
+        -- ────────────────────────────
+        --  { a | x = e } : { r | x : t }
+        Update value fields ->
+            do
+                types <- eachNamed (\_ -> unknown) fields
+                whole <- having types
+                old <- expression scope whole value
+                new <- each (\( ( _, type_ ), ( name, is ) ) -> expression scope type_ is |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                expect span expected whole
+                found (Update old new)
+
         Mistake ->
             do
                 poison expected
                 found Mistake
+
+
+{-| The type of a record that has these fields, and perhaps others.
+-}
+having : List ( String, Type ) -> Learning Type
+having fields =
+    do
+        rest <- unknown
+        asRest rest
+        succeed (Unknown.record fields (Just rest))
 
 
 {-| Takes the arguments one at a time, as a function does: this one has the type of the next parameter, and what is left is a function for the others. The result is what is left at the end.
@@ -257,6 +308,11 @@ nameType scope name =
         Make { union, constructor } ->
             do
                 { type_, arguments, fields } <- made union constructor
+                succeed { type_ = Unknown.function fields type_, at = arguments, context = [] }
+
+        MakeRecord alias_ ->
+            do
+                { type_, arguments, fields } <- madeRecord alias_
                 succeed { type_ = Unknown.function fields type_, at = arguments, context = [] }
 
         -- Derived instances use this one, and no annotation says what it gives.
@@ -315,6 +371,14 @@ pattern expected (Pattern span form) =
                         inner <- each (pattern wrong) parts
                         succeed (Mistaken inner)
 
+                Fields fields ->
+                    do
+                        types <- eachNamed (\_ -> unknown) fields
+                        type_ <- having types
+                        expect span expected type_
+                        inner <- each (\( ( _, is ), ( name, part ) ) -> pattern is part |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                        succeed (Fields inner)
+
                 Match literal ->
                     do
                         expect span expected (literalType literal)
@@ -349,6 +413,9 @@ addBound patterns scope =
 
                 Construct _ parts ->
                     addBound parts before
+
+                Fields fields ->
+                    addBound (List.map Tuple.second fields) before
 
                 Mistaken parts ->
                     addBound parts before
@@ -544,6 +611,15 @@ callsNothing (Expression _ form) =
 
         Call (Expression _ (Use (Make _))) arguments ->
             List.all callsNothing arguments
+
+        Call (Expression _ (Use (MakeRecord _))) arguments ->
+            List.all callsNothing arguments
+
+        Record fields ->
+            List.all (Tuple.second >> callsNothing) fields
+
+        Accessor _ ->
+            True
 
         _ ->
             False

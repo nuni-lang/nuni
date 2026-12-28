@@ -13,7 +13,7 @@ import Meaning exposing (..)
 import Meaning.Type exposing (Type)
 import State exposing (State, each, succeed)
 import Term.Decide exposing (Question(..), Wish(..))
-import Term.Specialize.Copy exposing (Inside, Making, Node, isInteger, layout)
+import Term.Specialize.Copy exposing (Inside, Making, Node, isInteger, layout, recordOf)
 
 
 {-| The names in a pattern, from left to right, with their types.
@@ -27,6 +27,9 @@ bound (Pattern { type_ } form) =
         Construct _ parts ->
             List.concatMap bound parts
 
+        Fields fields ->
+            List.concatMap (Tuple.second >> bound) fields
+
         _ ->
             []
 
@@ -34,7 +37,7 @@ bound (Pattern { type_ } form) =
 {-| What a pattern wants of its value.
 -}
 wish : Inside -> Pattern Node -> State Making Wish
-wish inside (Pattern _ form) =
+wish inside (Pattern note form) =
     case form of
         Anything ->
             succeed Whatever
@@ -50,6 +53,27 @@ wish inside (Pattern _ form) =
 
         Match (Text text) ->
             succeed (Asks (IsText text))
+
+        -- A record is always what it has to be. What is asked are only its parts.
+        Fields fields ->
+            if List.isEmpty fields then
+                succeed Whatever
+
+            else
+                do
+                    { names, shape } <- recordOf inside note.type_
+                    inner <-
+                        each
+                            (\name ->
+                                case List.find (\( other, _ ) -> other == name) fields of
+                                    Just ( _, part ) ->
+                                        wish inside part
+
+                                    Nothing ->
+                                        succeed Whatever
+                            )
+                            names
+                    succeed (Asks (IsMade { shape = shape, among = 1 } inner))
 
         Construct { union, tag } parts ->
             let

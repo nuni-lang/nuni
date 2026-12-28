@@ -1,8 +1,8 @@
 module Meaning.Unknown exposing
-    ( Type(..), function, applied
+    ( Type(..), function, applied, record
     , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
-    , known, last, behind, opened, bind, levelOf, isNumber, number, lower, within
+    , known, last, behind, opened, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
     , settle, describe
     )
 
@@ -15,7 +15,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # Types
 
-@docs Type, function, applied
+@docs Type, function, applied, record
 
 
 # Learning
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, last, behind, opened, bind, levelOf, isNumber, number, lower, within
+@docs known, last, behind, opened, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
 
 
 # What was found
@@ -72,6 +72,13 @@ function parameters result =
 applied : Global -> List Type -> Type
 applied name arguments =
     List.foldl (\argument before -> Shaped (Apply before argument)) (Shaped (Constructor name)) arguments
+
+
+{-| The type of a record with these fields, in any order, and with this rest.
+-}
+record : List ( String, Type ) -> Maybe Type -> Type
+record fields rest =
+    Shaped (Record (Type.joined fields []) rest)
 
 
 
@@ -119,7 +126,9 @@ need new =
         type_ <- known new.type_
         case ( new.class == Global.num, type_ ) of
             ( True, Unknown i ) ->
-                number i
+                do
+                    _ <- restrict OfNumbers i
+                    succeed ()
 
             _ ->
                 succeed ()
@@ -131,7 +140,7 @@ unknown : Learning Type
 unknown =
     do
         { cells, level } <- get
-        change (\learned -> { learned | cells = List.push (Open { level = level, isNumber = False }) learned.cells })
+        change (\learned -> { learned | cells = List.push (Open { level = level, sort = OfAll }) learned.cells })
         succeed (Unknown (List.length cells))
 
 
@@ -162,12 +171,22 @@ deeper inside =
 
 {-| What is known of an unknown. An `Open` one has its level, for which see `Meaning.Scheme`.
 
-Of some it is known already that they are a type of numbers. That is a need as any other, `Num a`, and it would be enough to look at it in the end. But then `1 + "a"` would be wrong at 1, as there is no `Num String`. With this the mistake is where the text is.
-
 -}
 type Cell
-    = Open { level : Int, isNumber : Bool }
+    = Open { level : Int, sort : Sort }
     | Is Type
+
+
+{-| What is known already of an open unknown: which types it can become.
+
+That something is a type of numbers is a need as any other, `Num a`, and it would be enough to look at it in the end. But then `1 + "a"` would be wrong at 1, as there is no `Num String`. With this the mistake is where the text is. And the rest of a record can only be a record.
+
+-}
+type Sort
+    = OfAll
+    | OfNumbers
+    | OfRecords
+    deriving (Eq)
 
 
 {-| The type with its outside to see, if that is known: unknowns are followed until there is something else, or one that is open.
@@ -267,29 +286,52 @@ levelOf i =
                 impossible "only open unknowns are asked for their level"
 
 
-{-| Whether an open unknown has to be a type of numbers.
+{-| Which types an open unknown can become.
 -}
-isNumber : Int -> Learning Bool
-isNumber i =
+sortOf : Int -> Learning Sort
+sortOf i =
     do
         cell <- cellOf i
         succeed
             (case cell of
-                Open about ->
-                    about.isNumber
+                Open { sort } ->
+                    sort
 
                 Is _ ->
-                    False
+                    OfAll
             )
 
 
-{-| An open unknown has to be a type of numbers.
+{-| An open unknown can only become a type of this sort from now on. That is not possible if it is of another sort already.
 -}
-number : Int -> Learning ()
-number i =
+restrict : Sort -> Int -> Learning Bool
+restrict sort i =
     do
         level <- levelOf i
-        set i (Open { level = level, isNumber = True })
+        before <- sortOf i
+        if before == OfAll then
+            do
+                set i (Open { level = level, sort = sort })
+                succeed True
+
+        else
+            succeed (sort == OfAll || sort == before)
+
+
+{-| This type is the rest of a record. If it is not known yet, it is known now that it is a record.
+-}
+asRest : Type -> Learning ()
+asRest type_ =
+    do
+        outside <- known type_
+        case outside of
+            Unknown i ->
+                do
+                    _ <- restrict OfRecords i
+                    succeed ()
+
+            _ ->
+                succeed ()
 
 
 {-| An open unknown is known this far out too.
@@ -396,7 +438,7 @@ describe type_ =
         isAny <-
             case outside of
                 Unknown i ->
-                    isNumber i
+                    sortOf i |> State.map ((==) OfNumbers)
 
                 _ ->
                     succeed False

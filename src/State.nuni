@@ -1,4 +1,4 @@
-module State exposing (State(..), run, succeed, get, change, map, each)
+module State exposing (State(..), run, succeed, get, change, map, each, eachNamed)
 
 {-| Steps that share something which changes.
 
@@ -18,7 +18,7 @@ programming_, 1992.)
 
 Each translation has what it remembers as its own type. There is no state of the whole compiler.
 
-@docs State, run, succeed, get, change, map, each
+@docs State, run, succeed, get, change, map, each, eachNamed
 
 -}
 
@@ -81,6 +81,13 @@ map f step =
 each : (a -> State s b) -> List a -> State s (List b)
 each step list =
     State (\start -> List.foldl (follow step) ( [], start ) list |> Tuple.mapFirst List.reverse)
+
+
+{-| The same for things that have a name, which stay beside theirs.
+-}
+eachNamed : (a -> State s b) -> List ( name, a ) -> State s (List ( name, b ))
+eachNamed step =
+    each (\( name, a ) -> map (Tuple.pair name) (step a))
 
 
 {-| Collected backwards: the results so far are then never copied, whatever else holds them.

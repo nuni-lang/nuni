@@ -66,7 +66,11 @@ entry whose all written =
                 Just known ->
                     let
                         chosen =
-                            choose known.constructors
+                            if known.isAlias then
+                                known.constructors
+
+                            else
+                                choose known.constructors
                     in
                     succeed
                         { nothing
@@ -143,17 +147,17 @@ notThere whose all { span, text } =
         ( OfEveryModule, _ ) ->
             succeed ()
 
-        ( _, Just { union } ) ->
+        ( _, Just (Make { union }) ) ->
             tell ConstructorAlone span ("`" ++ text ++ "` is a constructor. `" ++ union.name.name ++ "(..)` brings it, with the others of its type")
 
-        ( OfLibrary module_, Nothing ) ->
+        ( OfLibrary module_, _ ) ->
             if text == "List" then
                 tell NotExposed span "Every module has the type `List` already, and none exposes it"
 
             else
                 tell NotYet span ("I do not know `" ++ text ++ "` of the module `" ++ module_ ++ "` yet")
 
-        ( OfImport module_, Nothing ) ->
+        ( OfImport module_, _ ) ->
             tell NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`")
 
 

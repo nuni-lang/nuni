@@ -27,7 +27,7 @@ If an unknown from further out becomes a type that has others in it, those are k
 import Dict exposing (Dict)
 import Meaning exposing (Predicate)
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learned, Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
+import Meaning.Unknown exposing (Learned, Learning, Type(..), asRest, bind, known, levelOf, lower, opened, unknown, variables, within)
 import State exposing (State, change, each, get, succeed)
 
 
@@ -110,6 +110,17 @@ replace images type_ =
             case shape of
                 Variable n ->
                     succeed (Dict.get n images |> Maybe.withDefault (Shaped shape))
+
+                -- What a variable is as the rest of a record, its unknown is too.
+                Record _ (Just _) ->
+                    do
+                        new <- Type.eachPart (replace images) shape
+                        { learned } <- get
+                        let
+                            ( _, after ) =
+                                State.run learned (each asRest (List.reverse (Type.parts new) |> List.take 1))
+                        change (\copying -> { copying | learned = after })
+                        succeed (Shaped new)
 
                 _ ->
                     Type.eachPart (replace images) shape |> State.map Shaped

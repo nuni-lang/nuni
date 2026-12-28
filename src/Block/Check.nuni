@@ -35,7 +35,7 @@ import Term exposing (Local)
 {-| How many references are held to each name, and what a name is a part of.
 -}
 type alias Books =
-    { held : Dict Int Int, partOf : Dict Int Int }
+    { held : Dict Int Int, partOf : Dict Int (Maybe Int) }
 
 
 {-| The mistakes that were found: none, if the program is right.
@@ -146,10 +146,10 @@ step counted books =
                         after <- look value books
                         case value of
                             Held whole ->
-                                Ok { after | partOf = Dict.insert local.number whole.number after.partOf }
+                                Ok { after | partOf = Dict.insert local.number (Just whole.number) after.partOf }
 
                             _ ->
-                                Ok after
+                                Ok { after | partOf = Dict.insert local.number Nothing after.partOf }
 
 
 {-| Takes one reference over. It has to be there: that the whole is alive is not enough for a part.
@@ -199,8 +199,12 @@ isAlive number books =
 
     else
         case Dict.get number books.partOf of
-            Just whole ->
+            Just (Just whole) ->
                 isAlive whole books
+
+            -- A value of the whole program is always there.
+            Just Nothing ->
+                True
 
             Nothing ->
                 False

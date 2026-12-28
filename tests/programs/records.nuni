@@ -1,0 +1,134 @@
+module Main exposing (main)
+
+-- Records: made in any order, read, changed, taken apart, with a rest, and compared.
+
+
+type alias Point =
+    { y : Int, x : Int }
+
+
+type alias Named r =
+    { r | name : String }
+
+
+type alias Box a =
+    { value : a, count : Int }
+
+
+type Shape
+    = Circle { center : Point, radius : Int }
+    | Label (Named { at : Point })
+
+
+type Hour
+    = Hour Int
+
+
+instance Eq Hour where
+    eq (Hour a) (Hour b) =
+        a - a // 24 * 24 == b - b // 24 * 24
+
+
+class Show a where
+    show : a -> String
+
+
+instance Show Int where
+    show n =
+        String.fromInt n
+
+
+instance Show String where
+    show text =
+        text
+
+
+move : Int -> { r | x : Int, y : Int } -> { r | x : Int, y : Int }
+move by thing =
+    { thing | y = thing.y + by, x = thing.x + by }
+
+
+showPoint : Point -> String
+showPoint { x, y } =
+    "(" ++ show x ++ "," ++ show y ++ ")"
+
+
+greet : Named r -> String
+greet thing =
+    "hi " ++ thing.name
+
+
+area shape =
+    case shape of
+        Circle { radius } ->
+            radius * radius * 3
+
+        Label { name, at } ->
+            if name == "none" then
+                0
+
+            else
+                at.x
+
+
+rename name thing =
+    { thing | name = name }
+
+
+same : Eq r => { r | id : Int } -> { r | id : Int } -> String
+same one other =
+    if one == other then
+        "same "
+
+    else
+        "other "
+
+
+order a b =
+    case compare a b of
+        LT ->
+            "<"
+
+        EQ ->
+            "="
+
+        GT ->
+            ">"
+
+
+empty =
+    {}
+
+
+boxed : Box String
+boxed =
+    Box "s" 2
+
+
+main : String
+main =
+    let
+        start =
+            Point 2 1
+
+        name =
+            "ann"
+
+        person =
+            { size = 5, name, at = start, y = 1, x = 9 }
+    in
+    showPoint (move 10 start)
+        ++ greet person
+        ++ show (move 1 person).x
+        ++ show person.at.x
+        ++ greet (rename "bob" person)
+        ++ show (area (Circle { radius = 2, center = start }) + area (Label { name = "n", at = start }))
+        ++ boxed.value
+        ++ show (.count boxed)
+        ++ " "
+        ++ same { id = 1, hour = Hour 1 } { hour = Hour 25, id = 1 }
+        ++ same { id = 1 } { id = 2 }
+        ++ order { b = 1, a = "x" } { a = "x", b = 2 }
+        ++ order { b = 1, a = "y" } { a = "x", b = 2 }
+        ++ order empty {}
+        ++ (if Circle { center = start, radius = 1 } == Circle { center = Point 2 1, radius = 1 } then "!" else "?")

@@ -10,7 +10,7 @@ This is all that an `import` brings. What the names stand for is true everywhere
 
 import Dict exposing (Dict)
 import Global exposing (Global)
-import Meaning exposing (Constructed, Name)
+import Meaning exposing (Name)
 import Meaning.Operator exposing (Operator)
 
 
@@ -19,13 +19,13 @@ import Meaning.Operator exposing (Operator)
 type alias Exposed =
     { types : Dict String KnownType
     , classes : Dict String KnownClass
-    , constructors : Dict String Constructed
+    , constructors : Dict String Name
     , values : Dict String Name
     , operators : Dict String Operator
     }
 
 
-{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself, and an alias has none at all.
+{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself, and an alias of a record has one with its own name, which comes with the type.
 -}
 type alias KnownType =
     { global : Global, parameters : Int, constructors : List String, isAlias : Bool }

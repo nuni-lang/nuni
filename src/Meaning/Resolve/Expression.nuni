@@ -16,12 +16,12 @@ import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
 import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, qualified, tell)
+import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, once, qualified, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, bound, enter)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
-import State exposing (State, each, succeed)
+import State exposing (State, each, eachNamed, succeed)
 import Syntax
 import Syntax.Word.Character exposing (isCapital)
 
@@ -168,7 +168,13 @@ expression scope (Syntax.Expression span form) =
             do
                 called <- again function
                 given <- each again arguments
-                make (Call called given)
+                case ( called, given ) of
+                    -- `.x point` is `point.x`.
+                    ( Expression place (Accessor field), [ value ] ) ->
+                        make (Access value { name = field, span = place })
+
+                    _ ->
+                        make (Call called given)
 
         Syntax.Negate (Syntax.Expression _ (Syntax.Whole n)) ->
             make (Literal (Whole (negate n)))
@@ -220,11 +226,13 @@ expression scope (Syntax.Expression span form) =
         Syntax.OperatorName _ ->
             notYet "operators as functions"
 
-        Syntax.Accessor _ ->
-            notYet "records"
+        Syntax.Accessor { text } ->
+            make (Accessor text)
 
-        Syntax.Access _ _ ->
-            notYet "records"
+        Syntax.Access value name ->
+            do
+                found <- again value
+                make (Access found { name = name.text, span = name.span })
 
         Syntax.Do _ _ ->
             notYet "`do`"
@@ -241,11 +249,34 @@ expression scope (Syntax.Expression span form) =
         Syntax.ListOf _ ->
             notYet "lists"
 
-        Syntax.Record _ ->
-            notYet "records"
+        Syntax.Record fields ->
+            do
+                found <- fieldsIn scope fields
+                make (Record found)
 
-        Syntax.Update _ _ ->
-            notYet "records"
+        Syntax.Update name fields ->
+            do
+                old <- again (Syntax.Expression name.span (Syntax.Variable Nothing name.text))
+                found <- fieldsIn scope fields
+                make (Update old found)
+
+
+{-| Each field with its value. `{ name }` is short for `{ name = name }`.
+-}
+fieldsIn : Scope -> List Syntax.Field -> State Naming (List ( String, Named ))
+fieldsIn scope fields =
+    let
+        parts field =
+            case field of
+                Syntax.Assigned name value ->
+                    ( name, value )
+
+                Syntax.Shared name ->
+                    ( name, Syntax.Expression name.span (Syntax.Variable Nothing name.text) )
+    in
+    do
+        once FieldTwice "field" (List.map (parts >> Tuple.first) fields)
+        eachNamed (expression scope) (List.map (parts >> Tuple.mapFirst .text) fields)
 
 
 branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )
@@ -268,15 +299,7 @@ variable scope span home name =
         found =
             case ( isConstructor, home, Dict.get name scope.locals ) of
                 ( True, _, _ ) ->
-                    case meaning scope.own.constructors scope.imported.constructors home name of
-                        Means constructed ->
-                            Means (Make constructed)
-
-                        Ambiguous homes ->
-                            Ambiguous homes
-
-                        Unknown ->
-                            Unknown
+                    meaning scope.own.constructors scope.imported.constructors home name
 
                 ( False, Just before, _ ) ->
                     if List.member before scope.kernels then

@@ -29,12 +29,13 @@ import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
-import State exposing (State, change, each, get, succeed)
+import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
+import Term.Specialize.Record exposing (comparison)
 import Term.Specialize.Runtime as Runtime exposing (asksOnly)
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, stop)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, recordOf, stop)
 
 
 {-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
@@ -256,11 +257,93 @@ expression inside ((Expression { type_ } form) as whole) =
         Let definitions body ->
             letIn inside definitions body
 
+        Record fields ->
+            do
+                given <- eachNamed (expression inside) fields
+                assembled inside type_ (List.map (Tuple.mapSecond Computed) given)
+
+        Access value field ->
+            do
+                { names, shape } <- recordOf inside (typeOf value)
+                looked <- expression inside value
+                succeed (Term.Part shape (placeOfField field.name names) looked)
+
+        -- What is not new is taken from the old one.
+        Update value fields ->
+            do
+                { names, shape } <- recordOf inside type_
+                held <- layoutOf inside value
+                looked <- expression inside value
+                old <- fresh "old" held
+                given <- eachNamed (expression inside) fields
+                let
+                    kept =
+                        List.indexedMap (\i name -> ( name, Kept (Term.Part shape i (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
+                new <- assembled inside type_ (List.map (Tuple.mapSecond Computed) given ++ kept)
+                succeed (Term.Let old looked new)
+
+        Accessor _ ->
+            impossible "`Meaning.Limits` refuses functions that are values"
+
         Call _ _ ->
             impossible "`Meaning.Limits` refuses a call of what has no name"
 
         Mistake ->
             impossible "a program with a mistake is not translated"
+
+
+{-| A part of a new record. One that is `Computed` can do something, and one that is `Kept` is only looked up.
+-}
+type Part
+    = Computed Term
+    | Kept Term
+
+
+{-| A record of these parts, which are in any order. They are computed as they come here, and only then put in the order of their names.
+-}
+assembled : Inside -> Type -> List ( String, Part ) -> State Making Term
+assembled inside type_ fields =
+    let
+        hold known ( name, field ) =
+            case field of
+                Computed term ->
+                    do
+                        local <- fresh name (known name)
+                        succeed { name = name, value = Term.Get local, before = Just ( local, term ) }
+
+                Kept term ->
+                    succeed { name = name, value = term, before = Nothing }
+    in
+    do
+        { names, shape } <- recordOf inside type_
+        let
+            layouts =
+                Dict.fromList (List.map2 Tuple.pair names shape.parts)
+        if List.isEmpty names then
+            succeed (Term.Whole 0)
+
+        else
+            do
+                held <- each (hold (\name -> Dict.get name layouts |> Maybe.withDefault Reference)) fields
+                let
+                    parts =
+                        List.sortBy .name held |> List.map .value
+                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Term.Make shape parts) (List.filterMap .before held))
+
+
+{-| The number of a field among the fields of its record.
+-}
+placeOfField : String -> List String -> Int
+placeOfField name names =
+    List.indexedMap Tuple.pair names
+        |> List.find (\( _, other ) -> other == name)
+        |> Maybe.map Tuple.first
+        |> Maybe.withDefault 0
+
+
+typeOf : Expression Node use about -> Type
+typeOf (Expression { type_ } _) =
+    type_
 
 
 use : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> State Making Term
@@ -346,6 +429,9 @@ call inside whole name at given arguments =
                     parts <- each (layoutOf inside) arguments
                     succeed (Term.Make { tag = tag, parts = parts } given)
 
+        MakeRecord alias_ ->
+            assembled inside (typeOf whole) (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)
+
         Kernel kernel ->
             runtime inside whole kernel given arguments
 
@@ -383,11 +469,16 @@ meant : Inside -> Name -> List Type -> State Making { definition : Definition Gl
 meant inside name at =
     do
         types <- each (concrete inside) at
-        case chosen inside name types of
-            Just found ->
+        case ( chosen inside name types, name, types ) of
+            ( Just found, _, _ ) ->
                 succeed found
 
-            Nothing ->
+            ( Nothing, OfClass class method, [ record ] ) ->
+                do
+                    definition <- comparison class method record
+                    succeed { definition = definition, types = types }
+
+            _ ->
                 impossible "`Meaning.Infer` has seen that there is an instance"
 
 

@@ -103,8 +103,19 @@ inModule home declared brought { imports, infixes, declarations } =
         typeOf { name, parameters, constructors } =
             ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) (constructorsIn home name constructors), isAlias = False } )
 
-        knownAlias { name, parameters } =
-            ( name.text, { global = global name, parameters = List.length parameters, constructors = [], isAlias = True } )
+        knownAlias { name, parameters, type_ } =
+            ( name.text
+            , { global = global name
+              , parameters = List.length parameters
+              , constructors =
+                    if isRecord type_ then
+                        [ name.text ]
+
+                    else
+                        []
+              , isAlias = True
+              }
+            )
 
         knownClass { name, methods } =
             ( name.text, { global = global name, methods = List.map (.annotation >> .name >> .text) methods } )
@@ -139,10 +150,10 @@ inModule home declared brought { imports, infixes, declarations } =
                         succeed ()
                 )
                 (List.map (\{ name } -> { name = name }) written ++ List.map (\{ name } -> { name = name }) aliases)
-        once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
+        once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written ++ List.map .name (List.filter (.type_ >> isRecord) aliases) |> List.sortBy (\{ span } -> span.from))
         once NameClash "value" (List.map (.equation >> .name) defined ++ List.concatMap (.methods >> List.map (.annotation >> .name)) classes)
         foundAliases <- each (\one -> Type.alias_ withList (global one.name) one) aliases
-        newAliases <- Type.withoutCycles foundAliases
+        newAliases <- Type.withoutCycles withList foundAliases
         let
             withBuiltIn =
                 { withList | aliases = Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newAliases)) declared.aliases }
@@ -156,7 +167,7 @@ inModule home declared brought { imports, infixes, declarations } =
             own =
                 { types = known.own
                 , classes = known.classes
-                , constructors = Dict.fromList (List.concatMap constructorsOf unions)
+                , constructors = Dict.fromList (List.map (\one -> ( one.name.name, MakeRecord one )) (List.filter (\one -> fieldsOf one /= Nothing) newAliases) ++ List.map (Tuple.mapSecond Make) (List.concatMap constructorsOf unions))
                 , values = values
                 , operators = Dict.fromList (List.filterMap (operator values) infixes)
                 }
@@ -193,6 +204,21 @@ inModule home declared brought { imports, infixes, declarations } =
               }
             , own
             )
+
+
+{-| Whether it is written as a record without a rest, so that an alias of it is a constructor.
+-}
+isRecord : Syntax.Type -> Bool
+isRecord (Syntax.Type _ form) =
+    case form of
+        Syntax.RecordType Nothing _ ->
+            True
+
+        Syntax.ParenthesesType inner ->
+            isRecord inner
+
+        _ ->
+            False
 
 
 {-| The instances one after the other, as each can be the second of its class and its type.

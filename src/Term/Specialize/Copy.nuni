@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
     ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
-    , Inside, Meant(..), concrete, made, layout, layoutOf, isInteger, named
+    , Inside, Meant(..), concrete, made, layout, layoutOf, recordOf, isInteger, named
     )
 
 {-| Which copies there are, and how the values in one of them are held.
@@ -13,21 +13,21 @@ module Term.Specialize.Copy exposing
 
 # The types in a copy
 
-@docs Inside, Meant, concrete, made, layout, layoutOf, isInteger, named
+@docs Inside, Meant, concrete, made, layout, layoutOf, recordOf, isInteger, named
 
 -}
 
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..))
+import Layout exposing (Layout(..), Shape)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
 import Problem exposing (Kind(..), Problem)
 import Project
 import Source exposing (Span)
-import State exposing (State, change, get, succeed)
+import State exposing (State, change, each, get, succeed)
 import Term exposing (fresh)
 
 
@@ -290,8 +290,30 @@ layout inside type_ =
                         Reference
 
                 Nothing ->
-                    Reference
+                    if Type.shape found == Type.Record [] Nothing then
+                        Integer
+
+                    else
+                        Reference
             )
+
+
+{-| A record as an object: its fields are the parts, in the order of their names. `{}` has none, and there it is the number 0.
+-}
+recordOf : Inside -> Type -> State Making { names : List String, types : List Type, shape : Shape }
+recordOf inside type_ =
+    do
+        found <- concrete inside type_
+        let
+            fields =
+                case Type.shape found of
+                    Type.Record known _ ->
+                        known
+
+                    _ ->
+                        impossible "`Meaning.Infer` has seen that it is a record"
+        layouts <- each (Tuple.second >> layout inside) fields
+        succeed { names = List.map Tuple.first fields, types = List.map Tuple.second fields, shape = { tag = 0, parts = layouts } }
 
 
 {-| -}

@@ -1,6 +1,6 @@
 module Meaning exposing
-    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, long, Union, Derived, Constructor, Constructed
-    , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, long, Union, Derived, Constructor, Constructed
+    , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
     , variablesOf, replace, constructorsOf
@@ -18,7 +18,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, long, Union, Derived, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, fieldsOf, long, Union, Derived, Constructor, Constructed
 
 
 # Classes
@@ -28,7 +28,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Expressions
 
-@docs Expression, Form, Name, Local, Pattern, PatternForm, Literal
+@docs Expression, Form, Field, Name, Local, Pattern, PatternForm, Literal
 
 
 # The two versions
@@ -51,7 +51,7 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning.Type as Type exposing (Type)
 import Source exposing (Span)
-import State exposing (State, each, succeed)
+import State exposing (State, each, eachNamed, succeed)
 
 
 {-| The definitions are in groups: those of one need each other, and else only those of the groups before it. What classes and instances say of their methods comes last, each alone, as nobody can need it by its name (`Meaning.Class`).
@@ -74,6 +74,8 @@ type Annotation
 
 {-| A type takes one other at a time, as in `Meaning.Type`: `Result String Int` is `Result String`, applied to `Int`.
 
+A `RecordType` has its fields in the order in which they are written, and what it extends.
+
 `Short` is the name of an alias with all its arguments. It stands for another type and is none itself, but what it stands for can be large and written in many places. So it is kept as it is, and `long` says what it is.
 
 -}
@@ -82,6 +84,7 @@ type AnnotationForm
     | Named Global
     | Applied Annotation Annotation
     | Arrow Annotation Annotation
+    | RecordType (List ( String, Annotation )) (Maybe Annotation)
     | Short Global (List Annotation)
     | Unclear
 
@@ -105,6 +108,9 @@ variablesOf annotation =
 
                 Arrow from to ->
                     add to (add from known)
+
+                RecordType fields rest ->
+                    List.foldl add known (List.filterMap identity [ rest ] ++ List.map Tuple.second fields)
 
                 Short _ arguments ->
                     List.foldl add known arguments
@@ -132,6 +138,9 @@ replace images ((Annotation span form) as annotation) =
         Arrow from to ->
             Annotation span (Arrow (replace images from) (replace images to))
 
+        RecordType fields rest ->
+            Annotation span (RecordType (List.map (Tuple.mapSecond (replace images)) fields) (Maybe.map (replace images) rest))
+
         Short name arguments ->
             Annotation span (Short name (List.map (replace images) arguments))
 
@@ -142,10 +151,22 @@ replace images ((Annotation span form) as annotation) =
             annotation
 
 
-{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type.
+{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`.
 -}
 type alias Alias =
-    { name : Global, span : Span, parameters : List String, type_ : Annotation }
+    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation }
+
+
+{-| The fields of an alias of a record without a rest, in the order in which they are written. Such an alias is a constructor too: `Point 1 2` is `{ x = 1, y = 2 }`.
+-}
+fieldsOf : Alias -> Maybe (List ( String, Annotation ))
+fieldsOf { type_ } =
+    case type_ of
+        Annotation _ (RecordType fields Nothing) ->
+            Just fields
+
+        _ ->
+            Nothing
 
 
 {-| What a type is on its outside, if it is the name of an alias, perhaps of another one.
@@ -223,7 +244,9 @@ type Expression note use about
     = Expression note (Form note use about)
 
 
-{-| `Let` has one group of definitions, and the next group is a `Let` within it.
+{-| The fields of a `Record` are in the order in which they are written, as they are computed in that order. `Accessor` is `.name`, and `Update` is `{ point | x = 1 }`.
+
+`Let` has one group of definitions, and the next group is a `Let` within it.
 
 `Mistake` stands where something is wrong that has been told already. A program with one goes no further than its types (`Compile`).
 -}
@@ -234,16 +257,27 @@ type Form note use about
     | If (Expression note use about) (Expression note use about) (Expression note use about)
     | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
     | Let (List (Definition Local note use about)) (Expression note use about)
+    | Record (List ( String, Expression note use about ))
+    | Accessor String
+    | Access (Expression note use about) Field
+    | Update (Expression note use about) (List ( String, Expression note use about ))
     | Mistake
 
 
-{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `Kernel` is something that the runtime does, `Basics.add` for `Nuni.Kernel.Basics.add`. Only the library names those, and they have whatever type it says.
+{-| The name of a field where it is asked for, as in `point.x`.
+-}
+type alias Field =
+    { name : String, span : Span }
+
+
+{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `MakeRecord` is the name of an alias of a record. `Kernel` is something that the runtime does, `Basics.add` for `Nuni.Kernel.Basics.add`. Only the library names those, and they have whatever type it says.
 -}
 type Name
     = Here Local
     | Top Global
     | OfClass Global String
     | Make Constructed
+    | MakeRecord Alias
     | Kernel String
 
 
@@ -258,13 +292,16 @@ type Pattern note
     = Pattern note (PatternForm note)
 
 
-{-| `Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
+{-| `Fields` is `{ x, y }`, where each part is a name.
+
+`Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
 -}
 type PatternForm note
     = Anything
     | Bind Local
     | Construct Constructed (List (Pattern note))
     | Match Literal
+    | Fields (List ( String, Pattern note ))
     | Mistaken (List (Pattern note))
 
 
@@ -388,6 +425,23 @@ walk steps (Expression a form) =
                         newBody <- again body
                         succeed (Let newDefinitions newBody)
 
+                Record fields ->
+                    eachNamed again fields |> State.map Record
+
+                Accessor field ->
+                    succeed (Accessor field)
+
+                Access value field ->
+                    do
+                        newValue <- again value
+                        succeed (Access newValue field)
+
+                Update value fields ->
+                    do
+                        newValue <- again value
+                        newFields <- eachNamed again fields
+                        succeed (Update newValue newFields)
+
                 Mistake ->
                     succeed Mistake
         succeed (Expression b new)
@@ -458,4 +512,7 @@ walkPattern note (Pattern a form) =
                     do
                         newParts <- each (walkPattern note) parts
                         succeed (Mistaken newParts)
+
+                Fields fields ->
+                    eachNamed (walkPattern note) fields |> State.map Fields
         succeed (Pattern b new)

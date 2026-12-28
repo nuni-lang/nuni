@@ -30,9 +30,12 @@ A type that is wrong is `Unclear` in the program that comes out, so that nobody 
 check : Declared -> Resolved -> { declared : Declared, program : Resolved, problems : List Problem }
 check declared program =
     let
+        nothing =
+            Declared.none
+
         ( ( kinds, new ), learned ) =
             -- The kinds are written as types, but these are not types of the program, so they get a table of their own.
-            State.run (Unknown.start Declared.none []) (declarations declared program)
+            State.run (Unknown.start { nothing | aliases = Dict.union (byName program.aliases) declared.aliases } []) (declarations declared program)
     in
     { declared =
         { declared
@@ -300,9 +303,26 @@ kindOf kinds variables (Annotation span form) =
                 expect toSpan values right
                 succeed values
 
+        --  a : *    r : *
+        -- ────────────────────
+        --  { r | x : a } : *
+        RecordType fields rest ->
+            do
+                _ <-
+                    each
+                        (\((Annotation place _) as part) ->
+                            do
+                                kind <- again part
+                                expect place values kind
+                        )
+                        (List.filterMap identity [ rest ] ++ List.map Tuple.second fields)
+                succeed values
+
         -- An alias takes types as a type does.
         Short name arguments ->
-            again (List.foldl (\argument before -> Annotation span (Applied before argument)) (Annotation span (Named name)) arguments)
+            do
+                extending name arguments
+                again (List.foldl (\argument before -> Annotation span (Applied before argument)) (Annotation span (Named name)) arguments)
 
         --  f : k -> l    a : k
         -- ─────────────────────    k is * if f is a variable, or a variable with arguments
@@ -321,6 +341,46 @@ kindOf kinds variables (Annotation span form) =
                 expect span taker (Unknown.function [ needed ] result)
                 expect place needed given
                 succeed result
+
+
+{-| What an alias extends has to be a record, or a variable that can stand for one.
+-}
+extending : Global -> List Annotation -> Learning ()
+extending name arguments =
+    let
+        isRecord aliases type_ =
+            case long aliases type_ of
+                Annotation _ (RecordType _ _) ->
+                    True
+
+                Annotation _ (Variable _) ->
+                    True
+
+                Annotation _ Unclear ->
+                    True
+
+                _ ->
+                    False
+    in
+    do
+        { declared } <- get
+        case Dict.get name declared.aliases of
+            Just { parameters, extended } ->
+                do
+                    _ <-
+                        each
+                            (\( parameter, (Annotation span _) as argument ) ->
+                                if not (List.member parameter extended) || isRecord declared.aliases argument then
+                                    succeed ()
+
+                                else
+                                    tell Problem.BadExtension span ("`" ++ name.name ++ "` adds fields to this type, so it has to be a record")
+                            )
+                            (List.map2 Tuple.pair parameters arguments)
+                    succeed ()
+
+            Nothing ->
+                succeed ()
 
 
 startsWithVariable : Annotation -> Bool

@@ -52,6 +52,15 @@ expression (Expression { span } form) =
         Let definitions body ->
             List.concatMap (.body >> expression) definitions ++ expression body
 
+        Record fields ->
+            List.concatMap (Tuple.second >> expression) fields
+
+        Access value _ ->
+            expression value
+
+        Update value fields ->
+            List.concatMap expression (value :: List.map Tuple.second fields)
+
         _ ->
             []
 
@@ -86,6 +95,9 @@ outline (Pattern _ form) =
             Exhaustive.Anything
 
         Bind _ ->
+            Exhaustive.Anything
+
+        Fields _ ->
             Exhaustive.Anything
 
         Mistaken _ ->

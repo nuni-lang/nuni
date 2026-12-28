@@ -20,7 +20,7 @@ Of several that are equally near none is the right one. That is a mistake only w
 
 import Dict exposing (Dict)
 import Global exposing (Home)
-import Meaning exposing (Constructed, Name)
+import Meaning exposing (Name)
 import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
 import Meaning.Library as Library
 import Meaning.Operator exposing (Operator)
@@ -36,7 +36,7 @@ import Syntax
 {-| `ofLibrary` has the names under which modules of the library are known here.
 -}
 type alias Imported =
-    { types : Names KnownType, classes : Names KnownClass, constructors : Names Constructed, values : Names Name, operators : Names Operator, ofLibrary : List String }
+    { types : Names KnownType, classes : Names KnownClass, constructors : Names Name, values : Names Name, operators : Names Operator, ofLibrary : List String }
 
 
 {-| What each name means that can be written, by what stands before the point and by the name itself. Nothing stands before a name alone.

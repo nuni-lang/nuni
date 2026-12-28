@@ -1,19 +1,18 @@
-module Meaning.Infer.Given exposing (literalType, made, promise, synonyms, wrong)
+module Meaning.Infer.Given exposing (literalType, made, madeRecord, promise, synonyms, wrong)
 
 {-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
 
-@docs literalType, made, promise, synonyms, wrong
+@docs literalType, made, madeRecord, promise, synonyms, wrong
 
 -}
 
 import Dict exposing (Dict)
 import Global
 import Meaning exposing (..)
-import Meaning.Declared exposing (Declared)
 import Meaning.Scheme exposing (Scheme)
 import Meaning.Type as Type
-import Meaning.Unknown as Unknown exposing (Learning, Type(..), unknown)
-import State exposing (change, each, get, succeed)
+import Meaning.Unknown as Unknown exposing (Learning, Type(..), asRest, unknown)
+import State exposing (change, each, eachNamed, get, succeed)
 
 
 
@@ -41,12 +40,22 @@ literalType literal =
 made : Union -> Constructor -> Learning { type_ : Type, arguments : List Type, fields : List Type }
 made union constructor =
     do
-        { declared } <- get
         arguments <- each (\_ -> unknown) union.parameters
         let
             images =
                 Dict.fromList (List.map2 Tuple.pair union.parameters arguments)
-        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = List.map (written declared images) constructor.fields }
+        fields <- each (written images) constructor.fields
+        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = fields }
+
+
+{-| The same for a record, whose constructor is the name of an alias. Its parts are in the order in which the alias has them.
+-}
+madeRecord : Alias -> Learning { type_ : Type, arguments : List Type, fields : List Type }
+madeRecord alias_ =
+    do
+        arguments <- each (\_ -> unknown) alias_.parameters
+        fields <- eachNamed (written (Dict.fromList (List.map2 Tuple.pair alias_.parameters arguments))) (fieldsOf alias_ |> Maybe.withDefault [])
+        succeed { type_ = Unknown.record fields Nothing, arguments = arguments, fields = List.map Tuple.second fields }
 
 
 {-| The scheme that a signature says.
@@ -54,52 +63,69 @@ made union constructor =
 promise : Signature -> Learning Scheme
 promise { variables, context, type_ } =
     do
-        { declared } <- get
         numbers <- Unknown.variables (List.length variables)
         let
             images =
                 Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)
+        found <- written images type_
         succeed
             { variables = numbers
             , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
-            , type_ = written declared images type_
+            , type_ = found
             }
 
 
 {-| A type as it was written, with these types for its variables. From here on nobody knows that there are aliases.
 -}
-written : Declared -> Dict String Type -> Annotation -> Type
-written declared images (Annotation _ form) =
+written : Dict String Type -> Annotation -> Learning Type
+written images (Annotation _ form) =
     let
         again =
-            written declared images
+            written images
     in
     case form of
         Variable name ->
-            Dict.get name images |> Maybe.withDefault wrong
+            succeed (Dict.get name images |> Maybe.withDefault wrong)
 
         Unclear ->
-            wrong
+            succeed wrong
 
         Named name ->
-            Unknown.applied name []
+            succeed (Unknown.applied name [])
 
         Applied function argument ->
-            Shaped (Type.Apply (again function) (again argument))
+            do
+                taker <- again function
+                given <- again argument
+                succeed (Shaped (Type.Apply taker given))
 
         Arrow from to ->
-            Unknown.function [ again from ] (again to)
+            do
+                parameter <- again from
+                result <- again to
+                succeed (Unknown.function [ parameter ] result)
+
+        RecordType fields rest ->
+            do
+                found <- eachNamed again fields
+                extended <- each again (List.filterMap identity [ rest ])
+                _ <- each asRest extended
+                succeed (Unknown.record found (List.head extended))
 
         Short name arguments ->
-            case ( Dict.get name declared.synonyms, Dict.get name declared.aliases ) of
-                ( Just type_, _ ) ->
-                    Settled type_
+            do
+                { declared } <- get
+                case ( Dict.get name declared.synonyms, Dict.get name declared.aliases ) of
+                    ( Just type_, _ ) ->
+                        succeed (Settled type_)
 
-                ( Nothing, Just { parameters, type_ } ) ->
-                    written declared (Dict.fromList (List.map2 Tuple.pair parameters (List.map again arguments))) type_
+                    ( Nothing, Just { parameters, type_ } ) ->
+                        do
+                            given <- each again arguments
+                            written (Dict.fromList (List.map2 Tuple.pair parameters given)) type_
 
-                ( Nothing, Nothing ) ->
-                    wrong
+                    ( Nothing, Nothing ) ->
+                        succeed wrong
 
 
 {-| Makes the types that these aliases stand for, each after those it speaks of. One with parameters stands for another type at each use, and is not among them.
@@ -113,8 +139,9 @@ synonyms aliases =
                     if List.isEmpty parameters then
                         do
                             { declared } <- get
-                            found <- Unknown.settle (written declared Dict.empty type_)
-                            change (\learned -> { learned | declared = { declared | synonyms = Dict.insert name found learned.declared.synonyms } })
+                            is <- written Dict.empty type_
+                            found <- Unknown.settle is
+                            change (\learned -> { learned | declared = { declared | synonyms = Dict.insert name found declared.synonyms } })
 
                     else
                         succeed ()
