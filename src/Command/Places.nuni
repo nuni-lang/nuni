@@ -12,10 +12,10 @@ import Path exposing (Path)
 import Task exposing (Task)
 
 
-{-| The runtime in C, the packages of the library, and those that were fetched: each in `owner/name/COMMIT`. `built` has what was compiled once for all programs.
+{-| The runtime in C, the packages of the library, the directory with the documents and licences, and the packages that were fetched: each in `owner/name/COMMIT`. `built` has what was compiled once for all programs.
 -}
 type alias Places =
-    { runtime : Path, library : Path, fetched : Path, built : Path }
+    { runtime : Path, library : Path, texts : Path, fetched : Path, built : Path }
 
 
 {-| Until this repository takes the place of `nuni`, the runtime and the library are there, beside this one. The program is in `.nuni`.
@@ -30,7 +30,7 @@ places =
                     nuni =
                         Path.parent file |> Path.parent |> Path.parent |> Path.join "nuni"
                 in
-                Task.succeed { runtime = Path.join "runtime" nuni, library = Path.join "library" nuni, fetched = Path.join "nuni/packages" kept, built = Path.join "nuni/built" kept }
+                Task.succeed { runtime = Path.join "runtime" nuni, library = Path.join "library" nuni, texts = nuni, fetched = Path.join "nuni/packages" kept, built = Path.join "nuni/built" kept }
 
             ( Nothing, _ ) ->
                 Task.fail "I cannot find where I am"

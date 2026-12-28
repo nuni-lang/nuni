@@ -174,7 +174,7 @@ judged compiler directory file =
     in
     do
         File.makeDirectory (Path.join "files" here) |> Task.mapError File.errorToString
-        built <- ran Bytes.empty (compiler :: "build" :: checks ++ [ Path.toString file, out ])
+        built <- ran Bytes.empty (compiler :: "build" :: checks ++ [ Path.toString file, "-o", out ])
         input <-
             if name == "JsonTexts" then
                 File.readBytes (Path.join "host/JsonTexts.txt" cases) |> Task.mapError File.errorToString

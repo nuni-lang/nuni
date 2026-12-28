@@ -1,0 +1,63 @@
+module Command.Explain exposing (explain, licenses)
+
+{-| Shows texts that come with nuni: what a kind of mistake means, and the licences of what is in the programs that it makes.
+
+@docs explain, licenses
+
+-}
+
+import Command.Places exposing (Places, places)
+import Console
+import Explanation
+import File
+import Path
+import Task exposing (Task)
+
+
+{-| -}
+explain : List String -> Task String ()
+explain arguments =
+    if List.isEmpty arguments then
+        Task.fail "Which mistake? Its code or its title, such as `3002` or `shadowing`"
+
+    else
+        do
+            known <- places
+            document <- text known "docs/errors.md"
+            page <- Explanation.look (String.join " " arguments) (Explanation.pages document) |> Task.fromResult
+            Console.print page
+
+
+{-| All of them, each under its name.
+-}
+licenses : Task String ()
+licenses =
+    let
+        shown known { name, about, file } =
+            do
+                licence <- Maybe.map (text known) file |> Maybe.withDefault (Task.succeed "")
+                Task.succeed ("\n\n" ++ name ++ "\n" ++ String.repeat (String.length name) "=" ++ "\n\n" ++ about ++ "\n" ++ (if licence == "" then "" else "\n" ++ String.trim licence ++ "\n"))
+    in
+    do
+        known <- places
+        all <- Task.sequence (List.map (shown known) parts)
+        Console.print (String.trimRight ("If you give others a program made with nuni, give them the notices of what is in it.\n" ++ String.concat all))
+
+
+text : Places -> String -> Task String String
+text { texts } name =
+    File.read (Path.join name texts) |> Task.mapError File.errorToString
+
+
+{-| What nuni is made of, where it goes, and the file that has its licence.
+-}
+parts : List { name : String, about : String, file : Maybe String }
+parts =
+    [ { name = "nuni", about = "It is under the MIT licence or the Apache License 2.0, as you like. This is the first; the second is at\nhttps://www.apache.org/licenses/LICENSE-2.0", file = Just "LICENSE-MIT" }
+    , { name = "Elm's syntax, types and part of its core library", about = "In every program.", file = Just "library/core/LICENSE" }
+    , { name = "SQLite", about = "In programs that use `Sqlite`. It is in the public domain: https://www.sqlite.org/copyright.html", file = Nothing }
+    , { name = "libdeflate", about = "In programs that use `Compress` or `Archive`.", file = Just "runtime/vendor/libdeflate/COPYING" }
+    , { name = "zlib-ng", about = "In programs that use `Compress` or `Archive`.", file = Just "runtime/vendor/zlib-ng/LICENSE.md" }
+    , { name = "Zstandard", about = "In programs that use zstd of `Compress`.", file = Just "runtime/vendor/zstd/LICENSE" }
+    , { name = "Monocypher", about = "In programs that use `Crypto`.", file = Just "runtime/vendor/monocypher/LICENCE.md" }
+    ]

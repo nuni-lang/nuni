@@ -1,4 +1,4 @@
-module Project.Modules exposing (Module, Import, inOrder, again, importable)
+module Project.Modules exposing (Module, Import, inOrder, again, importable, usable, sourceOf)
 
 {-| Finds the module that each `import` means, and puts the modules in an order in which each comes after those it uses (chapter 4 of the specification).
 
@@ -15,7 +15,7 @@ Only what is used is read: all of the project, and of the packages what somebody
 
 # For somebody who writes one
 
-@docs again, importable
+@docs again, importable, usable, sourceOf
 
 -}
 
@@ -155,6 +155,34 @@ importable project home =
 
         Nothing ->
             []
+
+
+{-| All modules that a project can use somewhere, by the names that it has for them: its own first, and then those of each package.
+-}
+usable : Project -> List ( String, Home )
+usable ({ root } as project) =
+    let
+        { used, library } =
+            others root { isForTests = True }
+
+        own =
+            List.map (\{ name } -> ( name, { package = root.manifest.name, name = name } )) root.sources
+
+        add ( name, home ) before =
+            if List.any (\( other, _ ) -> other == name) before then
+                before
+
+            else
+                ( name, home ) :: before
+    in
+    List.map (List.sortBy Tuple.first) (own :: List.map (offers project) (used ++ library)) |> List.concat |> List.foldl add [] |> List.reverse
+
+
+{-| The file of a module.
+-}
+sourceOf : Project -> Home -> Maybe Source
+sourceOf project home =
+    inPackage project home |> Maybe.map Tuple.second
 
 
 inPackage : Project -> Home -> Maybe ( Package, Source )
@@ -320,14 +348,14 @@ meaning project package source name =
 
 {-| The packages that a file of this one can name modules of. The library comes after those it says it uses.
 -}
-others : Package -> Source -> { used : List Offer, library : List Offer }
-others { manifest } source =
+others : Package -> { file | isForTests : Bool } -> { used : List Offer, library : List Offer }
+others { manifest } { isForTests } =
     let
         offer { name, renamed } =
             { name = name, renamed = renamed }
     in
-    { used = manifest.dependencies ++ onlyIf source.isForTests manifest.testDependencies |> List.map offer
-    , library = List.filter ((/=) manifest.name) (Project.core :: onlyIf source.isForTests [ Project.testing ]) |> List.map (\other -> { name = other, renamed = [] })
+    { used = manifest.dependencies ++ onlyIf isForTests manifest.testDependencies |> List.map offer
+    , library = List.filter ((/=) manifest.name) (Project.core :: onlyIf isForTests [ Project.testing ]) |> List.map (\other -> { name = other, renamed = [] })
     }
 
 

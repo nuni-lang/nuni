@@ -1,0 +1,218 @@
+module Project.Environment exposing (Problem, decode)
+
+{-| What does the `.env` of a project say?
+
+    # for this computer only
+    DATABASE_URL=postgres://localhost/shop
+    export GREETING="Hello,\nworld"
+
+It has variables for the programs that `compiler run` and `compiler test` start. Nobody else reads it, so a program that is built and put elsewhere has those of the place where it runs.
+
+A value in `'` is as it is written, and in one in `"` there can be `\n`, `\r`, `\t`, `\"`, `\\` and `\$`. Both can go over several lines. One without goes to the end of the line, or to a `#` after a space. Nothing in a value stands for another variable.
+
+@docs Problem, decode
+
+-}
+
+
+{-| What is in the line is not told, as it may be a secret.
+-}
+type alias Problem =
+    { line : Int, message : String }
+
+
+{-| The variables in the order in which they are written. If a name is there twice, the last one counts.
+-}
+decode : String -> Result Problem (List ( String, String ))
+decode text =
+    let
+        whole =
+            String.toList
+                (if String.startsWith "\u{FEFF}" text then
+                    String.dropLeft 1 text
+
+                 else
+                    text
+                )
+
+        wrong rest message =
+            Err { line = 1 + breaksIn whole - breaksIn rest, message = message }
+
+        from chars found =
+            case List.dropWhile isSpace chars of
+                [] ->
+                    Ok (List.reverse found)
+
+                '#' :: comment ->
+                    from (List.dropWhile isInLine comment) found
+
+                rest ->
+                    let
+                        ( name, after ) =
+                            List.span isInName (withoutExport rest)
+                    in
+                    case ( isName name, List.dropWhile isBlank after ) of
+                        ( True, '=' :: value ) ->
+                            case valueIn (List.dropWhile isBlank value) of
+                                Ok ( one, others ) ->
+                                    from others (( String.fromList name, String.fromList one ) :: found)
+
+                                Err message ->
+                                    wrong rest message
+
+                        _ ->
+                            wrong rest "expected NAME=value"
+    in
+    from whole []
+
+
+breaksIn : List Char -> Int
+breaksIn chars =
+    List.filter (\c -> c == '\n') chars |> List.length
+
+
+{-| A value, and what comes after it.
+-}
+valueIn : List Char -> Result String ( List Char, List Char )
+valueIn chars =
+    case chars of
+        '"' :: rest ->
+            quoted '"' [] rest |> Result.andThen endsLine
+
+        '\'' :: rest ->
+            quoted '\'' [] rest |> Result.andThen endsLine
+
+        _ ->
+            let
+                ( line, rest ) =
+                    List.span isInLine chars
+            in
+            Ok ( beforeComment line, rest )
+
+
+{-| Up to the quote that ends it. `done` is what we have, the last one first.
+-}
+quoted : Char -> List Char -> List Char -> Result String ( List Char, List Char )
+quoted quote done chars =
+    case chars of
+        [] ->
+            Err "the quote is not closed"
+
+        '\r' :: (('\n' :: _) as rest) ->
+            quoted quote done rest
+
+        '\\' :: c :: rest ->
+            if quote == '\'' then
+                quoted quote ('\\' :: done) (c :: rest)
+
+            else
+                quoted quote (escaped c ++ done) rest
+
+        c :: rest ->
+            if c == quote then
+                Ok ( List.reverse done, rest )
+
+            else
+                quoted quote (c :: done) rest
+
+
+{-| What a character means after a `\`, the last one first. One that means nothing there is as it is written.
+-}
+escaped : Char -> List Char
+escaped c =
+    case c of
+        'n' ->
+            [ '\n' ]
+
+        'r' ->
+            [ '\r' ]
+
+        't' ->
+            [ '\t' ]
+
+        _ ->
+            if List.member c [ '"', '\\', '$' ] then
+                [ c ]
+
+            else
+                [ c, '\\' ]
+
+
+{-| After a quote there can only be a comment.
+-}
+endsLine : ( List Char, List Char ) -> Result String ( List Char, List Char )
+endsLine ( value, after ) =
+    let
+        ( line, rest ) =
+            List.span isInLine after
+    in
+    if List.isEmpty (beforeComment line) then
+        Ok ( value, rest )
+
+    else
+        Err "expected the end of the line after the quote"
+
+
+{-| A line without the spaces at its ends, and without a comment, which is at the start or after a space.
+-}
+beforeComment : List Char -> List Char
+beforeComment line =
+    let
+        go before chars =
+            case ( before, chars ) of
+                ( _, [] ) ->
+                    before
+
+                ( [], '#' :: _ ) ->
+                    before
+
+                ( last :: _, '#' :: rest ) ->
+                    if isBlank last then
+                        before
+
+                    else
+                        go ('#' :: before) rest
+
+                ( _, c :: rest ) ->
+                    go (c :: before) rest
+    in
+    go [] line |> List.dropWhile isSpace |> List.reverse |> List.dropWhile isSpace
+
+
+withoutExport : List Char -> List Char
+withoutExport chars =
+    case List.span isInName chars of
+        ( [ 'e', 'x', 'p', 'o', 'r', 't' ], (c :: _) as rest ) ->
+            if isBlank c then
+                List.dropWhile isBlank rest
+
+            else
+                chars
+
+        _ ->
+            chars
+
+
+isName : List Char -> Bool
+isName name =
+    List.head name |> Maybe.map (not << Char.isDigit) |> Maybe.withDefault False
+
+
+isInName : Char -> Bool
+isInName c =
+    Char.toCode c < 128 && Char.isAlphaNum c || List.member c [ '_', '.', '-' ]
+
+
+isInLine : Char -> Bool
+isInLine c =
+    c /= '\n'
+
+
+isBlank : Char -> Bool
+isBlank c =
+    c == ' ' || c == '\t'
+
+
+isSpace : Char -> Bool
+isSpace c =
+    isBlank c || c == '\n' || c == '\r'

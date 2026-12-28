@@ -1,9 +1,10 @@
-module CommandTest exposing (formatting, fixing)
+module CommandTest exposing (formatting, fixing, running)
 
-{-| What `compiler format` answers and changes, and what `check --fix` removes.
+{-| What `compiler format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
 
 import Bytes
+import Command.Build exposing (forProgram)
 import Command.Format exposing (answer, laidOut)
 import Command.Places exposing (places)
 import Command.Project
@@ -142,3 +143,19 @@ fixes name others main before after =
                 other ->
                     Task.fail (Debug.toString other)
         )
+
+
+running : Test
+running =
+    let
+        splits text ours given =
+            test text <| \_ -> forProgram (String.words text) |> Expect.equal ( ours, given )
+    in
+    describe "the arguments of a program that is run"
+        [ splits "--release" [ "--release" ] []
+        , splits "-- Ada" [] [ "Ada" ]
+        , splits "--release -- --release" [ "--release" ] [ "--release" ]
+        , splits "hello.nuni Ada --release" [ "hello.nuni" ] [ "Ada", "--release" ]
+        , splits "--release hello.nuni -- Ada" [ "--release", "hello.nuni" ] [ "--", "Ada" ]
+        , splits "-- hello.nuni" [] [ "hello.nuni" ]
+        ]

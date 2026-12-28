@@ -23,7 +23,8 @@ main =
     case Env.arguments of
         [ compiler ] ->
             do
-                done compiler [ "build", ".", ".nuni/self" ]
+                done compiler [ "build", "-o", ".nuni/self" ]
+                done compiler [ "translate", ".", ".nuni/self.c" ]
                 done ".nuni/self" [ "translate", ".", ".nuni/again.c" ]
                 first <- read ".nuni/self.c"
                 second <- read ".nuni/again.c"

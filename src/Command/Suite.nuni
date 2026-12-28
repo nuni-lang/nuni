@@ -18,6 +18,7 @@ import Bytes
 import Command.Build
 import Command.Cc exposing (Mode(..))
 import Command.Check
+import Command.Environment
 import Command.Own
 import Command.Places exposing (places)
 import Command.Project
@@ -100,9 +101,15 @@ options arguments =
 -- BUILDING
 
 
+{-| What to start for the program that was built.
+-}
+type alias Started =
+    { program : String, arguments : List String }
+
+
 {-| Makes the program that runs these, in a directory of its own that is gone afterwards, so that two can run at the same time.
 -}
-built : Suite -> Mode -> List Path -> (String -> Task String ()) -> Task String ()
+built : Suite -> Mode -> List Path -> (Started -> Task String ()) -> Task String ()
 built suite mode paths use =
     do
         root <- projectOf (List.head paths |> Maybe.withDefault Env.workingDirectory)
@@ -133,8 +140,9 @@ built suite mode paths use =
                                 Path.toString (Path.join suite.program own)
                         in
                         do
-                            Command.Build.make known mode (Command.Build.objectsFor project root suite.program) (Suite.start suite project) whole program
-                            use program
+                            Command.Build.make known mode (Just (Command.Build.objectsFor root suite.program)) (Suite.start suite project) whole program
+                            started <- Command.Environment.starting root program
+                            use started
 
             ( [], _, _ ) ->
                 Task.fail (String.join "\n" (List.map (\{ home, name } -> "`" ++ home.name ++ "` does not expose its " ++ suite.what ++ " `" ++ name ++ "`, so it would never run.") hidden))
@@ -168,11 +176,11 @@ isIn paths { path } =
 
 {-| From the test with this number on, until each had its turn.
 -}
-runFrom : Int -> String -> String -> Progress -> Task String Progress
+runFrom : Int -> Started -> String -> Progress -> Task String Progress
 runFrom first program filter before =
     do
         ( end, progress ) <-
-            Process.start program [ String.fromInt first, filter ] Process.errorToString <|
+            Process.start program.program (program.arguments ++ [ String.fromInt first, filter ]) Process.errorToString <|
                 \running ->
                     do
                         -- A test that reads from the standard input finds nothing there, and does not wait.
@@ -258,9 +266,9 @@ endOf exit =
 -- RUNNING BENCHMARKS
 
 
-measure : String -> String -> Task String ()
+measure : Started -> String -> Task String ()
 measure program filter =
-    Process.start program [ filter ] Process.errorToString <|
+    Process.start program.program (program.arguments ++ [ filter ]) Process.errorToString <|
         \running ->
             do
                 Stream.empty |> Stream.into running.stdin |> Task.mapError Stream.errorToString

@@ -1,0 +1,64 @@
+module Command.New exposing (run)
+
+{-| Makes a project to begin with: `compiler new shop`, or `compiler new .` in a directory that is there.
+
+@docs run
+
+-}
+
+import Command.Read exposing (exists, fromHere)
+import Console
+import File
+import Path
+import Project.New
+import Task exposing (Task)
+
+
+{-| -}
+run : List String -> Task String ()
+run arguments =
+    case arguments of
+        [ place ] ->
+            if String.startsWith "-" place then
+                Task.fail ("I do not know the option `" ++ place ++ "`")
+
+            else
+                make place
+
+        _ ->
+            Task.fail "In which directory? `.` is this one"
+
+
+make : String -> Task String ()
+make place =
+    let
+        directory =
+            fromHere place
+
+        { own, shared } =
+            Project.New.files (Project.New.nameFor (Path.name directory))
+
+        isThere ( name, _ ) =
+            exists (Path.join name directory)
+
+        write ( name, text ) =
+            let
+                path =
+                    Path.join name directory
+            in
+            do
+                File.makeDirectory (Path.parent path) |> Task.mapError File.errorToString
+                File.write path text |> Task.mapError File.errorToString
+    in
+    do
+        taken <- Task.sequence (List.map isThere own)
+        case List.map2 Tuple.pair own taken |> List.find Tuple.second of
+            Just ( ( name, _ ), _ ) ->
+                Task.fail (Path.toString (Path.join name directory) ++ " is there already")
+
+            Nothing ->
+                do
+                    Task.forEach write own
+                    here <- Task.sequence (List.map isThere shared)
+                    Task.forEach write (List.map2 Tuple.pair shared here |> List.filter (not << Tuple.second) |> List.map Tuple.first)
+                    Console.print ("A new project is in " ++ place ++ ". To run it: " ++ (if place == "." then "" else "cd " ++ place ++ " && ") ++ "nuni run")

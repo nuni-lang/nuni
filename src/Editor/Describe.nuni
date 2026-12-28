@@ -15,6 +15,7 @@ module Editor.Describe exposing (Description, symbol, typeOf, moduleOf)
 import Compile exposing (Report)
 import Dict
 import Global exposing (Home)
+import Manual
 import Meaning exposing (schemeToString)
 import Meaning.Class exposing (valueOf)
 import Meaning.Facts exposing (Symbol(..), localTypes)
@@ -180,20 +181,11 @@ textAt source { from, to } =
     String.slice from to source
 
 
-{-| The text of a comment `{-| … -}`. The names after `@docs` are for `nuni doc`, which puts the things themselves there.
+{-| A comment without the lines that name things after `@docs`. In a manual the things themselves are there.
 -}
 documentationIn : String -> Maybe Span -> String
-documentationIn source comment =
-    case comment of
-        Just { from, to } ->
-            String.slice (from + 3) (to - 2) source
-                |> String.trim
-                |> String.split "\n"
-                |> List.filter (\line -> not (String.startsWith "@docs" line))
-                |> String.join "\n"
-
-        Nothing ->
-            ""
+documentationIn source =
+    Manual.comment source >> String.split "\n" >> List.filter (\line -> not (String.startsWith "@docs" line)) >> String.join "\n"
 
 
 firstJust : (a -> Maybe b) -> List a -> Maybe b

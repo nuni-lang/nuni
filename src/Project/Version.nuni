@@ -1,6 +1,6 @@
 module Project.Version exposing
     ( Version, versionFromString, versionToString, isLike
-    , Release, releaseFromString, releaseToString
+    , Release, releaseFromString, releaseToString, ours
     )
 
 {-| Versions, which have an order: the later one is the larger one.
@@ -13,7 +13,7 @@ module Project.Version exposing
 
 # Of nuni
 
-@docs Release, releaseFromString, releaseToString
+@docs Release, releaseFromString, releaseToString, ours
 
 -}
 
@@ -118,6 +118,13 @@ releaseFromString text =
 
         _ ->
             Nothing
+
+
+{-| The one that this compiler is.
+-}
+ours : Release
+ours =
+    Release (Version 0 1 0) (Before "alpha" 3)
 
 
 {-| As `nuni --version` says it.

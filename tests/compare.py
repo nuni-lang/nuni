@@ -47,7 +47,7 @@ def program(file, directory):
     out = f"{directory}/{file.stem}"
     expected = file.with_suffix(".txt").read_text()
     file = outside(file, directory)
-    code, said, err = run(compiler, "build", str(file), out)
+    code, said, err = run(compiler, "build", str(file), "-o", out)
     if code != 0:
         return "not built: " + said + err
     wanted = run(nuni, "build", str(file), "-o", out + ".other")
@@ -56,7 +56,7 @@ def program(file, directory):
     wanted = ended(run(out + ".other"))
     if wanted[1] != expected:
         return f"the other prints {wanted[1]!r}"
-    code, said, err = run(compiler, "build", "--checked", str(file), out + ".checked")
+    code, said, err = run(compiler, "build", "--checked", str(file), "-o", out + ".checked")
     if code != 0:
         return "not built with checks: " + said + err
     for binary in (out, out + ".checked"):

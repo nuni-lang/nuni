@@ -213,6 +213,7 @@ host =
     , takes "Host.readAt" 4 "nuni_host_read_at"
     , takes "Host.receiveInto" 5 "nuni_host_receive_into"
     , takes "Host.start" 3 "nuni_host_start"
+    , looks "Host.become" 3 "nuni_host_become"
     , takes "Host.exited" 2 "nuni_host_exited"
     , looks "Host.forget" 1 "nuni_host_forget"
     , looks "Host.signal" 2 "nuni_host_signal"

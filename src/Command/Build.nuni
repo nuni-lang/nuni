@@ -1,39 +1,188 @@
-module Command.Build exposing (run, make, objectsFor, translate)
+module Command.Build exposing (build, run, forProgram, make, objectsFor, translate)
 
-{-| Makes a program of a project, or of a file that is one by itself.
+{-| Makes a program of a project, or of a file that is one by itself, and perhaps runs it.
 
-@docs run, make, objectsFor, translate
+    compiler build                      makes `.nuni/Main`
+    compiler build -o shop --release    makes `shop`, which runs as fast as it can
+
+    compiler run -- Ada                 makes it and goes on as that program, with these arguments
+    compiler run hello.nuni Ada
+
+A program without `--release` does the same, and is made in less time. `--checked` is for our own tests: such a program watches its memory.
+
+@docs build, run, forProgram, make, objectsFor, translate
 
 -}
 
 import Block
+import Bytes
 import C
 import Command.Cc as Cc exposing (Mode(..))
 import Command.Check
+import Command.Environment
 import Command.Objects
+import Command.Own
 import Command.Places exposing (Places, places)
-import Command.Project
+import Command.Program as Program exposing (Program)
+import Command.Read
 import Command.Vendor
 import Compile exposing (Report)
+import Console
 import File
 import Global exposing (Global)
 import Path exposing (Path)
-import Project exposing (Project)
+import Size
+import Stream
 import Task exposing (Task)
 
 
-{-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
+type alias Options =
+    { mode : Mode, path : Maybe String, out : Maybe String }
+
+
+options : List String -> Result String Options
+options arguments =
+    case arguments of
+        [] ->
+            Ok { mode = Development, path = Nothing, out = Nothing }
+
+        "-o" :: out :: others ->
+            options others |> Result.map (\asked -> { asked | out = Just out })
+
+        [ "-o" ] ->
+            Err "`-o` needs a path"
+
+        first :: others ->
+            do
+                asked <- options others
+                case ( Cc.modeFrom first, asked.path ) of
+                    ( Just mode, _ ) ->
+                        Ok { asked | mode = mode }
+
+                    ( Nothing, Just other ) ->
+                        Err ("Only one program at a time, and here are `" ++ first ++ "` and `" ++ other ++ "`")
+
+                    ( Nothing, Nothing ) ->
+                        if String.startsWith "-" first then
+                            Err ("I do not know the option `" ++ first ++ "`")
+
+                        else
+                            Ok { asked | path = Just first }
+
+
+{-| Builds what these arguments ask for.
 -}
-run : Mode -> Path -> String -> Task String ()
-run mode path out =
+build : List String -> Task String ()
+build arguments =
     do
+        asked <- options arguments |> Task.fromResult
         known <- places
-        project <- Command.Project.read known path
-        start <- startOf project
-        make known mode (objectsFor project path "Main") start (Compile.check project) out
+        program <- Program.find known asked.path
+        out <- built known asked.mode program asked.out
+        Console.print ("Built " ++ Path.toString out ++ ".")
 
 
-{-| The same for a project that was checked, and a program that begins with this definition. The objects of a large one are kept for the next time in the first directory, if there is one.
+{-| Builds a program and goes on as it.
+-}
+run : List String -> Task String ()
+run arguments =
+    let
+        ( ours, given ) =
+            forProgram arguments
+    in
+    do
+        asked <- options ours |> Task.fromResult
+        known <- places
+        ({ directory, isAlone } as program) <- Program.find known asked.path
+        out <- built known asked.mode program Nothing
+        Command.Environment.become (if isAlone then Nothing else Just directory) (Path.toString (Command.Read.fromHere (Path.toString out))) given
+
+
+{-| The arguments that are for us, and those for the program: what comes after the file, or after `--` if there is none.
+-}
+forProgram : List String -> ( List String, List String )
+forProgram arguments =
+    case List.span (String.startsWith "-") arguments of
+        ( ours, [] ) ->
+            case List.span ((/=) "--") ours of
+                ( before, _ :: after ) ->
+                    ( before, after )
+
+                _ ->
+                    ( ours, [] )
+
+        ( ours, file :: after ) ->
+            case List.span ((/=) "--") ours of
+                ( before, _ :: rest ) ->
+                    ( before, rest ++ file :: after )
+
+                _ ->
+                    ( ours ++ [ file ], after )
+
+
+{-| Makes it in this place, or in the one where such programs are. It gets there when it is done, so a program of this name can go on running, and is still there if there is a mistake.
+-}
+built : Places -> Mode -> Program -> Maybe String -> Task String Path
+built known mode { project, start, directory, isAlone } asked =
+    let
+        kept =
+            Path.join ".nuni" directory
+
+        out =
+            Maybe.map Path.from asked |> Maybe.withDefault (Path.join start.home.name kept)
+    in
+    do
+        when (asked == Nothing) (File.makeDirectory kept |> Task.mapError File.errorToString)
+        mayWrite out
+        Command.Own.within (Path.parent out) <|
+            \own ->
+                do
+                    let new = Path.join "program" own
+                    make known mode (if isAlone then Nothing else Just (objectsFor directory start.home.name)) start (Compile.check project) (Path.toString new)
+                    File.rename { from = new, to = out } |> Task.mapError File.errorToString
+        Task.succeed out
+
+
+when : Bool -> Task x () -> Task x ()
+when holds task =
+    if holds then
+        task
+
+    else
+        Task.succeed ()
+
+
+{-| Whether nothing would be lost there but another program. Someone may write `-o src/Main.nuni`.
+-}
+mayWrite : Path -> Task String ()
+mayWrite out =
+    do
+        about <- File.info out |> Task.attempt
+        case about of
+            Err (File.NotFound _) ->
+                Task.succeed ()
+
+            Err problem ->
+                Task.fail (File.errorToString problem)
+
+            Ok { kind, size } ->
+                if kind == File.Directory then
+                    Task.fail (Path.toString out ++ " is a directory")
+
+                else if size == Size.bytes 0 then
+                    Task.succeed ()
+
+                else
+                    do
+                        first <- File.streamFrom { from = Size.bytes 0, length = Size.bytes 4 } out |> Stream.collect |> Task.mapError File.errorToString
+                        if first == Bytes.fromList [ 0x7F, 0x45, 0x4C, 0x46 ] then
+                            Task.succeed ()
+
+                        else
+                            Task.fail (Path.toString out ++ " is there already, and is no program")
+
+
+{-| Makes the program of a project that was checked, which begins with this definition. The objects of a large one are kept for the next time in the first directory, if there is one.
 -}
 make : Places -> Mode -> Maybe Path -> Global -> Report -> String -> Task String ()
 make known mode keep start report out =
@@ -63,12 +212,11 @@ make known mode keep start report out =
 
 {-| Only writes it in C, for our own tests.
 -}
-translate : Path -> String -> Task String ()
+translate : String -> String -> Task String ()
 translate path out =
     do
         known <- places
-        project <- Command.Project.read known path
-        start <- startOf project
+        { project, start } <- Program.find known (Just path)
         program <- compiled start (Compile.check project)
         write out (C.print program)
 
@@ -88,17 +236,8 @@ compiled start report =
             Command.Check.refuse wrong
 
 
-{-| Where the objects are of a program of this project, which is in this directory. A file that is a program by itself has none.
+{-| Where the objects are of the program with this name, of the project in this directory.
 -}
-objectsFor : Project -> Path -> String -> Maybe Path
-objectsFor { root } directory program =
-    if List.any (not << .needsHeader) root.sources then
-        Nothing
-
-    else
-        Just (Path.join (".nuni/objects/" ++ program) directory)
-
-
-startOf : Project -> Task String Global
-startOf project =
-    Project.start project |> Result.fromMaybe "The project has no module `Main`, where a program starts" |> Task.fromResult
+objectsFor : Path -> String -> Path
+objectsFor directory name =
+    Path.join (".nuni/objects/" ++ name) directory

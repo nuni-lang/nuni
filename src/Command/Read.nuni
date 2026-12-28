@@ -1,8 +1,8 @@
-module Command.Read exposing (file, standardInput, below, exists, projectAround, plain, fromHere)
+module Command.Read exposing (file, standardInput, below, exists, projectAround, plain, fromHere, near)
 
 {-| Reads files and directories, for all commands. What is in them is for others to understand.
 
-@docs file, standardInput, below, exists, projectAround, plain, fromHere
+@docs file, standardInput, below, exists, projectAround, plain, fromHere, near
 
 -}
 
@@ -121,3 +121,21 @@ fromHere path =
          else
             Path.join path Env.workingDirectory
         )
+
+
+{-| The same path as it is seen from here, if it is below us. That is shorter to read.
+-}
+near : Path -> Path
+near path =
+    let
+        here =
+            Path.toString Env.workingDirectory ++ "/"
+    in
+    if path == Env.workingDirectory then
+        Path.from "."
+
+    else if String.startsWith here (Path.toString path) then
+        Path.from (String.dropLeft (String.length here) (Path.toString path))
+
+    else
+        path

@@ -51,10 +51,15 @@ It needs the runtime in C, which it looks for in a clone of `nuni` beside this d
 ```sh
 nuni build                                  # makes .nuni/Main with the nuni of today
 .nuni/Main check [--fix] [PATH]             # says what is wrong with a project, or with a file that is a program by itself
-.nuni/Main build [--release] PATH OUT       # makes a program
+.nuni/Main new DIRECTORY                    # makes a project to begin with
+.nuni/Main build [--release] [-o OUT] [PATH]            # makes a program, `.nuni/Main` if nothing else is said
+.nuni/Main run [--release] [FILE] [-- ARGUMENT…]        # makes it and goes on as that program
 .nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 .nuni/Main test [--release] [--filter TEXT] [PATH…]    # runs the tests of a project, or those in these files
 .nuni/Main bench [--filter TEXT] [PATH…]    # runs its benchmarks
+.nuni/Main doc [NAME]                       # what a module or something in it is for
+.nuni/Main explain MISTAKE                  # what a kind of mistake means: `3002`, or `shadowing`
+.nuni/Main licenses                         # the licences of what is in a program
 .nuni/Main lsp                              # answers an editor
 ```
 

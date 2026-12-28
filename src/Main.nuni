@@ -2,21 +2,30 @@ module Main exposing (main)
 
 {-| The program:
 
+    compiler new DIRECTORY          makes a project to begin with
     compiler check [--fix] [PATH]   tells what is wrong with a project, or with a file that is a program by itself, and with `--fix` removes imports that are not used
-    compiler build [MODE] PATH OUT  makes a program, with `--release` a fast one, and with `--checked` one that watches its memory, for our own tests
+    compiler build …                makes a program: `Command.Build` has the rest
+    compiler run …                  makes it and runs it
     compiler format …               lays out files: `Command.Format` has the rest
     compiler test …                 runs the tests of a project, and `compiler bench …` its benchmarks: `Command.Suite` has the rest
+    compiler doc [NAME]             what a module or a value is for (`Command.Doc`)
+    compiler explain MISTAKE        what a kind of mistake means, by its code or its title
+    compiler licenses               the licences of what is in a program
     compiler lsp                    answers an editor (`Command.Server`)
     compiler translate PATH OUT     only writes it in C, for our own tests
     compiler verdicts PATH          what becomes of each module, for our own tests
     compiler syntax FILE            the tree of a file, for our own tests
+    compiler become …               starts a program of a project, for `compiler test`
 
 -}
 
 import Command.Build
-import Command.Cc exposing (Mode(..), modeFrom)
 import Command.Check
+import Command.Doc
+import Command.Environment
+import Command.Explain
 import Command.Format
+import Command.New
 import Command.Read
 import Command.Server
 import Command.Suite
@@ -45,16 +54,17 @@ main =
         [ "check", path ] ->
             Command.Check.run False (Path.from path)
 
-        [ "build", path, out ] ->
-            Command.Build.run Development (Path.from path) out
+        "build" :: arguments ->
+            Command.Build.build arguments
 
-        [ "build", mode, path, out ] ->
-            case modeFrom mode of
-                Just known ->
-                    Command.Build.run known (Path.from path) out
+        "run" :: arguments ->
+            Command.Build.run arguments
 
-                Nothing ->
-                    Task.fail usage
+        "become" :: root :: program :: arguments ->
+            Command.Environment.become (Just (Path.from root)) program arguments
+
+        "new" :: arguments ->
+            Command.New.run arguments
 
         "test" :: arguments ->
             Command.Suite.test arguments
@@ -63,7 +73,16 @@ main =
             Command.Suite.bench arguments
 
         [ "translate", path, out ] ->
-            Command.Build.translate (Path.from path) out
+            Command.Build.translate path out
+
+        "doc" :: arguments ->
+            Command.Doc.run arguments
+
+        "explain" :: arguments ->
+            Command.Explain.explain arguments
+
+        [ "licenses" ] ->
+            Command.Explain.licenses
 
         "format" :: arguments ->
             Command.Format.run arguments
@@ -95,7 +114,7 @@ checkHere mends =
         found <- Command.Read.projectAround Env.workingDirectory
         case found of
             Just directory ->
-                Command.Check.run mends directory
+                Command.Check.run mends (Command.Read.near directory)
 
             Nothing ->
                 Task.fail "There is no project here. Which file?"
@@ -103,4 +122,4 @@ checkHere mends =
 
 usage : String
 usage =
-    "compiler check [--fix] [PATH]\ncompiler build [--release] PATH OUT\ncompiler test [--release] [--filter TEXT] [PATH…]\ncompiler bench [--filter TEXT] [PATH…]\ncompiler format [--check] [PATH…]\ncompiler lsp"
+    "compiler new DIRECTORY\ncompiler check [--fix] [PATH]\ncompiler run [--release] [FILE] [-- ARGUMENT…]\ncompiler build [--release] [-o OUT] [PATH]\ncompiler test [--release] [--filter TEXT] [PATH…]\ncompiler bench [--filter TEXT] [PATH…]\ncompiler format [--check] [PATH…]\ncompiler doc [NAME]\ncompiler explain MISTAKE\ncompiler licenses\ncompiler lsp"

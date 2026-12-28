@@ -1,5 +1,5 @@
 module Project exposing
-    ( Project, Package, Source, alone, moduleName, start, withText
+    ( Project, Package, Source, alone, empty, moduleName, start, withText
     , core, testing, defaults, isDefault, mistakes, nameHere
     )
 
@@ -7,7 +7,7 @@ module Project exposing
 
 This is what goes into the compiler. Whoever makes one has read the files, and nothing after it does.
 
-@docs Project, Package, Source, alone, moduleName, start, withText
+@docs Project, Package, Source, alone, empty, moduleName, start, withText
 
 
 # The library
@@ -24,6 +24,7 @@ This is what goes into the compiler. Whoever makes one has read the files, and n
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
+import Project.Version as Version
 import Project.Manifest exposing (Dependency, Manifest, isModuleName)
 import Syntax
 import Syntax.Parse
@@ -54,15 +55,20 @@ type alias Source =
 alone : Dict String Package -> String -> Bytes -> Project
 alone library path content =
     let
+        { root, packages } =
+            empty library
+
         name =
             (Syntax.Parse.fromBytes content).tree.header |> Maybe.map (.name >> .text) |> Maybe.withDefault "Main"
     in
-    { root =
-        { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }
-        , sources = [ { name = name, path = path, isForTests = False, needsHeader = False, content = content } ]
-        }
-    , packages = library
-    }
+    { root = { root | sources = [ { name = name, path = path, isForTests = False, needsHeader = False, content = content } ] }, packages = packages }
+
+
+{-| Where nobody has written anything yet: only the library is there.
+-}
+empty : Dict String Package -> Project
+empty library =
+    { root = { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = [] }, packages = library }
 
 
 {-| What a program begins with: `main` in the module `Main` of a project, or in the file that is one by itself. A package has none.
@@ -173,9 +179,22 @@ mistakes { root, packages } =
 
             else
                 [ "The package " ++ name ++ " says that it is called " ++ manifest.name ]
+
+        tooNew { manifest } =
+            case manifest.since of
+                Just since ->
+                    if since > Version.ours then
+                        [ manifest.name ++ " needs nuni " ++ Version.releaseToString since ++ " or later, and this is " ++ Version.releaseToString Version.ours ]
+
+                    else
+                        []
+
+                Nothing ->
+                    []
     in
     List.concat
-        [ List.concatMap named (Dict.toList packages)
+        [ List.concatMap tooNew (root :: Dict.values packages)
+        , List.concatMap named (Dict.toList packages)
         , packageMistakes packages (root.manifest.dependencies ++ root.manifest.testDependencies) root
 
         -- What the tests of a package need, nobody else has to have.

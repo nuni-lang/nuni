@@ -1,0 +1,47 @@
+module EnvironmentTest exposing (lines, mistakes)
+
+import Expect
+import Project.Environment exposing (decode)
+import Test exposing (Test, describe, test)
+
+
+lines : Test
+lines =
+    let
+        gives text expected =
+            test (Debug.toString text) <| \_ -> decode text |> Expect.equal (Ok expected)
+    in
+    describe "what each line sets"
+        [ gives "" []
+        , gives "A=1" [ ( "A", "1" ) ]
+        , gives "\u{FEFF}A=1\r\n\r\n  B = two words \r\n" [ ( "A", "1" ), ( "B", "two words" ) ]
+        , gives "# no\nexport A=1 # yes\nexported=2" [ ( "A", "1" ), ( "exported", "2" ) ]
+        , gives "A=\nB=\"\"\nC=''\nD=#x\nE=a#b" [ ( "A", "" ), ( "B", "" ), ( "C", "" ), ( "D", "" ), ( "E", "a#b" ) ]
+        , gives "U=postgres://a:b@c/d?e=f&g=$H" [ ( "U", "postgres://a:b@c/d?e=f&g=$H" ) ]
+        , gives """A="a\\n\\"\\\\\\$\\d # b" # c""" [ ( "A", "a\n\"\\$\\d # b" ) ]
+        , gives "A='a\\n # $b'" [ ( "A", "a\\n # $b" ) ]
+        , gives "K=\"one\ntwo\"\nL='\r\nx'\nM=1" [ ( "K", "one\ntwo" ), ( "L", "\nx" ), ( "M", "1" ) ]
+        , gives "A=it's\nB=2" [ ( "A", "it's" ), ( "B", "2" ) ]
+        , gives "A=1\nA=2" [ ( "A", "1" ), ( "A", "2" ) ]
+        , gives "export=1" [ ( "export", "1" ) ]
+        ]
+
+
+{-| None of them says what is in the line.
+-}
+mistakes : Test
+mistakes =
+    let
+        at line text =
+            test (Debug.toString text) <| \_ -> decode text |> Result.mapError .line |> Expect.equal (Err line)
+    in
+    describe "which line is wrong"
+        [ at 1 "A"
+        , at 4 "A=1\n\n# x\nB"
+        , at 1 "=1"
+        , at 1 "1A=1"
+        , at 1 "A B=1"
+        , at 2 "A=1\nB=\"x\nC=1"
+        , at 3 "A=\"x\ny\"\nB='x' y"
+        , at 1 "é=1"
+        ]

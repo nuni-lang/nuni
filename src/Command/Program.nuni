@@ -1,0 +1,95 @@
+module Command.Program exposing (Program, find)
+
+{-| Which program does somebody mean?
+
+    compiler build                      `Main` of the project that we are in
+    compiler build ../shop              `Main` of the project there
+    compiler build src/Import.nuni      this module, with the rest of its project
+    compiler build hello.nuni           a file in no project, which is a program by itself
+
+@docs Program, find
+
+-}
+
+import Command.Places exposing (Places)
+import Command.Project
+import Command.Read exposing (fromHere, near, projectAround)
+import Env
+import File
+import Global exposing (Global)
+import Path exposing (Path)
+import Project exposing (Project)
+import Task exposing (Task)
+
+
+{-| It begins with `start`. What is made for it is kept in the `.nuni` of `directory`. That is the one of its project, `isAlone` if it has none.
+-}
+type alias Program =
+    { project : Project, start : Global, directory : Path, isAlone : Bool }
+
+
+{-| -}
+find : Places -> Maybe String -> Task String Program
+find places asked =
+    let
+        path =
+            Maybe.map fromHere asked |> Maybe.withDefault Env.workingDirectory
+    in
+    do
+        { kind } <- File.info path |> Task.mapError File.errorToString
+        around <- projectAround (if kind == File.Directory then path else Path.parent path)
+        case ( kind == File.Directory, around ) of
+            ( True, Just root ) ->
+                ofProject places root "Main"
+
+            ( True, Nothing ) ->
+                Task.fail ("There is no project in " ++ Path.toString path ++ ". Which file?")
+
+            ( False, Just root ) ->
+                case nameIn root path of
+                    Just name ->
+                        ofProject places root name
+
+                    Nothing ->
+                        alone places path
+
+            ( False, Nothing ) ->
+                alone places path
+
+
+{-| The name of the module in this file, if it is one of those that the project's program can be made of.
+-}
+nameIn : Path -> Path -> Maybe String
+nameIn root path =
+    let
+        source =
+            Path.toString (Path.join "src" root) ++ "/"
+    in
+    if String.startsWith source (Path.toString path) then
+        Project.moduleName (String.dropLeft (String.length source) (Path.toString path))
+
+    else
+        Nothing
+
+
+ofProject : Places -> Path -> String -> Task String Program
+ofProject places root name =
+    do
+        project <- Command.Project.read places (near root)
+        if List.any (\source -> source.name == name && not source.isForTests) project.root.sources then
+            Task.succeed { project = project, start = Global.mainOf { package = project.root.manifest.name, name = name }, directory = near root, isAlone = False }
+
+        else
+            Task.fail ("The project in " ++ Path.toString (near root) ++ " has no module `" ++ name ++ "`, where the program would start")
+
+
+alone : Places -> Path -> Task String Program
+alone places path =
+    do
+        project <- Command.Project.read places (near path)
+        case Project.start project of
+            Just start ->
+                Task.succeed { project = project, start = start, directory = near Env.workingDirectory, isAlone = True }
+
+            Nothing ->
+                Task.fail (Path.toString path ++ " is no program")

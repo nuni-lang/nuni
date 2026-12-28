@@ -8,6 +8,7 @@ import Project exposing (Package)
 import Project.Check exposing (Learned, Outcome(..), beginning, check)
 import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
+import Project.Version as Version
 import State
 import Syntax
 import Small exposing (library, package, uses)
@@ -258,6 +259,16 @@ projects =
             \_ -> with (package "p" [ uses "a/a" ] []) [ { a | manifest = (package "a/a" [ uses "test/x" ] [ ( "A", "" ) ]).manifest } ] |> Expect.equal []
         , test "what those of the project need, it has to have" <|
             \_ -> with (package "p" [ uses "test/x" ] []) [] |> Expect.equal [ "p: The package test/x is not there" ]
+        , test "whoever needs a later nuni does not work with this one" <|
+            \_ ->
+                let
+                    needing text =
+                        { a | manifest = { manifest | since = Version.releaseFromString text } }
+
+                    { manifest } =
+                        a
+                in
+                with (needing "0.1.0-alpha.1") [ needing "99.0.0" ] |> Expect.equal [ "a/a needs nuni 99.0.0 or later, and this is " ++ Version.releaseToString Version.ours ]
         , test "a package has the name it is asked for by" <|
             \_ -> Project.mistakes { root = package "p" [ uses "b/b" ] [], packages = Dict.fromList [ ( "b/b", a ) ] } |> Expect.equal [ "The package b/b says that it is called a/a" ]
         , test "it has what it exposes, and what gets another name" <|
