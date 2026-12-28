@@ -142,7 +142,7 @@ ofType declared unions known class annotation =
                 |> Result.sequence
                 |> Result.map (List.foldl Set.union Set.empty)
     in
-    case spine annotation [] of
+    case spine declared.aliases annotation [] of
         ( Annotation _ (Variable name), [] ) ->
             Ok (Set.singleton ( class, name ))
 
@@ -169,14 +169,14 @@ ofType declared unions known class annotation =
 
 {-| A type and what it is applied to.
 -}
-spine : Annotation -> List Annotation -> ( Annotation, List Annotation )
-spine ((Annotation _ form) as annotation) arguments =
-    case form of
-        Applied function argument ->
-            spine function (argument :: arguments)
+spine : Dict Global Alias -> Annotation -> List Annotation -> ( Annotation, List Annotation )
+spine aliases annotation arguments =
+    case long aliases annotation of
+        Annotation _ (Applied function argument) ->
+            spine aliases function (argument :: arguments)
 
-        _ ->
-            ( annotation, arguments )
+        outside ->
+            ( outside, arguments )
 
 
 whyNot : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> ( Global, Global ) -> Span -> Problem

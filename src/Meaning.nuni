@@ -1,5 +1,5 @@
 module Meaning exposing
-    ( Program, Definition, Annotation(..), AnnotationForm(..), Union, Derived, Constructor, Constructed
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, long, Union, Derived, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
@@ -18,7 +18,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Union, Derived, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, long, Union, Derived, Constructor, Constructed
 
 
 # Classes
@@ -57,7 +57,7 @@ import State exposing (State, each, succeed)
 {-| The definitions are in groups: those of one need each other, and else only those of the groups before it. What classes and instances say of their methods comes last, each alone, as nobody can need it by its name (`Meaning.Class`).
 -}
 type alias Program note use about =
-    { unions : Dict Global Union, classes : List Class, instances : List Instance, groups : List (List (Definition Global note use about)) }
+    { unions : Dict Global Union, aliases : List Alias, classes : List Class, instances : List Instance, groups : List (List (Definition Global note use about)) }
 
 
 {-| One of a module, where the name is a `Global`, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
@@ -73,12 +73,16 @@ type Annotation
 
 
 {-| A type takes one other at a time, as in `Meaning.Type`: `Result String Int` is `Result String`, applied to `Int`.
+
+`Short` is the name of an alias with all its arguments. It stands for another type and is none itself, but what it stands for can be large and written in many places. So it is kept as it is, and `long` says what it is.
+
 -}
 type AnnotationForm
     = Variable String
     | Named Global
     | Applied Annotation Annotation
     | Arrow Annotation Annotation
+    | Short Global (List Annotation)
     | Unclear
 
 
@@ -101,6 +105,9 @@ variablesOf annotation =
 
                 Arrow from to ->
                     add to (add from known)
+
+                Short _ arguments ->
+                    List.foldl add known arguments
 
                 Named _ ->
                     known
@@ -125,10 +132,36 @@ replace images ((Annotation span form) as annotation) =
         Arrow from to ->
             Annotation span (Arrow (replace images from) (replace images to))
 
+        Short name arguments ->
+            Annotation span (Short name (List.map (replace images) arguments))
+
         Named _ ->
             annotation
 
         Unclear ->
+            annotation
+
+
+{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type.
+-}
+type alias Alias =
+    { name : Global, span : Span, parameters : List String, type_ : Annotation }
+
+
+{-| What a type is on its outside, if it is the name of an alias, perhaps of another one.
+-}
+long : Dict Global Alias -> Annotation -> Annotation
+long aliases ((Annotation _ form) as annotation) =
+    case form of
+        Short name arguments ->
+            case Dict.get name aliases of
+                Just { parameters, type_ } ->
+                    long aliases (replace (Dict.fromList (List.map2 Tuple.pair parameters arguments)) type_)
+
+                Nothing ->
+                    annotation
+
+        _ ->
             annotation
 
 

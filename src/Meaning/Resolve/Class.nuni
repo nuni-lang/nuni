@@ -55,7 +55,7 @@ class known global written =
                 _ <-
                     case default of
                         Just equation ->
-                            longEnough equation found
+                            longEnough known equation found
 
                         Nothing ->
                             succeed True
@@ -191,17 +191,20 @@ headOf known ((Syntax.Type span form) as written) =
 
         Syntax.Named home name arguments ->
             case ( meaning known.own known.imported.types home name, distinctVariables arguments ) of
-                ( Means { global, parameters }, True ) ->
-                    if List.length arguments > parameters then
+                ( Means { isAlias, global, parameters }, areDistinct ) ->
+                    if isAlias then
+                        wrong BadInstance "An instance is for a type, and this is an alias of one. The type itself can have it"
+
+                    else if not areDistinct then
+                        wrong BadInstance "An instance is for a type with a different variable for each of its parameters"
+
+                    else if List.length arguments > parameters then
                         wrong NumberOfArguments ("`" ++ qualified home name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
                     else
                         do
                             found <- partial known written
                             succeed (Just { global = global, type_ = found })
-
-                ( Means _, False ) ->
-                    wrong BadInstance "An instance is for a type with a different variable for each of its parameters"
 
                 _ ->
                     do

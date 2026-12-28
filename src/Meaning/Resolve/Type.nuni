@@ -1,13 +1,14 @@
-module Meaning.Resolve.Type exposing (Known, union, partial, annotated, signature, longEnough, context, classNamed)
+module Meaning.Resolve.Type exposing (Known, union, alias_, withoutCycles, partial, annotated, signature, longEnough, context, classNamed)
 
 {-| The types that a module declares, and those it writes above its definitions.
 
-@docs Known, union, partial, annotated, signature, longEnough, context, classNamed
+@docs Known, union, alias_, withoutCycles, partial, annotated, signature, longEnough, context, classNamed
 
 -}
 
 import Dict exposing (Dict)
 import Global exposing (Global)
+import Graph exposing (Group(..))
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Exposed exposing (KnownClass, KnownType)
@@ -19,10 +20,10 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| The types and the classes of the module itself, and those it imports.
+{-| The types and the classes of the module itself, and those it imports. `aliases` are those of the whole program, as far as they are known.
 -}
 type alias Known =
-    { own : Dict String KnownType, classes : Dict String KnownClass, imported : Imported }
+    { own : Dict String KnownType, classes : Dict String KnownClass, imported : Imported, aliases : Dict Global Alias }
 
 
 {-| A type that the module declares.
@@ -57,6 +58,71 @@ union known global { name, parameters, constructors, deriving } =
         derived <- each (derivedClass known) (Maybe.map .classes deriving |> Maybe.withDefault [])
         once SecondInstance "instance of" (Maybe.map .classes deriving |> Maybe.withDefault [] |> List.map (\{ span, text } -> { span = span, text = text }))
         succeed { name = global, span = name.span, parameters = own, constructors = found, derived = List.concat derived }
+
+
+{-| An alias that the module declares. Its parameters are exactly the variables of what it stands for: one that it does not speak of would be something to write and to forget.
+-}
+alias_ : Known -> Global -> Syntax.Alias -> State Naming Alias
+alias_ known global { name, parameters, type_ } =
+    let
+        own =
+            List.map .text parameters
+    in
+    do
+        once NameClash "parameter" parameters
+        found <- annotation known (Just own) type_
+        _ <-
+            each
+                (\parameter ->
+                    if List.member parameter.text (variablesOf found) || isUnclear found then
+                        succeed ()
+
+                    else
+                        tell UnusedVariable parameter.span ("`" ++ name.text ++ "` says nothing of `" ++ parameter.text ++ "`")
+                )
+                parameters
+        succeed { name = global, span = name.span, parameters = own, type_ = found }
+
+
+isUnclear : Annotation -> Bool
+isUnclear (Annotation _ form) =
+    form == Unclear
+
+
+{-| The aliases, each after those it speaks of. One that would stand for a type with itself in it stands for nothing, and that is told. A type with constructors can have itself in it, so what is within one does not count.
+-}
+withoutCycles : List Alias -> State Naming (List Alias)
+withoutCycles aliases =
+    let
+        clear found =
+            case found of
+                Single one ->
+                    succeed [ one ]
+
+                Cycle several ->
+                    do
+                        _ <- each (\one -> tell EndlessAlias one.span ("`" ++ one.name.name ++ "` would stand for a type that has `" ++ one.name.name ++ "` in it")) (List.sortBy (\one -> one.span.from) several |> List.take 1)
+                        succeed (List.map (\one -> { one | type_ = Annotation one.span Unclear }) several)
+    in
+    each clear (Graph.groups .name (.type_ >> shortIn) aliases) |> State.map List.concat
+
+
+{-| The aliases that a type speaks of.
+-}
+shortIn : Annotation -> List Global
+shortIn (Annotation _ form) =
+    case form of
+        Short name arguments ->
+            name :: List.concatMap shortIn arguments
+
+        Applied function argument ->
+            shortIn function ++ shortIn argument
+
+        Arrow from to ->
+            shortIn from ++ shortIn to
+
+        _ ->
+            []
 
 
 {-| One class of a `deriving`.
@@ -139,8 +205,11 @@ inPlace known variables place (Syntax.Type span form) =
             do
                 found <- each (inPlace known variables Partial) arguments
                 case meaning known.own known.imported.types home name of
-                    Means { global, parameters } ->
-                        if parameters == List.length arguments || place == Partial && parameters > List.length arguments then
+                    Means { isAlias, global, parameters } ->
+                        if isAlias && parameters == List.length arguments then
+                            make (Short global found)
+
+                        else if parameters == List.length arguments || place == Partial && not isAlias && parameters > List.length arguments then
                             appliedTo found (Annotation (wordAt span (qualified home name)) (Named global))
 
                         else
@@ -188,7 +257,7 @@ annotated known written =
         Just { type_ } ->
             do
                 found <- signature known type_
-                isLongEnough <- longEnough written.equation found
+                isLongEnough <- longEnough known written.equation found
                 succeed
                     (if isLongEnough then
                         Just found
@@ -210,9 +279,9 @@ signature known written =
 
 {-| Tells if a definition has more parameters than its type.
 -}
-longEnough : Syntax.Equation -> Signature -> State Naming Bool
-longEnough { name, parameters } { type_ } =
-    if allows (List.length parameters) type_ then
+longEnough : Known -> Syntax.Equation -> Signature -> State Naming Bool
+longEnough { aliases } { name, parameters } { type_ } =
+    if allows aliases (List.length parameters) type_ then
         succeed True
 
     else
@@ -289,11 +358,15 @@ classNamed known { span, home, text } =
 
 {-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.
 -}
-allows : Int -> Annotation -> Bool
-allows count (Annotation _ form) =
+allows : Dict Global Alias -> Int -> Annotation -> Bool
+allows aliases count type_ =
+    let
+        (Annotation _ form) =
+            long aliases type_
+    in
     case form of
         Arrow _ to ->
-            count == 0 || allows (count - 1) to
+            count == 0 || allows aliases (count - 1) to
 
         Unclear ->
             True

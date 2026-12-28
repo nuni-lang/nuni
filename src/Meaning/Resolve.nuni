@@ -45,7 +45,7 @@ resolve home declared imports written =
         ( ( program, exposed ), { problems } ) =
             State.run { next = 0, problems = [] }
                 (do
-                    notYet home written
+                    ofLibraryOnly home written.infixes
                     brought <- imported imports
                     ( found, own ) <- inModule home declared brought written
                     given <-
@@ -61,19 +61,10 @@ resolve home declared imports written =
     { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from) }
 
 
-{-| What a module may have that this compiler does not know, and what only the library may have.
+{-| What only the library may have.
 -}
-notYet : Home -> Syntax.Module -> State Naming ()
-notYet home { infixes, declarations } =
-    let
-        other { span, form } =
-            case form of
-                Syntax.DeclareAlias _ ->
-                    tell NotYet span "I do not know `type alias` yet"
-
-                _ ->
-                    succeed ()
-    in
+ofLibraryOnly : Home -> List Syntax.Infix -> State Naming ()
+ofLibraryOnly home infixes =
     do
         _ <-
             each
@@ -85,7 +76,6 @@ notYet home { infixes, declarations } =
                         tell Syntax span "Only the library says what an operator is"
                 )
                 infixes
-        _ <- each other declarations
         succeed ()
 
 
@@ -97,6 +87,9 @@ inModule home declared brought { imports, infixes, declarations } =
         written =
             List.filterMap unionOf declarations
 
+        aliases =
+            List.filterMap aliasOf declarations
+
         classes =
             List.filterMap classOf declarations
 
@@ -107,7 +100,10 @@ inModule home declared brought { imports, infixes, declarations } =
             { home = home, name = text }
 
         typeOf { name, parameters, constructors } =
-            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) (constructorsIn home name constructors) } )
+            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) (constructorsIn home name constructors), isAlias = False } )
+
+        knownAlias { name, parameters } =
+            ( name.text, { global = global name, parameters = List.length parameters, constructors = [], isAlias = True } )
 
         knownClass { name, methods } =
             ( name.text, { global = global name, methods = List.map (.annotation >> .name >> .text) methods } )
@@ -116,14 +112,14 @@ inModule home declared brought { imports, infixes, declarations } =
             List.map (\{ annotation } -> ( annotation.name.text, OfClass (global name) annotation.name.text )) methods
 
         known =
-            { own = Dict.fromList (List.map typeOf written), classes = Dict.fromList (List.map knownClass classes), imported = brought }
+            { own = Dict.fromList (List.map knownAlias aliases ++ List.map typeOf written), classes = Dict.fromList (List.map knownClass classes), imported = brought, aliases = declared.aliases }
 
         -- `List` is there without being defined, so it is not among what the module can expose.
-        withBuiltIn =
-            { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [] } known.own }
+        withList =
+            { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [], isAlias = False } known.own }
     in
     do
-        once DuplicateType "type" (List.map .name written ++ List.map .name classes |> List.sortBy (\{ span } -> span.from))
+        once DuplicateType "type" (List.map .name written ++ List.map .name aliases ++ List.map .name classes |> List.sortBy (\{ span } -> span.from))
         _ <-
             each
                 (\{ name } ->
@@ -133,9 +129,14 @@ inModule home declared brought { imports, infixes, declarations } =
                     else
                         succeed ()
                 )
-                written
+                (List.map (\{ name } -> { name = name }) written ++ List.map (\{ name } -> { name = name }) aliases)
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
         once NameClash "value" (List.map (.equation >> .name) defined ++ List.concatMap (.methods >> List.map (.annotation >> .name)) classes)
+        foundAliases <- each (\one -> Type.alias_ withList (global one.name) one) aliases
+        newAliases <- Type.withoutCycles foundAliases
+        let
+            withBuiltIn =
+                { withList | aliases = Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newAliases)) declared.aliases }
         unions <- each (\one -> Type.union withBuiltIn (global one.name) { one | constructors = constructorsIn home one.name one.constructors }) written
         foundClasses <- each (\one -> Class.class withBuiltIn (global one.name) one) classes
         newClasses <- Class.withoutCycles foundClasses
@@ -176,6 +177,7 @@ inModule home declared brought { imports, infixes, declarations } =
         cycles home definitions groups
         succeed
             ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions)
+              , aliases = newAliases
               , classes = newClasses
               , instances = List.map .instance made
               , groups = List.map Graph.members groups ++ List.map (\one -> [ one ]) (defaults ++ List.concatMap .definitions made)
@@ -203,6 +205,16 @@ instances known scope context written =
 
                     Nothing ->
                         instances known scope context others
+
+
+aliasOf : Syntax.Declaration -> Maybe Syntax.Alias
+aliasOf { form } =
+    case form of
+        Syntax.DeclareAlias declared ->
+            Just declared
+
+        _ ->
+            Nothing
 
 
 classOf : Syntax.Declaration -> Maybe Syntax.Class

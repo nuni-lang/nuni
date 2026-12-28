@@ -106,7 +106,7 @@ programs =
                         Task.succeed (isRight expected source)
                     )
             )
-            [ "classes", "dead", "derived", "general", "kinds", "names", "numbers", "owners", "patterns", "stops", "texts", "tree" ]
+            [ "aliases", "classes", "dead", "derived", "general", "kinds", "names", "numbers", "owners", "patterns", "stops", "texts", "tree" ]
         )
 
 

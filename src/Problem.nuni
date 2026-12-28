@@ -55,6 +55,9 @@ type Kind
     | AmbiguousName
     | ConstructorClash
     | UnknownVariable
+    | UnusedVariable
+    | EndlessAlias
+    | OpenAlias
     | NumberOfArguments
     | NumberOfParts
     | UnknownOperator
@@ -202,6 +205,15 @@ describe kind =
 
         UnknownVariable ->
             ( 3017, "UNKNOWN TYPE VARIABLE" )
+
+        UnusedVariable ->
+            ( 3018, "UNUSED TYPE VARIABLE" )
+
+        EndlessAlias ->
+            ( 3020, "ENDLESS TYPE" )
+
+        OpenAlias ->
+            ( 3025, "BAD EXPOSING" )
 
         NumberOfArguments ->
             ( 3016, "WRONG NUMBER OF ARGUMENTS" )

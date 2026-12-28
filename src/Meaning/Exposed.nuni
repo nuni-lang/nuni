@@ -25,10 +25,10 @@ type alias Exposed =
     }
 
 
-{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself.
+{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself, and an alias has none at all.
 -}
 type alias KnownType =
-    { global : Global, parameters : Int, constructors : List String }
+    { global : Global, parameters : Int, constructors : List String, isAlias : Bool }
 
 
 {-| A class and the names of all its methods. If its module does not expose them, they are not among the values.

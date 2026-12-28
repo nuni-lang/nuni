@@ -192,13 +192,14 @@ stages start report =
         -- From here on it does not matter which module something is from.
         whole =
             { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Dict.empty checked
+            , aliases = []
             , classes = List.concatMap (Tuple.second >> .classes) checked
             , instances = List.concatMap (Tuple.second >> .instances) checked
             , groups = List.concatMap (Tuple.second >> .groups) checked
             }
 
         limits =
-            List.map (Tuple.mapSecond (Meaning.Limits.check whole)) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
+            List.map (Tuple.mapSecond (Meaning.Limits.check report.declared.aliases whole)) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
 
         -- The module can have been left out because of another.
         noStart =

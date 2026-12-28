@@ -37,6 +37,7 @@ check declared program =
     { declared =
         { declared
             | kinds = Dict.union (Dict.fromList kinds) declared.kinds
+            , aliases = Dict.union (byName new.aliases) declared.aliases
             , classes = Dict.union (byName new.classes) declared.classes
             , instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) new.instances)) declared.instances
         }
@@ -67,14 +68,24 @@ declarations declared program =
     in
     do
         parameters <- each (\one -> each (\_ -> unknown) one.parameters) unions
+        ofAliases <- each (\one -> each (\_ -> unknown) one.parameters) program.aliases
         ofClasses <- each (\{ name } -> unknown |> State.map (Tuple.pair name)) program.classes
         let
             ofTypes =
                 List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) unions parameters
+                    ++ List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) program.aliases ofAliases
 
             kinds =
                 Dict.union (Dict.fromList (ofTypes ++ ofClasses)) (Dict.map (\_ kind -> asType kind) declared.kinds)
         newUnions <- each (\( one, taken ) -> union kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one) (List.map2 Tuple.pair unions parameters)
+        newAliases <-
+            each
+                (\( one, taken ) ->
+                    do
+                        type_ <- ofValues kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one.type_
+                        succeed { one | type_ = type_ }
+                )
+                (List.map2 Tuple.pair program.aliases ofAliases)
         _ <- rest ofTypes
         newClasses <- each (class kinds) program.classes
         _ <- rest ofClasses
@@ -94,7 +105,7 @@ declarations declared program =
                         succeed ( name, asKind settled )
                 )
                 (ofTypes ++ ofClasses)
-        succeed ( found, { unions = byName newUnions, classes = newClasses, instances = program.instances, groups = newGroups } )
+        succeed ( found, { unions = byName newUnions, aliases = newAliases, classes = newClasses, instances = program.instances, groups = newGroups } )
 
 
 union : Dict Global Type -> Dict String Type -> Union -> Learning Union
@@ -288,6 +299,10 @@ kindOf kinds variables (Annotation span form) =
                 right <- again to
                 expect toSpan values right
                 succeed values
+
+        -- An alias takes types as a type does.
+        Short name arguments ->
+            again (List.foldl (\argument before -> Annotation span (Applied before argument)) (Annotation span (Named name)) arguments)
 
         --  f : k -> l    a : k
         -- ─────────────────────    k is * if f is a variable, or a variable with arguments

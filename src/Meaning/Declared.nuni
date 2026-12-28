@@ -12,16 +12,18 @@ A module cannot find something here that it could not know of. It asks for what 
 
 import Dict exposing (Dict)
 import Global exposing (Global)
-import Meaning exposing (Class, Instance, Scheme)
+import Meaning exposing (Alias, Class, Instance, Scheme)
 import Meaning.Kind exposing (Kind)
 import Meaning.Type as Type exposing (Type, Types)
 
 
-{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `instances` are found by their class and their type.
+{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `synonyms` has the types that the aliases without parameters stand for, each made once, however many places write its name. `instances` are found by their class and their type.
 -}
 type alias Declared =
     { types : Types
     , kinds : Dict Global Kind
+    , aliases : Dict Global Alias
+    , synonyms : Dict Global Type
     , classes : Dict Global Class
     , instances : Dict ( Global, Global ) Instance
     , schemes : Dict Global (Scheme Type)
@@ -31,4 +33,4 @@ type alias Declared =
 {-| -}
 none : Declared
 none =
-    { types = Type.none, kinds = Dict.empty, classes = Dict.empty, instances = Dict.empty, schemes = Dict.empty }
+    { types = Type.none, kinds = Dict.empty, aliases = Dict.empty, synonyms = Dict.empty, classes = Dict.empty, instances = Dict.empty, schemes = Dict.empty }

@@ -57,8 +57,17 @@ If there are mistakes, the types are what could be found all the same.
 
 -}
 infer : Declared -> Resolved -> { program : Typed, declared : Declared, problems : List Problem }
-infer before { unions, classes, instances, groups } =
+infer kinded { unions, aliases, classes, instances, groups } =
     let
+        ( _, named ) =
+            State.run (Unknown.start kinded []) (Given.synonyms aliases)
+
+        declared_ =
+            named.declared
+
+        before =
+            { declared_ | types = named.types }
+
         next members done =
             let
                 ( ( found, scope ), learned ) =
@@ -85,7 +94,7 @@ infer before { unions, classes, instances, groups } =
         found_ =
             List.concat all.groups |> List.map (\{ name, about } -> ( name, about ))
     in
-    { program = { unions = unions, classes = classes, instances = instances, groups = List.reverse all.groups }
+    { program = { unions = unions, aliases = aliases, classes = classes, instances = instances, groups = List.reverse all.groups }
     , declared = { before | types = checked.types, schemes = Dict.union (Dict.fromList (found_ ++ ofMethods)) before.schemes }
     , problems = List.reverse checked.problems |> List.sortBy (\problem -> problem.span.from)
     }

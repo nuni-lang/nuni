@@ -29,14 +29,14 @@ type alias Known =
 
 {-| What is not known in one module of this whole program.
 -}
-check : Typed -> Typed -> List Problem
-check whole { groups } =
+check : Dict Global Alias -> Typed -> Typed -> List Problem
+check aliases whole { groups } =
     let
         definitions =
             List.concat groups
 
         known =
-            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
+            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows aliases signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
     in
     List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
 
@@ -145,11 +145,11 @@ isFunction type_ =
 
 {-| An instance is never for a type of functions, so a method takes as many arguments as its type has arrows.
 -}
-arrows : Annotation -> Int
-arrows (Annotation _ form) =
-    case form of
-        Arrow _ to ->
-            1 + arrows to
+arrows : Dict Global Alias -> Annotation -> Int
+arrows aliases type_ =
+    case long aliases type_ of
+        Annotation _ (Arrow _ to) ->
+            1 + arrows aliases to
 
         _ ->
             0

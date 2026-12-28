@@ -1,18 +1,19 @@
-module Meaning.Infer.Given exposing (literalType, made, promise, wrong)
+module Meaning.Infer.Given exposing (literalType, made, promise, synonyms, wrong)
 
 {-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
 
-@docs literalType, made, promise, wrong
+@docs literalType, made, promise, synonyms, wrong
 
 -}
 
 import Dict exposing (Dict)
 import Global
 import Meaning exposing (..)
+import Meaning.Declared exposing (Declared)
 import Meaning.Scheme exposing (Scheme)
 import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Learning, Type(..), unknown)
-import State exposing (each, succeed)
+import State exposing (change, each, get, succeed)
 
 
 
@@ -40,11 +41,12 @@ literalType literal =
 made : Union -> Constructor -> Learning { type_ : Type, arguments : List Type, fields : List Type }
 made union constructor =
     do
+        { declared } <- get
         arguments <- each (\_ -> unknown) union.parameters
         let
             images =
                 Dict.fromList (List.map2 Tuple.pair union.parameters arguments)
-        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = List.map (written images) constructor.fields }
+        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = List.map (written declared images) constructor.fields }
 
 
 {-| The scheme that a signature says.
@@ -52,6 +54,7 @@ made union constructor =
 promise : Signature -> Learning Scheme
 promise { variables, context, type_ } =
     do
+        { declared } <- get
         numbers <- Unknown.variables (List.length variables)
         let
             images =
@@ -59,14 +62,18 @@ promise { variables, context, type_ } =
         succeed
             { variables = numbers
             , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
-            , type_ = written images type_
+            , type_ = written declared images type_
             }
 
 
-{-| A type as it was written, with these types for its variables.
+{-| A type as it was written, with these types for its variables. From here on nobody knows that there are aliases.
 -}
-written : Dict String Type -> Annotation -> Type
-written images (Annotation _ form) =
+written : Declared -> Dict String Type -> Annotation -> Type
+written declared images (Annotation _ form) =
+    let
+        again =
+            written declared images
+    in
     case form of
         Variable name ->
             Dict.get name images |> Maybe.withDefault wrong
@@ -78,10 +85,42 @@ written images (Annotation _ form) =
             Unknown.applied name []
 
         Applied function argument ->
-            Shaped (Type.Apply (written images function) (written images argument))
+            Shaped (Type.Apply (again function) (again argument))
 
         Arrow from to ->
-            Unknown.function [ written images from ] (written images to)
+            Unknown.function [ again from ] (again to)
+
+        Short name arguments ->
+            case ( Dict.get name declared.synonyms, Dict.get name declared.aliases ) of
+                ( Just type_, _ ) ->
+                    Settled type_
+
+                ( Nothing, Just { parameters, type_ } ) ->
+                    written declared (Dict.fromList (List.map2 Tuple.pair parameters (List.map again arguments))) type_
+
+                ( Nothing, Nothing ) ->
+                    wrong
+
+
+{-| Makes the types that these aliases stand for, each after those it speaks of. One with parameters stands for another type at each use, and is not among them.
+-}
+synonyms : List Alias -> Learning ()
+synonyms aliases =
+    do
+        _ <-
+            each
+                (\{ name, parameters, type_ } ->
+                    if List.isEmpty parameters then
+                        do
+                            { declared } <- get
+                            found <- Unknown.settle (written declared Dict.empty type_)
+                            change (\learned -> { learned | declared = { declared | synonyms = Dict.insert name found learned.declared.synonyms } })
+
+                    else
+                        succeed ()
+                )
+                aliases
+        succeed ()
 
 
 {-| The type of what has a mistake.

@@ -109,6 +109,15 @@ entry whose all written =
 
         Syntax.ExposedUnion name ->
             case Dict.get name.text all.classes of
+                Nothing ->
+                    if Dict.get name.text all.types |> Maybe.map .isAlias |> Maybe.withDefault False then
+                        do
+                            tell OpenAlias name.span ("`" ++ name.text ++ "` is an alias, and has no constructors that `(..)` could stand for")
+                            typeWith identity name
+
+                    else
+                        typeWith identity name
+
                 Just class ->
                     let
                         methods =
@@ -121,9 +130,6 @@ entry whose all written =
                         else
                             succeed ()
                         succeed { nothing | classes = Dict.singleton name.text class, values = methods }
-
-                Nothing ->
-                    typeWith identity name
 
 
 {-| `exposing (Just)` is a mistake of its own, as somebody who writes that means `Maybe(..)`.

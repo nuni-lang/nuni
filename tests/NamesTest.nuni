@@ -139,6 +139,16 @@ names =
             is (Err [ 3011 ]) [ ( "M", "import Maybe exposing (Just)\nx = 1" ) ]
         , test "every capital letter begins a constructor" <|
             is (Ok [ "x : T" ]) [ ( "M", "type T = É\nx = É" ) ]
+        , test "an alias of another module" <|
+            is (Ok [ "x : Int", "f : List String -> Int" ]) [ ( "A", "type alias N = Int\ntype alias L a = List a" ), ( "M", "import A exposing (N, L)\nx : N\nx = 1\nf : L String -> A.N\nf _ = x" ) ]
+        , test "one that needs itself" <| is (Err [ 3020 ]) [ ( "M", "type alias B = List A\ntype alias A = Maybe B\nx = 1" ) ]
+        , test "but a type between is enough" <| is (Ok [ "x : T" ]) [ ( "M", "type T = N | T A\ntype alias A = List T\nx = N" ) ]
+        , test "one that forgets a parameter" <| is (Err [ 3018 ]) [ ( "M", "type alias A a = Int\nx = 1" ) ]
+        , test "one without its argument" <| is (Err [ 3016 ]) [ ( "M", "type alias A a = List a\ntype T f = T (f Int)\nx : T A -> Int\nx _ = 1" ) ]
+        , test "one with a type of another kind" <| is (Err [ 4011 ]) [ ( "M", "type alias A f = f Int\nx : A Int -> Int\nx _ = 1" ) ]
+        , test "an instance is for no alias" <| is (Err [ 3044 ]) [ ( "M", "type T = T\nclass C a\ntype alias A = T\ninstance C A\nx = 1" ) ]
+        , test "an alias has no constructors" <| is (Err [ 3025 ]) [ ( "A", "type alias N = Int" ), ( "M", "import A exposing (N(..))\nx = 1" ) ]
+        , test "an alias and a type of one name" <| is (Err [ 3014 ]) [ ( "M", "type A = A\ntype alias A = Int\nx = 1" ) ]
         , test "an operator by its name" <|
             is (Ok [ "x : Num a => a" ]) [ ( "M", "import Basics exposing ((+))\nx = 1 + 2" ) ]
         ]

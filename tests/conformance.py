@@ -16,7 +16,7 @@ from pathlib import Path
 
 COMPILER = str(Path(sys.argv[1]).resolve())
 CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance"
-RIGHT = {"grammar": 33, "imports": 11, "layout": 7, "lex": 45, "main": 7, "names": 60, "patterns": 15, "types": 33}
+RIGHT = {"grammar": 34, "imports": 11, "layout": 7, "lex": 45, "main": 7, "names": 67, "patterns": 15, "types": 34}
 
 # Why this compiler is right all the same: `nuni/docs/compiler.md`, "What step 3 does differently".
 END = "what is missing is told where the text before it ends, and not at the start of what comes next"
