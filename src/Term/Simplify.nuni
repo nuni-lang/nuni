@@ -16,7 +16,7 @@ import Dict exposing (Dict)
 import Graph exposing (Group(..))
 import Set exposing (Set)
 import State
-import Term exposing (Function, Name, Program, Start(..), Term(..), names, size)
+import Term exposing (Function, Name, Program, Term(..), names, size)
 import Term.Simplify.Rewrite as Rewrite exposing (Copied, rewrite)
 import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
 
@@ -98,7 +98,7 @@ simplifyThose meant { functions, values, main } =
             , functions = Dict.empty
             , counts = Dict.fromList (List.map (\one -> ( one.name.number, List.length one.captures + List.length one.parameters )) functions)
             , literals = Dict.fromList (List.filterMap literal values)
-            , onRead = List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+            , onRead = Term.readLate values
             , quiet = Set.empty
             , uses = usesOf (List.map .body functions ++ List.map .body values)
             , simple = []

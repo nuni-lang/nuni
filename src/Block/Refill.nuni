@@ -31,6 +31,7 @@ This comes before `Block.Lend`. The copy takes the list, so its callers go on to
 -}
 
 import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, freshName, freshNumber, targetsOf)
+import Block.Paths exposing (reachable)
 import Dict exposing (Dict)
 import Layout exposing (Layout(..), Projection(..), references, width)
 import Primitive exposing (Numbers(..), Primitive(..))
@@ -121,11 +122,15 @@ walkOf { blocks } =
             byNumber =
                 List.map (\block -> ( block.number, block )) blocks |> Dict.fromList
 
+            -- Without going back to the start.
+            next number =
+                Dict.get number byNumber |> Maybe.map (.end >> targetsOf) |> Maybe.withDefault [] |> List.filter ((/=) first.number)
+
             within =
-                reached byNumber first.number [ full ] Set.empty
+                reachable next [ full ]
 
             after =
-                reached byNumber first.number [ empty ] Set.empty
+                reachable next [ empty ]
 
             fits block =
                 if block.number == first.number then
@@ -224,22 +229,6 @@ only list =
 
         _ ->
             Nothing
-
-
-{-| The blocks that these lead to, and they themselves, without going back to the start.
--}
-reached : Dict Int (Block Step) -> Int -> List Int -> Set Int -> Set Int
-reached blocks start waiting seen =
-    case waiting of
-        [] ->
-            seen
-
-        number :: others ->
-            if number == start || Set.member number seen then
-                reached blocks start others seen
-
-            else
-                reached blocks start ((Dict.get number blocks |> Maybe.map (.end >> targetsOf) |> Maybe.withDefault []) ++ others) (Set.insert number seen)
 
 
 atomsIn : Step -> List Atom

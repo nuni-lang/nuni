@@ -20,7 +20,7 @@ If the last thing a function does is to call itself, it goes back to its start w
 import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
 import Set exposing (Set)
 import State exposing (State, change, each, get, succeed)
-import Term exposing (Local, Name, Start(..), Term)
+import Term exposing (Local, Name, Term)
 
 
 {-| Of a function: `next` is the next number of a name or a block, `open` the block that steps are added to, with the last one first, and `done` those that have an end, the last one first too.
@@ -48,7 +48,7 @@ sequence : Term.Program -> Program Step
 sequence { functions, values, main } =
     let
         onRead =
-            List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+            Term.readLate values
     in
     { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, lent = Set.empty, result = result, blocks = blocks onRead name size (captures ++ parameters) body }) functions
     , values = List.map (\one -> { name = one.name, start = one.start, layout = one.layout, blocks = blocks onRead one.name one.size [] one.body }) values

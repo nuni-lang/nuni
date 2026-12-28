@@ -1,22 +1,54 @@
 module Main exposing (main)
 
--- All arguments of a call are worked out before what is called does anything, also those that only the function it
--- returns takes.
+{-| What is said on the way comes in the order in which it is written, also where a function takes the arguments of the one that it gives.
+-}
 
 
-make : Int -> Int -> Int
-make a =
+type alias Table =
+    { size : Int, other : () -> Int }
+
+
+{-| These two need each other, so each is computed when something reads it: `small` while `large` is.
+-}
+large : Table
+large =
+    { size = first 1 + first 4, other = \_ -> small.size }
+
+
+small : Table
+small =
+    { size = Debug.log "small" 3, other = \_ -> large.size }
+
+
+{-| Whoever calls it gives it both arguments, but in two steps. It calls itself, so no copy of it is put where it is called.
+-}
+adder : Int -> Int -> Int
+adder a =
+    if a > 9 then
+        adder (a - 9)
+
+    else
+        let
+            b =
+                Debug.log "adder" a
+        in
+        \c -> List.foldl (+) b (List.range 1 c)
+
+
+{-| What is said by `adder` comes before what is said by `small`.
+-}
+first : Int -> Int
+first n =
     let
-        x =
-            if a > 0 then
-                Debug.todo "in the function"
+        add =
+            adder n
 
-            else
-                a
+        size =
+            small.size
     in
-    \y -> x + y
+    add size
 
 
 main : String
 main =
-    String.fromInt (make 3 (Debug.todo "the argument"))
+    [ large.other (), first 12 ] |> List.map String.fromInt |> String.join " "

@@ -1,0 +1,112 @@
+module Block.Paths exposing (Place, Paths, paths, meeting, reachable)
+
+{-| Which places of a function does everybody pass who comes to another one?
+
+    0: if isGood                    everybody who comes to 3 passes 0
+        1: …  go to 3               but not everybody passes 1
+        2: …  go to 3
+    3: …
+
+What is done at a place that everybody passes is done when we come to the other one. In the literature the block 0 _dominates_ 3, and the last such block is all that has to be known of each: the next one is that of this one, and so on. As every block comes after those that lead to it, one walk from the first to the last finds them all. (Keith Cooper, Timothy Harvey and Ken Kennedy, _A simple, fast dominance algorithm_, 2001.)
+
+A block is here the position that it has among the blocks of the function, and not its number. So the later one has the higher number.
+
+@docs Place, Paths, paths, meeting, reachable
+
+-}
+
+import Block exposing (Block, Step, targetsOf)
+import Dict exposing (Dict)
+import Set exposing (Set)
+
+
+{-| Before this step of this block. After the last step is the place before one that is not there.
+-}
+type alias Place =
+    { block : Int, step : Int }
+
+
+{-| For each block: those that can come next, but for the first one, to which only a function goes back that calls itself; the last one that everybody passes on the way to it, which is `above` it; and how many steps it has.
+-}
+type alias Paths =
+    { next : Dict Int (List Int), above : Dict Int Int, lengths : Dict Int Int }
+
+
+{-| -}
+paths : List (Block Step) -> Paths
+paths blocks =
+    let
+        positions =
+            List.indexedMap (\i { number } -> ( number, i )) blocks |> Dict.fromList
+
+        targets { end } =
+            targetsOf end |> List.filterMap (\number -> Dict.get number positions) |> List.filter ((/=) 0)
+
+        reach from target above =
+            Dict.update target
+                (\known ->
+                    case known of
+                        Just other ->
+                            Just (shared above other from)
+
+                        Nothing ->
+                            Just from
+                )
+                above
+
+        through ( i, block ) { next, above, lengths } =
+            { next = Dict.insert i (targets block) next
+            , above = List.foldl (reach i) above (targets block)
+            , lengths = Dict.insert i (List.length block.steps) lengths
+            }
+    in
+    List.foldl through { next = Dict.empty, above = Dict.empty, lengths = Dict.empty } (List.indexedMap Tuple.pair blocks)
+
+
+{-| The last block that everybody passes on the way to both. The later one of two is never above the other, so that is the one to leave.
+-}
+shared : Dict Int Int -> Int -> Int -> Int
+shared above one other =
+    if one == other then
+        one
+
+    else
+        shared above (Dict.get (max one other) above |> Maybe.withDefault 0) (min one other)
+
+
+{-| The last place that everybody passes on the way to both.
+-}
+meeting : Paths -> Place -> Place -> Place
+meeting { above, lengths } one other =
+    let
+        block =
+            shared above one.block other.block
+
+        stepOf place =
+            if place.block == block then
+                place.step
+
+            else
+                Dict.get block lengths |> Maybe.withDefault 0
+    in
+    { block = block, step = min (stepOf one) (stepOf other) }
+
+
+{-| These, all that can come after them, and so on.
+-}
+reachable : (Int -> List Int) -> List Int -> Set Int
+reachable next start =
+    let
+        go waiting seen =
+            case waiting of
+                [] ->
+                    seen
+
+                one :: others ->
+                    if Set.member one seen then
+                        go others seen
+
+                    else
+                        go (next one ++ others) (Set.insert one seen)
+    in
+    go start Set.empty

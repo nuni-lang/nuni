@@ -1,6 +1,6 @@
 module Term.Merge exposing (merged)
 
-{-| Makes one function of those that call each other last.
+{-| How can several functions that call each other last run as one loop?
 
 A function that calls itself as the last thing it does is a loop, however often it does that. So are two that call each other:
 
@@ -22,22 +22,18 @@ The new function has a parameter for whose turn it is, and those of all function
 
 import Dict exposing (Dict)
 import Graph exposing (Group(..))
+import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import State exposing (each, succeed)
-import Term exposing (Function, Local, Name, Numbering, Program, Term(..), fresh, rebuild)
+import Term exposing (Function, Local, Name, Numbering, Program, Term(..), ends, fresh, freshName, moved, shifted)
 import Term.Hole exposing (hole)
 
 
-{-| -}
+{-| The program with one function more for each such group. It comes last in `Term.Optimize`, as each of them can still be copied for itself before.
+-}
 merged : Program -> Program
 merged program =
     let
-        numbers =
-            List.map (.name >> .number) program.functions ++ List.map (.name >> .number) program.values
-
-        first =
-            1 + List.foldl max 0 numbers
-
         groups =
             Graph.groups (.name >> .number) (.body >> last) program.functions
 
@@ -46,34 +42,29 @@ merged program =
                 Single one ->
                     ( next, one :: done )
 
-                Cycle [ one ] ->
-                    ( next, one :: done )
+                Cycle (first :: second :: others) ->
+                    ( next + 1, together next first (second :: others) ++ done )
 
                 Cycle several ->
-                    ( next + 1, together next several ++ done )
+                    ( next, several ++ done )
     in
-    { program | functions = List.foldl add ( first, [] ) groups |> Tuple.second |> List.reverse }
+    { program | functions = List.foldl add ( freshName program, [] ) groups |> Tuple.second |> List.reverse }
 
 
 {-| The functions that a term calls as the last thing it does.
 -}
 last : Term -> List Int
 last term =
-    case term of
-        Call { number } _ _ ->
-            [ number ]
+    let
+        called end =
+            case end of
+                Call { number } _ _ ->
+                    Just number
 
-        Let _ _ body ->
-            last body
-
-        Switch _ cases others ->
-            List.concatMap (Tuple.second >> last) cases ++ (Maybe.map last others |> Maybe.withDefault [])
-
-        Join _ _ body rest ->
-            last body ++ last rest
-
-        _ ->
-            []
+                _ ->
+                    Nothing
+    in
+    ends term |> List.filterMap called
 
 
 {-| One of the functions in the one that is made of them: its number there, and where its parameters are among all.
@@ -83,10 +74,16 @@ type alias Member =
 
 
 {-| A function of this number that does what these do, and the functions themselves, which call it.
+
+Each gives what another one gives, as that is what a last call means. So they all have the same type of result, and that of the first will do.
+
 -}
-together : Int -> List Function -> List Function
-together number several =
+together : Int -> Function -> List Function -> List Function
+together number first others =
     let
+        several =
+            first :: others
+
         layouts =
             slots several
 
@@ -94,25 +91,22 @@ together number several =
             List.indexedMap (\i member -> { turn = i, function = member, places = placesOf layouts member }) several
 
         name =
-            { number = number, copyOf = List.head several |> Maybe.map (.name >> .copyOf) |> Maybe.withDefault { home = { package = "", name = "" }, name = "" } }
+            { number = number, copyOf = first.name.copyOf }
 
         known =
             { name = name, layouts = layouts, members = List.map (\member -> ( member.function.name.number, member )) members |> Dict.fromList }
 
-        ( ( parameters, bodies ), { next } ) =
+        ( ( whose, locals, bodies ), { next } ) =
             State.run { next = 0 }
                 (do
-                    whose <- fresh "turn" Integer
-                    locals <- each (fresh "") layouts
-                    parts <- each (inOne known locals) members
-                    succeed ( whose :: locals, List.map2 (\{ turn } body -> ( turn, body )) members parts )
+                    asked <- fresh "turn" Integer
+                    places <- each (fresh "") layouts
+                    parts <- each (inOne known places) members
+                    succeed ( asked, places, List.map2 (\{ turn } body -> ( turn, body )) members parts )
                 )
 
-        asked =
-            List.head parameters |> Maybe.map Get |> Maybe.withDefault (Whole 0)
-
         one =
-            { name = name, size = next, captures = [], parameters = parameters, result = List.head several |> Maybe.map .result |> Maybe.withDefault Integer, body = Switch asked bodies Nothing }
+            { name = name, size = next, captures = [], parameters = whose :: locals, result = first.result, body = Switch (Get whose) bodies Nothing }
     in
     one :: List.map (alone known) members
 
@@ -151,7 +145,7 @@ placesOf layouts one =
                     ( List.push place found, List.filter (\( other, _ ) -> other /= place) free )
 
                 Nothing ->
-                    ( found, free )
+                    impossible "`slots` has enough places of each layout for every one of them"
     in
     List.foldl take ( [], List.indexedMap Tuple.pair layouts ) (parametersOf one) |> Tuple.first
 
@@ -182,44 +176,23 @@ calling { name, layouts } { turn, function, places } values =
 -}
 inOne : Known -> List Local -> Member -> Numbering {} Term
 inOne known locals { function, places } =
+    let
+        at place =
+            case List.get place locals of
+                Just local ->
+                    local
+
+                Nothing ->
+                    impossible "each place is one of the parameters"
+    in
     do
         { next } <- State.get
         State.change (\numbering -> { numbering | next = next + function.size })
         let
             own =
-                List.map2 (\parameter place -> ( moved next parameter, List.get place locals |> Maybe.map Get |> Maybe.withDefault (Whole 0) )) (parametersOf function) places
-        body <- turns known (renumbered next function.body)
+                List.map2 (\parameter place -> ( moved next parameter, Get (at place) )) (parametersOf function) places
+        body <- turns known (shifted next function.body)
         succeed (List.foldr (\( local, value ) rest -> Let local value rest) body own)
-
-
-moved : Int -> Local -> Local
-moved by local =
-    { local | number = local.number + by }
-
-
-{-| The same term with other numbers for its names and joins.
--}
-renumbered : Int -> Term -> Term
-renumbered by term =
-    let
-        again =
-            renumbered by
-    in
-    case term of
-        Get local ->
-            Get (moved by local)
-
-        Let local value body ->
-            Let (moved by local) (again value) (again body)
-
-        Join number parameters body rest ->
-            Join (number + by) (List.map (moved by) parameters) (again body) (again rest)
-
-        Go number arguments ->
-            Go (number + by) (List.map again arguments)
-
-        _ ->
-            State.run () (rebuild (again >> succeed) term) |> Tuple.first
 
 
 {-| The body with a call of the new function wherever it calls one of the others last. The values are computed in their order first, as the new function has them in another one.

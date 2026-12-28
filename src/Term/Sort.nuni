@@ -20,8 +20,7 @@ import Dict exposing (Dict)
 import Global
 import Layout exposing (Projection(..), isFlat)
 import Primitive exposing (Compared(..), Primitive(..))
-import Term exposing (Function, Name, Program, Term(..), rebuild)
-import State
+import Term exposing (Function, Name, Program, Term(..), mapWithin)
 
 
 {-| Whether this is the sort of the library. `Term.Simplify` may only copy it to where it is called after we have looked at the calls.
@@ -66,15 +65,10 @@ calls known names term =
                     Primitive primitive [ calls known names list ]
 
                 Nothing ->
-                    every (calls known names) term
+                    mapWithin (calls known names) term
 
         _ ->
-            every (calls known names) term
-
-
-every : (Term -> Term) -> Term -> Term
-every change term =
-    State.run () (rebuild (change >> State.succeed) term) |> Tuple.first
+            mapWithin (calls known names) term
 
 
 

@@ -28,19 +28,13 @@ The list so far is not an ordinary one. Nobody else can have it, so an element i
 import Layout exposing (Layout(..))
 import Primitive exposing (Primitive(..))
 import State exposing (eachNamed, optional, succeed)
-import Term exposing (Function, Local, Name, Numbering, Program, Term(..), fresh)
+import Term exposing (Function, Local, Name, Numbering, Program, Term(..), fresh, freshName)
 
 
 {-| -}
 inLoops : Program -> Program
 inLoops program =
     let
-        numbers =
-            List.map (.name >> .number) program.functions ++ List.map (.name >> .number) program.values
-
-        first =
-            1 + List.foldl max 0 numbers
-
         both one ( next, done ) =
             if one.result == Slice && puts one.name one.body then
                 let
@@ -52,7 +46,7 @@ inLoops program =
             else
                 ( next, one :: done )
     in
-    { program | functions = List.foldl both ( first, [] ) program.functions |> Tuple.second |> List.reverse }
+    { program | functions = List.foldl both ( freshName program, [] ) program.functions |> Tuple.second |> List.reverse }
 
 
 {-| Whether it puts something in front of what its own call gives, as the last thing it does.

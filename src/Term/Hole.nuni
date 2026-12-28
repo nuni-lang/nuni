@@ -26,7 +26,7 @@ import Dict exposing (Dict)
 import Layout exposing (Layout(..), isCounted)
 import Primitive exposing (Primitive(..))
 import State exposing (eachNamed, optional, succeed)
-import Term exposing (Local, Numbering, Program, Term(..), fresh, rebuild, within)
+import Term exposing (Local, Numbering, Program, Term(..), fresh, mentions, rebuild, within)
 
 
 {-| -}
@@ -165,16 +165,6 @@ afterwards { list } term =
 
     else
         None
-
-
-mentions : Local -> Term -> Bool
-mentions local term =
-    case term of
-        Get { number } ->
-            number == local.number
-
-        _ ->
-            List.any (mentions local) (within term)
 
 
 {-| `joins` has what each join does that the term can go to.

@@ -34,7 +34,7 @@ import Graph
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
-import Term exposing (Function, Local, Name, Program, Start(..), Term(..), names, rebuild, size, within)
+import Term exposing (Function, Local, Name, Program, Term(..), freshName, names, readLate, rebuild, shifted, moved, size, within)
 import Term.Simplify.Unused exposing (Quiet, isQuiet)
 
 
@@ -70,10 +70,13 @@ type alias Here =
 {-| Joins each such pair, but only one link of a chain. Also gives the numbers of the functions and values that are to be simplified now.
 -}
 fuse : Fused -> Program -> { program : Program, fused : Fused, changed : Set Int }
-fuse before { functions, values, main } =
+fuse before program =
     let
+        { functions, values, main } =
+            program
+
         onRead =
-            List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+            readLate values
 
         here =
             { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
@@ -90,7 +93,7 @@ fuse before { functions, values, main } =
 
         start =
             { fused = { before | names = Dict.filter (\_ name -> Set.member name.number there) before.names }
-            , next = 1 + List.foldl max 0 numbers
+            , next = freshName program
             , made = []
             , changed = False
             }
@@ -513,38 +516,3 @@ results name outer place inner given term =
 
             else
                 succeed (Call outer.name outer.result (before ++ term :: after))
-
-
-moved : Int -> Local -> Local
-moved by local =
-    { local | number = local.number + by }
-
-
-{-| The same term with other numbers for all of its names and joins.
--}
-shifted : Int -> Term -> Term
-shifted by term =
-    State.run () (shift by term) |> Tuple.first
-
-
-shift : Int -> Term -> State () Term
-shift by term =
-    case term of
-        Get local ->
-            succeed (Get (moved by local))
-
-        Let local value body ->
-            do
-                first <- shift by value
-                State.map (Let (moved by local) first) (shift by body)
-
-        Join number parameters body rest ->
-            do
-                last <- shift by body
-                State.map (Join (number + by) (List.map (moved by) parameters) last) (shift by rest)
-
-        Go number arguments ->
-            State.map (Go (number + by)) (each (shift by) arguments)
-
-        _ ->
-            rebuild (shift by) term

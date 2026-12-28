@@ -23,7 +23,7 @@ import Dict exposing (Dict)
 import Graph exposing (Group(..))
 import Set exposing (Set)
 import State exposing (State, change, each, get, succeed)
-import Term exposing (Function, Local, Name, Program, Term(..), names, rebuild)
+import Term exposing (Function, Local, Name, Program, Term(..), freshName, names, rebuild)
 
 
 {-| What a call says of one of its arguments: nothing, or which function it is, and the same of each thing that this captures.
@@ -49,8 +49,11 @@ limits =
 
 {-| -}
 forFunctions : Program -> Program
-forFunctions { functions, values, main } =
+forFunctions program =
     let
+        { functions, values, main } =
+            program
+
         numberOf one =
             one.name.number
 
@@ -72,7 +75,7 @@ forFunctions { functions, values, main } =
             , recursive = recursive
             , made = Dict.empty
             , times = Dict.empty
-            , next = 1 + List.foldl max 0 (List.map numberOf functions ++ List.map numberOf values)
+            , next = freshName program
             , waiting = []
             , generation = 0
             }
