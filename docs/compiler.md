@@ -168,6 +168,8 @@ For the classes it was decided:
 - A scheme has a context, and what a use needs of a type is collected and solved where a definition becomes general. A use keeps only its types: instances are global, so `Term.Specialize` can find the instance from them.
 - What an instance defines is an ordinary definition with a name of its own, and the default of a method is the definition of the method's name.
 - `Meaning.Library` is a short library in nuni, which is read as any module is. So `infix`, the names of the kernel and classes from another module are built once and for good, and the real library can take its place module by module.
+- A definition that needs copies at larger and larger types is found by following each line of uses: 32 times deeper is too often. The specification (types.termination) looks at the uses alone, and also refuses such a line that
+  ends by itself, as the Rust compiler does. So a few programs are accepted here that it refuses. That is to be made the same before this compiler takes over.
 
 `tests/conformance.py` counts how far it is: of the 422 cases of the specification 211 are right, 200 use something it does not know yet, 11 differ on purpose and none is wrong.
 
