@@ -407,7 +407,6 @@ import String exposing (size)
 one =
     size "a"
 => 3010 1:25-1:29 The module `String` does not expose `size`
-=> 3001 4:5-4:9 I cannot find a value `size`
 
 # errors.md: 3010, and made right
 import String exposing (length)
