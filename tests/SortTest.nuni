@@ -76,6 +76,8 @@ unknown =
             \_ -> sorting "" pairs "compare a b" |> gives False
         , test "by a part of an object" <|
             \_ -> sorting "type T = T Int T | E\nat t =\n  case t of\n    T n _ -> n\n    E -> 0" "[ T 2 E, E, T 1 E ]" "compare (at a) (at b)" |> gives False
+        , test "by a field of a record that is too large to be flat" <|
+            \_ -> sorting "make n = { a = n, b = 1, c = 2, d = 3, e = 4, f = 5, g = 6, h = 7, i = 8 }" "[ make 2, make 3, make 1 ]" "compare a.a b.a" |> gives False
         , test "with a comparison that writes" <|
             \_ -> sorting "" "[ 1 ]" "compare (Debug.log \"a\" a) b" |> gives False
         , test "with one that writes something else" <|

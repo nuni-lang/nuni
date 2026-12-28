@@ -1,10 +1,11 @@
-module RewriteTest exposing (known, computed)
+module RewriteTest exposing (known, once, computed)
 
 {-| `Term.Simplify` works out what is known already. What is inside of a value that is there to be seen may still have to be computed.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (every, keeps, termsOf)
+import Passes exposing (every, keeps, primitives, termsOf)
+import Primitive exposing (Primitive(..))
 import Term exposing (Program, Term(..))
 import Term.Optimize exposing (optimize)
 import Term.Simplify exposing (simplify)
@@ -59,6 +60,19 @@ known =
         , test "the same question again" <|
             \_ -> "f : Maybe Int -> Int -> Int\nf m n = if n == 0 then 0 else case m of\n    Nothing -> f m (n - 1)\n    Just a ->\n      case m of\n        Just b -> a + b + f m (n - 1)\n        Nothing -> 0\nmain = String.fromInt (f (Just 1) 2)" |> leaves 2
         ]
+
+
+{-| Three of the ways through `f` need the same small code, which goes on to the large code of `Just`. Copied to each of them, it would take that along.
+-}
+once : Test
+once =
+    test "code that goes on elsewhere is not copied" <|
+        \_ ->
+            let
+                source =
+                    "f : Int -> Int -> Int\nf a b =\n  if a > 100 then f (a - 1) b else\n  case (case ( a, b ) of\n      ( 1, 1 ) -> Nothing\n      ( 2, 2 ) -> Nothing\n      _ -> Just a) of\n    Nothing -> 0\n    Just n -> (n * 3 + b) // (n + 2) + n * n * n - b * 7 + n * b\nmain = String.fromInt (f 1 1 + f 2 2 + f 1 2 + f 2 1 + f 3 3)"
+            in
+            Expect.all [ \_ -> same source, \_ -> termsOf source |> Result.map (simplify >> primitives ((==) Quotient)) |> Expect.equal (Ok 1) ] ()
 
 
 {-| Whatever is decided, each part is computed once, in its order.

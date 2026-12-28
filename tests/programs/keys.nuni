@@ -1,0 +1,75 @@
+module Main exposing (main)
+
+{-| Keys of a dictionary that are found by a number, and those that cannot be: a type in them says itself what is equal.
+-}
+
+import Dict
+import Set
+
+
+type Loose = Loose Int
+
+
+instance Eq Loose where
+    eq (Loose a) (Loose b) = modBy 10 a == modBy 10 b
+
+
+instance Ord Loose where
+    compare (Loose a) (Loose b) = compare (modBy 10 a) (modBy 10 b)
+
+
+type Box a
+    = Box a
+    | Empty
+    deriving (Eq, Ord)
+
+
+type Hold f = Hold (f Int)
+
+
+type Tree
+    = Leaf
+    | Node Tree Float Tree
+    deriving (Eq, Ord)
+
+
+type alias Point = { x : Float, y : Float }
+
+
+found : Ord k => k -> k -> List k -> String
+found one other more =
+    let
+        dict = Dict.fromList (( one, 1 ) :: List.map (\k -> ( k, 5 )) more)
+    in
+    String.join " "
+        [ Dict.get other dict |> Maybe.map String.fromInt |> Maybe.withDefault "none"
+        , String.fromInt (Dict.size (Dict.insert other 2 dict))
+        , String.fromInt (Dict.size (Dict.remove other dict))
+        , String.fromInt (Set.size (Set.fromList (other :: one :: more)))
+        ]
+
+
+main : String
+main =
+    let
+        nan = 0.0 / 0.0
+    in
+    String.join "\n"
+        [ found 0.0 -0.0 [ 1.0 ]
+        , found nan nan [ 1.0 ]
+        , found { x = 0.0, y = 1.0 } { x = -0.0, y = 1.0 } [ { x = 2.0, y = 2.0 } ]
+        , found { x = nan, y = 1.0 } { x = 0.0 / 0.0, y = 1.0 } []
+        , found (Loose 3) (Loose 13) [ Loose 4 ]
+        , found (Box (Loose 3)) (Box (Loose 13)) [ Empty ]
+        , found [ Loose 3, Loose 1 ] [ Loose 13, Loose 11 ] [ [] ]
+        , found ( 1, Loose 3 ) ( 1, Loose 23 ) [ ( 2, Loose 3 ) ]
+        , found { a = Just (Loose 3) } { a = Just (Loose 33) } [ { a = Nothing } ]
+        , found (Node Leaf 0.0 Leaf) (Node Leaf -0.0 Leaf) [ Leaf ]
+        , found (Box (Box 1)) (Box (Box 1)) [ Box Empty, Empty ]
+        , found [ 1, 2 ] (List.drop 1 [ 0, 1, 2 ]) [ [ 1 ], [ 2 ], [] ]
+        , found "ab" (String.dropLeft 1 "xab") [ "a", "b", "" ]
+        , found 'a' 'a' [ 'b' ]
+        , found ( Just "a", [ 1.5 ] ) ( Just ("" ++ "a"), [ 3 / 2 ] ) [ ( Nothing, [] ) ]
+        , found (List.range 1 200) (List.range 0 200 |> List.drop 1) []
+        , found () () []
+        ]

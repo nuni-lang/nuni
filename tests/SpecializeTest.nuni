@@ -1,10 +1,11 @@
-module SpecializeTest exposing (order)
+module SpecializeTest exposing (order, layouts)
 
-{-| `Term.Specialize` puts the values of a program in the order in which they are computed.
+{-| `Term.Specialize` puts the values of a program in the order in which they are computed, and finds how each value is held.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (keeps, means)
+import Layout exposing (Layout(..))
+import Passes exposing (keeps, means, termsOf)
 import Term.Optimize exposing (optimize)
 import Test exposing (Test, describe, test)
 
@@ -43,4 +44,61 @@ order =
             \_ -> "main = Debug.log \"main\" (String.fromInt (b + a))\nb =\n  let f x = a + x in\n  Debug.log \"b\" 2\na = Debug.log \"a\" 1" |> writes [ "a: 1", "b: 2", "main: \"3\"" ]
         , test "but not if main does not need it" <|
             \_ -> "a = Debug.log \"a\" 1\nb = a + 1\nmain = Debug.log \"main\" \"yes\"" |> writes [ "main: \"yes\"" ]
+        ]
+
+
+{-| How the parameter of a function is held that takes a value of this type.
+-}
+holds : Layout -> String -> String -> Expectation
+holds expected type_ declarations =
+    declarations
+        ++ "\nf : "
+        ++ type_
+        ++ " -> Int\nf x = 1\ng : List ("
+        ++ type_
+        ++ ") -> Int\ng list =\n  case list of\n    x :: _ -> f x\n    [] -> 0\nmain = String.fromInt (g [])\n"
+        |> termsOf
+        |> Result.map (.functions >> List.filter (\one -> one.name.copyOf.name == "f") >> List.concatMap .parameters >> List.map .layout)
+        |> Expect.equal (Ok [ expected ])
+
+
+layouts : Test
+layouts =
+    describe "a value is held as its type says"
+        [ test "constructors without parts are numbers" <|
+            \_ -> "type T = A | B" |> holds Integer "T"
+        , test "a type with one constructor of one part is that part" <|
+            \_ -> "type T = T Float\ntype U = U T" |> holds Floating "U"
+        , test "also if it is a function" <|
+            \_ -> "type T a = T (Int -> ( a, T a ))" |> holds Reference "T Int"
+        , test "a record of one field is that field" <|
+            \_ -> "" |> holds Slice "{ a : List Int }"
+        , test "a small record is flat, in the order of the names" <|
+            \_ -> "" |> holds (Several [ Integer, Reference, Floating ]) "{ c : Float, a : Int, b : String }"
+        , test "eight words are flat" <|
+            \_ -> "" |> holds (Several (List.repeat 4 Slice)) "{ a : List Int, b : List Int, c : List Int, d : List Int }"
+        , test "nine are not" <|
+            \_ -> "" |> holds Reference "{ a : List Int, b : List Int, c : List Int, d : List Int, e : Int }"
+        , test "a choice of four words is flat, with the number among them" <|
+            \_ -> "type T = A | B Int Int String" |> holds (OneOf [ [], [ Integer, Integer, Reference ] ]) "T"
+        , test "one of five is not" <|
+            \_ -> "type T = A | B Int Int Int String" |> holds Reference "T"
+        , test "nor is one that has room for a text here and for two numbers there" <|
+            \_ -> "type T = A String String | B Int Int" |> holds Reference "T"
+        , test "a tree is an object" <|
+            \_ -> "type T = A | B T" |> holds Reference "T"
+        , test "so is one that needs another type to come back to itself" <|
+            \_ -> "type T = A | B U\ntype U = C | D T" |> holds Reference "T"
+        , test "and one through an alias" <|
+            \_ -> "type T = A | B R\ntype alias R = { t : T }" |> holds Reference "T"
+        , test "but not one that comes back in a function" <|
+            \_ -> "type T = A | B (Int -> T)" |> holds (OneOf [ [], [ Reference ] ]) "T"
+        , test "one that holds a list of itself has an end" <|
+            \_ -> "type T = T Int (List T)" |> holds (Several [ Integer, Slice ]) "T"
+        , test "one that is only itself has none, but a program may speak of it" <|
+            \_ -> "type T = T T" |> holds Reference "T"
+        , test "nor has one that a type holds that it is given" <|
+            \_ -> "type W a = W a Int\ntype T = T (W T)" |> holds Reference "T"
+        , test "nor one that can be in any type" <|
+            \_ -> "type W a = W a Int\ntype T f = T (f (T f))" |> holds Reference "T W"
         ]

@@ -1,0 +1,100 @@
+module Main exposing (main)
+
+{-| Values of each width, with and without something to count, given to functions that nobody knows, held by functions and in lists.
+-}
+
+
+type alias W2 = { a : String, b : Int }
+
+
+type alias W8 = { a : String, b : Int, c : Float, d : List Int, e : String, f : Int, g : Int }
+
+
+type alias W9 = { a : String, b : Int, c : Float, d : List Int, e : String, f : Int, g : Int, h : Int }
+
+
+type C3 = N | A Int | B String Int
+
+
+type C4 = N4 | A4 (List Int) Float | B4 String String Int
+
+
+type C5 = N5 | A5 Int Int Int | B5 String String Int
+
+
+type One = One C3
+
+
+type Mix = Mix C3 (Maybe String) Float
+
+
+type Deep = D0 | D1 (Maybe (Maybe Int)) | D2 { p : Maybe String }
+
+
+type Bare = Bare (List Int)
+
+
+type Unit = Unit
+
+
+through : List (a -> a) -> a -> a
+through list value = List.foldl (\f x -> f x) value list
+
+
+all : (a -> String) -> List a -> String
+all text values =
+    let
+        id x = x
+
+        hold x = \_ -> x
+
+        twice = List.map (\x -> ( x, x )) values
+
+        held = List.map hold values
+
+        some = List.map Just values
+
+        again = List.map (through [ id, hold (List.head values |> Maybe.withDefault (List.foldl (\_ b -> b) (first values) [])), \_ -> first (List.reverse values) ]) values
+    in
+    [ List.map text values
+    , List.map (\( x, y ) -> text x ++ text y) twice
+    , List.map (\f -> text (f ()) ++ text (f ())) held
+    , List.filterMap (Maybe.map text) some
+    , List.map text again
+    , List.map text (List.sortBy text values)
+    , List.map text (List.update 0 (\_ -> first (List.reverse values)) values)
+    , List.map2 (\a b -> text a ++ text b) values (List.reverse values)
+    ]
+        |> List.map (String.join ",")
+        |> String.join ";"
+
+
+first : List a -> a
+first list =
+    case list of
+        x :: _ -> x
+
+        [] -> Debug.todo "empty"
+
+
+main : String
+main =
+    String.join "\n"
+        [ all Debug.toString [ { a = "x", b = 1 }, { a = "y", b = 2 } ]
+        , all Debug.toString [ { a = "x", b = 1, c = -0.0, d = [ 1 ], e = "e", f = 5, g = 6 }, { a = "y", b = 2, c = 1 / 0, d = [], e = "", f = 7, g = 8 } ]
+        , all Debug.toString [ { a = "x", b = 1, c = 0.5, d = [ 1 ], e = "e", f = 5, g = 6, h = 7 }, { a = "y", b = 2, c = 1.5, d = [], e = "", f = 7, g = 8, h = 9 } ]
+        , all Debug.toString [ N, A 3, B "b" 4 ]
+        , all Debug.toString [ B4 "a" "b" 3, N4, A4 [ 1, 2 ] 2.5 ]
+        , all Debug.toString [ A5 1 2 3, B5 "a" "b" 3, N5 ]
+        , all Debug.toString [ One (A 1), One N, One (B "c" 2) ]
+        , all Debug.toString [ Mix N (Just "m") 1.5, Mix (B "x" 1) Nothing 2.5 ]
+        , all Debug.toString [ D1 Nothing, D1 (Just Nothing), D1 (Just (Just 7)), D0, D2 { p = Just "p" }, D2 { p = Nothing } ]
+        , all Debug.toString [ Bare [], Bare [ 1, 2 ] ]
+        , all Debug.toString [ Unit, Unit ]
+        , all Debug.toString [ (), () ]
+        , all Debug.toString [ {}, {} ]
+        , all Debug.toString [ [ Just "a" ], [ Nothing ], [] ]
+        , all Debug.toString [ 1.5, 0 / 0, -0.0 ]
+        , all Debug.toString [ 'a', 'ä' ]
+        , all (\f -> String.fromInt (f 1)) [ (+) 1, negate ]
+        ]

@@ -51,6 +51,10 @@ together =
             \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain = String.fromInt (f 9 2 + f 8 3)" |> gives 2
         , test "of a cheap one that is used with some of them" <|
             \_ -> "f a = \\b -> a + b\nmain = String.fromInt (List.sum (List.map (f 1) [ 2, 3 ]))" |> gives 2
+        , test "if it makes little for the function" <|
+            \_ -> trees "N L a L" |> gives 2
+        , test "if it is given what has to be computed when it is read" <|
+            \_ -> "type S = S Int (Int -> S)\nf : Int -> S -> Int\nf n =\n  let big = Debug.log \"f\" n in\n  \\s -> case s of\n    S m _ -> m + big\na : S\na = S (f 1 b) (\\_ -> b)\nb : S\nb = S (Debug.log \"b\" 2) (\\_ -> a)\nmain =\n  case a of\n    S n _ -> String.fromInt n" |> gives 2
         , test "if the function that it is given takes one" <|
             \_ -> "f : Bool -> (Int -> Int) -> Int -> Int\nf b g = if b then \\x -> x + 1 else g\nmain = String.fromInt (f True (\\x -> x) 2 + f False (\\x -> 10 // x) 5)" |> gives 3
         ]
@@ -61,6 +65,8 @@ apart =
     describe "each argument when it comes"
         [ test "if something large would be made each time" <|
             \_ -> "f a =\n  let big = List.sum (List.range 1 a) in \\b -> big + b\nmain = String.fromInt (List.sum (List.map (f 9) [ 1, 2 ]))" |> gives 1
+        , test "if many small things would be made each time" <|
+            \_ -> trees "N (N L a L) a (N (N L a L) a (N L a L))" |> gives 1
         , test "if something is written before the function is there" <|
             \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain = String.fromInt (List.sum (List.map (f 9) [ 1, 2 ]))" |> gives 1
         , test "if it stops before the function is there" <|
@@ -73,9 +79,18 @@ apart =
             \_ -> (first ++ "f : R -> Int -> Int -> Int\nf r = if r.isOn then \\a b -> a + b else r.go\nmain =\n  let\n    g = f { isOn = False, go = first } 1\n    b = Debug.log \"between\" 2\n  in String.fromInt (g b + g 3)\ntype alias R = { isOn : Bool, go : Int -> Int -> Int }") |> gives 1
         , test "if a function that it is given does something between them" <|
             \_ -> (first ++ "f : Bool -> (Int -> Int -> Int) -> Int -> Int -> Int\nf b go = if b then \\x y -> x + y else go\nmain =\n  let\n    g = f False first 1\n    b = Debug.log \"between\" 2\n  in String.fromInt (g b + g 3)") |> gives 2
+        , test "if an argument writes something between the two, and nothing else is done with the result" <|
+            \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nh n =\n  let\n    g = f n\n    b = Debug.log \"b\" 2\n  in g b\nmain = String.fromInt (h 1)" |> gives 1
         , test "if an argument writes something after the function was made" <|
             \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain =\n  let\n    g = f 1\n    b = Debug.log \"b\" 2\n  in String.fromInt (g b)" |> gives 1
         ]
+
+
+{-| `f a` is a function that holds this tree. It is used twice.
+-}
+trees : String -> String
+trees tree =
+    "type T = L | N T Int T\nf : Int -> Int -> Int\nf a =\n  let t = " ++ tree ++ " in \\b -> case t of\n    N _ n _ -> n + b\n    L -> b\nmain = String.fromInt (List.sum (List.map (f 9) [ 1, 2 ]))"
 
 
 {-| A function that does something with its first argument, before the second comes.
