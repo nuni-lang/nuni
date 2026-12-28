@@ -19,7 +19,7 @@ import Project.Modules exposing (Import, Module)
 import State exposing (State, succeed)
 
 
-{-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked.
+{-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked. A module that is not even read has no note, as what is wrong is told where somebody imports it.
 -}
 type Outcome a
     = Accepted a
@@ -65,7 +65,10 @@ outcomeOf one known next =
         missing =
             List.filter (\use -> not (Dict.member use.home known)) next.imports
     in
-    if not (List.isEmpty next.problems) then
+    if not next.isRead then
+        succeed (Blocked [])
+
+    else if not (List.isEmpty next.problems) then
         succeed (Rejected next.problems)
 
     else if not (List.isEmpty missing) then

@@ -25,9 +25,12 @@ import Syntax.Parse exposing (File)
 
 
 {-| `problems` are those of its syntax, or else of its imports.
+
+A module that has the name of one that every module imports is not even read. Who imports it is told, and here `isRead` is `False`.
+
 -}
 type alias Module =
-    { home : Home, path : String, file : File, imports : List Import, problems : List Problem }
+    { home : Home, path : String, isRead : Bool, file : File, imports : List Import, problems : List Problem }
 
 
 {-| An `import`, and the module it means. The ones that every module has are written nowhere: their places are that of the module's name.
@@ -41,11 +44,8 @@ type alias Import =
 inOrder : Project -> Result (List Module) (List Module)
 inOrder project =
     let
-        roots =
-            List.filter (\source -> not (isTaken project.root source.name)) project.root.sources
-
         ( _, found ) =
-            State.run { modules = [], known = Dict.empty } (each (visit project project.root) roots)
+            State.run { modules = [], known = Dict.empty } (each (visit project project.root) project.root.sources)
 
         groups =
             Graph.groups .home (.imports >> List.map .home) (List.reverse found.modules)
@@ -127,8 +127,15 @@ visit project package source =
 read : Project -> Package -> Source -> Home -> ( Module, List ( Package, Source ) )
 read project package source home =
     let
+        isRead =
+            not (isTaken package source.name)
+
         file =
-            Syntax.Parse.fromBytes source.content
+            if isRead then
+                Syntax.Parse.fromBytes source.content
+
+            else
+                Syntax.Parse.parse ""
 
         syntax =
             file.problems ++ named source file.tree.header
@@ -146,29 +153,31 @@ read project package source home =
             else
                 List.map (\one -> { one | name = { span = place, text = one.name.text } }) defaults
 
-        means { name } =
-            meaning project package source name.text
+        found =
+            List.map (Tuple.pair True) implied ++ List.map (Tuple.pair False) written |> List.map (\( isDefault, one ) -> { written = one, isDefault = isDefault, means = meaning project package source one.name.text })
 
-        resolved isDefault one =
-            case means one of
+        resolved one =
+            case one.means of
                 Means other needed ->
-                    Just ( { written = one, home = { package = other.manifest.name, name = needed.name }, isDefault = isDefault }, ( other, needed ) )
+                    Just ( { written = one.written, isDefault = one.isDefault, home = { package = other.manifest.name, name = needed.name } }, ( other, needed ) )
 
                 _ ->
                     Nothing
 
-        imports =
-            List.filterMap (resolved True) implied ++ List.filterMap (resolved False) written
-
-        -- What is wrong with an import that is both is told once, where it is written.
-        unwritten =
-            List.filter (\one -> not (List.any (\other -> other.name.text == one.name.text) written)) implied
+        -- What is wrong with an import that is written, and one of every module too, is told where it is written.
+        isToldThere one =
+            one.isDefault && List.any (\other -> other.name.text == one.written.name.text) written
 
         module_ wrong uses =
-            { home = home, path = source.path, file = file, imports = uses, problems = wrong }
+            { home = home, path = source.path, isRead = isRead, file = file, imports = uses, problems = wrong }
     in
-    if List.isEmpty syntax then
-        ( module_ (List.filterMap (\one -> problemOf one.name (means one)) (unwritten ++ written)) (List.map Tuple.first imports), List.map Tuple.second imports )
+    if not isRead then
+        ( module_ [] [], [] )
+
+    else if List.isEmpty syntax then
+        ( module_ (List.filter (\one -> not (isToldThere one)) found |> List.filterMap (\one -> problemOf one.written.name one.means)) (List.filterMap resolved found |> List.map Tuple.first)
+        , List.filterMap resolved found |> List.map Tuple.second
+        )
 
     else
         -- What such a file imports may be only half of it.
@@ -208,6 +217,9 @@ type Meaning
 
 
 {-| What this name means in an `import` of this file: a module of the same package, then one of a package it uses, and then one of the library. So the library can grow, and takes no name away from anybody.
+
+What begins with `Nuni.Kernel` is never a file: these are the functions of the runtime, and only the library can name them.
+
 -}
 meaning : Project -> Package -> Source -> String -> Meaning
 meaning project package source name =
@@ -215,74 +227,71 @@ meaning project package source name =
         { manifest } =
             package
 
+        isOfNuni =
+            List.member manifest.name [ Project.core, Project.testing ]
+
         own =
             List.find (\other -> other.name == name && (source.isForTests || not other.isForTests)) package.sources
 
         used =
-            manifest.dependencies
-                ++
-                    (if source.isForTests then
-                        manifest.testDependencies
-
-                     else
-                        []
-                    )
+            manifest.dependencies ++ onlyIf source.isForTests manifest.testDependencies
 
         library =
-            List.filter ((/=) manifest.name) [ Project.core, Project.testing ]
-                |> List.filter (\other -> other == Project.core || source.isForTests)
-                |> List.map (\other -> { name = other, renamed = [] })
+            List.filter ((/=) manifest.name) (Project.core :: onlyIf source.isForTests [ Project.testing ]) |> List.map (\other -> { name = other, renamed = [] })
     in
-    case ( own, List.filterMap (exposed project name) used, List.filterMap (exposed project name) library ) of
-        ( Just found, _, _ ) ->
-            if isTaken package name then
-                OfLibraryToo
+    if String.startsWith "Nuni.Kernel." name then
+        if isOfNuni then
+            OfRuntime
 
-            else
-                Means package found
+        else
+            Unknown
 
-        ( Nothing, [ ( other, found ) ], _ ) ->
-            Means other found
+    else
+        case ( own, List.concatMap (offered project name) used, List.concatMap (offered project name) library ) of
+            ( Just found, _, _ ) ->
+                if isTaken package name then
+                    OfLibraryToo
 
-        ( Nothing, (_ :: _) as several, _ ) ->
-            Several (List.map (Tuple.first >> .manifest >> .name) several)
+                else
+                    Means package found
 
-        ( Nothing, [], ( other, found ) :: _ ) ->
-            Means other found
+            ( Nothing, [ ( other, found ) ], _ ) ->
+                Means other found
 
-        ( Nothing, [], [] ) ->
-            if String.startsWith "Nuni.Kernel." name && List.member manifest.name [ Project.core, Project.testing ] then
-                OfRuntime
+            ( Nothing, (_ :: _) as several, _ ) ->
+                Several (List.map (Tuple.first >> .manifest >> .name) several)
 
-            else
+            ( Nothing, [], ( other, found ) :: _ ) ->
+                Means other found
+
+            ( Nothing, [], [] ) ->
                 Unknown
 
 
-{-| The module that a package has for others under this name. A module that got another name is not there under its own.
+onlyIf : Bool -> List a -> List a
+onlyIf condition list =
+    if condition then
+        list
+
+    else
+        []
+
+
+{-| The modules that a package has for others under this name. One that got another name is not there under its own.
 -}
-exposed : Project -> String -> { a | name : String, renamed : List ( String, String ) } -> Maybe ( Package, Source )
-exposed { packages } name use =
+offered : Project -> String -> { a | name : String, renamed : List ( String, String ) } -> List ( Package, Source )
+offered { packages } name use =
     let
-        theirs =
-            case List.find (\( _, ours ) -> ours == name) use.renamed of
-                Just ( before, _ ) ->
-                    Just before
-
-                Nothing ->
-                    if List.any (\( before, _ ) -> before == name) use.renamed then
-                        Nothing
-
-                    else
-                        Just name
+        nameHere theirs =
+            List.find (\( before, _ ) -> before == theirs) use.renamed |> Maybe.map Tuple.second |> Maybe.withDefault theirs
     in
-    do
-        package <- Dict.get use.name packages
-        wanted <- theirs
-        if List.member wanted package.manifest.exposed then
-            List.find (\source -> source.name == wanted && not source.isForTests) package.sources |> Maybe.map (\source -> ( package, source ))
+    case Dict.get use.name packages of
+        Just package ->
+            List.filter (\source -> not source.isForTests && List.member source.name package.manifest.exposed && nameHere source.name == name) package.sources
+                |> List.map (Tuple.pair package)
 
-        else
-            Nothing
+        Nothing ->
+            []
 
 
 {-| Whether a module cannot be called so, as each one imports the library's module of this name without saying it.
@@ -312,7 +321,7 @@ problemOf name means =
             problem AmbiguousImport ("`" ++ name.text ++ "` is a module of this project, and one of the library that every module imports. It needs another name")
 
         Several packages ->
-            problem AmbiguousImport ("`" ++ name.text ++ "` is a module of " ++ String.join " and " packages)
+            problem AmbiguousPackage ("`" ++ name.text ++ "` is a module of " ++ String.join " and of " packages ++ ". In `nuni.toml`, `modules = { " ++ name.text ++ " = \"…\" }` gives one of them another name for this project")
 
 
 {-| What every module imports, but for those of the library itself.

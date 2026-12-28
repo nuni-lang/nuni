@@ -17,14 +17,55 @@ CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance/
 
 EXPECTED = {"accept": "accept", "blocked": "blocked", "project-error": "cycle", "reject syntax": "reject", "reject imports": "reject"}
 
-LIBRARY = {"dep/nuni.toml": '[project]\nname = "o/dep"\nexposed = ["A", "Dict"]\n', "dep/src/A.nuni": "module A exposing (..)\nimport Hidden\nx = 1\n", "dep/src/Hidden.nuni": "module Hidden exposing (..)\nx = 1\n", "dep/src/Dict.nuni": "module Dict exposing (..)\nx = 1\n"}
-USES = '[project]\nname = "p"\n[dependencies]\n"o/dep" = { path = "dep" }\n'
+def module(name, imports="", rest="x = 1"):
+    return f"module {name} exposing (..)\n{imports}\n{rest}\n"
+
+
+def package(name, exposed, **others):
+    return f'[project]\nname = "{name}"\nexposed = {json.dumps(exposed)}\n' + "".join(f"[{table}]\n{text}\n" for table, text in others.items())
+
+
+PROGRAM = '[project]\nname = "p"\n'
+A = '"o/a" = { path = "a" }'
+B = '"o/b" = { path = "b" }'
+PACKAGE_A = {"a/nuni.toml": package("o/a", ["A", "Dict"]), "a/src/A.nuni": module("A", "import Hidden"), "a/src/Hidden.nuni": module("Hidden"), "a/src/Dict.nuni": module("Dict")}
+PACKAGE_B = {"b/nuni.toml": package("o/b", ["A"]), "b/src/A.nuni": module("A")}
+
+# The files of a project, and what becomes of its own modules and of those of packages that are not right.
 PROJECTS = {
-    "a package": {**LIBRARY, "nuni.toml": USES, "src/M.nuni": "module M exposing (..)\nimport A\nimport Dict\nimport Hidden\nx = 1\n"},
-    "a package with a mistake": {**LIBRARY, "dep/src/Hidden.nuni": "module Hidden exposing (..)\nx = (\n", "nuni.toml": USES, "src/M.nuni": "module M exposing (..)\nimport A\nx = 1\n"},
-    "another name": {**LIBRARY, "nuni.toml": USES.replace('"dep" }', '"dep", modules = { A = "B.C" } }'), "src/M.nuni": "module M exposing (..)\nimport A\nimport B.C\nx = 1\n", "src/A.nuni": "module A exposing (..)\nx = 1\n"},
-    "what blocks what": {"nuni.toml": '[project]\nname = "p"\n', "src/A.nuni": "module A exposing (..)\nimport B\nx = 1\n", "src/B.nuni": "module B exposing (..)\nx = (\n", "src/C/D.nuni": "module C.D exposing (..)\nimport A\nimport B\nimport A as Z\nx = 1\n"},
-    "names of files": {"nuni.toml": '[project]\nname = "p"\n', "src/A.nuni": "module B exposing (..)\nx = 1\n", "src/B.nuni": "x = 1\n", "src/c.nuni": "x = (\n", "src/.D/E.nuni": "x = (\n"},
+    "a package": (
+        {**PACKAGE_A, "nuni.toml": f"{PROGRAM}[dependencies]\n{A}\n", "src/M.nuni": module("M", "import A\nimport Dict"), "src/N.nuni": module("N", "import Hidden")},
+        {"src/M.nuni": "accept", "src/N.nuni": "reject"}),
+    "a package with a mistake": (
+        {**PACKAGE_A, "a/src/Hidden.nuni": module("Hidden", rest="x = ("), "nuni.toml": f"{PROGRAM}[dependencies]\n{A}\n", "src/M.nuni": module("M", "import A")},
+        {"a/src/Hidden.nuni": "reject", "a/src/A.nuni": "blocked", "src/M.nuni": "blocked"}),
+    "another name": (
+        {**PACKAGE_A, "nuni.toml": f"{PROGRAM}[dependencies]\n" + A.replace("}", ', modules = { A = "B.C" } }') + "\n", "src/M.nuni": module("M", "import A\nimport B.C"), "src/A.nuni": module("A")},
+        {"src/M.nuni": "accept", "src/A.nuni": "accept"}),
+    "what the tests of a package need": (
+        {**PACKAGE_A, "a/nuni.toml": package("o/a", ["A"], **{"dev-dependencies": '"o/no" = { path = "../no" }'}), "nuni.toml": f"{PROGRAM}[dependencies]\n{A}\n", "src/M.nuni": module("M", "import A")},
+        {"src/M.nuni": "accept"}),
+    "what blocks what": (
+        {"nuni.toml": PROGRAM, "src/A.nuni": module("A", "import B"), "src/B.nuni": module("B", rest="x = ("), "src/C/D.nuni": module("C.D", "import A\nimport B\nimport A as Z")},
+        {"src/A.nuni": "blocked", "src/B.nuni": "reject", "src/C/D.nuni": "blocked"}),
+    "a longer cycle": (
+        {"nuni.toml": PROGRAM, "src/A.nuni": module("A", "import B"), "src/B.nuni": module("B", "import C"), "src/C.nuni": module("C", "import B\nimport A")},
+        {"src/A.nuni": "cycle", "src/B.nuni": "cycle", "src/C.nuni": "cycle"}),
+    "names of files": (
+        {"nuni.toml": PROGRAM, "src/A.nuni": module("B"), "src/B.nuni": "x = 1\n", "src/c.nuni": "x = (\n", "src/.D/E.nuni": "x = (\n"},
+        {"src/A.nuni": "reject", "src/B.nuni": "reject"}),
+}
+
+# Here the specification decides alone. The compiler in Rust stops the whole project if two packages have a module of one name, also if nobody imports it, and it takes a module of the project for one of the runtime.
+TWO = {**PACKAGE_A, **PACKAGE_B, "nuni.toml": f"{PROGRAM}[dependencies]\n{A}\n{B}\n"}
+ALONE = {
+    "two packages": ({**TWO, "src/M.nuni": module("M")}, {"src/M.nuni": "accept"}, []),
+    "two packages, imported": ({**TWO, "src/M.nuni": module("M", "import A")}, {"src/M.nuni": "reject"}, [("src/M.nuni", 2004, "2:8-2:9")]),
+    "a module called like the runtime": (
+        {"nuni.toml": PROGRAM, "src/M.nuni": module("M", "import Nuni.Kernel.X"), "src/Nuni/Kernel/X.nuni": module("Nuni.Kernel.X")},
+        {"src/M.nuni": "reject", "src/Nuni/Kernel/X.nuni": "accept"},
+        [("src/M.nuni", 2001, "2:8-2:21")]),
+    "two packages, in a cycle": ({**TWO, "src/M.nuni": module("M", "import A\nimport M")}, {"src/M.nuni": "cycle"}, [("src/M.nuni", 2005, "3:8-3:9")]),
 }
 
 failed = 0
@@ -38,14 +79,14 @@ def wrong(name, what):
 
 def ours(path):
     done = subprocess.run([COMPILER, "modules", str(path)], capture_output=True, text=True)
-    verdicts, problems = {}, set()
+    verdicts, problems = {}, []
     for line in done.stdout.splitlines():
         first, *others = line.split(" ")
         if first.isdigit():
-            problems.add((others[1], int(first), others[0]))
+            problems.append((others[1], int(first), others[0]))
         else:
             verdicts[others[0]] = first
-    return verdicts, problems, done.stderr
+    return verdicts, sorted(problems), done.stderr + (f"it ends with {done.returncode}" if done.returncode else "")
 
 
 def theirs(path):
@@ -56,7 +97,8 @@ def theirs(path):
         start, end = said["start"], said["end"]
         if said["code"] // 1000 in (1, 2):
             found.add((said["file"], said["code"], f"{start['line']}:{start['column']}-{end['line']}:{end['column']}"))
-    return found, done.stderr
+    # One mistake may be told twice there: for the import that is written, and for the same one that every module has.
+    return sorted(found), done.stderr
 
 
 def compare(name, path):
@@ -66,11 +108,11 @@ def compare(name, path):
     expected, message = theirs(path)
     if "cycle" in verdicts.values():
         # Then nothing else is told, says the specification, and the compiler in Rust does tell more.
-        expected = {problem for problem in expected if problem[1] == 2005}
+        expected = [problem for problem in expected if problem[1] == 2005]
     # Where a mistake of the syntax is, the two do not say alike: `trees.py` compares those.
-    place = lambda found: {(file, code, None if code // 1000 == 1 else at) for file, code, at in found}
+    place = lambda found: [(file, code, None if code // 1000 == 1 else at) for file, code, at in found]
     if place(problems) != place(expected):
-        wrong(name, f"{sorted(problems)}, and in Rust {sorted(expected)} {message}")
+        wrong(name, f"{problems}, and in Rust {expected} {message}")
     return verdicts, problems
 
 
@@ -88,8 +130,7 @@ with tempfile.TemporaryDirectory() as directory:
         for file in path.rglob("*.nuni") if case.is_dir() else [path]:
             text = file.read_text()
             expected = EXPECTED[re.search(r"^-- expect: (.*)$", text, re.M)[1]]
-            # The specification has a module that is never read as blocked, and here it is not there.
-            if verdicts.get(str(file), "blocked") != expected:
+            if verdicts.get(str(file)) != expected:
                 wrong(case.name, f"{file.name} is {verdicts.get(str(file))}, and not {expected}")
             # Its lines are counted without those that say what is expected.
             said = len(re.match(r"(-- [\w-]+: .*\n)*", text)[0].splitlines())
@@ -97,12 +138,26 @@ with tempfile.TemporaryDirectory() as directory:
                 region = f"{int(line) + said}:{column}-{int(to) + said}:{end}"
                 if (str(file), region) not in {(source, at) for source, _, at in problems}:
                     wrong(case.name, f"{file.name} has nothing at {region}")
-    for name, files in PROJECTS.items():
-        path = here / name.replace(" ", "-")
+    def written(name, files):
+        path = here / re.sub("[ ,]+", "-", name)
         for file, text in files.items():
             (path / file).parent.mkdir(parents=True, exist_ok=True)
             (path / file).write_text(text)
-        compare(name, path)
+        return path
 
-print(f"{len(cases) + len(PROJECTS)} cases" + (", all right" if not failed else f", and {failed} differences"))
+    def become(name, path, verdicts, expected):
+        if verdicts != {str(path / file): verdict for file, verdict in expected.items()}:
+            wrong(name, f"the outcomes are {verdicts}")
+
+    for name, (files, expected) in PROJECTS.items():
+        path = written(name, files)
+        become(name, path, compare(name, path)[0], expected)
+    for name, (files, expected, told) in ALONE.items():
+        path = written(name, files)
+        verdicts, problems, message = ours(path)
+        become(name, path, verdicts, expected)
+        if message or problems != [(str(path / file), code, at) for file, code, at in told]:
+            wrong(name, f"{problems} {message}")
+
+print(f"{len(cases) + len(PROJECTS) + len(ALONE)} cases" + (", all right" if not failed else f", and {failed} differences"))
 sys.exit(bool(failed))

@@ -14,7 +14,6 @@ import Path exposing (Path)
 import Project exposing (Package, Project, Source)
 import Project.Lock as Lock exposing (Lock)
 import Project.Manifest as Manifest exposing (Dependency, Origin(..))
-import Syntax.Word.Character exposing (isCapital, isInName)
 import Task exposing (Task)
 
 
@@ -124,17 +123,9 @@ package directory parts =
 source : Path -> Bool -> Path -> Maybe (Task String Source)
 source root isForTests path =
     let
-        isName part =
-            String.any isCapital (String.left 1 part) && String.all isInName part
-
-        parts =
-            Path.toString path |> String.dropLeft (String.length (Path.toString root) + 1) |> String.dropRight 5 |> String.split "/"
-    in
-    if List.all isName parts then
-        Just <|
+        content name =
             do
-                content <- Command.Read.file path
-                Task.succeed { name = String.join "." parts, path = Path.toString path, isForTests = isForTests, needsHeader = True, content = content }
-
-    else
-        Nothing
+                bytes <- Command.Read.file path
+                Task.succeed { name = name, path = Path.toString path, isForTests = isForTests, needsHeader = True, content = bytes }
+    in
+    Path.toString path |> String.dropLeft (String.length (Path.toString root) + 1) |> Project.moduleName |> Maybe.map content

@@ -1,5 +1,5 @@
 module Project exposing
-    ( Project, Package, Source, alone
+    ( Project, Package, Source, alone, moduleName
     , core, testing, mistakes
     )
 
@@ -7,7 +7,7 @@ module Project exposing
 
 This is what goes into the compiler. Whoever makes one has read the files, and nothing after it does.
 
-@docs Project, Package, Source, alone
+@docs Project, Package, Source, alone, moduleName
 
 
 # The library
@@ -23,7 +23,8 @@ This is what goes into the compiler. Whoever makes one has read the files, and n
 
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
-import Project.Manifest exposing (Dependency, Manifest)
+import Project.Manifest exposing (Dependency, Manifest, isModuleName)
+import Syntax.Parse
 
 
 {-| The packages are by their names, the library too, and with those that a package uses. There is one version of each.
@@ -46,16 +47,39 @@ type alias Source =
     { name : String, path : String, isForTests : Bool, needsHeader : Bool, content : Bytes }
 
 
-{-| A file that is a program by itself. It is no part of a project, so nothing says how it has to be called.
+{-| A file that is a program by itself. It is no part of a project, so nothing but the file says what it is called, and if it does not either, it is `Main`.
 -}
 alone : Dict String Package -> String -> Bytes -> Project
 alone library path content =
+    let
+        name =
+            (Syntax.Parse.fromBytes content).tree.header |> Maybe.map (.name >> .text) |> Maybe.withDefault "Main"
+    in
     { root =
         { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }
-        , sources = [ { name = "Main", path = path, isForTests = False, needsHeader = False, content = content } ]
+        , sources = [ { name = name, path = path, isForTests = False, needsHeader = False, content = content } ]
         }
     , packages = library
     }
+
+
+{-| The name of the module in the file under this path in a source directory, if it can be one: `A/B.nuni` is `A.B`.
+-}
+moduleName : String -> Maybe String
+moduleName path =
+    let
+        stem =
+            String.dropRight 5 path
+
+        name =
+            String.replace "/" "." stem
+    in
+    -- `A.B.nuni` is no other way to write `A/B.nuni`.
+    if String.endsWith ".nuni" path && not (String.contains "." stem) && isModuleName name then
+        Just name
+
+    else
+        Nothing
 
 
 
@@ -80,33 +104,45 @@ testing =
 -- WHETHER IT FITS TOGETHER
 
 
-{-| What is wrong before any module is looked at: a package has two modules of one name, or not all that it says it has, or two packages that somebody uses have a module of the same name.
+{-| What is wrong before any module is looked at: a package has another name than it is asked for by, or two modules of one name, or not all that it says it has or that somebody gives another name.
+
+That two packages have a module of the same name is no mistake, as long as nobody imports it: a package can grow.
+
 -}
 mistakes : Project -> List String
 mistakes { root, packages } =
-    List.concatMap (packageMistakes packages) (root :: Dict.values packages)
-
-
-packageMistakes : Dict String Package -> Package -> List String
-packageMistakes packages { manifest, sources } =
     let
-        uses =
-            manifest.dependencies ++ manifest.testDependencies
+        named ( name, { manifest } ) =
+            if manifest.name == name then
+                []
+
+            else
+                [ "The package " ++ name ++ " says that it is called " ++ manifest.name ]
+    in
+    List.concat
+        [ List.concatMap named (Dict.toList packages)
+        , packageMistakes packages (root.manifest.dependencies ++ root.manifest.testDependencies) root
+
+        -- What the tests of a package need, nobody else has to have.
+        , List.concatMap (\one -> packageMistakes packages one.manifest.dependencies one) (Dict.values packages)
+        ]
+
+
+packageMistakes : Dict String Package -> List Dependency -> Package -> List String
+packageMistakes packages uses { manifest, sources } =
+    let
+        isThere name =
+            List.any (\source -> source.name == name && not source.isForTests) sources
 
         about =
             List.map (\message -> manifest.name ++ ": " ++ message)
     in
     List.concat
         [ twice .name sources |> List.map (\( one, other ) -> one.path ++ " and " ++ other.path ++ " are both the module " ++ one.name)
-        , List.filter (\name -> not (List.any (\source -> source.name == name && not source.isForTests) sources)) manifest.exposed
+        , List.filter (\name -> not (isThere name)) manifest.exposed
             |> List.map (\name -> "It exposes " ++ name ++ ", and there is no such module in src")
             |> about
         , List.concatMap (renamedMistakes packages) uses |> about
-        , List.concatMap (imported packages) uses
-            |> List.filter (\( name, _ ) -> not (List.any (\source -> source.name == name) sources))
-            |> twice Tuple.first
-            |> List.map (\( ( name, one ), ( _, other ) ) -> one ++ " and " ++ other ++ " both have a module " ++ name ++ ". Give one of them another name with `modules = { " ++ name ++ " = \"…\" }`")
-            |> about
         ]
 
 
@@ -119,17 +155,6 @@ renamedMistakes packages { name, renamed } =
 
         Nothing ->
             [ "The package " ++ name ++ " is not there" ]
-
-
-{-| The modules of a package by the names they are imported with, and the name of the package.
--}
-imported : Dict String Package -> Dependency -> List ( String, String )
-imported packages { name, renamed } =
-    let
-        ours theirs =
-            List.find (\( before, _ ) -> before == theirs) renamed |> Maybe.map Tuple.second |> Maybe.withDefault theirs
-    in
-    Dict.get name packages |> Maybe.map (.manifest >> .exposed) |> Maybe.withDefault [] |> List.map (\theirs -> ( ours theirs, name ))
 
 
 {-| Each one that has the key of an earlier one, with that one.

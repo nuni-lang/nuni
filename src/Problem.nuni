@@ -37,6 +37,7 @@ type Kind
     | ModuleNameMissing
     | UnknownModule
     | AmbiguousImport
+    | AmbiguousPackage
     | ImportCycle
     | NotChecked
     | UnknownName
@@ -124,6 +125,9 @@ describe kind =
 
         AmbiguousImport ->
             ( 2002, "AMBIGUOUS IMPORT" )
+
+        AmbiguousPackage ->
+            ( 2004, "AMBIGUOUS IMPORT" )
 
         ImportCycle ->
             ( 2005, "IMPORT CYCLE" )

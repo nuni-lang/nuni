@@ -1,4 +1,4 @@
-module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), decode)
+module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), decode, isModuleName)
 
 {-| What a project says of itself, in its file `nuni.toml`:
 
@@ -13,7 +13,7 @@ module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), 
 
 What it does not know is a mistake: a key that is only misspelled would be ignored otherwise.
 
-@docs Manifest, Dependency, Origin, Wanted, decode
+@docs Manifest, Dependency, Origin, Wanted, decode, isModuleName
 
 -}
 
@@ -161,7 +161,14 @@ isSmallLetter c =
 
 moduleName : Value -> Result String String
 moduleName =
-    string |> such (String.split "." >> List.all (\part -> String.any isCapital (String.left 1 part) && String.all isInName part)) "is no name of a module"
+    string |> such isModuleName "is no name of a module"
+
+
+{-| `Json.Decode`: each part begins with a capital letter.
+-}
+isModuleName : String -> Bool
+isModuleName =
+    String.split "." >> List.all (\part -> String.any isCapital (String.left 1 part) && String.all isInName part)
 
 
 isCommit : String -> Bool
