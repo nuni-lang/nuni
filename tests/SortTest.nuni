@@ -1,0 +1,85 @@
+module SortTest exposing (known, unknown)
+
+{-| `Term.Sort` leaves a sort by one number to the runtime, if the comparison does nothing else.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, primitives, termsOf)
+import Primitive exposing (Primitive(..))
+import Term exposing (Program)
+import Term.Simplify exposing (simplifyBut)
+import Term.Sort exposing (byNumbers, isSort)
+import Test exposing (Test, describe, test)
+
+
+pass : Program -> Program
+pass =
+    simplifyBut isSort >> byNumbers
+
+
+{-| Sorts some values with this comparison and shows them. There are two with the same number, and they have to keep their order.
+-}
+sorting : String -> String -> String -> String
+sorting types values comparison =
+    types ++ "\nby a b = " ++ comparison ++ "\nmain = Debug.toString (List.sortWith by " ++ values ++ ")\n"
+
+
+pairs : String
+pairs =
+    "[ ( 3, 1 ), ( 1, 2 ), ( 3, 0 ), ( 2, 3 ), ( 1, 1 ) ]"
+
+
+gives : Bool -> String -> Expectation
+gives expected source =
+    let
+        isByNumber primitive =
+            case primitive of
+                SortBy _ _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    Expect.all
+        [ \_ -> keeps pass source
+        , \_ -> termsOf source |> Result.map (pass >> primitives isByNumber >> (\n -> n > 0)) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+known : Test
+known =
+    describe "a sort by a number"
+        [ test "that is the element" <|
+            \_ -> sorting "" "[ 3, 1, 2, -5 ]" "compare a b" |> gives True
+        , test "that is a fraction" <|
+            \_ -> sorting "" "[ 3.5, 1, 0 / 0, -1 / 0, 2 ]" "compare a b" |> gives True
+        , test "that is a part, and equal ones keep their order" <|
+            \_ -> sorting "first ( a, _ ) = a" pairs "compare (first a) (first b)" |> gives True
+        , test "that is a part of a part" <|
+            \_ -> sorting "at ( ( _, a ), _ ) = a" "[ ( ( 1, 3 ), 1 ), ( ( 2, 1 ), 2 ), ( ( 0, 3 ), 3 ) ]" "compare (at a) (at b)" |> gives True
+        , test "that a name stands for" <|
+            \_ -> sorting "" pairs "let ( x, _ ) = a in case b of ( y, _ ) -> compare x y" |> gives True
+        ]
+
+
+unknown : Test
+unknown =
+    describe "a sort by something else"
+        [ test "the other way round" <|
+            \_ -> sorting "" "[ 3, 1, 2 ]" "compare b a" |> gives False
+        , test "by different parts of the two" <|
+            \_ -> sorting "first ( a, _ ) = a\nsecond ( _, a ) = a" pairs "compare (first a) (second b)" |> gives False
+        , test "by a sum" <|
+            \_ -> sorting "" "[ 3, 1, 2 ]" "compare (a * a) (b * b)" |> gives False
+        , test "by a number and then another one" <|
+            \_ -> sorting "" pairs "compare a b" |> gives False
+        , test "by a part of an object" <|
+            \_ -> sorting "type T = T Int T | E\nat t =\n  case t of\n    T n _ -> n\n    E -> 0" "[ T 2 E, E, T 1 E ]" "compare (at a) (at b)" |> gives False
+        , test "with a comparison that writes" <|
+            \_ -> sorting "" "[ 1 ]" "compare (Debug.log \"a\" a) b" |> gives False
+        , test "with one that writes something else" <|
+            \_ -> sorting "" "[ 1 ]" "let x = Debug.log \"a\" a in compare a b" |> gives False
+        , test "with one that can stop" <|
+            \_ -> sorting "" "[ 1 ]" "let x = 10 // a in compare a b" |> gives False
+        ]

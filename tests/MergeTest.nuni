@@ -1,0 +1,67 @@
+module MergeTest exposing (merging)
+
+{-| `Term.Merge` makes one loop of functions that call each other last.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, optimized)
+import Term exposing (Program)
+import Term.Merge exposing (merged)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+{-| How many functions call another one of a group as the last thing they do, though that one calls them too.
+-}
+others : Program -> Int
+others { functions } =
+    let
+        lastOf { name, body } =
+            List.filterMap
+                (\end ->
+                    case end of
+                        Term.Call other _ _ ->
+                            if other.number == name.number then
+                                Nothing
+
+                            else
+                                Just other.number
+
+                        _ ->
+                            Nothing
+                )
+                (Term.ends body)
+
+        callsBack caller =
+            List.any (\number -> List.any (\other -> other.name.number == number && List.member caller.name.number (lastOf other)) functions) (lastOf caller)
+    in
+    List.length (List.filter callsBack functions)
+
+
+one : String -> Expectation
+one source =
+    Expect.all
+        [ \_ -> keeps (simplify >> merged) source
+        , \_ -> keeps optimize source
+        , \_ -> optimized source |> Result.map others |> Expect.equal (Ok 0)
+        ]
+        ()
+
+
+merging : Test
+merging =
+    describe "functions that call each other last are one"
+        [ test "with the same parameters" <|
+            \_ -> "isEven n = if n == 0 then True else isOdd (n - 1)\nisOdd n = if n == 0 then False else isEven (n - 1)\nmain = if isEven 9 then \"even\" else if isOdd 9 then \"odd\" else \"no\"" |> one
+        , test "with parameters that are held in other ways" <|
+            \_ -> "a : Int -> String -> Float -> String\na n s x = if n == 0 then s ++ String.fromFloat x else b (n - 1) [ s ] x n\nb : Int -> List String -> Float -> Int -> String\nb n list x k = if n == 0 then String.fromInt k else a (n - 1) (List.foldl (\\one rest -> rest ++ one) \"-\" list) (x + 0.5)\nmain = a 4 \"s\" 1.5 ++ a 5 \"t\" 1" |> one
+        , test "with arguments that change places" <|
+            \_ -> "a : Int -> Int -> Int -> Int\na n x y = if n == 0 then x - y else b (n - 1) y x\nb : Int -> Int -> Int -> Int\nb n x y = if n == 0 then x * 10 - y else a (n - 1) (y + 1) x\nmain = String.fromInt (a 5 1 2 + b 4 1 2)" |> one
+        , test "with arguments that write, from left to right" <|
+            \_ -> "a : Int -> Float -> Int -> Int\na n x y = if n == 0 then y else b (Debug.log \"x\" (x + 1)) (Debug.log \"n\" (n - 1)) (Debug.log \"y\" (y + 1))\nb : Float -> Int -> Int -> Int\nb x n y = if n == 0 then y else a (Debug.log \"n\" (n - 1)) (Debug.log \"x\" (x * 2)) (Debug.log \"y\" (y * 3))\nmain = String.fromInt (a 5 1 2)" |> one
+        , test "three of them" <|
+            \_ -> "a n s = if n == 0 then s else b (n - 1) (s ++ \"a\")\nb n s = if n == 0 then s else c (s ++ \"b\") (n - 1)\nc : String -> Int -> String\nc s n = if n == 0 then s else if n > 5 then a (n - 1) (s ++ \"c\") else b (n - 1) (s ++ \"d\")\nmain = a 12 \"\"" |> one
+        , test "if one also calls the other not as the last thing" <|
+            \_ -> "a : Int -> Int\na n = if n <= 0 then 1 else b (n - 1) + b (n - 2)\nb : Int -> Int\nb n = if n <= 0 then 2 else if n > 3 then a (n - 1) else 1 + a (n - 2)\nmain = String.fromInt (a 8)" |> keeps optimize
+        ]
