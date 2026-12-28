@@ -283,3 +283,20 @@ Astra came to the same four languages, to trees in the place of tables, and to R
 - first wanted the front end nearly complete before the rest, and now finds one thread through everything better;
 - found that the first version of `Infer` hid some mistakes and told others twice, and `Exhaustive` gave its answers in another order than nuni does. Both are fixed and tested;
 - asked for the paragraph on what optimizations owe, for the two forms of `Block`, and for a checker for each language.
+
+## When it is right
+
+The owner decided on 2026-12-28: first right, then fast. It is right when all of this holds on one commit, with nothing known to be wrong:
+
+- [ ] Random programs: the same result, the same effects in the same order and the same stop before and after each optimization, for 100,000 of them, and for some thousands also as compiled programs with checks for memory.
+- [ ] Each optimization has tests of its own, for what it does and for what it must leave alone, and breaking one of its conditions makes a test fail.
+- [ ] Each kind of mistake has a test with its text and place. Each rule of the specification has a program that breaks it.
+- [ ] Damaged source files never stop the compiler.
+- [ ] No test needs the compiler in Rust any more.
+- [x] The tests of all packages pass, also with real servers for Postgres and Redis (2026-12-28).
+- [ ] The programs in `tests/host`, on x86-64 and on ARM.
+- [ ] The server for editors, in a real editor.
+- [ ] A new program of some size, written with it from the beginning.
+- [ ] No program of ours takes longer to compile and run than an eighth more than with the compiler in Rust without a known reason, and none takes time that grows faster with its input.
+
+What the 692 tests before that had not found, all on the first day: a loop over a list lost what it did with each element, `case [ x ] of` lost `x`, a function that gives a function did its work twice, values of a module came after `main` had begun, a list was copied for each element of a page, and `run` refused a program because of its tests.
