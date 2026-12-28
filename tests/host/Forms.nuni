@@ -102,7 +102,7 @@ main =
             |> List.map (\name -> name ++ " " ++ Debug.toString (Http.cookie name (sent [ ( "cookie", cookies ) ] "")))
             |> String.join ", "
             |> Console.print
-        Console.print (Debug.toString ( Http.cookie "odd" (sent [ ( "cookie", cookies ) ] "") == Just odd, Http.cookie "a" (sent [] "") ))
+        Console.print (Debug.toString ( Http.cookie "odd" (sent [ ( "cookie", cookies ) ] "") == Just odd, Http.cookie "a" (sent [] ""), Http.cookie "a" (sent [ ( "Cookie", "a=1" ) ] "") ))
         [ Http.withCookie { name = "session", value = "a-b_c.d~e", lasts = Duration.hours 720, secure = True }
         , Http.withCookie { name = "x y", value = odd, lasts = Duration.seconds -5, secure = False }
         , Http.withCookie { name = "__Host-a", value = "1", lasts = Duration.milliseconds 1999, secure = False }

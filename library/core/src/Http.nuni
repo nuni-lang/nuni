@@ -490,7 +490,7 @@ fields name form =
 -}
 cookie : String -> Request -> Maybe String
 cookie name request =
-    case find "cookie" request.headers of
+    case named "cookie" request.headers of
         Just sent ->
             String.split ";" sent |> cookieIn name
 
