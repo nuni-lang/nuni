@@ -53,7 +53,7 @@ run arguments =
         known <- places
         self <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
         path <- inputOf arguments |> Task.fromResult
-        following (rootsOf known (fromHere (Maybe.withDefault "." path))) (Maybe.map Path.toString self |> Maybe.withDefault "compiler") arguments
+        following (rootsOf known (fromHere (Maybe.withDefault "." path))) (Maybe.map Path.toString self |> Maybe.withDefault "nuni") arguments
 
 
 {-| The project or the file that a command is about, if its arguments name one.
