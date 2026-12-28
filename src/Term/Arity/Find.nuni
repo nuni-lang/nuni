@@ -167,14 +167,17 @@ isCheap here known { name, captures, parameters, body } =
         results =
             ends body
 
-        -- A function that nobody knows may do much with its first argument, and give one that takes the second. That cannot wait until the second is there, unless it only takes one.
+        -- A function that nobody knows may do much with its first argument, and give one that takes the second. That cannot wait until the second is there, unless it only takes one. It can be a parameter, a part of an object, or a value of the program.
         canWait end =
             case end of
-                Get _ ->
-                    further here.possible name.number == 1
+                Close _ _ ->
+                    True
+
+                Call _ _ _ ->
+                    True
 
                 _ ->
-                    True
+                    further here.possible name.number == 1
 
         isHeld local =
             List.member local.layout [ Integer, Floating ] || List.all (holds local) results

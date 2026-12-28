@@ -1,0 +1,92 @@
+module ArityTest exposing (together, apart)
+
+{-| `Term.Arity` lets a function take the arguments of the one that it gives, but only where nobody can tell when each of them arrives.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, termsOf)
+import Term.Arity exposing (atOnce)
+import Term exposing (Program)
+import Term.Simplify exposing (simplify, simplifyBut)
+import Test exposing (Test, describe, test)
+
+
+{-| Before it, all functions are still there, and it can be seen which are called with how many arguments.
+-}
+pass : Program -> Program
+pass =
+    simplifyBut (\_ -> True) >> atOnce
+
+
+{-| How many arguments the function of this name takes after the pass. A lambda in it has the same name, and comes before it.
+-}
+takes : String -> String -> Result String (Maybe Int)
+takes name source =
+    termsOf source
+        |> Result.map (pass >> .functions >> List.filter (\one -> one.name.copyOf.name == name) >> List.last >> Maybe.map (.parameters >> List.length))
+
+
+{-| Whether the function `f` of a program takes so many arguments then, and that nobody can tell.
+-}
+gives : Int -> String -> Expectation
+gives count source =
+    Expect.all
+        [ \_ -> keeps pass source
+        , \_ -> keeps (pass >> simplify) source
+        , \_ -> takes "f" source |> Expect.equal (Ok (Just count))
+        ]
+        ()
+
+
+together : Test
+together =
+    describe "all arguments at once"
+        [ test "of a function that gives one" <|
+            \_ -> "f a = \\b -> a + b\nmain = String.fromInt (f 1 2)" |> gives 2
+        , test "if it only decides something before" <|
+            \_ -> "f a =\n  if a > 0 then \\b -> a + b else \\b -> a - b\nmain = String.fromInt (f 1 2 + f -1 2)" |> gives 2
+        , test "if it does much, but every use has all arguments" <|
+            \_ -> "f a =\n  let big = List.sum (List.range 1 a) in \\b -> big + b\nmain = String.fromInt (f 9 2)" |> gives 2
+        , test "if it writes something, but every use has all arguments" <|
+            \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain = String.fromInt (f 9 2 + f 8 3)" |> gives 2
+        , test "of a cheap one that is used with some of them" <|
+            \_ -> "f a = \\b -> a + b\nmain = String.fromInt (List.sum (List.map (f 1) [ 2, 3 ]))" |> gives 2
+        , test "if the function that it is given takes one" <|
+            \_ -> "f : Bool -> (Int -> Int) -> Int -> Int\nf b g = if b then \\x -> x + 1 else g\nmain = String.fromInt (f True (\\x -> x) 2 + f False (\\x -> 10 // x) 5)" |> gives 3
+        ]
+
+
+apart : Test
+apart =
+    describe "each argument when it comes"
+        [ test "if something large would be made each time" <|
+            \_ -> "f a =\n  let big = List.sum (List.range 1 a) in \\b -> big + b\nmain = String.fromInt (List.sum (List.map (f 9) [ 1, 2 ]))" |> gives 1
+        , test "if something is written before the function is there" <|
+            \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain = String.fromInt (List.sum (List.map (f 9) [ 1, 2 ]))" |> gives 1
+        , test "if it stops before the function is there" <|
+            \_ -> "f : Int -> Int -> Int\nf a =\n  let part = 10 // a in \\b -> part + b\nmain =\n  let g = f 0 in\n  \"no\"" |> gives 1
+        , test "if a value of the program does something between them" <|
+            \_ -> (slow ++ "main =\n  let\n    g = f False 1\n    b = Debug.log \"between\" 2\n  in String.fromInt (g b + g 3)") |> gives 1
+        , test "if such a value stops between them" <|
+            \_ -> (slow ++ "main =\n  let g = f False 0 in \"no\"") |> gives 1
+        , test "if a function from an object does something between them" <|
+            \_ -> (first ++ "f : R -> Int -> Int -> Int\nf r = if r.isOn then \\a b -> a + b else r.go\nmain =\n  let\n    g = f { isOn = False, go = first } 1\n    b = Debug.log \"between\" 2\n  in String.fromInt (g b + g 3)\ntype alias R = { isOn : Bool, go : Int -> Int -> Int }") |> gives 1
+        , test "if a function that it is given does something between them" <|
+            \_ -> (first ++ "f : Bool -> (Int -> Int -> Int) -> Int -> Int -> Int\nf b go = if b then \\x y -> x + y else go\nmain =\n  let\n    g = f False first 1\n    b = Debug.log \"between\" 2\n  in String.fromInt (g b + g 3)") |> gives 2
+        , test "if an argument writes something after the function was made" <|
+            \_ -> "f a =\n  let big = Debug.log \"a\" a in \\b -> big + b\nmain =\n  let\n    g = f 1\n    b = Debug.log \"b\" 2\n  in String.fromInt (g b)" |> gives 1
+        ]
+
+
+{-| A function that does something with its first argument, before the second comes.
+-}
+first : String
+first =
+    "first : Int -> Int -> Int\nfirst x =\n  let a = 10 // Debug.log \"first\" x in \\y -> a + y\n"
+
+
+{-| `f False` is such a function, which only the value `curried` knows.
+-}
+slow : String
+slow =
+    first ++ "curried : Int -> Int -> Int\ncurried = if Debug.log \"init\" True then first else \\x y -> x + y\nf : Bool -> Int -> Int -> Int\nf b = if b then \\x y -> x + y else curried\n"
