@@ -1,4 +1,4 @@
-module Report exposing (Report(..), report, changes, told, lines, objects, count)
+module Report exposing (Report(..), report, named, changes, told, lines, objects, count)
 
 {-| What is wrong with a project, and how is that told?
 
@@ -16,7 +16,7 @@ A program reads an object of JSON on each line:
 
 `Command.Check` prints one or the other, and says with how it ends that something is wrong.
 
-@docs Report, report, changes, told, lines, objects, count
+@docs Report, report, named, changes, told, lines, objects, count
 
 -}
 
@@ -54,6 +54,26 @@ report project =
 
         ( wrong, _ ) ->
             Wrong wrong (notChecked checked)
+
+
+{-| The same, with other names for the files: the short ones that a person would use.
+-}
+named : (String -> String) -> Report -> Report
+named rename found =
+    case found of
+        Right ->
+            Right
+
+        Idle idle ->
+            Idle (List.map (Tuple.mapFirst (renamed rename)) idle)
+
+        Wrong wrong blocked ->
+            Wrong (List.map (Tuple.mapFirst (renamed rename)) wrong) blocked
+
+
+renamed : (String -> String) -> Module -> Module
+renamed rename one =
+    { one | path = rename one.path }
 
 
 {-| How each module gets rid of what it does not use, if it can.

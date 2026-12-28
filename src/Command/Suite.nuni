@@ -22,7 +22,7 @@ import Command.Environment
 import Command.Own
 import Command.Places exposing (places)
 import Command.Project
-import Command.Read exposing (fromHere)
+import Command.Read exposing (fromHere, near)
 import Compile
 import Console
 import Duration
@@ -133,7 +133,7 @@ built suite mode paths use =
                 Suite.found suite (isIn (if List.isEmpty paths then [ all ] else paths)) report
         case ( Compile.mistakes report, hidden, shown ) of
             ( [], [], [] ) ->
-                Task.fail ("There is no " ++ suite.what ++ " in " ++ String.join ", " (List.map Path.toString (if List.isEmpty paths then [ all ] else paths)) ++ ".")
+                Task.fail ("There is no " ++ suite.what ++ " in " ++ String.join ", " (List.map (near >> Path.toString) (if List.isEmpty paths then [ all ] else paths)) ++ ".")
 
             ( [], [], _ ) ->
                 let

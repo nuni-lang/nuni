@@ -16,7 +16,7 @@ import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
 import Project.Modules exposing (Module)
-import Report exposing (Report(..), changes, lines, objects, report, told)
+import Report exposing (Report(..), changes, lines, objects, report)
 import Source exposing (Change)
 import Task exposing (Task)
 
@@ -85,7 +85,7 @@ check ({ mends, isJson } as asked) path =
         project <- Command.Project.read known path
         let
             found =
-                report project
+                report project |> Report.named nameFromHere
 
             shown =
                 if isJson then
@@ -135,7 +135,12 @@ mend ( { path, file }, wanted ) =
 -}
 refuse : List ( Module, List Problem ) -> Task String a
 refuse wrong =
-    stop (told wrong)
+    stop (lines (Report.named nameFromHere (Wrong wrong 0)))
+
+
+nameFromHere : String -> String
+nameFromHere =
+    Path.from >> near >> Path.toString
 
 
 {-| Prints this and ends the program, which has failed.

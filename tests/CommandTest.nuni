@@ -1,4 +1,4 @@
-module CommandTest exposing (formatting, fixing, answering, running, finding)
+module CommandTest exposing (formatting, fixing, answering, running, finding, naming)
 
 {-| What `compiler format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
@@ -9,6 +9,8 @@ import Command.Format exposing (answer, laidOut)
 import Command.Places exposing (places)
 import Command.Program
 import Command.Project
+import Command.Read exposing (near)
+import Env
 import Expect exposing (Expectation)
 import Files exposing (read, within, write)
 import Path exposing (Path)
@@ -205,3 +207,25 @@ wrongIn project =
 
         _ ->
             []
+
+
+{-| How a file is named in what is told: as short as it can be written here.
+-}
+naming : Test
+naming =
+    let
+        isNamed name path =
+            test path <|
+                \_ -> near (Path.from path) |> Expect.equal (Path.from name)
+
+        here =
+            Path.toString Env.workingDirectory
+    in
+    describe "the names of files"
+        [ isNamed "src/A.nuni" "./src/A.nuni"
+        , isNamed "src/A.nuni" "src/A.nuni"
+        , isNamed "src/A.nuni" (here ++ "/src/A.nuni")
+        , isNamed "." here
+        , isNamed (here ++ "er/A.nuni") (here ++ "er/A.nuni")
+        , isNamed "../A.nuni" "../A.nuni"
+        ]

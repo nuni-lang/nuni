@@ -11,7 +11,7 @@ import Console
 import Env
 import File exposing (Kind(..))
 import Path exposing (Path)
-import Project.Way exposing (seenFrom)
+import Project.Way exposing (plain, seenFrom)
 import Stream
 import Task exposing (Task)
 
@@ -95,11 +95,14 @@ fromHere =
     seenFrom Env.workingDirectory
 
 
-{-| The same path as it is seen from here, if it is below us. That is shorter to read.
+{-| The same path as it is seen from here, if it is below us. That is shorter to read, and so it is without a `./` before it.
 -}
 near : Path -> Path
-near path =
+near written =
     let
+        path =
+            plain written
+
         here =
             Path.toString Env.workingDirectory ++ "/"
     in
