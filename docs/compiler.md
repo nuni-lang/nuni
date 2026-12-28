@@ -160,14 +160,15 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 6 | One optimization after the other, each with its measurement | programs as fast as today |
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
-Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. What comes next,
-in this order (aliases, tuples, records, lists, `Char`, `Float`, functions as values, all patterns and `do` are there): the real library in place of `Meaning.Library`, packages, and the server for editors.
+Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. The rest of
+the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). What comes next: linking the libraries in C, better messages, and the server for editors.
 
 For the classes it was decided:
 
 - A scheme has a context, and what a use needs of a type is collected and solved where a definition becomes general. A use keeps only its types: instances are global, so `Term.Specialize` can find the instance from them.
 - What an instance defines is an ordinary definition with a name of its own, and the default of a method is the definition of the method's name.
-- `Meaning.Library` is a short library in nuni, which is read as any module is. So `infix`, the names of the kernel and classes from another module are built once and for good, and the real library can take its place module by module.
+- A short library in nuni stood in for the real one until all of that could be read. It is now only in the tests, where a small library makes small examples.
+- `Debug.toString` and the hash of a key of a `Dict` are definitions that `Meaning.Derive` writes for each type, as it does for `Eq` and `Ord`. The runtime needs to know no types for them.
 - A definition that needs copies at larger and larger types is found by following each line of uses: 32 times deeper is too often. The specification (types.termination) looks at the uses alone, and also refuses such a line that
   ends by itself, as the Rust compiler does. So a few programs are accepted here that it refuses. That is to be made the same before this compiler takes over.
 - Two things about the rest of a record are as in the Rust compiler, and could be stricter. A definition whose parameter has to be a record, but whose type does not show it, can be called with another type. And if an alias extends a record that has the same field, whether
@@ -189,7 +190,7 @@ For what comes next it is decided, after a review by Codex:
 - To do with the optimizations: a long list of constants becomes a line of C for each element. With 20,000 of them the C compiler takes 10 seconds, and the Rust compiler, which has them made before the program starts, 1 second in all.
 - The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 384 are right, 21 use something it does not know yet, nearly always of the library, 17 differ on purpose and none is wrong.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 403 are right, 19 differ on purpose, and none is wrong or unknown.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
