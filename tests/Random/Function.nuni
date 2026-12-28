@@ -8,6 +8,7 @@ module Random.Function exposing (definitions)
 
 import Random.Choice exposing (Random, below, fresh, oneOf, often, times)
 import Random.Kind exposing (Kind(..), any, plain)
+import Random.Literal exposing (literal)
 import Random.Scope exposing (Scope, Callable, allow, kindOf)
 import Random.Write exposing (branches, choice, define, flow, letting, nest, parens)
 import Random.Expression exposing (calling, effect, expression)
@@ -96,11 +97,21 @@ curried scope =
         second <- plain 1
         gives <- plain 1
         allow 0
-        condition <- expression 1 scope Truth
+        label <- fresh "says"
+        isLate <- often 60
+        simple <- expression 1 scope Truth
         between <- effect { scope | values = ( a, first ) :: scope.values }
         body <- expression 2 { scope | values = [ ( a, first ), ( b, second ) ] ++ scope.values } gives
         other <- expression 2 scope (Function first (Function second gives))
         let
+            -- One that says something is only known when the program runs.
+            condition =
+                if isLate then
+                    "Debug.log \"" ++ label ++ "\" True"
+
+                else
+                    simple
+
             inner =
                 letting unused between ("\\" ++ b ++ " -> " ++ flow body)
         succeed
@@ -179,7 +190,7 @@ choosingFunction scope =
                         gives =
                             kindOf one.takes one.gives
                     allow 1
-                    other <- expression 2 { scope | functions = List.filter (\two -> two.gives == one.gives) scope.functions } gives
+                    other <- oneOf (literal gives) [ expression 2 { scope | functions = List.filter (\two -> two.gives == one.gives) scope.functions } gives ]
                     succeed
                         ( more ++ "\n\n" ++ define name [ ( condition, Truth ) ] gives (choice condition other one.written)
                         , { one | written = name, takes = Truth :: one.takes } :: known

@@ -104,6 +104,12 @@ literal kind =
                         "give " ++ parens a
                     )
 
+        -- It takes both at once, which is another function for the compiler than one that gives a function.
+        Function _ (Function _ last) ->
+            do
+                a <- small last
+                succeed ("\\_ _ -> " ++ flow a)
+
         Function _ other ->
             do
                 a <- small other

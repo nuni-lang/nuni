@@ -331,6 +331,13 @@ special make depth scope kind =
         Step one ->
             oneOf (all "give ?" [ one ]) [ bound make depth scope (\inner -> Step inner) one (\result -> "give " ++ parens result) ]
 
+        Function one (Function two last) ->
+            do
+                a <- fresh "x"
+                b <- fresh "x"
+                body <- make (depth - 1) (forEach [ ( a, one ), ( b, two ), ( b, two ) ] scope) last
+                oneOf (succeed ("(\\" ++ a ++ " " ++ b ++ " -> " ++ flow body ++ ")")) [ lambda one (Function two last) ]
+
         Function one other ->
             do
                 between <- plain 0
