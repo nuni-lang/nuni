@@ -56,6 +56,8 @@ counting =
             \_ -> counts "f : String -> String\nf s = s ++ s\nmain = f \"a\"" |> Expect.equal (Ok [ "", "+s ." ])
         , test "one that is only looked at is let go afterwards" <|
             \_ -> counts "f : String -> Bool\nf s = s == \"\"\nmain = if f \"a\" then \"\" else \"b\"" |> Expect.equal (Ok [ "", ". -s" ])
+        , test "the rest of a list outlives it" <|
+            \_ -> counts "f : List String -> List String\nf s =\n  case s of\n    _ :: t -> t\n    t -> t\nmain =\n  case f [ \"a\" ] of\n    [] -> \"\"\n    _ -> \"b\"" |> Expect.equal (Ok [ "", ". .", ". . +case -case", "", "", "" ])
         , test "one that nobody uses at once" <|
             \_ -> counts "f : String -> Int\nf s = 1\nmain = if f \"a\" == 1 then \"\" else \"b\"" |> Expect.equal (Ok [ "", "-s" ])
         ]
@@ -106,7 +108,7 @@ programs =
                         Task.succeed (isRight expected source)
                     )
             )
-            [ "aliases", "characters", "classes", "dead", "derived", "general", "kinds", "names", "numbers", "owners", "patterns", "records", "stops", "texts", "tree", "tuples" ]
+            [ "aliases", "characters", "classes", "dead", "derived", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "stops", "texts", "tree", "tuples" ]
         )
 
 

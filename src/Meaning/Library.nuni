@@ -35,7 +35,7 @@ standIn project =
 -}
 isLater : String -> Bool
 isLater name =
-    List.member name (String.words "/ ^ :: <| |> << >> toFloat round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
+    List.member name (String.words "/ ^ <| |> << >> toFloat round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
 
 
 textOf : String -> String
@@ -120,16 +120,51 @@ instance Ord Char where
             """module List exposing (..)
 
 import Basics exposing (..)
-import Nuni.Kernel.Basics
+import Nuni.Kernel.List
+
+infix right 5 (::) = cons
+
+cons : a -> List a -> List a
+cons x xs = Nuni.Kernel.List.cons x xs
 
 instance Eq a => Eq (List a) where
-    eq a b = Nuni.Kernel.Basics.eq a b
+    eq a b =
+        case a of
+            [] ->
+                case b of
+                    [] -> True
+                    _ -> False
+            x :: xs ->
+                case b of
+                    [] -> False
+                    y :: ys -> if x == y then xs == ys else False
 
 instance Ord a => Ord (List a) where
-    compare a b = Nuni.Kernel.Basics.compare a b
+    compare a b =
+        case a of
+            [] ->
+                case b of
+                    [] -> EQ
+                    _ -> LT
+            x :: xs ->
+                case b of
+                    [] -> GT
+                    y :: ys ->
+                        case compare x y of
+                            EQ -> compare xs ys
+                            other -> other
 
 instance Append (List a) where
-    append a b = Nuni.Kernel.Basics.append a b
+    append a b = onto b (reverse a)
+
+reverse : List a -> List a
+reverse list = onto [] list
+
+onto : List a -> List a -> List a
+onto done list =
+    case list of
+        [] -> done
+        first :: rest -> onto (cons first done) rest
 """
 
         _ ->

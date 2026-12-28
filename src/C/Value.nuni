@@ -1,14 +1,15 @@
-module C.Value exposing (Texts, global, variable, typeOf, atom, integer, value, object)
+module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, value, object, list)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, variable, typeOf, atom, integer, value, object
+@docs Texts, global, variable, typeOf, reference, atom, integer, value, object, list
 
 -}
 
 import Block exposing (Atom(..), Operation(..))
 import Dict exposing (Dict)
-import Layout exposing (Layout(..), Shape)
+import Impossible exposing (impossible)
+import Layout exposing (Layout(..), Projection(..), Shape, arranged)
 import Primitive exposing (Primitive(..), Relation(..))
 import Term exposing (Local, Name)
 
@@ -53,6 +54,48 @@ typeOf layout =
 
         Reference ->
             "nuni_w"
+
+        Slice ->
+            "nuni_list"
+
+
+{-| What the runtime counts the holders of, in a value that is counted.
+-}
+reference : Layout -> String -> String
+reference layout name =
+    case layout of
+        Slice ->
+            name ++ ".block"
+
+        _ ->
+            name
+
+
+{-| The words of a value that has a name, in the order that `Layout.arranged` has them.
+-}
+wordsOf : Layout -> String -> List String
+wordsOf layout name =
+    case layout of
+        Integer ->
+            [ "(nuni_w)" ++ name ]
+
+        Reference ->
+            [ name ]
+
+        Slice ->
+            [ name ++ ".block", "(nuni_w)" ++ name ++ ".at" ]
+
+
+{-| The value that has these words.
+-}
+ofWords : Layout -> List String -> String
+ofWords layout words =
+    case layout of
+        Slice ->
+            "(nuni_list){" ++ String.join ", (int64_t)" words ++ "}"
+
+        _ ->
+            "(" ++ typeOf layout ++ ")" ++ String.concat words
 
 
 
@@ -104,11 +147,45 @@ value texts operation =
         Tag one ->
             "nuni_tag(" ++ atom texts one ++ ")"
 
-        Part shape i one ->
-            "(" ++ typeOf (List.get i shape.parts |> Maybe.withDefault Integer) ++ ")NUNI_F(" ++ atom texts one ++ ")[" ++ String.fromInt (slot shape i) ++ "]"
+        Part projection one ->
+            part projection (atom texts one)
 
         Make shape _ ->
             "(nuni_w)" ++ String.fromInt (2 * shape.tag + 1)
+
+
+part : Projection -> String -> String
+part projection whole =
+    case projection of
+        Field shape i ->
+            List.get i (arranged shape.parts).places
+                |> Maybe.withDefault []
+                |> List.map (field whole)
+                |> ofWords (Layout.given projection)
+
+        Head element ->
+            let
+                { places, width } =
+                    arranged [ element ]
+            in
+            List.concat places |> List.map (item whole width 0) |> ofWords element
+
+        Tail ->
+            "nuni_list_rest(" ++ whole ++ ")"
+
+
+{-| A word of an object.
+-}
+field : String -> Int -> String
+field name place =
+    "NUNI_F(" ++ name ++ ")[" ++ String.fromInt place ++ "]"
+
+
+{-| A word of an element of a list, whose elements have so many each.
+-}
+item : String -> Int -> Int -> Int -> String
+item name width i place =
+    "nuni_list_words(" ++ name ++ ".block, " ++ name ++ ".at + " ++ String.fromInt i ++ ", " ++ String.fromInt width ++ ")[" ++ String.fromInt place ++ "]"
 
 
 primitive : Primitive -> List String -> String
@@ -138,6 +215,15 @@ primitive one arguments =
 
         TextOfInt ->
             call "nuni_from_int"
+
+        HasFirst ->
+            "!" ++ call "nuni_list_empty"
+
+        MakeList _ ->
+            "NUNI_NO_LIST"
+
+        Cons _ ->
+            impossible "`list` writes it"
 
         CompareInt relation ->
             "nuni_bool(" ++ String.join (" " ++ sign relation ++ " ") arguments ++ ")"
@@ -170,26 +256,7 @@ sign relation =
 
 
 
--- OBJECTS
-
-
-{-| Where a part is in the object. The runtime only looks at as many of the first ones as there are references, so these come first.
--}
-slot : Shape -> Int -> Int
-slot { parts } i =
-    let
-        isBefore =
-            List.take i parts
-
-        referencesOf =
-            List.filter ((==) Reference) >> List.length
-    in
-    case List.get i parts of
-        Just Reference ->
-            referencesOf isBefore
-
-        _ ->
-            referencesOf parts + List.length isBefore - referencesOf isBefore
+-- OBJECTS AND LISTS
 
 
 {-| A constructor without parts is no object, but a number that is no address: these are odd.
@@ -201,10 +268,27 @@ object texts name shape parts =
 
     else
         let
-            references =
-                List.filter ((==) Reference) shape.parts |> List.length
-
-            fill i part =
-                "NUNI_F(" ++ name ++ ")[" ++ String.fromInt (slot shape i) ++ "] = (nuni_w)" ++ atom texts part ++ ";"
+            { places, counted, width } =
+                arranged shape.parts
         in
-        (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, references, List.length parts ]) ++ ");") :: List.indexedMap fill parts
+        (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");")
+            :: List.concat (List.map3 (fill texts (field name)) places shape.parts parts)
+
+
+{-| A list with these elements before those of `rest`. The runtime makes room for all at once.
+-}
+list : Texts -> String -> Layout -> List Atom -> String -> List String
+list texts name element elements rest =
+    let
+        { places, counted, width } =
+            arranged [ element ]
+    in
+    (name ++ " = nuni_list_front(" ++ String.join ", " (rest :: List.map String.fromInt [ List.length elements, width, counted ]) ++ ");")
+        :: List.concat (List.indexedMap (\i one -> fill texts (item name width i) (List.concat places) element one) elements)
+
+
+{-| Writes the words of a value to these places.
+-}
+fill : Texts -> (Int -> String) -> List Int -> Layout -> Atom -> List String
+fill texts word places layout one =
+    List.map2 (\place content -> word place ++ " = " ++ content ++ ";") places (wordsOf layout (atom texts one))

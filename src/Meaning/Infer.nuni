@@ -213,6 +213,16 @@ expression scope expected (Expression span form) =
                 values <- each (\( ( _, type_ ), ( name, value ) ) -> expression scope type_ value |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
                 found (Record values)
 
+        --  e : t, for each element
+        -- ─────────────────────────
+        --  [ e ] : List t
+        ListOf elements ->
+            do
+                element <- unknown
+                expect span expected (Unknown.applied Global.list [ element ])
+                values <- each (expression scope element) elements
+                found (ListOf values)
+
         --  .x : { r | x : t } -> t
         Accessor field ->
             do
@@ -615,6 +625,9 @@ callsNothing (Expression _ form) =
 
         Record fields ->
             List.all (Tuple.second >> callsNothing) fields
+
+        ListOf elements ->
+            List.all callsNothing elements
 
         Accessor _ ->
             True

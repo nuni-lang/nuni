@@ -27,7 +27,7 @@ It is for tests: the compiler does not run it for each program.
 
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
 import Dict exposing (Dict)
-import Layout exposing (Layout(..))
+import Layout exposing (isCounted)
 import Primitive
 import Term exposing (Local)
 
@@ -90,7 +90,7 @@ nothing =
 
 hold : Local -> Books -> Books
 hold { number, layout } books =
-    if layout == Reference then
+    if isCounted layout then
         { books | held = Dict.update number (\n -> Just (Maybe.withDefault 0 n + 1)) books.held }
 
     else
@@ -141,7 +141,7 @@ step counted books =
                 Tag value ->
                     look value books
 
-                Part _ _ value ->
+                Part _ value ->
                     do
                         after <- look value books
                         case value of
@@ -158,18 +158,18 @@ take : Atom -> Books -> Result String Books
 take atom books =
     case atom of
         Held local ->
-            case ( local.layout, Dict.get local.number books.held ) of
-                ( Integer, _ ) ->
+            case ( isCounted local.layout, Dict.get local.number books.held ) of
+                ( False, _ ) ->
                     Ok books
 
-                ( Reference, Just n ) ->
+                ( True, Just n ) ->
                     if n == 1 then
                         Ok { books | held = Dict.remove local.number books.held }
 
                     else
                         Ok { books | held = Dict.insert local.number (n - 1) books.held }
 
-                ( Reference, Nothing ) ->
+                ( True, Nothing ) ->
                     Err ("takes " ++ called local ++ ", which nobody holds")
 
         _ ->
@@ -180,7 +180,7 @@ look : Atom -> Books -> Result String Books
 look atom books =
     case atom of
         Held local ->
-            if local.layout == Integer || isAlive local.number books then
+            if not (isCounted local.layout) || isAlive local.number books then
                 Ok books
 
             else

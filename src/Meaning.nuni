@@ -258,6 +258,7 @@ type Form note use about
     | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
     | Let (List (Definition Local note use about)) (Expression note use about)
     | Record (List ( String, Expression note use about ))
+    | ListOf (List (Expression note use about))
     | Accessor String
     | Access (Expression note use about) Field
     | Update (Expression note use about) (List ( String, Expression note use about ))
@@ -428,6 +429,9 @@ walk steps (Expression a form) =
 
                 Record fields ->
                     eachNamed again fields |> State.map Record
+
+                ListOf elements ->
+                    each again elements |> State.map ListOf
 
                 Accessor field ->
                     succeed (Accessor field)

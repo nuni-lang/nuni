@@ -234,10 +234,10 @@ into here local term =
                 found <- atom here value
                 add local (Tag found)
 
-        ( _, Term.Part shape i value ) ->
+        ( _, Term.Part projection value ) ->
             do
                 found <- atom here value
-                add local (Part shape i found)
+                add local (Part projection found)
 
         -- It parts the ways, and they meet again in a block that has this name as its parameter.
         _ ->

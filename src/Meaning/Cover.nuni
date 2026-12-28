@@ -11,6 +11,7 @@ How that is found is in `Meaning.Exhaustive`. This module goes through the progr
 import Global
 import Meaning exposing (..)
 import Meaning.Exhaustive as Exhaustive exposing (missing, redundant)
+import Meaning.Known exposing (cons, nil)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 
@@ -54,6 +55,9 @@ expression (Expression { span } form) =
 
         Record fields ->
             List.concatMap (Tuple.second >> expression) fields
+
+        ListOf elements ->
+            List.concatMap expression elements
 
         Access value _ ->
             expression value
@@ -126,11 +130,17 @@ toString pattern =
             if name == Global.unit.name then
                 "()"
 
-            else if isTuple pattern then
+            else if name == nil.constructor.name then
+                "[]"
+
+            else if name == cons.constructor.name then
+                list pattern
+
+            else if List.member name [ Global.pair.name, Global.triple.name ] then
                 "( " ++ String.join ", " (List.map toString parts) ++ " )"
 
             else
-                String.join " " (name :: List.map part parts)
+                String.join " " (name :: List.map (inside IsPart) parts)
 
         Exhaustive.Literal (Whole n) ->
             String.fromInt n
@@ -145,27 +155,71 @@ toString pattern =
             "_"
 
 
-{-| The name of a constructor that a person has written begins with a capital letter, and that of a tuple does not.
+{-| `[ a, b ]` if it is known where the list ends, and `a :: b :: _` if not.
 -}
-isTuple : Exhaustive.Pattern -> Bool
-isTuple pattern =
+list : Exhaustive.Pattern -> String
+list pattern =
+    let
+        ( elements, end ) =
+            elementsOf [] pattern
+    in
+    if isMadeOf nil end then
+        "[ " ++ String.join ", " (List.map toString elements) ++ " ]"
+
+    else
+        List.map (inside IsElement) elements ++ [ toString end ] |> String.join " :: "
+
+
+{-| The first elements of a list, and what comes after them. `before` are those that were found already, the last one first.
+-}
+elementsOf : List Exhaustive.Pattern -> Exhaustive.Pattern -> ( List Exhaustive.Pattern, Exhaustive.Pattern )
+elementsOf before pattern =
+    case ( isMadeOf cons pattern, pattern ) of
+        ( True, Exhaustive.Constructed _ _ [ first, rest ] ) ->
+            elementsOf (first :: before) rest
+
+        _ ->
+            ( List.reverse before, pattern )
+
+
+isMadeOf : Constructed -> Exhaustive.Pattern -> Bool
+isMadeOf { constructor } pattern =
     case pattern of
         Exhaustive.Constructed _ { name } _ ->
-            List.member name [ Global.unit.name, Global.pair.name, Global.triple.name ]
+            name == constructor.name
 
         _ ->
             False
 
 
-part : Exhaustive.Pattern -> String
-part pattern =
+{-| Where a pattern stands in another one: as a part of a constructor, or before a `::`.
+-}
+type Place
+    = IsPart
+    | IsElement
+
+
+{-| A pattern within another one, with parentheses if it needs some there. What has brackets of its own needs none.
+-}
+inside : Place -> Exhaustive.Pattern -> String
+inside place pattern =
+    let
+        text =
+            toString pattern
+
+        first =
+            String.left 1 text
+
+        isOpen =
+            isMadeOf cons pattern && first /= "["
+    in
     case pattern of
         Exhaustive.Constructed _ _ (_ :: _) ->
-            if isTuple pattern then
-                toString pattern
+            if isOpen || (place == IsPart && not (List.member first [ "(", "[" ])) then
+                "(" ++ text ++ ")"
 
             else
-                "(" ++ toString pattern ++ ")"
+                text
 
         _ ->
-            toString pattern
+            text

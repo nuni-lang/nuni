@@ -8,12 +8,13 @@ module Term.Specialize.Pattern exposing (bound, wish)
 
 -}
 
+import Global
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Type exposing (Type)
 import State exposing (State, each, succeed)
 import Term.Decide exposing (Question(..), Wish(..))
-import Term.Specialize.Copy exposing (Inside, Making, Node, isInteger, layout, recordOf)
+import Term.Specialize.Copy exposing (Inside, Making, Node, elementOf, isInteger, layout, recordOf)
 
 
 {-| The names in a pattern, from left to right, with their types.
@@ -80,15 +81,40 @@ wish inside (Pattern note form) =
                     succeed (Asks (IsMade { shape = shape, among = 1 } inner))
 
         Construct { union, tag } parts ->
-            let
-                among =
-                    List.length union.constructors
-            in
-            if isInteger union then
-                succeed (Asks (IsNumber { number = tag, among = Just among }))
+            if union.name == Global.list then
+                list inside note.type_ parts
 
             else
-                do
-                    layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
-                    inner <- each (wish inside) parts
-                    succeed (Asks (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner))
+                constructed inside union tag parts
+
+
+{-| `[]` has no parts, and `::` has two.
+-}
+list : Inside -> Type -> List (Pattern Node) -> State Making Wish
+list inside type_ parts =
+    case parts of
+        [ first, rest ] ->
+            do
+                element <- elementOf inside type_
+                ofFirst <- wish inside first
+                ofRest <- wish inside rest
+                succeed (Asks (IsCons element ofFirst ofRest))
+
+        _ ->
+            succeed (Asks IsEmpty)
+
+
+constructed : Inside -> Union -> Int -> List (Pattern Node) -> State Making Wish
+constructed inside union tag parts =
+    let
+        among =
+            List.length union.constructors
+    in
+    if isInteger union then
+        succeed (Asks (IsNumber { number = tag, among = Just among }))
+
+    else
+        do
+            layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
+            inner <- each (wish inside) parts
+            succeed (Asks (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner))

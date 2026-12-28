@@ -7,9 +7,10 @@ module C.Function exposing (Function, function, head)
 -}
 
 import Block exposing (Block, Counted(..), End(..), Operation(..), Step(..))
-import C.Value exposing (Texts, atom, global, integer, object, typeOf, value, variable)
+import C.Value exposing (Texts, atom, global, integer, list, object, reference, typeOf, value, variable)
 import Dict exposing (Dict)
 import Layout exposing (Layout)
+import Primitive exposing (Primitive(..))
 import Term exposing (Local, Name)
 
 
@@ -82,13 +83,19 @@ counted : Texts -> Counted -> List String
 counted texts step =
     case step of
         Share local ->
-            [ "nuni_dup(" ++ variable local ++ ");" ]
+            [ "nuni_dup(" ++ reference local.layout (variable local) ++ ");" ]
 
         Release local ->
-            [ "nuni_drop(" ++ variable local ++ ");" ]
+            [ "nuni_drop(" ++ reference local.layout (variable local) ++ ");" ]
 
         Do (Set local (Make shape parts)) ->
             object texts (variable local) shape parts
+
+        Do (Set local (Primitive (MakeList element) ((_ :: _) as elements))) ->
+            list texts (variable local) element elements "NUNI_NO_LIST"
+
+        Do (Set local (Primitive (Cons element) [ first, rest ])) ->
+            list texts (variable local) element [ first ] (atom texts rest)
 
         Do (Set local operation) ->
             [ variable local ++ " = " ++ value texts operation ++ ";" ]

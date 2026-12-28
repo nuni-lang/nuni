@@ -29,7 +29,7 @@ If the ways part, a name may be needed on one way and not on the other. The bloc
 
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
 import Dict exposing (Dict)
-import Layout exposing (Layout(..))
+import Layout exposing (isCounted)
 import Primitive
 import State exposing (State, change, get, succeed)
 import Term exposing (Local)
@@ -45,7 +45,7 @@ count { functions, values, main } =
     }
 
 
-{-| Names by their numbers. Only references are in it, as nobody holds a number.
+{-| Names by their numbers. Only those of values that are counted are in it, as nobody holds a number.
 -}
 type alias Live =
     Dict Int Local
@@ -76,7 +76,7 @@ block { number, parameters, steps, end } =
                 List.foldr before ( atEnd, List.map Share shares ) steps
 
             unused =
-                List.filter (\local -> isReference local && not (Dict.member local.number live)) parameters
+                List.filter (\local -> isCounted local.layout && not (Dict.member local.number live)) parameters
 
             needs =
                 List.foldl (\local -> Dict.remove local.number) live parameters
@@ -127,7 +127,7 @@ before ((Set local operation) as step) ( after, rest ) =
         -- A part is held by the whole. If it is needed later, it gets a holder of its own at once, as the whole may go before.
         kept =
             case operation of
-                Part _ _ _ ->
+                Part _ _ ->
                     if isNeeded then
                         [ Share local ]
 
@@ -135,7 +135,7 @@ before ((Set local operation) as step) ( after, rest ) =
                         []
 
                 _ ->
-                    if isReference local && not isNeeded then
+                    if isCounted local.layout && not isNeeded then
                         [ Release local ]
 
                     else
@@ -170,7 +170,7 @@ takes operation =
         Tag _ ->
             False
 
-        Part _ _ _ ->
+        Part _ _ ->
             False
 
         _ ->
@@ -185,7 +185,7 @@ taking atoms after =
         take atom ( live, shares ) =
             case atom of
                 Held local ->
-                    if not (isReference local) then
+                    if not (isCounted local.layout) then
                         ( live, shares )
 
                     else if Dict.member local.number live then
@@ -203,11 +203,6 @@ taking atoms after =
 references : List Atom -> Live
 references atoms =
     taking atoms Dict.empty |> Tuple.first
-
-
-isReference : Local -> Bool
-isReference { layout } =
-    layout == Reference
 
 
 {-| A `Dict` has no order, and the same program always has to give the same result.

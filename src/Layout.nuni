@@ -1,8 +1,18 @@
-module Layout exposing (Layout(..), Shape)
+module Layout exposing (Layout(..), isCounted, Shape, Projection(..), given, Arrangement, arranged)
 
 {-| How a value is held. That is all that is left of a type once the program is computed, as a processor needs to know no more.
 
-@docs Layout, Shape
+@docs Layout, isCounted
+
+
+# What is made of values
+
+@docs Shape, Projection, given
+
+
+# Words
+
+@docs Arrangement, arranged
 
 -}
 
@@ -11,13 +21,96 @@ module Layout exposing (Layout(..), Shape)
 
 A `Reference` is what the runtime counts the holders of. It is the address of an object, or stands for a constructor without parts of a type where others have some, and then there is nothing to count.
 
+A `Slice` is a list: a reference to a block of elements, and the place there where the list begins. So the rest of a list is the same block and another place, and nothing is made for it. It is one value all the same, with one name.
+
 -}
 type Layout
     = Integer
     | Reference
+    | Slice
+
+
+{-| Whether somebody has to count who holds it.
+-}
+isCounted : Layout -> Bool
+isCounted layout =
+    (words layout).counted > 0
+
+
+{-| How many words a value has: first those that are references, and then the others.
+-}
+words : Layout -> { counted : Int, others : Int }
+words layout =
+    case layout of
+        Integer ->
+            { counted = 0, others = 1 }
+
+        Reference ->
+            { counted = 1, others = 0 }
+
+        Slice ->
+            { counted = 1, others = 1 }
 
 
 {-| A constructor of a type that is a `Reference`: its place there, and how each part is held, in the order they are declared. `False` has none, as it is an `Integer`.
 -}
 type alias Shape =
     { tag : Int, parts : List Layout }
+
+
+{-| What can be looked up in a value: a part of an object, or the first element of a list, which is held like this, and what comes after it.
+-}
+type Projection
+    = Field Shape Int
+    | Head Layout
+    | Tail
+
+
+{-| How the part is held.
+-}
+given : Projection -> Layout
+given projection =
+    case projection of
+        Field { parts } i ->
+            List.get i parts |> Maybe.withDefault Integer
+
+        Head element ->
+            element
+
+        Tail ->
+            Slice
+
+
+{-| Where the words of values are that stand together, which are the parts of an object or one element of a list. The runtime only looks at the first `counted` of all, so the references come first:
+
+    arranged [ Integer, Slice, Reference ]     places [ [ 2 ], [ 0, 3 ], [ 1 ] ], 2 of 4 are counted
+
+-}
+type alias Arrangement =
+    { places : List (List Int), counted : Int, width : Int }
+
+
+{-| -}
+arranged : List Layout -> Arrangement
+arranged layouts =
+    let
+        counted =
+            List.map (words >> .counted) layouts |> List.sum
+
+        from start size =
+            List.range start (start + size - 1)
+
+        place layout before =
+            let
+                own =
+                    words layout
+            in
+            { places = (from before.reference own.counted ++ from before.other own.others) :: before.places
+            , reference = before.reference + own.counted
+            , other = before.other + own.others
+            }
+
+        all =
+            List.foldl place { places = [], reference = 0, other = counted } layouts
+    in
+    { places = List.reverse all.places, counted = counted, width = all.other }

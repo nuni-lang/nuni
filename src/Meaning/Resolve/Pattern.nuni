@@ -6,8 +6,9 @@ module Meaning.Resolve.Pattern exposing (pattern)
 
 -}
 
+import Impossible exposing (impossible)
 import Meaning exposing (..)
-import Meaning.Known exposing (tuple)
+import Meaning.Known exposing (cons, nil, tuple)
 import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, tell)
 import Meaning.Resolve.Scope exposing (Scope)
@@ -113,12 +114,34 @@ pattern scope (Syntax.Pattern span form) =
             together parts
 
         Syntax.ListPattern parts ->
-            notYet "lists" parts
+            do
+                inner <- each (pattern scope) parts
+                succeed (before span inner (Pattern span (Construct nil [])))
 
+        -- The last part is the rest.
         Syntax.Conses parts ->
-            notYet "lists" parts
+            do
+                inner <- each (pattern scope) parts
+                case List.reverse inner of
+                    rest :: others ->
+                        succeed (before span (List.reverse others) rest)
+
+                    [] ->
+                        impossible "there are two parts at least"
 
         Syntax.RecordPattern names ->
             do
                 fields <- eachNamed (pattern scope) (List.map (\name -> ( name.text, named name )) names)
                 make (Fields fields)
+
+
+{-| A list that begins with these, where all of it stands at `span`: `[ a, b ]` is `a :: b :: []`.
+-}
+before : Span -> List (Pattern Span) -> Pattern Span -> Pattern Span
+before span elements rest =
+    case elements of
+        [] ->
+            rest
+
+        ((Pattern { from } _) as first) :: others ->
+            Pattern span (Construct cons [ first, before { span | from = from } others rest ])

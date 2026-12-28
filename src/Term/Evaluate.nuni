@@ -10,6 +10,7 @@ give (John Reynolds, _Definitional interpreters for higher-order programming lan
 -}
 
 import Dict exposing (Dict)
+import Layout exposing (Projection(..))
 import Primitive exposing (Primitive(..), Relation(..))
 import Term exposing (Function, Program, Term(..))
 
@@ -20,6 +21,7 @@ type Value
     = Integer Int
     | Characters String
     | Made Int (List Value)
+    | Sequence (List Value)
 
 
 {-| Why a program can end without a result. `Broken` is a term that no program becomes, so then the compiler has a mistake.
@@ -112,19 +114,10 @@ term scope whole =
                     _ ->
                         Err (Broken "a tag of what has none")
 
-        Part { tag } i value ->
+        Part projection value ->
             do
                 found <- term scope value
-                case found of
-                    Made other parts ->
-                        if other == tag then
-                            List.get i parts |> Result.fromMaybe (Broken "a part that is not there")
-
-                        else
-                            Err (Broken "a part of another constructor")
-
-                    _ ->
-                        Err (Broken "a part of what has none")
+                part projection found
 
         Let local value body ->
             do
@@ -149,6 +142,26 @@ term scope whole =
                 join <- find "join" number scope.joins
                 given <- all (term scope) arguments
                 join given
+
+
+part : Projection -> Value -> Result Stop Value
+part projection whole =
+    case ( projection, whole ) of
+        ( Field { tag } i, Made other parts ) ->
+            if other == tag then
+                List.get i parts |> Result.fromMaybe (Broken "a part that is not there")
+
+            else
+                Err (Broken "a part of another constructor")
+
+        ( Head _, Sequence (first :: _) ) ->
+            Ok first
+
+        ( Tail, Sequence (_ :: rest) ) ->
+            Ok (Sequence rest)
+
+        _ ->
+            Err (Broken "a part of what has none")
 
 
 names : List Term.Local -> List Value -> Dict Int Value -> Dict Int Value
@@ -189,6 +202,15 @@ apply primitive given =
 
         ( TextOfInt, [ Integer a ] ) ->
             Ok (Characters (String.fromInt a))
+
+        ( MakeList _, _ ) ->
+            Ok (Sequence given)
+
+        ( Cons _, [ first, Sequence rest ] ) ->
+            Ok (Sequence (first :: rest))
+
+        ( HasFirst, [ Sequence list ] ) ->
+            Ok (truth (not (List.isEmpty list)))
 
         _ ->
             Err (Broken "a primitive with other arguments")

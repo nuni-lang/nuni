@@ -23,7 +23,7 @@ import Dict
 import Global exposing (Global)
 import Graph
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..))
+import Layout exposing (Layout(..), Projection(..))
 import Meaning exposing (..)
 import Meaning.Comparison as Comparison exposing (Comparison)
 import Meaning.Declared exposing (Declared)
@@ -36,7 +36,7 @@ import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
 import Term.Specialize.Record exposing (compareRecords)
 import Term.Specialize.Runtime as Runtime exposing (asksOnly)
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeIn, placeOf, recordOf, stop)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, elementOf, isInteger, layoutOf, made, named, placeIn, placeOf, recordOf, stop)
 
 
 {-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
@@ -266,11 +266,17 @@ expression inside ((Expression { type_ } form) as whole) =
                 given <- eachNamed (expression inside) fields
                 assembled inside type_ (List.map (Tuple.mapSecond Computed) given)
 
+        ListOf elements ->
+            do
+                given <- each (expression inside) elements
+                element <- elementOf inside type_
+                succeed (Term.Primitive (MakeList element) given)
+
         Access value field ->
             do
                 record <- recordOf inside (typeOf value)
                 looked <- expression inside value
-                succeed (Term.Part record.shape (placeIn record field.name).index looked)
+                succeed (Term.Part (Field record.shape (placeIn record field.name).index) looked)
 
         -- What is not new is taken from the old one.
         Update value fields ->
@@ -282,7 +288,7 @@ expression inside ((Expression { type_ } form) as whole) =
                 given <- eachNamed (expression inside) fields
                 let
                     kept =
-                        List.indexedMap (\i name -> ( name, Kept (Term.Part shape i (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
+                        List.indexedMap (\i name -> ( name, Kept (Term.Part (Field shape i) (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
                 new <- assembled inside type_ (List.map (Tuple.mapSecond Computed) given ++ kept)
                 succeed (Term.Let old looked new)
 
@@ -434,7 +440,8 @@ runtime : Inside -> Expression Node Used (Scheme Type) -> String -> List Term ->
 runtime inside ((Expression { span } _) as whole) kernel given arguments =
     do
         ofArguments <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
-        case ( Runtime.answer kernel (List.head ofArguments |> Maybe.andThen Type.applied |> Maybe.map Tuple.first), given ) of
+        held <- each (layoutOf inside) (List.take 1 arguments)
+        case ( Runtime.answer kernel (List.head ofArguments |> Maybe.andThen Type.applied |> Maybe.map Tuple.first) (List.head held), given ) of
             ( Runtime.Does primitive, _ ) ->
                 succeed (Term.Primitive primitive given)
 

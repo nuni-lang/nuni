@@ -18,7 +18,7 @@ had. On any one way through the tree, each question is asked at most once. A row
 -}
 
 import Impossible exposing (impossible)
-import Layout exposing (Layout, Shape)
+import Layout exposing (Layout, Projection(..), Shape)
 import Primitive exposing (Primitive(..), Relation(..))
 import Set exposing (Set)
 import State exposing (each, succeed)
@@ -39,12 +39,14 @@ type Wish
     | Asks Question
 
 
-{-| `IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with what is wanted of their parts. `among` is how many answers there are, if they come to an end.
+{-| `IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with what is wanted of their parts. `among` is how many answers there are, if they come to an end. `IsCons` has how an element of the list is held, and what is wanted of the first one and of the rest.
 -}
 type Question
     = IsText String
     | IsNumber { number : Int, among : Maybe Int }
     | IsMade { shape : Shape, among : Int } (List Wish)
+    | IsEmpty
+    | IsCons Layout Wish Wish
 
 
 {-| The row of a branch with this number and these parameters, which wants this of these values.
@@ -107,7 +109,7 @@ ask value question rows =
     let
         answer known =
             do
-                parts <- each (fresh value.text) (partsOf known)
+                parts <- each (Layout.given >> fresh value.text) (partsOf known)
                 found <- decide (List.filterMap (assume value known parts) rows)
                 succeed (Maybe.map (\term -> ( numberOf known, withParts value known parts term )) found)
 
@@ -126,6 +128,9 @@ ask value question rows =
                         -- For all answers that no row has, the rows that do not care.
                         decide (List.filter (\one -> questionOf value one == Nothing) rows)
                 succeed (Just (Switch asked (List.filterMap identity found) others))
+
+        askList =
+            switch (Primitive HasFirst [ Get value ]) (Just 2)
     in
     case question of
         -- There is no number for each text, so all we can ask is whether it is this one.
@@ -140,6 +145,12 @@ ask value question rows =
 
         IsMade { among } _ ->
             switch (Tag (Get value)) (Just among)
+
+        IsEmpty ->
+            askList
+
+        IsCons _ _ _ ->
+            askList
 
 
 questionOf : Local -> Row -> Maybe Question
@@ -160,15 +171,11 @@ assume value known parts before =
             Just before
 
         Just question ->
-            case ( isSame known question, question ) of
-                ( False, _ ) ->
-                    Nothing
+            if isSame known question then
+                Just (wanting (List.map2 Tuple.pair parts (wishesOf question)) after)
 
-                ( True, IsMade _ wishes ) ->
-                    Just (wanting (List.map2 Tuple.pair parts wishes) after)
-
-                ( True, _ ) ->
-                    Just after
+            else
+                Nothing
 
 
 {-| Whether two questions want the same answer, whatever they want of the parts.
@@ -213,12 +220,38 @@ numberOf question =
         IsText _ ->
             1
 
+        IsEmpty ->
+            0
 
-partsOf : Question -> List Layout
+        IsCons _ _ _ ->
+            1
+
+
+{-| The parts that a value has if this is the answer.
+-}
+partsOf : Question -> List Projection
 partsOf question =
     case question of
         IsMade { shape } _ ->
-            shape.parts
+            List.indexedMap (\i _ -> Field shape i) shape.parts
+
+        IsCons element _ _ ->
+            [ Head element, Tail ]
+
+        _ ->
+            []
+
+
+{-| What is wanted of each of these parts.
+-}
+wishesOf : Question -> List Wish
+wishesOf question =
+    case question of
+        IsMade _ wishes ->
+            wishes
+
+        IsCons _ first rest ->
+            [ first, rest ]
 
         _ ->
             []
@@ -227,10 +260,5 @@ partsOf question =
 {-| Gives the parts of the value their names.
 -}
 withParts : Local -> Question -> List Local -> Term -> Term
-withParts value question parts body =
-    case question of
-        IsMade { shape } _ ->
-            List.indexedMap (\i part -> Let part (Part shape i (Get value))) parts |> List.foldr identity body
-
-        _ ->
-            body
+withParts value question names body =
+    List.map2 (\name part -> Let name (Part part (Get value))) names (partsOf question) |> List.foldr identity body

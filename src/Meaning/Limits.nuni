@@ -89,6 +89,9 @@ expression known (Expression { span, type_ } form) =
                 Record fields ->
                     again (List.map Tuple.second fields)
 
+                ListOf elements ->
+                    again elements
+
                 Access value _ ->
                     again [ value ]
 

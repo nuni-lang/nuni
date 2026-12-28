@@ -20,7 +20,7 @@ later part can take the one for the other.
 
 -}
 
-import Layout exposing (Layout, Shape)
+import Layout exposing (Layout, Projection, Shape)
 import Primitive exposing (Primitive)
 import Term exposing (Local, Name)
 
@@ -79,7 +79,7 @@ type Operation
     | Primitive Primitive (List Atom)
     | Make Shape (List Atom)
     | Tag Atom
-    | Part Shape Int Atom
+    | Part Projection Atom
 
 
 {-| What needs no computing. All but `Held` last as long as the program, and nobody counts who holds them.
@@ -111,7 +111,7 @@ atomsOf operation =
         Tag value ->
             [ value ]
 
-        Part _ _ value ->
+        Part _ value ->
             [ value ]
 
 

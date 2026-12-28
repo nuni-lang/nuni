@@ -16,7 +16,7 @@ from pathlib import Path
 
 COMPILER = str(Path(sys.argv[1]).resolve())
 CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance"
-RIGHT = {"grammar": 39, "imports": 11, "layout": 8, "lex": 48, "main": 8, "names": 82, "patterns": 19, "types": 75}
+RIGHT = {"grammar": 40, "imports": 11, "layout": 8, "lex": 48, "main": 8, "names": 83, "patterns": 22, "types": 93}
 
 # Why this compiler is right all the same: `nuni/docs/compiler.md`, "What step 3 does differently".
 END = "what is missing is told where the text before it ends, and not at the start of what comes next"
@@ -31,6 +31,7 @@ ON_PURPOSE = {
     "grammar/deriving.nuni": "it is only about syntax, and derives classes of its own",
     "types/pattern-ctor-class.nuni": "the part of the pattern that is wrong is underlined, and not all of it",
     "types/import-ctor-pattern-mismatch": "the part of the pattern that is wrong is underlined, and not all of it",
+    "types/pattern-list-mismatch.nuni": "the part of the pattern that is wrong is underlined, and not all of it",
     "types/import-alias-mismatch": "the field that is wrong is underlined, and not the whole record",
     "types/record-field-order.nuni": "the field that is wrong is underlined, and not the whole record",
     "names/instance.nuni": "it is only about names, and has an instance for a type of another kind",

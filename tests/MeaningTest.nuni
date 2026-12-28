@@ -214,7 +214,6 @@ limits =
             , ( "a constructor as a function", "type T = T Int\nf = T" )
             , ( "a value that needs itself through a function", "f n = if n == 0 then 0 else v\nv = f 0" )
             , ( "a function in a `let`", "f x =\n  let\n    g y = y\n  in\n  g x" )
-            , ( "a list", "f = [ 1 ]" )
             , ( "a fraction", "f = 1.5" )
             , ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
             , ( "more parts than a byte can count", "type T = T" ++ String.repeat 256 " Int" ++ "\nf = 1" )

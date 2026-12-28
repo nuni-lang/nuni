@@ -22,9 +22,9 @@ looks for the text after the `$` when it says where a program stopped.
 
 import Block exposing (Atom(..), Counted(..), Program, Step(..))
 import C.Function exposing (function, head)
-import C.Value exposing (global, typeOf)
+import C.Value exposing (global, reference, typeOf)
 import Dict
-import Layout exposing (Layout(..))
+import Layout exposing (Layout, isCounted)
 import Term exposing (Name)
 
 
@@ -75,21 +75,17 @@ include file =
 start : { value | name : Name, layout : Layout } -> String
 start { name, layout } =
     let
-        made =
-            global 'm' name ++ "()"
-    in
-    "    "
-        ++ global 'g' name
-        ++ " = "
-        ++
-            (case layout of
-                Reference ->
-                    "nuni_immortal(" ++ made ++ ")"
+        value =
+            global 'g' name
 
-                Integer ->
-                    made
-            )
-        ++ ";"
+        computed =
+            "    " ++ value ++ " = " ++ global 'm' name ++ "();"
+    in
+    if isCounted layout then
+        computed ++ " nuni_immortal(" ++ reference layout value ++ ");"
+
+    else
+        computed
 
 
 

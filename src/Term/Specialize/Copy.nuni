@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
     ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
-    , Inside, Meant(..), concrete, made, layout, layoutOf, Record, recordOf, placeIn, isInteger, named
+    , Inside, Meant(..), concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
     )
 
 {-| Which copies there are, and how the values in one of them are held.
@@ -13,7 +13,7 @@ module Term.Specialize.Copy exposing
 
 # The types in a copy
 
-@docs Inside, Meant, concrete, made, layout, layoutOf, Record, recordOf, placeIn, isInteger, named
+@docs Inside, Meant, concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
 
 -}
 
@@ -283,7 +283,10 @@ layout inside type_ =
         succeed
             (case Type.applied found of
                 Just ( name, _ ) ->
-                    if List.member name [ Global.int, Global.char ] || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
+                    if name == Global.list then
+                        Slice
+
+                    else if List.member name [ Global.int, Global.char ] || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
                         Integer
 
                     else
@@ -296,6 +299,20 @@ layout inside type_ =
                     else
                         Reference
             )
+
+
+{-| How the elements of a list of this type are held.
+-}
+elementOf : Inside -> Type -> State Making Layout
+elementOf inside type_ =
+    do
+        found <- concrete inside type_
+        case Type.applied found of
+            Just ( _, [ element ] ) ->
+                layout inside element
+
+            _ ->
+                impossible "`Meaning.Infer` has seen that it is a list"
 
 
 {-| A record as an object: its fields are the parts, in the order of their names. `{}` has none, and there it is the number 0.

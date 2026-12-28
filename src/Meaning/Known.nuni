@@ -1,4 +1,4 @@
-module Meaning.Known exposing (boolean, ordering, tuple, tuples)
+module Meaning.Known exposing (boolean, ordering, tuple, tuples, nil, cons)
 
 {-| Constructors that the language itself speaks of, whatever a module can name.
 
@@ -9,6 +9,17 @@ A tuple is a type like any other. `( 1, "a" )` is what
 would make, if anybody could write that name, and `()` is the only value of a type without parts. So nothing that asks what a type is, whether two are equal or how to compare them has to know of tuples. Only who reads what a person wrote does, and who writes something for one.
 
 @docs boolean, ordering, tuple, tuples
+
+
+# Lists
+
+The runtime has a way of its own to hold a list, and `List` has its instances in the library as other types of the runtime do. But who takes one apart sees what
+
+    type List a = [] | a :: List a
+
+would make, and that is what a pattern for one is here.
+
+@docs nil, cons
 
 -}
 
@@ -93,3 +104,36 @@ tuple size =
 tuples : List Union
 tuples =
     List.filterMap tuple [ 0, 2, 3 ] |> List.map .union
+
+
+{-| `[]`
+-}
+nil : Constructed
+nil =
+    { union = lists, constructor = empty, tag = 0 }
+
+
+{-| `::`
+-}
+cons : Constructed
+cons =
+    { union = lists, constructor = filled, tag = 1 }
+
+
+lists : Union
+lists =
+    { name = Global.list, span = nowhere, parameters = [ "a" ], constructors = [ empty, filled ], derived = [] }
+
+
+empty : Constructor
+empty =
+    { name = "[]", fields = [] }
+
+
+filled : Constructor
+filled =
+    let
+        element =
+            Annotation nowhere (Variable "a")
+    in
+    { name = "::", fields = [ element, Annotation nowhere (Applied (Annotation nowhere (Named Global.list)) element) ] }

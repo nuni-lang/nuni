@@ -246,8 +246,10 @@ expression scope (Syntax.Expression span form) =
         Syntax.Tuple parts ->
             together parts
 
-        Syntax.ListOf _ ->
-            notYet "lists"
+        Syntax.ListOf elements ->
+            do
+                found <- each again elements
+                make (ListOf found)
 
         Syntax.Record fields ->
             do

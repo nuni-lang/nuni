@@ -36,7 +36,7 @@ right, and `Let` before its body.
 -}
 
 import Global exposing (Global)
-import Layout exposing (Layout(..), Shape)
+import Layout exposing (Layout(..), Projection, Shape)
 import Primitive exposing (Primitive)
 import State exposing (State, change, get, succeed)
 
@@ -80,7 +80,7 @@ and others, _Compiling without continuations_, 2017.)
 
 `Switch` goes on with the term of this number, or with the one for all others if there is none. Where that is missing too, the numbers are all there can be.
 
-`Read` is for a value of the whole program. `Make` and `Part` are for a `Reference`: a constructor that is an `Integer` is a `Whole`.
+`Read` is for a value of the whole program. `Make` is for a `Reference`: a constructor that is an `Integer` is a `Whole`. `Part` is only for a value that has this part.
 
 -}
 type Term
@@ -92,7 +92,7 @@ type Term
     | Primitive Primitive (List Term)
     | Make Shape (List Term)
     | Tag Term
-    | Part Shape Int Term
+    | Part Projection Term
     | Let Local Term Term
     | Switch Term (List ( Int, Term )) (Maybe Term)
     | Join Int (List Local) Term Term
@@ -135,7 +135,7 @@ within term =
         Tag value ->
             [ value ]
 
-        Part _ _ value ->
+        Part _ value ->
             [ value ]
 
         Let _ value body ->
@@ -208,8 +208,8 @@ layoutOf term =
         Tag _ ->
             Integer
 
-        Part { parts } i _ ->
-            List.get i parts |> Maybe.withDefault Integer
+        Part projection _ ->
+            Layout.given projection
 
         Let _ _ body ->
             layoutOf body

@@ -10,6 +10,7 @@ Such a name has no type of its own, and what it does can depend on what it is us
 
 import Dict exposing (Dict)
 import Global exposing (Global)
+import Layout exposing (Layout)
 import Meaning exposing (..)
 import Primitive exposing (Primitive(..), Relation(..))
 
@@ -29,12 +30,12 @@ type Answer
     | NoAnswer
 
 
-{-| The answer for this name, if its first argument has a type of this name.
+{-| The answer for this name, if its first argument has a type of this name and is held like this.
 -}
-answer : String -> Maybe Global -> Answer
-answer name type_ =
-    case ( Dict.get name relations, Dict.get name primitives ) of
-        ( Just { relation, otherwise }, _ ) ->
+answer : String -> Maybe Global -> Maybe Layout -> Answer
+answer name type_ held =
+    case ( Dict.get name relations, Dict.get name primitives, ( name, held ) ) of
+        ( Just { relation, otherwise }, _, _ ) ->
             if type_ == Just Global.int || type_ == Just Global.char then
                 Does (CompareInt relation)
 
@@ -44,19 +45,22 @@ answer name type_ =
             else
                 otherwise
 
-        ( Nothing, Just { does, for } ) ->
+        ( Nothing, Just { does, for }, _ ) ->
             if type_ == Just for then
                 Does does
 
             else
                 NoAnswer
 
-        ( Nothing, Nothing ) ->
-            if name == "Basics.tag" then
-                Unchanged
+        ( Nothing, Nothing, ( "Basics.tag", _ ) ) ->
+            Unchanged
 
-            else
-                NoAnswer
+        -- An element can have any type, and all that matters is how it is held.
+        ( Nothing, Nothing, ( "List.cons", Just element ) ) ->
+            Does (Cons element)
+
+        _ ->
+            NoAnswer
 
 
 relations : Dict String { relation : Relation, otherwise : Answer }
