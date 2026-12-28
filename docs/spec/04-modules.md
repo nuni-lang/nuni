@@ -19,9 +19,10 @@ named `List` makes every module's default import of `List` ambiguous (`imports.a
 <a id="imports.resolve"></a>
 **[imports.resolve]** An import in a module of package `P` names a module of `P` or a module that
 one of `P`'s *direct* dependencies lists as `exposed`, by the name `P` gives it if it does. Modules
-of indirect dependencies, and unexposed modules of direct ones, cannot be imported. Two files of one
-module name in different source directories make an import of it ambiguous, as do two direct
-dependencies exposing one name, unless one of them is nuni/core or nuni/test.
+of indirect dependencies, and unexposed modules of direct ones, cannot be imported. If two direct
+dependencies expose one name, an import of it is ambiguous, unless one of them is nuni/core or nuni/test; without
+such an import nothing is wrong. Two files of one package that are the same module (`src/A.nuni` and `tests/A.nuni`)
+are an error of the project, whoever imports it: every module has one name in its package.
 
 <a id="imports.not-found"></a>
 **[imports.not-found]** An import that names no such module is an error on the importing module
