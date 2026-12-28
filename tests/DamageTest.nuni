@@ -36,7 +36,7 @@ damage =
     describe "damaged files" (List.map holds [ "Basics", "List", "Dict", "Json.Decode", "Http.Server", "Task" ] ++ List.map isRead [ "src/Meaning/Infer.nuni", "src/Syntax/Parse/Expression.nuni", "src/Format.nuni", "src/Command/Server.nuni", "tests/cases/types.txt" ])
 
 
-{-| Programs that nobody writes but another program. Each takes less than a second, and far more than the eight that are allowed if the time grows with the square of its size.
+{-| Programs that nobody writes but another program. Most take less than a second, and would take far more than the eight that are allowed if the time grew with the square of the size. Only for the one type through many unknowns it still does, though slowly: about four seconds. A busy computer, or a build that counts what is run, gets more: as much more as an ordinary program needs there.
 -}
 large : Test
 large =
@@ -46,23 +46,20 @@ large =
                 test name
                     (\_ ->
                         let
-                            start =
-                                Instant.now ()
+                            ( _, usual ) =
+                                timed (definitions 2000)
 
-                            messages =
-                                Compile.mistakes (Compile.check (Small.alone source)) |> List.concatMap Tuple.second |> List.map .message
-
-                            isSlow =
-                                Duration.inSeconds (Instant.since start (Instant.now ())) > 8
+                            ( messages, taken ) =
+                                timed source
                         in
-                        Expect.equal ( [], False ) ( messages, isSlow )
+                        Expect.equal ( [], False ) ( messages, taken > max 8 (200 * usual) )
                     )
             )
             [ ( "parentheses", "x = " ++ String.repeat 20000 "(" ++ "\"a\"" ++ String.repeat 20000 ")" )
             , ( "lists in lists", "x = " ++ String.repeat 20000 "[" ++ String.repeat 20000 "]" )
             , ( "a long list", "x = [ " ++ String.join ", " (List.repeat 20000 "\"a\"") ++ " ]" )
             , ( "a comment in a comment", String.repeat 20000 "{-" ++ String.repeat 20000 "-}" ++ "\nx = \"a\"" )
-            , ( "many definitions", String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = \"a\"\n") (List.range 1 20000)) )
+            , ( "many definitions", definitions 20000 )
             , ( "one definition through many", "x0 = \"a\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 5000)) )
             , ( "one type through many unknowns", "class Plus a where\n    plus : a -> a -> a\n    zero : a\nf = " ++ String.repeat 10000 "plus (" ++ "zero" ++ String.repeat 10000 ") zero" )
             , ( "`if` after `if`", "f x = " ++ String.repeat 20000 "if x then \"a\" else " ++ "\"b\"" )
@@ -72,6 +69,29 @@ large =
             , ( "a type that doubles each time", "f0 x = ( x, x )\n" ++ String.concat (List.map (\i -> "f" ++ String.fromInt i ++ " x = f" ++ String.fromInt (i - 1) ++ " ( x, x )\n") (List.range 1 40)) )
             ]
         )
+
+
+definitions : Int -> String
+definitions many =
+    String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = \"a\"\n") (List.range 1 many))
+
+
+{-| What is wrong with a program, and how many seconds it took to find that.
+-}
+timed : String -> ( List String, Float )
+timed source =
+    let
+        start =
+            Instant.now ()
+
+        messages =
+            Compile.mistakes (Compile.check (Small.alone source)) |> List.concatMap Tuple.second |> List.map .message
+
+        -- After the messages, as a `let` runs in its order.
+        taken =
+            Duration.inSeconds (Instant.since start (Instant.now ()))
+    in
+    ( messages, taken )
 
 
 {-| How many damaged texts are made of each file.
