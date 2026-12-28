@@ -5,7 +5,7 @@ import Dict
 import Expect
 import Problem
 import Project exposing (Package)
-import Project.Check exposing (Learned, Outcome(..), check)
+import Project.Check exposing (Learned, Outcome(..), beginning, check)
 import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
 import State
@@ -181,11 +181,10 @@ outcomesOf bad files =
                 Circular problems ->
                     "circular " ++ shown module_ problems
 
-        ( found_, checked ) =
-            check one { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
-                |> State.run []
+        done =
+            check one (beginning []) { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
     in
-    ( List.filter (\( { home }, _ ) -> home.package == "p") found_ |> List.map said, List.filter (String.startsWith "p:") checked )
+    ( List.filter (\( { home }, _ ) -> home.package == "p") done.modules |> List.map said, List.filter (String.startsWith "p:") done.state )
 
 
 outcomes : Test

@@ -4,6 +4,7 @@ module EditorTest exposing (editor)
 -}
 
 import Compile exposing (Report)
+import Dict
 import Editor exposing (definition, hover, outline, uses)
 import Editor.Change exposing (fixes, formatted, rename)
 import Editor.Complete exposing (complete)
@@ -248,6 +249,29 @@ editor =
             , test "to what another name means where it is named" <|
                 refuses "y" (ask [] "module B exposing (..)\nf x§ = \\y -> x")
             ]
+        , test "a check that goes on from an earlier one finds the same" <|
+            \_ ->
+                let
+                    -- As somebody writes, in one module and then in another, with mistakes on the way.
+                    steps =
+                        [ ( a, b ), ( a, b ++ "x" ), ( a, b ++ "x = 1" ), ( a, b ++ "x = 1" ), ( a ++ "y =", b ), ( a ++ "y = 2", b ), ( "import B\n" ++ a, b ), ( a, String.replace "greet" "hello" b ), ( a, b ), ( "module A exposing (..)", b ) ]
+
+                    project ( first, second ) =
+                        Small.project [ ( "A", first ), ( "B", second ) ]
+
+                    said { modules, facts, declared } =
+                        ( List.map (\( module_, outcome ) -> ( module_.home.name, Debug.toString outcome |> String.length )) modules
+                        , ( Dict.map (\_ { occurrences } -> occurrences) facts, declared.schemes )
+                        )
+
+                    next step ( earlier, all ) =
+                        let
+                            ( report, newer ) =
+                                Compile.checkAfter earlier (project step)
+                        in
+                        ( newer, said report :: all )
+                in
+                List.foldl next ( Compile.nothingYet, [] ) steps |> Tuple.second |> List.reverse |> (==) (List.map (project >> Compile.check >> said) steps) |> Expect.equal True
         , describe "changes"
             [ test "the name that may have been meant" <|
                 \_ ->

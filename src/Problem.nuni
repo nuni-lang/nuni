@@ -1,8 +1,8 @@
-module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, toString, short)
+module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, toString, explained, short)
 
 {-| What is wrong with a program, as it is told to the person who wrote it.
 
-@docs Problem, Kind, Detail, problem, advised, code, toString, short
+@docs Problem, Kind, Detail, problem, advised, code, toString, explained, short
 
 -}
 
@@ -394,20 +394,6 @@ toString { path, source } { kind, span, message, more } =
         -- A problem of several lines is underlined to the end of the first one.
         width =
             min (span.to - span.from) (String.length text - column + 1) |> max 1
-
-        detail one =
-            case one of
-                Says sentence ->
-                    [ wrapped sentence, "" ]
-
-                Shows code_ ->
-                    [ "    " ++ code_, "" ]
-
-                Advises sentence ->
-                    [ wrapped ("Hint: " ++ sentence), "" ]
-
-                Replaces names ->
-                    didYouMean names |> Maybe.map (\sentence -> [ wrapped ("Hint: " ++ sentence), "" ]) |> Maybe.withDefault []
     in
     [ String.padRight (80 - String.length place) '-' head ++ place
     , ""
@@ -417,8 +403,39 @@ toString { path, source } { kind, span, message, more } =
     , String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
     , ""
     ]
-        ++ List.concatMap detail more
+        ++ List.concatMap (\one -> [ one, "" ]) (details more)
         |> String.join "\n"
+
+
+{-| Without the line it is about, for an editor, which shows it there.
+-}
+explained : Problem -> String
+explained { message, more } =
+    case details more of
+        [] ->
+            capital message
+
+        found ->
+            String.join "\n\n" ((capital message ++ ":") :: found)
+
+
+details : List Detail -> List String
+details =
+    List.filterMap
+        (\one ->
+            case one of
+                Says sentence ->
+                    Just (wrapped sentence)
+
+                Shows code_ ->
+                    Just ("    " ++ code_)
+
+                Advises sentence ->
+                    Just (wrapped ("Hint: " ++ sentence))
+
+                Replaces names ->
+                    didYouMean names |> Maybe.map (\sentence -> wrapped ("Hint: " ++ sentence))
+        )
 
 
 {-| The parser says `expected …`, which begins the sentence here.

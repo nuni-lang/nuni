@@ -20,7 +20,7 @@ import Test exposing (Test)
 
 computes : Set String
 computes =
-    Set.fromList [ "Bitwise", "Bytes", "Char", "Dict", "List", "Maybe", "Result", "Set", "String", "Tuple", "Toml", "Toml.Value" ]
+    Set.fromList [ "Bitwise", "Bytes", "Char", "Dict", "Json.Decode", "Json.Encode", "List", "Maybe", "Result", "Set", "String", "Tuple", "Toml", "Toml.Value", "Url" ]
 
 
 {-| One stops the program, for what cannot be. The other says what `Debug.toString` does with a text, for the tests.

@@ -1,4 +1,4 @@
-module Compile exposing (check, Report, Checked, mistakes, unused, again, compile, stages, Stages)
+module Compile exposing (check, Report, Checked, mistakes, unused, again, checkAfter, Earlier, nothingYet, compile, stages, Stages)
 
 {-| The whole compiler on one page.
 
@@ -38,7 +38,12 @@ A text becomes a program in C by going from one language to the next. Each has a
 
 # Checking
 
-@docs check, Report, Checked, mistakes, again
+@docs check, Report, Checked, mistakes, unused
+
+
+# Checking again
+
+@docs again, checkAfter, Earlier, nothingYet
 
 
 # Translating
@@ -75,7 +80,7 @@ import Meaning.Resolve
 import Meaning.Resolve.Unused exposing (Unused)
 import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
-import Project.Check exposing (Learned, Outcome(..))
+import Project.Check exposing (Learned, Outcome(..), beginning)
 import Project.Modules exposing (Import, Module)
 import Runtime exposing (Part)
 import State exposing (State(..))
@@ -103,11 +108,30 @@ type alias Checked =
 {-| -}
 check : Project -> Report
 check project =
+    checkAfter nothingYet project |> Tuple.first
+
+
+{-| What an earlier check of the project, or of one much like it, knew at the first module that was new to it.
+-}
+type alias Earlier =
+    Project.Check.Earlier Known Checked
+
+
+{-| -}
+nothingYet : Earlier
+nothingYet =
+    beginning { declared = { none | kinds = Dict.singleton Global.list (taking 1) }, facts = Dict.empty }
+
+
+{-| The same report, for less work if only one module changes from one time to the next.
+-}
+checkAfter : Earlier -> Project -> ( Report, Earlier )
+checkAfter earlier project =
     let
-        ( modules, { declared, facts } ) =
-            State.run { declared = { none | kinds = Dict.singleton Global.list (taking 1) }, facts = Dict.empty } (Project.Check.check one project)
+        { modules, state, next } =
+            Project.Check.check one earlier project
     in
-    { modules = modules, declared = declared, facts = facts }
+    ( { modules = modules, declared = state.declared, facts = state.facts }, next )
 
 
 {-| What is known of the modules that were looked at so far.

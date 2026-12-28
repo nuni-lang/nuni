@@ -1,8 +1,8 @@
-module Command.Read exposing (file, standardInput, below, exists, projectAround)
+module Command.Read exposing (file, standardInput, below, exists, projectAround, plain)
 
 {-| Reads files and directories, for all commands. What is in them is for others to understand.
 
-@docs file, standardInput, below, exists, projectAround
+@docs file, standardInput, below, exists, projectAround, plain
 
 -}
 
@@ -84,3 +84,23 @@ projectAround directory =
 
         else
             projectAround (Path.parent directory)
+
+
+{-| A path without a `..` where one can do without: `a/b/../c` is `a/c`. So a file has one path, whoever asks for it.
+-}
+plain : Path -> Path
+plain path =
+    let
+        add part before =
+            case ( part, before ) of
+                ( "..", first :: others ) ->
+                    if first == ".." || first == "" || first == "." then
+                        part :: before
+
+                    else
+                        others
+
+                _ ->
+                    part :: before
+    in
+    Path.toString path |> String.split "/" |> List.foldl add [] |> List.reverse |> String.join "/" |> Path.from

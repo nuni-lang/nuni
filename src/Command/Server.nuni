@@ -1,0 +1,338 @@
+module Command.Server exposing (run, serve)
+
+{-| `compiler lsp`: answers an editor for as long as it asks.
+
+An editor starts the program in the background, tells it what is typed, and asks about it. What is typed is on no disk yet, so an open file has the text that the editor says (`Command.Project.readWith`).
+
+    typed           the report is old now
+    typed
+    nothing for a moment, or a question
+                    check all, and tell what is wrong
+
+There is one check at a time, and what comes meanwhile waits in the channel. When it is done, all of that is read before the next check, so nothing is checked that is old already. A check begins at the first module that is new (`Compile.checkAfter`), and does all from there again, so there is nothing to know about what depends on what.
+
+The messages are those of `Editor.Protocol`, and the answers come from `Editor.Answer`.
+
+@docs run, serve
+
+-}
+
+import Bytes exposing (Bytes)
+import Channel exposing (Channel)
+import Command.Places exposing (Places, places)
+import Command.Project
+import Command.Read exposing (projectAround)
+import Compile exposing (Earlier, Report, checkAfter, nothingYet)
+import Console
+import Dict exposing (Dict)
+import Duration
+import Editor.Answer exposing (answer, diagnostics)
+import Editor.Protocol as Protocol exposing (Message(..), Notice(..), Question(..), Topic(..))
+import Editor.Protocol.Frame exposing (framed, messages)
+import Editor.Protocol.Position exposing (Unit(..))
+import Json.Encode as Encode exposing (Value)
+import Path
+import Project exposing (Project)
+import Stream exposing (Stream)
+import Task exposing (Task)
+
+
+{-| `say` sends the editor a message. `known` has a checked project for each directory, or file, that is one. `told` has what the editor shows of each file, so that it hears only what is new. `isOld` says that something happened since the last check.
+-}
+type alias State =
+    { places : Places
+    , say : String -> Task String ()
+    , unit : Unit
+    , open : Dict String Document
+    , known : Dict String Known
+    , told : Dict String String
+    , isOld : Bool
+    , isEnding : Bool
+    }
+
+
+type alias Document =
+    { version : Int, text : String }
+
+
+{-| There is no report of a project that cannot be read, but why.
+-}
+type alias Known =
+    Result String { project : Project, report : Report, earlier : Earlier }
+
+
+{-| What comes from the editor. After `Gone` there is nothing.
+-}
+type Event
+    = Said Message
+    | Gone
+
+
+{-| -}
+run : Task String ()
+run =
+    serve Console.stdin Console.write
+
+
+{-| Answers what comes in with what goes out. It ends well if the editor said that the end is near.
+-}
+serve : Stream x Bytes -> (String -> Task String ()) -> Task String ()
+serve incoming write =
+    do
+        found <- places
+        events <- Channel.new 64
+        Task.race
+            (go events { places = found, say = framed >> write, unit = Utf16, open = Dict.empty, known = Dict.empty, told = Dict.empty, isOld = False, isEnding = False })
+            [ listen incoming events ]
+
+
+{-| Puts all messages into the channel. When there are no more, whoever reads them ends the program, so this never does.
+-}
+listen : Stream x Bytes -> Channel Event -> Task String ()
+listen incoming events =
+    do
+        _ <-
+            incoming
+                |> Stream.scan (\bytes rest -> messages (Bytes.append rest bytes)) (\_ -> []) Bytes.empty
+                |> Stream.forEach (\text -> Channel.send (Said (Protocol.read text)) events)
+                |> Task.attempt
+        Channel.send Gone events
+        Channel.new 0 |> Task.andThen Channel.receive
+
+
+go : Channel Event -> State -> Task String ()
+go events state =
+    do
+        next <-
+            if state.isOld then
+                Task.timeout (Duration.milliseconds 100) (Channel.receive events)
+
+            else
+                Channel.receive events |> Task.map Just
+        case next of
+            Nothing ->
+                fresh state |> Task.andThen (go events)
+
+            Just (Said (Tells Leaves)) ->
+                finish state
+
+            Just Gone ->
+                finish state
+
+            Just (Said (Tells notice)) ->
+                go events (noticed notice state)
+
+            Just (Said (Asks id question)) ->
+                asked id question state |> Task.andThen (go events)
+
+            Just (Said Unreadable) ->
+                do
+                    state.say (Protocol.refused Encode.null -32700 "This is no message")
+                    go events state
+
+
+finish : State -> Task String ()
+finish { isEnding } =
+    if isEnding then
+        Task.succeed ()
+
+    else
+        Task.fail "The editor left without saying so"
+
+
+noticed : Notice -> State -> State
+noticed notice state =
+    case notice of
+        Opened { path, version, text } ->
+            { state | open = Dict.insert path { version = version, text = text } state.open, isOld = True }
+
+        Closed path ->
+            { state | open = Dict.remove path state.open, isOld = True }
+
+        Changed ->
+            { state | isOld = True }
+
+        Leaves ->
+            state
+
+        Other ->
+            state
+
+
+
+-- QUESTIONS
+
+
+asked : Value -> Question -> State -> Task String State
+asked id question state =
+    case question of
+        Begin unit ->
+            do
+                state.say (Protocol.answered id (Protocol.abilities unit))
+                Task.succeed { state | unit = unit }
+
+        End ->
+            do
+                state.say (Protocol.answered id Encode.null)
+                Task.succeed { state | isEnding = True }
+
+        NotKnown method ->
+            do
+                state.say (Protocol.refused id -32601 ("I do not know `" ++ method ++ "`"))
+                Task.succeed state
+
+        About path topic ->
+            do
+                now <-
+                    if needsAll topic || Dict.isEmpty state.known then
+                        fresh state
+
+                    else
+                        Task.succeed state
+                root <- rootOf now path
+                state.say
+                    (case answered now root path topic of
+                        Ok value ->
+                            Protocol.answered id value
+
+                        Err why ->
+                            Protocol.refused id -32803 why
+                    )
+                Task.succeed now
+
+
+{-| Whether the report has to be that of the texts as they are now. Completion looks at the module again itself, and layout only needs the text.
+-}
+needsAll : Topic -> Bool
+needsAll topic =
+    case topic of
+        Complete _ ->
+            False
+
+        Layout ->
+            False
+
+        _ ->
+            True
+
+
+answered : State -> String -> String -> Topic -> Result String Value
+answered { unit, open, known } root path topic =
+    case ( Dict.get path open, Dict.get root known ) of
+        ( Just { text }, Just (Ok { project, report }) ) ->
+            answer unit project report { path = path, text = text } topic
+
+        ( Nothing, _ ) ->
+            Err "This file is not open"
+
+        ( _, Just (Err why) ) ->
+            Err why
+
+        ( _, Nothing ) ->
+            Err "This project is not known yet"
+
+
+
+-- CHECKING
+
+
+{-| The state with a report of everything as it is now, after the editor heard what is new in it.
+-}
+fresh : State -> Task String State
+fresh state =
+    if state.isOld then
+        do
+            roots <- Task.sequence (List.map (rootOf state) (Dict.keys state.open))
+            found <- Task.sequence (List.map (checked state) (List.unique roots))
+            told <- tell state (List.concatMap (Tuple.second >> diagnosticsOf state.unit) found)
+            Task.succeed { state | known = Dict.fromList found, told = told, isOld = False }
+
+    else
+        Task.succeed state
+
+
+{-| The project that a file belongs to, by its directory. A file that is in none of its source directories, as one is that shows a mistake, is a program by itself.
+-}
+rootOf : State -> String -> Task x String
+rootOf state path =
+    do
+        around <- projectAround (Path.parent (Path.from path))
+        Task.succeed
+            (case around of
+                Just directory ->
+                    if List.any (\part -> String.startsWith (Path.toString (Path.join part directory) ++ "/") path) Command.Project.parts then
+                        Path.toString directory
+
+                    else
+                        path
+
+                Nothing ->
+                    path
+            )
+
+
+checked : State -> String -> Task x ( String, Known )
+checked { places, open, known } root =
+    let
+        earlier =
+            case Dict.get root known of
+                Just (Ok before) ->
+                    before.earlier
+
+                _ ->
+                    nothingYet
+
+        look project =
+            let
+                ( report, next ) =
+                    checkAfter earlier project
+            in
+            { project = project, report = report, earlier = next }
+    in
+    Command.Project.readWith places (Dict.map (\_ { text } -> Bytes.fromString text) open) (Path.from root)
+        |> Task.map look
+        |> Task.attempt
+        |> Task.map (Tuple.pair root)
+
+
+diagnosticsOf : Unit -> Known -> List { path : String, all : Value }
+diagnosticsOf unit known =
+    case known of
+        Ok { project, report } ->
+            diagnostics unit project report
+
+        Err _ ->
+            []
+
+
+{-| Tells the editor of each file that has something else to show than before. An open one is told each time it got another text, also that nothing is wrong with it.
+-}
+tell : State -> List { path : String, all : Value } -> Task String (Dict String String)
+tell state found =
+    let
+        new =
+            List.map (\{ path, all } -> ( path, messageFor path all )) found |> Dict.fromList
+
+        messageFor path all =
+            Protocol.notified "textDocument/publishDiagnostics"
+                (Encode.object
+                    ([ ( "uri", Encode.string (Protocol.uriOf path) ), ( "diagnostics", all ) ]
+                        ++ (Dict.get path state.open |> Maybe.map (\{ version } -> [ ( "version", Encode.int version ) ]) |> Maybe.withDefault [])
+                    )
+                )
+
+        -- What was told and is gone now, as its file is.
+        gone =
+            Dict.filter (\path _ -> not (Dict.member path new)) state.told |> Dict.map (\path _ -> messageFor path (Encode.list identity []))
+
+        isNew ( path, message ) =
+            case Dict.get path state.told of
+                Just before ->
+                    before /= message
+
+                Nothing ->
+                    Dict.member path state.open || message /= messageFor path (Encode.list identity [])
+    in
+    do
+        Task.forEach (Tuple.second >> state.say) (List.filter isNew (Dict.toList new ++ Dict.toList gone) |> List.sortBy Tuple.first)
+        Task.succeed new

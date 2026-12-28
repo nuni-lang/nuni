@@ -1,0 +1,119 @@
+module Editor.Protocol.Position exposing (Unit(..), Point, Lines, linesOf, pointAt, placeOf)
+
+{-| What does an editor call a place in a text?
+
+The compiler counts characters from the beginning. An editor says the line and how far it is into that, both from 0. How far is a question of what one counts: in `"😊" ++ x`, the `x` is character 7. But most editors keep their texts as UTF-16, where `😊` takes two units, and then it is 8.
+
+@docs Unit, Point, Lines, linesOf, pointAt, placeOf
+
+-}
+
+
+{-| What is counted within a line. Every editor knows the units of UTF-16, and some can count characters.
+-}
+type Unit
+    = Characters
+    | Utf16
+    deriving (Eq)
+
+
+{-| -}
+type alias Point =
+    { line : Int, character : Int }
+
+
+{-| The lines of a text, and at which character each begins.
+-}
+type alias Lines =
+    { texts : List String, starts : List Int }
+
+
+{-| -}
+linesOf : String -> Lines
+linesOf source =
+    let
+        texts =
+            String.split "\n" source
+
+        next text ( start, before ) =
+            ( start + String.length text + 1, start :: before )
+    in
+    { texts = texts, starts = List.foldl next ( 0, [] ) texts |> Tuple.second |> List.reverse }
+
+
+{-| -}
+pointAt : Unit -> Lines -> Int -> Point
+pointAt unit { texts, starts } place =
+    let
+        -- The last line that begins at this place or before it is in this half of the lines.
+        lineIn from to =
+            if to - from <= 1 then
+                from
+
+            else
+                let
+                    middle =
+                        (from + to) // 2
+                in
+                if startOf middle <= place then
+                    lineIn middle to
+
+                else
+                    lineIn from middle
+
+        startOf i =
+            List.get i starts |> Maybe.withDefault 0
+
+        line =
+            lineIn 0 (List.length starts)
+
+        inLine =
+            place - startOf line
+    in
+    { line = line
+    , character =
+        if unit == Characters then
+            inLine
+
+        else
+            List.get line texts |> Maybe.withDefault "" |> String.left inLine |> String.foldl (\c n -> n + widthOf c) 0
+    }
+
+
+{-| The place of a point. One that is behind the end of its line is at that end, and one below the text is at the end of the text.
+-}
+placeOf : Unit -> Lines -> Point -> Int
+placeOf unit { texts, starts } { line, character } =
+    let
+        -- How many characters there are in so many units.
+        within left count characters =
+            case characters of
+                [] ->
+                    count
+
+                first :: others ->
+                    if left < widthOf first then
+                        count
+
+                    else
+                        within (left - widthOf first) (count + 1) others
+    in
+    case ( List.get line texts, List.get line starts ) of
+        ( Just text, Just start ) ->
+            if unit == Characters then
+                start + min character (String.length text)
+
+            else
+                start + within character 0 (String.toList text)
+
+        _ ->
+            Maybe.map2 (\text start -> start + String.length text) (List.last texts) (List.last starts) |> Maybe.withDefault 0
+
+
+widthOf : Char -> Int
+widthOf c =
+    if Char.toCode c > 0xFFFF then
+        2
+
+    else
+        1

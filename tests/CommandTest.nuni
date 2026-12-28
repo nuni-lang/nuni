@@ -7,12 +7,9 @@ import Bytes
 import Command.Format exposing (answer, laidOut)
 import Command.Places exposing (places)
 import Command.Project
-import Env
 import Expect exposing (Expectation)
-import File
+import Files exposing (read, within, write)
 import Path exposing (Path)
-import Process
-import Random
 import Report exposing (Report(..), report)
 import Small
 import Source
@@ -105,33 +102,6 @@ files here =
                 ]
                 ()
             )
-
-
-{-| Does this with an empty directory, which is gone afterwards.
--}
-within : String -> (Path -> Task String a) -> Task String a
-within name use =
-    let
-        directory =
-            Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-" ++ name ++ "-" ++ String.fromInt (Random.int 0 1000000000))
-    in
-    Task.finally (Process.run "rm" [ "-r", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
-        (do
-            File.makeDirectory directory |> Task.mapError File.errorToString
-            use directory
-        )
-
-
-write : Path -> String -> Task String ()
-write path text =
-    do
-        File.makeDirectory (Path.parent path) |> Task.mapError File.errorToString
-        File.write path text |> Task.mapError File.errorToString
-
-
-read : Path -> Task String String
-read path =
-    File.read path |> Task.mapError File.errorToString
 
 
 

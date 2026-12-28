@@ -1,0 +1,335 @@
+module ServerTest exposing (server)
+
+{-| What an editor hears from `compiler lsp`, without an editor: the messages are a list, and so are the answers.
+
+What the answers are is tested in `EditorTest`. Here it is whether they arrive, with places as an editor counts them, and about the text that it has.
+
+-}
+
+import Bytes
+import Cell
+import Command.Server exposing (serve)
+import Editor.Protocol as Protocol
+import Editor.Protocol.Frame exposing (framed, messages)
+import Editor.Protocol.Position exposing (Unit(..), linesOf, placeOf, pointAt)
+import Expect exposing (Expectation)
+import Files exposing (read, within, write)
+import Json
+import Json.Encode as Encode exposing (Value)
+import Json.Value
+import Path exposing (Path)
+import Stream
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+{-| Something that the editor sends. `Asks` counts as the one question of its method, whose answer comes under its name.
+-}
+type Step
+    = Asks String (List ( String, Value ))
+    | Tells String (List ( String, Value ))
+
+
+stepText : Step -> String
+stepText step =
+    framed
+        (Encode.encode 0
+            (Encode.object
+                (case step of
+                    Asks method params ->
+                        [ ( "id", Encode.string method ), ( "method", Encode.string method ), ( "params", Encode.object params ) ]
+
+                    Tells method params ->
+                        [ ( "method", Encode.string method ), ( "params", Encode.object params ) ]
+                )
+            )
+        )
+
+
+{-| A question about a file at a line and a character, both from 0.
+-}
+at : String -> Path -> Int -> Int -> List ( String, Value ) -> Step
+at method file line character more =
+    Asks ("textDocument/" ++ method) ([ document file [], ( "position", point line character ) ] ++ more)
+
+
+point : Int -> Int -> Value
+point line character =
+    Encode.object [ ( "line", Encode.int line ), ( "character", Encode.int character ) ]
+
+
+document : Path -> List ( String, Value ) -> ( String, Value )
+document file more =
+    ( "textDocument", Encode.object (( "uri", Encode.string (uri file) ) :: more) )
+
+
+uri : Path -> String
+uri file =
+    Protocol.uriOf (Path.toString file)
+
+
+opens : Path -> String -> Step
+opens file text =
+    Tells "textDocument/didOpen" [ document file [ ( "version", Encode.int 1 ), ( "text", Encode.string text ) ] ]
+
+
+changes : Path -> Int -> String -> Step
+changes file version text =
+    Tells "textDocument/didChange" [ document file [ ( "version", Encode.int version ) ], ( "contentChanges", Encode.list (\one -> Encode.object [ ( "text", Encode.string one ) ]) [ text ] ) ]
+
+
+{-| Asks for something, so that all that was told before it has been checked.
+-}
+waits : Path -> Step
+waits file =
+    at "hover" file 0 0 []
+
+
+{-| All that the server says to an editor that sends this, and then leaves.
+-}
+hears : List ( String, Value ) -> List Step -> Task String (List Value)
+hears abilities steps =
+    let
+        all =
+            [ Asks "initialize" abilities ] ++ steps ++ [ Asks "shutdown" [], Tells "exit" [] ]
+    in
+    do
+        heard <- Cell.new Bytes.empty
+        serve (Stream.fromList (List.map (stepText >> Bytes.fromString) all)) (\text -> Cell.update (\before -> ( Bytes.append before (Bytes.fromString text), () )) heard)
+        bytes <- Cell.read heard
+        Task.succeed (messages bytes |> Tuple.second |> List.filterMap (Json.toValue >> Result.toMaybe))
+
+
+{-| What a path of names leads to in the answer to the question with this method. A number is the place in a list.
+-}
+answerTo : String -> List String -> List Value -> Maybe Value
+answerTo method names all =
+    List.find (\one -> Json.Value.get [ "id" ] one == Just (Encode.string method)) all |> Maybe.andThen (into names)
+
+
+into : List String -> Value -> Maybe Value
+into names value =
+    case names of
+        [] ->
+            Just value
+
+        name :: others ->
+            case ( String.toInt name, value ) of
+                ( Just i, Json.Value.List parts ) ->
+                    List.get i parts |> Maybe.andThen (into others)
+
+                _ ->
+                    Json.Value.get [ name ] value |> Maybe.andThen (into others)
+
+
+{-| The codes of what was told about a file, each time that something was.
+-}
+toldAbout : Path -> List Value -> List (List Int)
+toldAbout file all =
+    let
+        codes one =
+            if into [ "params", "uri" ] one == Just (Encode.string (uri file)) then
+                case into [ "params", "diagnostics" ] one of
+                    Just (Json.Value.List found) ->
+                        Just (List.filterMap (into [ "code" ]) found |> List.filterMap whole)
+
+                    _ ->
+                        Nothing
+
+            else
+                Nothing
+
+        whole value =
+            case value of
+                Json.Value.Int n ->
+                    Just n
+
+                _ ->
+                    Nothing
+    in
+    List.filterMap codes all
+
+
+{-| A test in a directory of its own, with these files.
+-}
+withFiles : String -> List ( String, String ) -> (Path -> Task String Expectation) -> Test
+withFiles name files act =
+    Test.task name <|
+        within "server" <|
+            \here ->
+                do
+                    Task.forEach (\( path, text ) -> write (Path.join path here) text) files
+                    act here
+
+
+a : String
+a =
+    "module A exposing (greet)\n\n\ngreet : String -> String\ngreet x =\n    x\n"
+
+
+b : String
+b =
+    "module B exposing (..)\n\nimport A exposing (greet)\n\n\nboth =\n    ( \"😊\", greet \"a\" )\n"
+
+
+manifest : ( String, String )
+manifest =
+    ( "nuni.toml", "[project]\nname = \"app\"\n" )
+
+
+server : Test
+server =
+    describe "Server"
+        [ withFiles "what is typed counts, and not what is on the disk" [ manifest, ( "src/A.nuni", a ), ( "src/B.nuni", b ) ] <|
+            \here ->
+                let
+                    fileA =
+                        Path.join "src/A.nuni" here
+
+                    fileB =
+                        Path.join "src/B.nuni" here
+                in
+                do
+                    all <-
+                        hears []
+                            [ opens fileA (String.replace "greet" "hello" a)
+                            , waits fileA
+                            , changes fileA 2 a
+                            , waits fileA
+                            , changes fileA 3 ("module A exposing (greet)\n\nimport B\n" ++ String.dropLeft 27 a)
+                            , waits fileA
+                            , Tells "textDocument/didClose" [ document fileA [] ]
+                            , opens fileB b
+                            , waits fileB
+                            ]
+                    Task.succeed
+                        (Expect.equal
+                            ( [ [], [], [ 2005 ], [] ], [ [ 3010, 3001 ], [], [ 2005 ], [] ] )
+                            ( toldAbout fileA all, toldAbout fileB all )
+                        )
+        , withFiles "places are counted in the units of UTF-16, or in characters" [ manifest, ( "src/A.nuni", a ), ( "src/B.nuni", b ) ] <|
+            \here ->
+                let
+                    fileB =
+                        Path.join "src/B.nuni" here
+
+                    asks character =
+                        [ opens fileB b, at "definition" fileB 6 character [], at "hover" fileB 6 character [] ]
+
+                    start =
+                        [ "result", "range", "start", "character" ]
+                in
+                do
+                    units <- hears [] (asks 12)
+                    characters <- hears [ ( "capabilities", Encode.object [ ( "general", Encode.object [ ( "positionEncodings", Encode.list Encode.string [ "utf-8", "utf-32", "utf-16" ] ) ] ) ] ) ] (asks 11)
+                    Task.succeed
+                        (Expect.equal
+                            [ Just (Encode.string (uri (Path.join "src/A.nuni" here))), Just (Encode.int 4), Just (Encode.int 12), Just (Encode.int 11), Just (Encode.string "utf-32") ]
+                            [ answerTo "textDocument/definition" [ "result", "uri" ] units
+                            , answerTo "textDocument/definition" [ "result", "range", "start", "line" ] units
+                            , answerTo "textDocument/hover" start units
+                            , answerTo "textDocument/hover" start characters
+                            , answerTo "initialize" [ "result", "capabilities", "positionEncoding" ] characters
+                            ]
+                        )
+        , withFiles "a test that nobody has saved yet, and one name in all files" [ manifest, ( "src/A.nuni", a ) ] <|
+            \here ->
+                let
+                    file =
+                        Path.join "tests/ATest.nuni" here
+                in
+                do
+                    all <-
+                        hears []
+                            [ opens file "module ATest exposing (hello)\n\nimport A\nimport Expect\nimport Test exposing (Test, test)\n\n\nhello : Test\nhello =\n    test \"hello\" (\\_ -> A.greet \"you\" |> Expect.equal 1)\n"
+                            , changes file 2 "module ATest exposing (hello)\n\nimport A\nimport Expect\nimport Test exposing (Test, test)\n\n\nhello : Test\nhello =\n    test \"hello\" (\\_ -> A.greet \"you\" |> Expect.equal \"you\")\n"
+                            , at "rename" file 9 28 [ ( "newName", Encode.string "welcome" ) ]
+                            ]
+                    let
+                        edits path =
+                            case answerTo "textDocument/rename" [ "result", "changes", uri path ] all of
+                                Just (Json.Value.List some) ->
+                                    List.length some
+
+                                _ ->
+                                    0
+                    Task.succeed (Expect.equal ( [ [] ], 3, 1 ) ( toldAbout file all, edits (Path.join "src/A.nuni" here), edits file ))
+        , withFiles "a package beside the project, with its text in the editor"
+            [ ( "app/nuni.toml", "[project]\nname = \"app\"\n\n[dependencies]\n\"me/csv\" = { path = \"../csv/x/..\", modules = { Csv = \"Table\" } }\n" )
+            , ( "app/src/A.nuni", "module A exposing (..)\n\nimport Table\n\n\nx =\n    Table.cell\n" )
+            , ( "csv/nuni.toml", "[project]\nname = \"me/csv\"\nexposed = [\"Csv\"]\n" )
+            , ( "csv/src/Csv.nuni", "module Csv exposing (cell)\n\n\ncell =\n    \"x\"\n" )
+            ] <|
+            \here ->
+                let
+                    file =
+                        Path.join "app/src/A.nuni" here
+
+                    csv =
+                        Path.join "csv/src/Csv.nuni" here
+                in
+                do
+                    text <- read file
+                    all <-
+                        hears []
+                            [ opens file text
+                            , at "definition" file 6 12 []
+                            , opens csv "module Csv exposing (cell)\n\n\ncell =\n    1 + \"x\"\n"
+                            , waits file
+                            ]
+                    Task.succeed
+                        (Expect.equal
+                            ( Just (Encode.string (uri csv)), [ [], [ 2006 ] ], [ 1 ] )
+                            ( answerTo "textDocument/definition" [ "result", "uri" ] all, toldAbout file all, List.map List.length (toldAbout csv all) )
+                        )
+        , withFiles "a file without a project, layout, and completion in half a program" [] <|
+            \here ->
+                let
+                    file =
+                        Path.join "Solo.nuni" here
+                in
+                do
+                    all <-
+                        hears []
+                            [ opens file "hello=42"
+                            , Asks "textDocument/formatting" [ document file [] ]
+                            , changes file 2 "hello = 42\n\n\nother = hel\n"
+                            , at "completion" file 3 11 []
+                            ]
+                    Task.succeed
+                        (Expect.equal
+                            [ Just (Encode.string "hello = 42\n"), Just (Encode.string "hello") ]
+                            [ answerTo "textDocument/formatting" [ "result", "0", "newText" ] all
+                            , answerTo "textDocument/completion" [ "result", "0", "label" ] all
+                            ]
+                        )
+        , withFiles "what is not known is refused, and what is no message too" [] <|
+            \here ->
+                do
+                    all <- hears [] [ Asks "textDocument/moniker" [], at "hover" (Path.join "A.nuni" here) 0 0 [], Tells "$/cancelRequest" [] ]
+                    Task.succeed (Expect.equal [ Just (Encode.int -32601), Just (Encode.int -32803) ] [ answerTo "textDocument/moniker" [ "error", "code" ] all, answerTo "textDocument/hover" [ "error", "code" ] all ])
+        , test "messages that come in pieces, or with a header that says nothing" <|
+            \_ ->
+                let
+                    ( rest, some ) =
+                        messages (Bytes.fromString ("bad header\r\n\r\n" ++ framed "é" ++ "Content-Type: x\r\ncontent-length: 2\r\n\r\nab" ++ "Content-Length: 5\r\n\r\nab"))
+                in
+                Expect.equal ( [ "é", "ab" ], [ "abcde" ] ) ( some, messages (Bytes.append rest (Bytes.fromString "cde")) |> Tuple.second )
+        , test "each place of a text, there and back" <|
+            \_ ->
+                let
+                    text =
+                        "a\n\n\"😊é\" b\n"
+
+                    lines =
+                        linesOf text
+
+                    places =
+                        List.range 0 (String.length text)
+                in
+                List.concatMap (\unit -> List.map (\place -> pointAt unit lines place |> placeOf unit lines) places) [ Characters, Utf16 ] |> Expect.equal (places ++ places)
+        , test "a point outside of the text" <|
+            \_ -> List.map (placeOf Utf16 (linesOf "ab\nc")) [ { line = 0, character = 9 }, { line = 7, character = 0 } ] |> Expect.equal [ 2, 4 ]
+        , test "a path with a blank, there and back" <|
+            \_ -> Protocol.uriOf "/a b/é.nuni" |> Protocol.pathOf |> Expect.equal (Just "/a b/é.nuni")
+        ]

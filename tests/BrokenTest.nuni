@@ -3,7 +3,7 @@ module BrokenTest exposing (broken)
 {-| Programs in the middle of being written: every word of one is taken out in turn, and the text ends behind each. An editor asks about all of them, so there has to be an answer, and each step has to live with what the one before it could not understand.
 -}
 
-import Compile
+import Compile exposing (Report)
 import Dict
 import Editor.Complete exposing (complete)
 import Expect
@@ -56,36 +56,36 @@ with text =
     Small.project [ ( "A", "module A exposing (Thing(..), greet)\ngreet : String -> String\ngreet x = x\ntype Thing = Wrap String | Other" ), ( "B", text ) ]
 
 
-{-| Checks this text, and asks for what can be written at a place in it.
+{-| Checks the module with this text, and asks for what can be written at a place in it. The others are as they were.
 -}
-survives : ( String, Int ) -> Bool
-survives ( text, place ) =
+survives : Report -> ( String, Int ) -> Bool
+survives before ( text, place ) =
     let
-        project =
-            with text
-
-        report =
-            Compile.check project
-
         home =
             { package = "p", name = "B" }
+
+        report =
+            Compile.again (with program) home text before
     in
-    Dict.member home report.facts && List.length (complete project report home text place) >= 0
+    Dict.member home report.facts && List.length (complete (with text) report home text place) >= 0
 
 
 broken : Test
 broken =
     let
+        before =
+            Compile.check (with program)
+
         spans =
             (Syntax.Parse.parse program).words |> List.map .span
     in
     describe "broken programs"
         [ test "the program itself is right" <|
-            \_ -> Compile.mistakes (Compile.check (with program)) |> List.concatMap Tuple.second |> List.map .message |> Expect.equal []
+            \_ -> Compile.mistakes before |> List.concatMap Tuple.second |> List.map .message |> Expect.equal []
         , test "without one of the words" <|
-            \_ -> List.map (\{ from, to } -> ( String.left from program ++ String.dropLeft to program, from )) spans |> List.all survives |> Expect.equal True
+            \_ -> List.map (\{ from, to } -> ( String.left from program ++ String.dropLeft to program, from )) spans |> List.all (survives before) |> Expect.equal True
         , test "up to one of the words" <|
-            \_ -> List.map (\{ to } -> ( String.left to program, to )) spans |> List.all survives |> Expect.equal True
+            \_ -> List.map (\{ to } -> ( String.left to program, to )) spans |> List.all (survives before) |> Expect.equal True
         , test "with a word twice" <|
-            \_ -> List.map (\{ from, to } -> ( String.left to program ++ " " ++ String.dropLeft from program, to )) spans |> List.all survives |> Expect.equal True
+            \_ -> List.map (\{ from, to } -> ( String.left to program ++ " " ++ String.dropLeft from program, to )) spans |> List.all (survives before) |> Expect.equal True
         ]
