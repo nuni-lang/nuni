@@ -14,7 +14,7 @@ import Syntax.Parse.Pattern exposing (isInPattern, pattern, patternTerm, startsP
 import Syntax.Parse.Term exposing (application)
 import Syntax.Parse.Type exposing (qualified)
 import Syntax.Reader as Reader exposing (Reader, block, fail, isAhead, isAtEnd, join, look, lookAfter, spanned, take, tellAt, unless)
-import Syntax.Rule exposing (isLower, lowerName, mark, several)
+import Syntax.Rule exposing (broken, isLower, lowerName, mark, several)
 import Syntax.Token as Token exposing (Mark(..), Token(..))
 
 
@@ -34,30 +34,21 @@ definition =
         if second == Just (Mark Colon) then
             do
                 above <- annotation
-                isThere <- join (\_ -> True)
-                below <- equationOf above.name isThere
+                isThere <- join ((==) (Lower Nothing above.name.text))
+                below <-
+                    if isThere then
+                        equation
+
+                    else
+                        broken NameMismatch
+                            ("The definition of `" ++ above.name.text ++ "` has to come right after its type")
+                            { span = above.name.span, name = above.name, parameters = [], body = Expression above.name.span Broken }
                 succeed { annotation = Just above, equation = below }
 
         else
             do
                 only <- equation
                 succeed { annotation = Nothing, equation = only }
-
-
-equationOf : Name -> Bool -> Reader Equation
-equationOf name isThere =
-    do
-        found <- look
-        case found of
-            Just (Lower Nothing text) ->
-                do
-                    unless (text == name.text) NameMismatch ("The type above is that of `" ++ name.text ++ "`, and not of `" ++ text ++ "`")
-                    equation
-
-            _ ->
-                do
-                    unless (isThere && found == Nothing) NameMismatch ("expected the definition of `" ++ name.text ++ "` after its type")
-                    succeed { span = name.span, name = name, parameters = [], body = Expression name.span Broken }
 
 
 {-| Annotation = lower ":" Qualified
@@ -99,15 +90,15 @@ equation =
 -- EXPRESSIONS
 
 
-{-| Expression = Statement | Application { operator Application } [ operator Statement ]
+{-| Expression = Open | Application { operator Application } [ operator Open ]
 
-What a statement ends with is an expression itself, which takes all operators that follow. So nothing can come after it.
+`if … else …` and others have no end of their own. The last part of them is an expression too, and takes all operators that follow. So nothing can come after them.
 
 -}
 expression : Reader Expression
 expression =
     do
-        found <- statement
+        found <- openEnded
         case found of
             Just only ->
                 succeed only
@@ -135,7 +126,7 @@ operators =
                 do
                     unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
                     ( span, _ ) <- spanned take
-                    found <- statement
+                    found <- openEnded
                     case found of
                         Just last ->
                             succeed [ ( { span = span, text = text }, last ) ]
@@ -150,10 +141,10 @@ operators =
                 succeed []
 
 
-{-| Statement = If | Case | Let | Lambda | Do, if there is one.
+{-| Open = If | Case | Let | Lambda | Do, if there is one.
 -}
-statement : Reader (Maybe Expression)
-statement =
+openEnded : Reader (Maybe Expression)
+openEnded =
     let
         one : Reader Form -> Reader (Maybe Expression)
         one form =
@@ -223,9 +214,16 @@ local : Reader Form
 local =
     do
         found <- bindings
-        mark In "expected `in`, or another definition at the column of the first one"
-        body <- expression
+        body <- letBody
         succeed (Syntax.Let found body)
+
+
+letBody : Reader Expression
+letBody =
+    do
+        mark In "expected `in`, or another definition at the column of the first one"
+        Reader.goOnAfterIn
+        expression
 
 
 {-| Bindings = "let" block of ( Definition | PatternTerm "=" Expression ). The first one has to be to the right of the word `let`.
@@ -236,7 +234,7 @@ bindings =
         at <- Reader.column
         take
         start <- Reader.column
-        unless (start > at) Syntax "The definitions of a `let` are further to the right than the word itself"
+        unless (start == Nothing || start > at) Syntax "The definitions of a `let` are further to the right than the word itself"
         found <- block startsPattern binding
         unless (not (List.isEmpty found)) Syntax "expected a definition"
         succeed found
@@ -307,7 +305,7 @@ A `let` with an `in` is an expression.
 step : Reader Step
 step =
     do
-        isBinding <- isAhead (Operator "<-") isInPattern
+        isBinding <- isAhead ((==) (Operator "<-")) isInPattern
         first <- look
         if isBinding then
             do
@@ -329,12 +327,7 @@ step =
                 next <- look
                 if next == Just (Mark In) then
                     do
-                        ( rest, body ) <-
-                            spanned
-                                (do
-                                    take
-                                    expression
-                                )
+                        ( rest, body ) <- spanned letBody
                         succeed (RunStep (Expression (Source.around span rest) (Syntax.Let found body)))
 
                 else
@@ -343,6 +336,8 @@ step =
         else
             do
                 found <- expression
+                next <- look
+                unless (next /= Just (Mark Equals)) Syntax "In a `do`, a definition stands below a `let`, and `name <- …` names what a step finds"
                 succeed (RunStep found)
 
 

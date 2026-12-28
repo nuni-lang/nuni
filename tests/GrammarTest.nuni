@@ -1,6 +1,7 @@
 module GrammarTest exposing (grammar)
 
 import Expect
+import Problem
 import Source
 import Syntax.Parse exposing (parse)
 import Test exposing (Test, describe, test)
@@ -30,10 +31,70 @@ rules name right wrong =
         ]
 
 
+{-| All mistakes, each as `line:column` and its number.
+-}
+mistakes : String -> List String -> Test
+mistakes source wanted =
+    test ("all mistakes of " ++ source) <|
+        \_ ->
+            let
+                { problems } =
+                    parse source
+            in
+            List.map
+                (\{ kind, span } ->
+                    let
+                        { line, column } =
+                            Source.position source span.from
+                    in
+                    String.fromInt line ++ ":" ++ String.fromInt column ++ " " ++ String.fromInt (Problem.code kind)
+                )
+                problems
+                |> Expect.equal wanted
+
+
 grammar : Test
 grammar =
     describe "the grammar"
-        [ rules "numbers, characters and texts"
+        [ rules "names that mean something in one place only"
+            [ "type=-1"
+            , "module=-1"
+            , "import=.name"
+            , "deriving=-1"
+            , "infix (Just x) = x"
+            , "infix left right = left"
+            , "infix=5"
+            , "infix left 5 (+) = add\nf = 1"
+            ]
+            [ ( "infix 1 2 (+) = add\nf = 1", "1:7" )
+            , ( "infix infix 3 (+) = add\nf = 1", "1:7" )
+            , ( "infix left 0x5 (+) = add\nf = 1", "1:12" )
+            , ( "infix left 10 (+) = add\nf = 1", "1:12" )
+            , ( "f : { where | x : Int }\nf = 1", "1:13" )
+            , ( "f = a => b", "1:7" )
+            , ( "g = (=>)", "1:6" )
+            , ( "import A exposing ((=>))\nf = 1", "1:21" )
+            , ( "module A exposing (..)\nmodule B exposing (..)\nx = 1", "2:1" )
+            ]
+        , rules "records without fields"
+            [ "type T = A {} | B"
+            , "type T = A { x : Int } | B"
+            , "f : { r | x : Int } -> {}\nf = 1"
+            , "f : Eq a =>-- c\n  a\nf = 1"
+            ]
+            [ ( "f = { r | }", "1:11" )
+            , ( "f : { r | } -> Int\nf = 1", "1:11" )
+            ]
+        , mistakes "f = if a then b\n_x = 1" [ "2:1 1001", "2:1 1011" ]
+        , mistakes "f =\n]\ng = )" [ "2:1 1001", "3:5 1001" ]
+        , mistakes "f : Int\ntype T = Bad ]\nh = 2" [ "2:1 1003", "2:14 1001" ]
+        , mistakes "{-\t\t-}\nf = 1" [ "1:3 1002" ]
+        , mistakes "f =\n\t1" [ "2:1 1002" ]
+        , mistakes "f = let a = 1 in\ng = )" [ "2:1 1001", "2:5 1001" ]
+        , mistakes "f = do\n    x <- let a = ]\n    g )\n    h" [ "2:18 1001", "3:7 1001" ]
+        , mistakes "f = let" [ "1:8 1001" ]
+        , mistakes "f = do\n    x = 2\n    y )" [ "2:7 1001", "3:7 1001" ]
+        , rules "numbers, characters and texts"
             [ "f = 1e+5"
             , "f = 1.5E-3"
             , "f = '\\''"
@@ -186,6 +247,7 @@ grammar =
             , "f : (Eq a, Ord b) => a\nf = 1"
             ]
             [ ( "f : ( )\nf = 1", "1:7" )
+            , ( "f : where -> Int\nf = 1", "1:5" )
             , ( "f : { r | }\nf = 1", "1:11" )
             , ( "f : (Int, Int,)\nf = 1", "1:15" )
             , ( "f : (Eq a) => a\nf = 1", "1:5" )
@@ -229,6 +291,8 @@ grammar =
             , "infix left 5 (+) = add\nf = 1"
             ]
             [ ( "{-| d -}\nmodule A exposing (..)\n\nf = 1", "2:1" )
+            , ( "{-| d -} f = 1", "1:10" )
+            , ( " f = 1", "1:2" )
             , ( "module A exposing (..)\n{-| d -}\n{-| e -}\n{-| g -}\nf = 1", "4:1" )
             , ( "module A exposing (..)\n{-| d -}", "2:9" )
             , ( "module A exposing (..)", "1:23" )

@@ -2,6 +2,9 @@ module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern, isInP
 
 {-| The rules for patterns, such as `Just n`.
 
+Between `case … of` and `->` a constructor takes what follows as its arguments. Before the `=` of a function, `f Just x = …` has two parameters, and one that has parts stands in parentheses: `f (Just x) = …`. So there are two rules, `pattern` for the
+first place and `patternTerm` for the second.
+
 @docs pattern, patternTerm, startsPattern, isInPattern
 
 -}
@@ -154,7 +157,8 @@ patternTerm =
         succeed (Pattern span form)
 
 
-{-| -}
+{-| Whether a pattern can begin with this word.
+-}
 startsPattern : Token -> Bool
 startsPattern token =
     case token of

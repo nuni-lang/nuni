@@ -7,7 +7,7 @@ module Command.Format exposing (run)
     compiler format --check …       tells which ones it would change
     compiler format -               from the standard input to the standard output
 
-The program ends with 1 if a file has a mistake in its syntax or would be changed, and with 2 if it was not asked for something it can do.
+The program ends with 1 if a file has a mistake in its syntax, or with `--check` if one would be changed, and with 2 if it was not asked for something it can do.
 
 @docs run
 
@@ -16,11 +16,15 @@ The program ends with 1 if a file has a mistake in its syntax or would be change
 import Console
 import Env
 import File exposing (Kind(..))
+import Bytes exposing (Bytes)
+import Command.Read
+import Syntax.Outline exposing (isAlike)
+import Syntax.Token exposing (Token(..))
 import Format exposing (format)
 import Path exposing (Path)
 import Problem
 import Process
-import Syntax.Parse exposing (parse)
+import Syntax.Parse exposing (File, parse)
 import Task exposing (Task)
 
 
@@ -62,51 +66,70 @@ run arguments =
         )
 
 
-{-| What became of a text.
+{-| What became of a file, with its text.
 -}
 type Outcome
-    = Same
+    = Same String
     | Changed String
     | Wrong String
 
 
-outcomeOf : String -> String -> Outcome
-outcomeOf name source =
-    let
-        file =
-            parse source
-    in
-    if List.isEmpty file.problems then
-        let
-            new =
-                format file
-        in
-        if new == source then
-            Same
+outcomeOf : String -> Bytes -> Outcome
+outcomeOf name bytes =
+    case Command.Read.text name bytes of
+        Err message ->
+            Wrong message
 
-        else
-            Changed new
+        Ok source ->
+            let
+                file =
+                    parse source
+            in
+            if List.isEmpty file.problems then
+                changed name file (format file)
+
+            else
+                Wrong (List.map (Problem.toString { path = name, source = source }) file.problems |> String.join "\n")
+
+
+{-| Reads the new text again before anybody writes it over the old one. If it does not say the same, the formatter is wrong, and the program of somebody else must not suffer from that.
+-}
+changed : String -> File -> String -> Outcome
+changed name old text =
+    if text == old.source then
+        Same text
 
     else
-        Wrong (List.map (Problem.toString { path = name, source = source }) file.problems |> String.join "\n")
+        let
+            new =
+                parse text
+
+            spelling { words } =
+                List.filter (\{ token } -> token /= Blank && token /= Return) words |> List.map .text |> String.concat
+        in
+        if List.isEmpty new.problems && isAlike old.tree new.tree && spelling old == spelling new then
+            Changed text
+
+        else
+            Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
 
 
 standardInput : Bool -> Task String ()
 standardInput isCheck =
     do
-        source <- Console.readAll
+        source <- Command.Read.standardInput
         case outcomeOf "<stdin>" source of
             Wrong message ->
                 do
                     Console.printError message
                     Process.exit 1
 
-            Same ->
+            Same text ->
                 if isCheck then
                     Task.succeed ()
 
                 else
-                    Console.write source
+                    Console.write text
 
             Changed new ->
                 if isCheck then
@@ -124,7 +147,7 @@ files : Bool -> List Path -> Task String ()
 files isCheck paths =
     do
         found <- Task.sequence (List.map below paths)
-        done <- Task.sequence (List.map (one isCheck) (List.concat found))
+        done <- Task.sequence (List.map (one isCheck) (List.unique (List.concat found)))
         if List.all identity done then
             Task.succeed ()
 
@@ -137,9 +160,9 @@ files isCheck paths =
 one : Bool -> Path -> Task String Bool
 one isCheck path =
     do
-        source <- File.read path |> explained
+        source <- Command.Read.file path
         case outcomeOf (Path.toString path) source of
-            Same ->
+            Same _ ->
                 Task.succeed True
 
             Wrong message ->

@@ -9,7 +9,8 @@ module Problem exposing (Problem, Kind(..), code, toString)
 import Source exposing (Span)
 
 
-{-| -}
+{-| The message has no `.` at its end, as `toString` puts it there.
+-}
 type alias Problem =
     { kind : Kind, span : Span, message : String }
 
@@ -28,6 +29,7 @@ type Kind
     | BadNumber
     | UnknownEscape
     | BadCharacter
+    | NotText
     | UnknownName
     | UnknownType
     | UnknownConstructor
@@ -98,6 +100,9 @@ describe kind =
 
         BadCharacter ->
             ( 1014, "BAD CHARACTER" )
+
+        NotText ->
+            ( 1019, "NOT UTF-8" )
 
         UnknownName ->
             ( 3001, "UNKNOWN NAME" )

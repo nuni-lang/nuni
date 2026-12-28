@@ -2,6 +2,8 @@ module Format.Expression exposing (definition, annotation, equation)
 
 {-| The gaps in a definition and in the expressions of it.
 
+An expression stays on one line, or each of its parts has some of its own: every function here asks this first, for its own node. The parts are asked again by themselves, so a short one stays on one line in a long one. The arguments of a call are the exception, as `Format.Group.following` explains.
+
 @docs definition, annotation, equation
 
 -}
@@ -32,22 +34,24 @@ definition place start written =
             equation place start written.equation
 
 
-{-| -}
+{-| The type begins beside the `:`, or below it if it has several lines.
+-}
 annotation : Place -> Gap -> Annotation -> List Piece
 annotation place start { span, type_ } =
     let
         inside =
-            item start.indent place
+            item start place
     in
     [ Next start, Next (beside inside start.indent) ] ++ qualified inside (value inside span start) type_
 
 
-{-| -}
+{-| The same for the body and its `=`.
+-}
 equation : Place -> Gap -> Equation -> List Piece
 equation place start { span, parameters, body } =
     let
         inside =
-            item start.indent place
+            item start place
     in
     Next start :: patterns inside start.indent parameters ++ Sign Token.Equals (beside inside start.indent) :: expression inside (value inside span start) body
 
@@ -88,7 +92,7 @@ expression place before ((Expression span form) as whole) =
             operators (expression place) place start span first others
 
         If _ _ _ ->
-            conditional place start (isLong place span) whole
+            conditional place start (hasLines place span) whole
 
         Case matched branches ->
             choice place start span matched branches
@@ -96,7 +100,7 @@ expression place before ((Expression span form) as whole) =
         Let definitions body ->
             let
                 gap =
-                    if isLong place span then
+                    if hasLines place span then
                         aligned (Lines 1) indent
 
                     else
@@ -143,7 +147,7 @@ call : Place -> Gap -> Expression -> List Expression -> List Piece
 call place start function arguments =
     let
         first =
-            if isBeside start && isLong place (expressionSpan function) then
+            if isBeside start && hasLines place (expressionSpan function) then
                 aligned (Lines 1) (deeper start.indent)
 
             else
@@ -211,7 +215,7 @@ question place start { from } asked =
             start.indent
 
         ( gap, after ) =
-            if isLong place { from = from, to = (expressionSpan asked).to } then
+            if hasLines place { from = from, to = (expressionSpan asked).to } then
                 ( below place (deeper indent), aligned (Lines 1) indent )
 
             else
@@ -226,7 +230,7 @@ choice place start span matched branches =
         branch gap ( wanted, body ) =
             let
                 inside =
-                    item gap.indent place
+                    item gap place
 
                 whole =
                     Source.around (patternSpan wanted) (expressionSpan body)
@@ -236,21 +240,12 @@ choice place start span matched branches =
     question place start span matched ++ List.concat (List.indexedMap (block place start span >> branch) branches)
 
 
-{-| The gaps before the items of a block: each has a line of its own, with a blank line between two. If all is on one line, it stays there.
+{-| The gaps before the items of a block. If all is on one line, it stays there.
 -}
 block : Place -> Gap -> Span -> Int -> Gap
 block place { indent } span index =
-    if isLong place span then
-        aligned
-            (Lines
-                (if index == 0 then
-                    1
-
-                 else
-                    2
-                )
-            )
-            (deeper indent)
+    if hasLines place span then
+        inBlock (deeper indent) index
 
     else
         beside place indent
@@ -267,7 +262,7 @@ bindings place start span definitions =
                     block place start span index
 
                 inside =
-                    item gap.indent place
+                    item gap place
             in
             case written of
                 Defined defining ->

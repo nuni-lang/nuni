@@ -1,14 +1,14 @@
-module Format.Group exposing (next, optional, following, listed, listedClosely, grouped, extended)
+module Format.Group exposing (next, optional, withFirst, following, listed, listedClosely, grouped, extended)
 
 {-| What types, patterns and expressions have in common: parts that follow each other, and brackets.
 
 A part is given as a function of the gap before it.
 
-@docs next, optional, following, listed, listedClosely, grouped, extended
+@docs next, optional, withFirst, following, listed, listedClosely, grouped, extended
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, isLong, touching)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, hasLines, touching)
 import Format.Written as Written
 import Source exposing (Span)
 
@@ -32,9 +32,21 @@ optional part a =
             []
 
 
+{-| Parts that begin alike, but for the first one: `= A | B | C`.
+-}
+withFirst : (a -> List b) -> (a -> List b) -> List a -> List b
+withFirst first other parts =
+    case parts of
+        one :: others ->
+            first one ++ List.concatMap other others
+
+        [] ->
+            []
+
+
 {-| Parts that stand beside each other, as the arguments of a function do. One that has several lines, or that began a line, gets a line of its own.
 
-`from` is where the part before them begins, or any place in it after its last line has begun.
+`from` is where the part before them ends, or any place on its last line. From its beginning, the lines of that part would count as well.
 
 -}
 following : Place -> Int -> Int -> List ( Span, Gap -> List Piece ) -> List Piece
@@ -81,7 +93,7 @@ inBrackets padding place start span parts =
             start.indent
 
         ( comma, close ) =
-            if isLong place span then
+            if hasLines place span then
                 ( closing place indent, closing place indent )
 
             else
@@ -108,10 +120,10 @@ grouped place start span ( inner, part ) =
         indent =
             start.indent
     in
-    if not (isLong place span) then
+    if not (hasLines place span) then
         Next start :: part (touching place (indent + 1)) ++ [ Next (touching place indent) ]
 
-    else if isLong place inner then
+    else if hasLines place inner then
         Next start :: part (touching place (indent + 1)) ++ [ Next (closing place indent) ]
 
     else
@@ -136,7 +148,7 @@ extended place start span parts =
             deeper indent
 
         ( ( bar, comma ), ( field, close ) ) =
-            if isLong place span then
+            if hasLines place span then
                 ( ( below place inner, closing place inner ), ( beside place (inner + 2), closing place indent ) )
 
             else
@@ -144,6 +156,6 @@ extended place start span parts =
     in
     List.concat
         [ [ Next start, Next (beside place indent) ]
-        , List.map2 (\sign part -> Next sign :: part field) (bar :: List.repeat (List.length parts - 1) comma) parts |> List.concat
+        , withFirst (\part -> Next bar :: part field) (\part -> Next comma :: part field) parts
         , [ Next close ]
         ]

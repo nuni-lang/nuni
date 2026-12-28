@@ -1,8 +1,10 @@
-module Syntax.Parse.Declaration exposing (declaration, infix)
+module Syntax.Parse.Declaration exposing (declaration, infix, saysWhatIs)
 
 {-| The rules for what a module declares: definitions, types, classes and instances.
 
-@docs declaration, infix
+Words such as `type` and `class` are ordinary names in the rest of a file, and also here if something is defined with that name: `type = 1`. So each rule looks at the word after them too.
+
+@docs declaration, infix, saysWhatIs
 
 -}
 
@@ -11,9 +13,9 @@ import Source exposing (Span)
 import State exposing (succeed)
 import Syntax exposing (..)
 import Syntax.Parse.Expression exposing (annotation, definition, equation)
-import Syntax.Parse.Type exposing (constraint, context, isVariable, startsType, typeTerm, type_)
-import Syntax.Reader as Reader exposing (Reader, block, isAtEnd, join, look, lookAfter, spanned, take, unless)
-import Syntax.Rule exposing (broken, isLower, lowerName, mark, operatorName, separated, several, taking, upperName)
+import Syntax.Parse.Type exposing (className, constraint, context, isVariable, startsType, typeTerm, type_)
+import Syntax.Reader as Reader exposing (Reader, block, isAtEnd, join, look, lookAfter, spanned, take, tellAt, unless)
+import Syntax.Rule exposing (broken, isLower, lowerName, mark, operatorName, separated, several, upperName)
 import Syntax.Token as Token exposing (Mark(..), Token(..))
 
 
@@ -23,7 +25,7 @@ declaration : Reader Declaration
 declaration =
     do
         before <- documentation
-        ( span, form ) <- spanned undocumented
+        ( span, form ) <- spanned declarationForm
         isDone <- isAtEnd
         unless isDone Syntax "I got stuck here: this does not continue the declaration"
         succeed { span = span, documentation = before, form = form }
@@ -38,26 +40,20 @@ documentation =
         if found == Just Documentation then
             do
                 ( span, _ ) <- spanned take
-                isAlone <- isAtEnd
-                unless isAlone Syntax "expected this on a line of its own, after what describes it"
                 isFollowed <- join (\token -> token /= Documentation)
-                unless isFollowed Syntax "expected the declaration that the comment above describes"
+                unless isFollowed Syntax "expected the declaration that this comment describes, on a line of its own"
                 succeed (Just span)
 
         else
             succeed Nothing
 
 
-undocumented : Reader DeclarationForm
-undocumented =
+declarationForm : Reader DeclarationForm
+declarationForm =
     do
         found <- look
         second <- lookAfter
-        let
-            -- `type = 1` and `type : Int` say what a value named `type` is.
-            isName =
-                second == Just (Mark Equals) || second == Just (Mark Colon)
-        case ( isName, found ) of
+        case ( saysWhatIs second, found ) of
             ( False, Just (Lower Nothing "type") ) ->
                 do
                     take
@@ -95,6 +91,18 @@ undocumented =
 
             _ ->
                 broken Syntax "expected a declaration, such as `name = …`" BrokenDeclaration
+
+
+{-| Whether the word after a name is `=` or `:`. Then this is a definition, also for a name such as `type`, which begins another declaration elsewhere.
+-}
+saysWhatIs : Maybe Token -> Bool
+saysWhatIs second =
+    case second of
+        Just token ->
+            Token.startsWith Equals token || token == Mark Colon
+
+        Nothing ->
+            False
 
 
 
@@ -164,22 +172,6 @@ deriving_ =
 
         else
             succeed Nothing
-
-
-className : Reader ClassName
-className =
-    do
-        found <- look
-        ( span, ( home, text ) ) <-
-            spanned
-                (case found of
-                    Just (Upper before name) ->
-                        taking ( before, name )
-
-                    _ ->
-                        broken Syntax "expected the name of a class, such as `Ord`" ( Nothing, "" )
-                )
-        succeed { span = span, home = home, text = text }
 
 
 
@@ -277,14 +269,20 @@ infix =
                 (do
                     take
                     side <- look
+                    unless (List.member side [ Just (Lower Nothing "left"), Just (Lower Nothing "right"), Just (Lower Nothing "non") ]) Syntax "expected `left`, `right` or `non`"
                     take
                     digit <- look
                     precedence <-
                         case digit of
                             Just (Number n) ->
                                 do
-                                    unless (n < 10) Syntax "expected a digit"
-                                    taking n
+                                    ( place, _ ) <- spanned take
+                                    if place.to - place.from > 1 then
+                                        tellAt place Syntax "This has to be one digit, `0` to `9`"
+
+                                    else
+                                        succeed ()
+                                    succeed n
 
                             _ ->
                                 broken Syntax "expected a digit, which says how tightly it binds" 0

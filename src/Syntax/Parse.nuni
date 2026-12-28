@@ -2,8 +2,7 @@ module Syntax.Parse exposing (File, parse)
 
 {-| Makes a tree of the words, by the grammar of chapter 3 of the specification.
 
-Each rule of the grammar is a function here, which looks at the next word to choose, and calls the functions of the rules it is made of: this is _recursive descent_. The rule stands above it in the notation of the
-specification, where `[ ]` is what may be missing, `{ }` what may be there several times, and a word in quotes stands for itself.
+Each rule of the grammar is a function here, which looks at the next word to choose, and calls the functions of the rules it is made of: this is _recursive descent_. The rule stands above it: `[ ]` is what may be missing, `{ }` what may be there several times, also never, and a word in quotes stands for itself.
 
 Here are the rules for a file. Those for declarations, types, patterns and expressions are in modules of their own, below this one, and `Syntax.Rule` has what they share.
 
@@ -16,8 +15,8 @@ Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and 
 import Problem exposing (Kind(..), Problem)
 import State exposing (succeed)
 import Syntax exposing (..)
-import Syntax.Parse.Declaration exposing (declaration, infix)
-import Syntax.Reader as Reader exposing (Reader, isAhead, isAtEnd, items, join, look, lookAfter, spanned, take, unless)
+import Syntax.Parse.Declaration exposing (declaration, infix, saysWhatIs)
+import Syntax.Reader as Reader exposing (Reader, isAhead, isAtEnd, items, join, look, lookAfter, spanned, take, tellAt, unless)
 import Syntax.Rule exposing (broken, lowerName, mark, moduleName, operatorName, separated, upperName, word)
 import Syntax.Token exposing (Mark(..), Token(..))
 import Syntax.Word as Word exposing (Word)
@@ -52,9 +51,16 @@ parse source =
 file : Reader Module
 file =
     do
-        isAtStart <- isAtEnd
-        unless isAtStart Indentation "expected this at the start of the line"
+        -- The first column is that of the items, so nothing there is seen before the first one begins.
+        startsAtFirstColumn <- isAtEnd
+        unless startsAtFirstColumn Indentation "expected this at the start of the line"
         headers <- items 1 (begins "module") header
+        case List.drop 1 headers of
+            second :: _ ->
+                tellAt second.span Syntax "A file has one header, and this is another one"
+
+            [] ->
+                succeed ()
         imports <- items 1 (begins "import") importing
         infixes <- items 1 isInfix infix
         declarations <- items 1 (succeed True) declaration
@@ -69,29 +75,27 @@ begins wanted =
     do
         first <- look
         second <- lookAfter
-        succeed (first == Just (Lower Nothing wanted) && second /= Just (Mark Equals) && second /= Just (Mark Colon))
+        succeed (first == Just (Lower Nothing wanted) && not (saysWhatIs second))
 
 
-{-| `infix left 5 (+) = add` says how an operator is read, and `infix left right = …` defines a function.
+{-| `infix left 5 (+) = add` says how an operator is read, and `infix left right = …` defines a function. The number tells them apart.
 -}
 isInfix : Reader Bool
 isInfix =
     do
-        isDeclaration <- begins "infix"
-        hasOperator <-
-            isAhead (Mark Open)
+        first <- look
+        hasNumber <-
+            isAhead
                 (\token ->
                     case token of
-                        Lower Nothing name ->
-                            List.member name [ "infix", "left", "right", "non" ]
-
                         Number _ ->
                             True
 
                         _ ->
                             False
                 )
-        succeed (isDeclaration && hasOperator)
+                (\token -> List.member token (List.map (Lower Nothing) [ "infix", "left", "right", "non" ]))
+        succeed (first == Just (Lower Nothing "infix") && hasNumber)
 
 
 {-| Header = "module" ModuleName "exposing" Exposing [ documentation ], where the last one begins a line.

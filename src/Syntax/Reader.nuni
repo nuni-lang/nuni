@@ -1,4 +1,4 @@
-module Syntax.Reader exposing (Reader, read, look, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, isAtEnd, column, fail, tellAt, unless)
+module Syntax.Reader exposing (Reader, read, look, lookWord, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless)
 
 {-| Reads words one after the other, and knows about layout and about mistakes, so that the grammar (`Syntax.Parse`) can speak of neither.
 
@@ -36,7 +36,7 @@ The lines of a `do` have an exception. `then`, `else`, `in` and a closing bracke
 A mistake does not end the reading. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
 as it would only be a consequence. So each branch, each definition and each declaration can have a mistake of its own.
 
-@docs Reader, read, look, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, isAtEnd, column, fail, tellAt, unless
+@docs Reader, read, look, lookWord, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless
 
 -}
 
@@ -85,6 +85,13 @@ look =
         succeed (seen reading |> Maybe.map .token)
 
 
+{-| The same with its place and its text.
+-}
+lookWord : Reader (Maybe Word)
+lookWord =
+    State.map seen get
+
+
 {-| The word after the next one, wherever it is.
 -}
 lookAfter : Reader (Maybe Token)
@@ -96,13 +103,13 @@ lookAfter =
 
 {-| Whether this comes before anything that is not of the wanted kind. `Just x <- y` is a line of its own kind in a `do`, and only the `<-` after the pattern says so.
 -}
-isAhead : Token -> (Token -> Bool) -> Reader Bool
-isAhead wanted isBefore =
+isAhead : (Token -> Bool) -> (Token -> Bool) -> Reader Bool
+isAhead isWanted isBefore =
     let
         search reading =
             case ( seen reading, reading.rest ) of
                 ( Just { token }, _ :: rest ) ->
-                    token == wanted || isBefore token && search { reading | rest = rest }
+                    isWanted token || isBefore token && search { reading | rest = rest }
 
                 _ ->
                     False
@@ -143,7 +150,7 @@ continues token =
             False
 
 
-{-| Takes the next word, if there is one to see. In a line of a `do`, the one after an `in` may be at the column of the line.
+{-| Takes the next word, if there is one to see.
 -}
 take : Reader ()
 take =
@@ -151,15 +158,7 @@ take =
         (\reading ->
             case ( seen reading, reading.rest ) of
                 ( Just word, _ :: rest ) ->
-                    let
-                        after =
-                            { reading | rest = rest, end = word.span.to }
-                    in
-                    if reading.isDo && word.token == Mark In && Maybe.map .column (List.head rest) == Just reading.indent then
-                        joined after
-
-                    else
-                        after
+                    { reading | rest = rest, end = word.span.to }
 
                 _ ->
                     reading
@@ -185,11 +184,11 @@ takeSign size =
         )
 
 
-{-| The column of the next word, whether it is seen or not.
+{-| The column of the next word, whether it is seen or not. There is none at the end of the file.
 -}
-column : Reader Int
+column : Reader (Maybe Int)
 column =
-    State.map (\{ rest } -> List.head rest |> Maybe.map .column |> Maybe.withDefault 1) get
+    State.map (\{ rest } -> List.head rest |> Maybe.map .column) get
 
 
 {-| Whether nothing is between the last word and the next one, and between that and the one after it. It tells `a -b` from `a - b` and `a-b`.
@@ -296,6 +295,26 @@ join isWanted =
                 succeed False
 
 
+{-| Goes on after an `in`, where a line of a `do` has one more exception: the next word may be at the column of the block too.
+
+    do
+        let
+            a = 1
+        in
+        f a
+
+-}
+goOnAfterIn : Reader ()
+goOnAfterIn =
+    do
+        { isDo, isLost } <- get
+        if isDo && not isLost then
+            State.map (\_ -> ()) (join (\_ -> True))
+
+        else
+            succeed ()
+
+
 joined : Reading -> Reading
 joined reading =
     { reading | start = List.head reading.rest |> Maybe.map (\word -> word.span.from) |> Maybe.withDefault reading.start }
@@ -308,7 +327,7 @@ fail kind message =
     change
         (\reading ->
             let
-                span =
+                place =
                     case reading.rest of
                         word :: _ ->
                             word.span
@@ -319,13 +338,21 @@ fail kind message =
                 problem =
                     case List.head reading.rest |> Maybe.map .token of
                         Just (Unreadable found) ->
-                            found
+                            -- A bad name can begin the next item, and has nothing to do with what is missing before it.
+                            if found.kind == BadName && seen reading == Nothing then
+                                { kind = kind, span = place, message = message }
+
+                            else
+                                found
 
                         _ ->
-                            { kind = kind, span = span, message = message }
+                            { kind = kind, span = place, message = message }
+
+                -- If an item ends too early, that is told at the first word of the next one. That this begins no item either is a consequence.
+                isConsequence =
+                    problem.kind /= BadName && Maybe.map .span (List.head reading.problems) == Just problem.span
             in
-            -- A word that begins an item and is unreadable is met twice: at the end of the item before it, and as the first word of its own.
-            if reading.isLost || Maybe.map .span (List.head reading.problems) == Just problem.span then
+            if reading.isLost || isConsequence then
                 skip { reading | isLost = True }
 
             else

@@ -1,6 +1,6 @@
 module Format.Declaration exposing (declaration)
 
-{-| The gaps in what a module declares.
+{-| The gaps in what a module declares. A union has a line for each constructor, or all on one, and the methods of a class always have lines of their own.
 
 @docs declaration
 
@@ -8,7 +8,7 @@ module Format.Declaration exposing (declaration)
 
 import Format.Expression exposing (definition, equation)
 import Format.Gap exposing (..)
-import Format.Group exposing (following, listedClosely, next, optional)
+import Format.Group exposing (following, listedClosely, next, optional, withFirst)
 import Format.Type exposing (constraint, context)
 import Source exposing (Span)
 import Syntax exposing (..)
@@ -20,31 +20,31 @@ import Syntax.Token as Token
 declaration : Place -> Gap -> Declaration -> List Piece
 declaration place start { span, documentation, form } =
     let
-        undocumented gap =
+        withoutComment gap =
             case form of
                 Define written ->
                     definition place gap written
 
                 DeclareAlias written ->
-                    alias_ (item 0 place) gap span written
+                    alias_ (item gap place) gap span written
 
                 DeclareUnion written ->
-                    union (item 0 place) gap span written
+                    union (item gap place) gap span written
 
                 DeclareClass written ->
-                    class_ (item 0 place) gap written
+                    class_ (item gap place) gap written
 
                 DeclareInstance written ->
-                    instance_ (item 0 place) gap written
+                    instance_ (item gap place) gap written
 
                 BrokenDeclaration ->
                     []
     in
     if documentation == Nothing then
-        undocumented start
+        withoutComment start
 
     else
-        Next start :: undocumented (aligned (Lines 1) 0)
+        Next start :: withoutComment (aligned (Lines 1) 0)
 
 
 alias_ : Place -> Gap -> Span -> Alias -> List Piece
@@ -76,7 +76,7 @@ union place start span { parameters, constructors, deriving } =
     List.concat
         [ [ Next start, space ]
         , List.map (\_ -> space) parameters
-        , List.concat (List.map2 constructor (Sign Token.Equals :: List.map (\_ -> Next) constructors) constructors)
+        , withFirst (constructor (Sign Token.Equals)) (constructor Next) constructors
         , optional derived deriving
         ]
 
@@ -120,21 +120,4 @@ methods place method written =
         []
 
     else
-        Next (beside place 0)
-            :: List.concat
-                (List.indexedMap
-                    (\index one ->
-                        method
-                            (aligned
-                                (if index == 0 then
-                                    Lines 1
-
-                                 else
-                                    Lines 2
-                                )
-                                4
-                            )
-                            one
-                    )
-                    written
-                )
+        Next (beside place 0) :: List.concat (List.indexedMap (inBlock 4 >> method) written)

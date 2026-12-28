@@ -1,8 +1,8 @@
-module Syntax.Token exposing (Mark(..), Token(..), signs, spelling, unreadable)
+module Syntax.Token exposing (Mark(..), Token(..), reserved, signs, spelling, startsWith, unreadable)
 
 {-| What a word of the language can be.
 
-@docs Token, Mark, signs, spelling, unreadable
+@docs Token, Mark, reserved, signs, spelling, startsWith, unreadable
 
 -}
 
@@ -45,6 +45,39 @@ unreadable kind span message =
     Unreadable { kind = kind, span = span, message = message }
 
 
+{-| The names that are none, as an expression is built of them. A field may have such a name all the same.
+-}
+reserved : String -> Maybe Mark
+reserved name =
+    case name of
+        "if" ->
+            Just If
+
+        "then" ->
+            Just Then
+
+        "else" ->
+            Just Else
+
+        "case" ->
+            Just Case
+
+        "of" ->
+            Just Of
+
+        "let" ->
+            Just Let
+
+        "in" ->
+            Just In
+
+        "do" ->
+            Just Do
+
+        _ ->
+            Nothing
+
+
 {-| What a row of signs is, such as `=` or `|>`.
 -}
 signs : String -> Token
@@ -58,6 +91,9 @@ signs text =
 
         "->" ->
             Mark Arrow
+
+        "=>" ->
+            Mark DoubleArrow
 
         ":" ->
             Mark Colon
@@ -83,6 +119,7 @@ type Mark
     | Equals
     | Bar
     | Arrow
+    | DoubleArrow
     | Colon
     | Dot
     | Comma
@@ -109,3 +146,15 @@ spelling mark =
 
         _ ->
             Nothing
+
+
+{-| Whether a word is this mark or begins with it, as `=-` does in `x=-1`.
+-}
+startsWith : Mark -> Token -> Bool
+startsWith mark token =
+    case ( token, spelling mark ) of
+        ( Operator text, Just sign ) ->
+            String.startsWith sign text
+
+        _ ->
+            token == Mark mark

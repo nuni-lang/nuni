@@ -14,7 +14,7 @@ A word is as long as it can be: `->` is one, and so is `|>`. Which word it is on
 
 import Problem exposing (Kind(..))
 import Source exposing (Span)
-import Syntax.Token exposing (Mark(..), Token(..), signs, unreadable)
+import Syntax.Token exposing (Mark(..), Token(..), reserved, signs, unreadable)
 import Syntax.Word.Character exposing (count, isBlank, isCapital, isInName, isOperator, isSmall)
 import Syntax.Word.Literal as Literal
 
@@ -105,13 +105,10 @@ touchesNext { token, touches } =
 columnAfter : Token -> Int -> String -> Int
 columnAfter token column text =
     let
-        isBetween =
-            token == Blank || token == Return
-
         skipsReturns =
-            isBetween || String.startsWith "\"\"\"" text
+            token == Blank || token == Return || String.startsWith "\"\"\"" text
     in
-    if isBetween || String.contains "\n" text || skipsReturns then
+    if String.contains "\n" text || skipsReturns then
         String.foldl
             (\c before ->
                 if c == '\n' then
@@ -219,37 +216,6 @@ lower home text =
             ( Lower home name, size )
 
 
-reserved : String -> Maybe Mark
-reserved name =
-    case name of
-        "if" ->
-            Just If
-
-        "then" ->
-            Just Then
-
-        "else" ->
-            Just Else
-
-        "case" ->
-            Just Case
-
-        "of" ->
-            Just Of
-
-        "let" ->
-            Just Let
-
-        "in" ->
-            Just In
-
-        "do" ->
-            Just Do
-
-        _ ->
-            Nothing
-
-
 {-| A name with a capital letter, or a longer one that starts with it. `before` has the names in front, the last one first: `[ "Decode", "Json" ]` for `Json.Decode.string` at `string`.
 -}
 upper : List String -> String -> ( Token, Int )
@@ -310,7 +276,17 @@ comment kind text depth size =
     else
         case String.uncons text of
             Just ( '\t', rest ) ->
-                comment (unreadable Tab { from = size, to = size + 1 } "There is a tab in this comment, and I only know spaces") rest depth (size + 1)
+                let
+                    -- The first one is told.
+                    wrongKind =
+                        case kind of
+                            Unreadable _ ->
+                                kind
+
+                            _ ->
+                                unreadable Tab { from = size, to = size + 1 } "There is a tab in this comment, and I only know spaces"
+                in
+                comment wrongKind rest depth (size + 1)
 
             Just ( _, rest ) ->
                 comment kind rest depth (size + 1)
@@ -329,7 +305,7 @@ operator : String -> ( Token, Int )
 operator row =
     let
         size =
-            List.find (\mark -> String.startsWith (mark ++ "--") row) [ "=", "->", "|", ":", ".." ]
+            List.find (\mark -> String.startsWith (mark ++ "--") row) [ "=", "->", "=>", "|", ":", ".." ]
                 |> Maybe.withDefault row
                 |> String.length
     in

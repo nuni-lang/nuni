@@ -40,25 +40,25 @@ isBlank c =
 -}
 isSmall : Char -> Bool
 isSmall c =
-    Char.isLower c || isForeign c && Letter.isSmall c
+    Char.isLower c || isBeyondAscii c && Letter.isSmall c
 
 
 {-| Whether it begins the name of a type, a constructor or a module.
 -}
 isCapital : Char -> Bool
 isCapital c =
-    Char.isUpper c || isForeign c && Letter.isCapital c
+    Char.isUpper c || isBeyondAscii c && Letter.isCapital c
 
 
 {-| Whether it can come later in a name.
 -}
 isInName : Char -> Bool
 isInName c =
-    Char.isAlphaNum c || c == '_' || isForeign c && Letter.isLetter c
+    Char.isAlphaNum c || c == '_' || isBeyondAscii c && Letter.isLetter c
 
 
-isForeign : Char -> Bool
-isForeign c =
+isBeyondAscii : Char -> Bool
+isBeyondAscii c =
     Char.toCode c > 127
 
 

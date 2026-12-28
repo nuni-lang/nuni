@@ -10,7 +10,22 @@ import Test exposing (Test, describe, test)
 -}
 becomes : String -> String -> Test
 becomes given wanted =
-    test (String.left 30 given) <| \_ -> List.map (parse >> format) [ given, wanted ] |> Expect.equal [ wanted, wanted ]
+    test (String.left 30 given) <|
+        \_ ->
+            let
+                files =
+                    List.map parse [ given, wanted ]
+            in
+            if List.all (.problems >> List.isEmpty) files then
+                List.map format files |> Expect.equal [ wanted, wanted ]
+
+            else
+                Expect.fail "This has a mistake in its syntax"
+
+
+stays : String -> Test
+stays given =
+    becomes given given
 
 
 layout : Test
@@ -527,6 +542,154 @@ y =
         + b
         * c
         + d
+"""
+            ]
+        , describe "comments between declarations"
+            [ stays """module A exposing (..)
+
+-- c
+
+
+x = 1
+"""
+            , stays """x = 1
+
+
+
+-- c
+
+
+y = 2
+"""
+            ]
+        , describe "a function without a name begins beside the operator"
+            [ becomes """f =
+  a
+   |> \\x ->
+    b
+""" """f =
+    a
+        |> \\x ->
+            b
+"""
+            ]
+        , describe "a blank line after a comment"
+            [ becomes """x = [ -- keep
+
+ 1 ]
+""" """x =
+    [ -- keep
+      1
+    ]
+"""
+            , becomes """x = [1, -- keep
+
+
+ 2]
+""" """x =
+    [ 1
+    , -- keep
+      2
+    ]
+"""
+            ]
+        , describe "a text or a comment ends too far to the left"
+            [ becomes """x = do
+  send \"\"\"a
+    \"\"\" b c
+""" """x =
+    do
+        send \"\"\"a
+    \"\"\"
+            b c
+"""
+            , becomes """x = do
+  send \"\"\"a
+      \"\"\" b c
+""" """x =
+    do
+        send \"\"\"a
+      \"\"\" b c
+"""
+            , becomes """x = do
+  send (\"\"\"a
+\"\"\")
+""" """x =
+    do
+        send
+            (
+                \"\"\"a
+\"\"\"
+            )
+"""
+            , becomes """x = do
+  f {- a
+   -} b
+""" """x =
+    do
+        f {- a
+   -}
+            b
+"""
+            , becomes """x=let a=\"\"\"a
+   \"\"\" ++ b in a
+""" """x =
+    let
+        a =
+            \"\"\"a
+   \"\"\"
+                ++ b
+    in
+    a
+"""
+            , stays """x =
+    do
+        send \"\"\"a
+     \"\"\" b
+"""
+            , stays """x =
+    f \"\"\"a
+\"\"\" b
+"""
+            ]
+        , describe "a comment in the declaration of an operator"
+            [ becomes """infix left -- a
+ 5 (+) = add
+
+f = 1
+""" """infix left -- a
+    5 (+) = add
+
+
+f = 1
+"""
+            ]
+        , describe "a field may have the name of a word"
+            [ stays """x = { do = -1 }
+"""
+            , becomes """x={do=-1}
+""" """x = { do = -1 }
+"""
+            , becomes """x=.do
+""" """x = .do
+"""
+            , becomes """f=\\r->.do
+""" """f = \\r -> .do
+"""
+            , stays """f =
+    do
+        r.in
+        next
+"""
+            , stays """f =
+    do
+        x <- r.in
+        next
+"""
+            ]
+        , describe "only names records and parentheses have fields"
+            [ becomes """x=f [1].y a.y (a).y {y=1}.y
+""" """x = f [ 1 ] .y a.y (a).y { y = 1 }.y
 """
             ]
         ]

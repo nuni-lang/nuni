@@ -93,14 +93,10 @@ decimal text =
     else if size > whole then
         case String.toFloat digits of
             Just float ->
-                if isInfinite float then
-                    wrong 0 "This number is too large: the largest `Float` is about 1.8e308"
-
-                else
-                    ( Fraction float, size )
+                ( Fraction float, size )
 
             Nothing ->
-                wrong 0 "This is no number"
+                wrong 0 "This number is too large: the largest `Float` is about 1.8e308"
 
     else
         case String.toInt digits of
@@ -112,7 +108,7 @@ decimal text =
                     ( Smallest, size )
 
                 else
-                    wrong 0 "This number is too large for an `Int`, which has 64 bits. A `Float` has a dot, as in `1.0e20`"
+                    wrong 0 "This number is too large for an `Int`, which has 64 bits. A `Float` can be larger, and is written `1.0e20`"
 
 
 {-| The digits are the bits of an `Int`, so the largest one is -1.
@@ -240,7 +236,7 @@ content quote text =
         unknown at =
             { kind = UnknownEscape
             , span = { from = at, to = at + 2 }
-            , message = "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}` with 4 to 6 hexadecimal digits"
+            , message = "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits"
             }
     in
     read "" width Nothing (String.dropLeft width text)

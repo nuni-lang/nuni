@@ -18,7 +18,7 @@ One that binds tighter, such as `&&` here, only begins a line if it did so befor
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, isLong)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, hasLines)
 import Format.Written as Written
 import Source exposing (Span)
 import Syntax exposing (Expression(..), Form(..), Name, expressionSpan)
@@ -30,46 +30,22 @@ import Syntax.Operator exposing (strength)
 operators : (Gap -> Expression -> List Piece) -> Place -> Gap -> Span -> Expression -> List ( Name, Expression ) -> List Piece
 operators expression place start span first others =
     let
-        ( argument, rest ) =
-            untilApply others
+        ( beforeApply, rest ) =
+            List.span (\( { text }, _ ) -> text /= "<|") others
 
         chained =
-            if isLong place span then
-                chain expression place start first argument
+            if hasLines place span then
+                chain expression place start first beforeApply
 
             else
-                expression start first ++ List.concatMap (\( _, operand ) -> Next (beside place start.indent) :: expression (beside place start.indent) operand) argument
+                expression start first ++ List.concatMap (\( _, operand ) -> Next (beside place start.indent) :: expression (beside place start.indent) operand) beforeApply
     in
     case rest of
+        ( _, argument ) :: more ->
+            chained ++ Next (beside place start.indent) :: operators expression place (Format.Gap.value place span start) span argument more
+
         [] ->
             chained
-
-        ( _, next ) :: more ->
-            let
-                gap =
-                    if isLong place span then
-                        below place (deeper start.indent)
-
-                    else
-                        beside place start.indent
-            in
-            chained ++ Next (beside place start.indent) :: operators expression place gap span next more
-
-
-{-| What is before the first `<|`, and the rest from there.
--}
-untilApply : List ( Name, Expression ) -> ( List ( Name, Expression ), List ( Name, Expression ) )
-untilApply others =
-    case others of
-        (( { text }, _ ) as next) :: rest ->
-            if text == "<|" then
-                ( [], others )
-
-            else
-                Tuple.mapFirst ((::) next) (untilApply rest)
-
-        [] ->
-            ( [], [] )
 
 
 {-| A row without `<|`, on several lines.
@@ -122,7 +98,7 @@ afterOperator place inner operator (Expression span form) =
                     Written.isSplit operator.to span.to place.written
 
                 _ ->
-                    isLong place span
+                    hasLines place span
     in
     if isBelow then
         below place (inner + 4)
@@ -131,7 +107,7 @@ afterOperator place inner operator (Expression span form) =
         beside place inner
 
 
-{-| The library gives `|>` the precedence of `<|`, but the two are not alike here.
+{-| How tightly it binds. An operator that nobody has defined is a mistake that is told later, and the file is laid out all the same: 4 is in the middle.
 -}
 tightness : String -> Int
 tightness operator =

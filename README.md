@@ -28,7 +28,9 @@ A thin slice through everything: from a file to a program that runs.
 
 It knows one module `Main`, functions, whole numbers, texts, types with constructors, `if`, `case`, `let` for values, operators, type annotations, and definitions that work for every type.
 
-It does not know, and says so: other modules and the library (but `String.fromInt`), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
+Of the first part, from the text to `Syntax`, it knows everything: it reads the whole language, and lays out any file.
+
+The later parts do not know, and say so: other modules and the library (but `String.fromInt`), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
 types whose constructors have no parts. It has no optimizations.
 
 ## Using it
@@ -39,14 +41,23 @@ It needs the runtime in C, which it looks for in a clone of `nuni` beside this d
 nuni build                                  # makes .nuni/Main with the nuni of today
 .nuni/Main check FILE                       # says what is wrong
 .nuni/Main build FILE OUT                   # makes a program
+.nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 ```
 
 ## Tests
 
 ```sh
 nuni test                                   # each part by itself
-python3 tests/compare.py NUNI .nuni/Main    # against the compiler in Rust
+python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
+python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
+
+# Against the compiler in Rust:
+python3 tests/compare.py NUNI .nuni/Main            # programs, and programs with mistakes
+python3 tests/trees.py NUNI .nuni/Main FILE…        # the tree of each file, or its first mistake
+python3 tests/formats.py NUNI .nuni/Main FILE…      # how it lays out each file
 ```
+
+`trees.py` and `formats.py` take any files of nuni, such as those in the repository `nuni` and in the packages. `tests/on_purpose.py` lists the few that differ, and why.
 
 `tests/programs` are programs, which have to print what is in the file `.txt` beside them, and to end as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
 find the same ones. If they differ and this one is right, the file says why.

@@ -99,7 +99,8 @@ type alias Declaration =
     { span : Span, documentation : Maybe Span, form : DeclarationForm }
 
 
-{-| -}
+{-| `BrokenDeclaration` stands where a mistake was told, as `Broken` and others do further down. So the rest of the file is still a tree, and is checked.
+-}
 type DeclarationForm
     = Define Definition
     | DeclareUnion Union
@@ -139,7 +140,8 @@ type alias Deriving =
     { span : Span, classes : List ClassName }
 
 
-{-| -}
+{-| One of the `A Int | B` of a union. The span begins at its name, and not at the `|`.
+-}
 type alias Constructor =
     { span : Span, name : Name, fields : List Type }
 
@@ -186,7 +188,8 @@ type Side
 -- EXPRESSIONS
 
 
-{-| -}
+{-| Where it is, and what it is. The two are apart, as nearly everybody asks for only one of them.
+-}
 type Expression
     = Expression Span Form
 
@@ -246,7 +249,8 @@ type Field
     | Shared Name
 
 
-{-| -}
+{-| As with expressions, where it is and what it is.
+-}
 type Pattern
     = Pattern Span PatternForm
 
@@ -298,7 +302,8 @@ type alias ClassName =
     { span : Span, home : Maybe String, text : String }
 
 
-{-| -}
+{-| As with expressions, where it is and what it is.
+-}
 type Type
     = Type Span TypeForm
 
@@ -320,19 +325,22 @@ type TypeForm
 -- SPANS
 
 
-{-| -}
+{-| From its first word to the end of its last one. Parentheses around it are an expression of their own.
+-}
 expressionSpan : Expression -> Span
 expressionSpan (Expression span _) =
     span
 
 
-{-| -}
+{-| The same for a pattern.
+-}
 patternSpan : Pattern -> Span
 patternSpan (Pattern span _) =
     span
 
 
-{-| -}
+{-| The same for a type.
+-}
 typeSpan : Type -> Span
 typeSpan (Type span _) =
     span

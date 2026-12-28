@@ -1,7 +1,7 @@
 module Format.Gap exposing
     ( Gap, Distance(..), Piece(..)
-    , Place, top, item, line, isLong
-    , beside, touching, below, closing, aligned, value, deeper, enter, isBeside
+    , Place, top, item, line, hasLines
+    , beside, touching, below, closing, aligned, inBlock, value, deeper, enter, isBeside
     )
 
 {-| What is between two words.
@@ -16,12 +16,12 @@ The formatter goes through the tree and gives the gap before each word, in the o
 
 # Where it is
 
-@docs Place, top, item, line, isLong
+@docs Place, top, item, line, hasLines
 
 
 # Making gaps
 
-@docs beside, touching, below, closing, aligned, value, deeper, enter, isBeside
+@docs beside, touching, below, closing, aligned, inBlock, value, deeper, enter, isBeside
 
 -}
 
@@ -36,10 +36,10 @@ import Syntax.Token exposing (Mark)
 
 {-| `indent` is how many spaces a new line begins with. A gap on the same line has it as well, as a comment may end the line there. It is also what the lines of the part that comes after it are measured from.
 
-`least` is the smallest indentation that does not change the meaning. It is seldom more than `indent`, as in
+`least` is the smallest indentation that a new line can have, as one further to the left would begin another item. It is seldom more than `indent`. Here the `x` has the indentation 0 of the definition, but a comment pushes it to a new line, where it needs 4:
 
     f
-        -- a comment, which has to be to the right of `f`
+        -- a comment
         x =
         1
 
@@ -58,7 +58,9 @@ type Distance
     | AfterHeader Int
 
 
-{-| A word with the gap before it. An `=` or `->` is named, as it may be a part of a word: `x=-1` has the words `x`, `=-` and `1`.
+{-| A word with the gap before it. The tree gives one for each word that the grammar takes, in the order of the file, and none for a comment. Nothing else says which word a gap belongs to.
+
+A `Sign` is an `=` or `->`, which may be only the beginning of a word in the file: `x=-1` has the words `x`, `=-` and `1`, and the grammar takes the `=` and the `-` by themselves.
 -}
 type Piece
     = Next Gap
@@ -82,11 +84,22 @@ top written =
     { written = written, least = 0, closing = 0 }
 
 
-{-| Within a definition or a branch that begins at this indentation.
+{-| Within a definition or a branch that comes after this gap.
+
+One that goes on in a line, as in `let a = 1 in a`, begins at a column that is not known here. So there is no indentation for its lines: they have to be one, or `Format.Write` would tell.
+
 -}
-item : Int -> Place -> Place
-item indent place =
-    { place | least = indent + 4, closing = indent + 4 }
+item : Gap -> Place -> Place
+item gap place =
+    let
+        least =
+            if isBeside gap then
+                1000
+
+            else
+                gap.indent + 4
+    in
+    { place | least = least, closing = least }
 
 
 {-| Within a line of a `do`.
@@ -96,10 +109,10 @@ line indent place =
     { place | least = indent + 4, closing = indent }
 
 
-{-| Whether this has several lines.
+{-| Whether this has several lines. How long a line is does not matter.
 -}
-isLong : Place -> Span -> Bool
-isLong { written } { from, to } =
+hasLines : Place -> Span -> Bool
+hasLines { written } { from, to } =
     Written.isSplit from to written
 
 
@@ -142,11 +155,27 @@ aligned distance indent =
     { distance = distance, indent = indent, least = 0 }
 
 
+{-| The gap before an item of a block: the first one is just below the word that begins the block, and a blank line is between two.
+-}
+inBlock : Int -> Int -> Gap
+inBlock indent index =
+    aligned
+        (Lines
+            (if index == 0 then
+                1
+
+             else
+                2
+            )
+        )
+        indent
+
+
 {-| The gap before what comes last in something, after its `=`, `:`, `->` or `<-`: a line of its own if the whole has several.
 -}
 value : Place -> Span -> Gap -> Gap
 value place whole { indent } =
-    if isLong place whole then
+    if hasLines place whole then
         below place (deeper indent)
 
     else
@@ -164,7 +193,7 @@ deeper indent =
 -}
 enter : Place -> Span -> Gap -> Gap
 enter place span gap =
-    if isBeside gap && isLong place span && Written.isCommented span.from place.written then
+    if isBeside gap && hasLines place span && Written.isCommented span.from place.written then
         { gap | distance = Lines 1 }
 
     else

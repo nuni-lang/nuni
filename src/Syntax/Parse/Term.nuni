@@ -12,8 +12,8 @@ import Problem exposing (Kind(..))
 import Source
 import State exposing (succeed)
 import Syntax exposing (Expression(..), Field(..), Form(..), Name, expressionSpan)
-import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
-import Syntax.Rule exposing (broken, enclosed, fieldName, isLower, isOperator, lowerName, mark, operatorName, separated, taking)
+import Syntax.Reader as Reader exposing (Reader, fail, look, spanned, take)
+import Syntax.Rule exposing (broken, fieldName, isLower, mark, operatorIfThere, recordFields, separated, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
@@ -104,12 +104,41 @@ term : Reader Expression -> Reader Expression
 term expression =
     do
         ( span, form ) <- spanned (simple expression)
-        case form of
-            Accessor _ ->
-                succeed (Expression span form)
+        if hasFields form then
+            access (Expression span form)
 
-            _ ->
-                access (Expression span form)
+        else
+            succeed (Expression span form)
+
+
+{-| In `f [ 1 ].x`, the function `f` has two arguments, as a list has no fields.
+-}
+hasFields : Form -> Bool
+hasFields form =
+    case form of
+        Variable _ _ ->
+            True
+
+        Record _ ->
+            True
+
+        Update _ _ ->
+            True
+
+        Unit ->
+            True
+
+        OperatorName _ ->
+            True
+
+        Parentheses _ ->
+            True
+
+        Tuple _ ->
+            True
+
+        _ ->
+            False
 
 
 access : Expression -> Reader Expression
@@ -177,7 +206,7 @@ simple expression =
             Just (Mark OpenList) ->
                 do
                     take
-                    parts <- enclosed CloseList "expected `]`, or `,` and another element" expression
+                    parts <- Syntax.Rule.enclosed CloseList "expected `]`, or `,` and another element" expression
                     succeed (ListOf parts)
 
             Just (Mark OpenRecord) ->
@@ -211,27 +240,27 @@ inParentheses expression =
         take
         next <- look
         ( isTight, _ ) <- Reader.touches
-        isName <- isOperator
-        if isName then
-            do
-                name <- operatorName
+        operator <- operatorIfThere
+        case operator of
+            Just name ->
                 succeed (OperatorName name.text)
 
-        else if next == Just (Mark Close) && isTight then
-            taking Unit
+            Nothing ->
+                if next == Just (Mark Close) && isTight then
+                    taking Unit
 
-        else
-            do
-                parts <- separated (Mark Comma) expression
-                mark Close "expected `)`, or an operator"
-                succeed
-                    (case parts of
-                        [ only ] ->
-                            Parentheses only
+                else
+                    do
+                        parts <- separated (Mark Comma) expression
+                        mark Close "expected `)`, or an operator"
+                        succeed
+                            (case parts of
+                                [ only ] ->
+                                    Parentheses only
 
-                        _ ->
-                            Tuple parts
-                    )
+                                _ ->
+                                    Tuple parts
+                            )
 
 
 {-| Record = [ [ lower "|" ] Field { "," Field } ]
@@ -239,19 +268,15 @@ inParentheses expression =
 record : Reader Expression -> Reader Form
 record expression =
     do
-        second <- lookAfter
-        if second == Just (Mark Bar) then
-            do
-                name <- lowerName
-                take
-                fields <- separated (Mark Comma) (field expression)
-                mark CloseRecord "expected `}`, or `,` and another field"
-                succeed (Update name fields)
+        found <- recordFields isLower (field expression)
+        succeed
+            (case found of
+                ( Just name, fields ) ->
+                    Update name fields
 
-        else
-            do
-                fields <- enclosed CloseRecord "expected `}`, or `,` and another field" (field expression)
-                succeed (Record fields)
+                ( Nothing, fields ) ->
+                    Record fields
+            )
 
 
 {-| Field = field "=" Expression | lower

@@ -1,4 +1,4 @@
-module Syntax.Outline exposing (outline)
+module Syntax.Outline exposing (outline, isAlike)
 
 {-| The tree of a file as text, to look at and to compare: a line for each node, with its kind and its span, and what is in it further to the right.
 
@@ -9,7 +9,7 @@ module Syntax.Outline exposing (outline)
                               Operator 6 7
                               Variable 8 9
 
-@docs outline
+@docs outline, isAlike
 
 -}
 
@@ -21,18 +21,35 @@ type Outline
     = Node String Span (List Outline)
 
 
-{-| -}
+{-| The lines, for a file.
+-}
 outline : Module -> String
-outline { header, imports, infixes, declarations } =
+outline tree =
+    nodes tree |> List.concatMap (lines "") |> String.join "\n"
+
+
+{-| Whether two trees have the same nodes, wherever they stand in their files. What the names and the numbers are is not in the nodes.
+-}
+isAlike : Module -> Module -> Bool
+isAlike one other =
+    let
+        same (Node kind _ inner) (Node otherKind _ others) =
+            kind == otherKind && areSame inner others
+
+        areSame some others =
+            List.length some == List.length others && List.all identity (List.map2 same some others)
+    in
+    areSame (nodes one) (nodes other)
+
+
+nodes : Module -> List Outline
+nodes { header, imports, infixes, declarations } =
     [ optional headerOf header
     , List.map importOf imports
     , List.map (\{ span } -> leaf "Infix" span) infixes
     , List.map declarationOf declarations
     ]
         |> List.concat
-        |> List.map (lines "")
-        |> List.concat
-        |> String.join "\n"
 
 
 lines : String -> Outline -> List String

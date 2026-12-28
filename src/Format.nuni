@@ -15,7 +15,15 @@ It has three steps:
 2. The tree gives the gap before each word, in the order of the words. This is the formatter in the proper sense. Here are the rules for the start of a file, and `Format.Declaration`, `Format.Type`, `Format.Pattern` and `Format.Expression` have the others.
 3. `Format.Write` puts the words and the comments in between.
 
-The second step is a function for each rule of the grammar, such as `[ start ] ++ expression … ++ …`, and gives as many gaps as the rule has words.
+The second step is a function for each rule of the grammar, such as `[ start ] ++ expression … ++ …`, and gives a gap for each word that the rule takes.
+
+A text or a comment of several lines keeps them as they are. So its last line may end far to the left, where the next word would begin another item:
+
+    do
+        send """to
+     you""" now
+
+Only the third step sees that. Then the file is laid out once more, as if a line ended there.
 
 @docs format
 
@@ -36,7 +44,19 @@ import Syntax.Token as Token
 -}
 format : File -> String
 format { words, tree } =
-    write words (file (top (Written.read words)) tree)
+    let
+        from written =
+            let
+                { text, ends } =
+                    write words (file (top written) tree)
+            in
+            if List.all (\end -> Written.isEnd end written) ends then
+                text
+
+            else
+                from (Written.withEnds ends written)
+    in
+    from (Written.read words)
 
 
 
@@ -97,7 +117,7 @@ header_ outside { span, name, exposed, documentation } =
             aligned (Lines 2) 0
 
         place =
-            item 0 outside
+            item start outside
     in
     List.concat
         [ [ Next start ]
@@ -110,7 +130,7 @@ import_ : Place -> Gap -> Import -> List Piece
 import_ outside start { span, name, alias, exposed } =
     let
         place =
-            item 0 outside
+            item start outside
 
         renamed other =
             [ ( other.span, \gap -> [ Next gap, Next (beside place 0) ] ) ]
@@ -148,7 +168,7 @@ names place start span exposed =
             start.indent
 
         ( padding, close ) =
-            if isLong place span then
+            if hasLines place span then
                 ( beside place indent, closing place indent )
 
             else
@@ -177,7 +197,7 @@ names place start span exposed =
                             exposedSpan one
 
                         comma =
-                            if isLong place { from = from, to = here.from } then
+                            if hasLines place { from = from, to = here.from } then
                                 closing place indent
 
                             else
@@ -204,8 +224,11 @@ touchingWords place n start =
 
 
 infix : Place -> Gap -> Infix -> List Piece
-infix place start _ =
+infix outside start _ =
     let
+        place =
+            item start outside
+
         space =
             beside place 0
 

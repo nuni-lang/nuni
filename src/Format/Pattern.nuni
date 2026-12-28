@@ -2,16 +2,19 @@ module Format.Pattern exposing (pattern, patterns)
 
 {-| The gaps in a pattern.
 
+Nearly all patterns are on one line. One that is not is laid out as the expression that looks like it, and stays to the right of where its branch or definition begins.
+
 @docs pattern, patterns
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, isLong)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, hasLines)
 import Format.Group exposing (following, grouped, listed, listedClosely)
 import Syntax exposing (..)
 
 
-{-| -}
+{-| One pattern, after this gap.
+-}
 pattern : Place -> Gap -> Pattern -> List Piece
 pattern place before (Pattern span form) =
     let
@@ -49,7 +52,7 @@ pattern place before (Pattern span form) =
         Conses parts ->
             let
                 cons =
-                    if isLong place span then
+                    if hasLines place span then
                         below place (deeper indent)
 
                     else

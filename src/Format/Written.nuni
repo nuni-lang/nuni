@@ -1,14 +1,14 @@
-module Format.Written exposing (Written, read, isSplit, isCommented)
+module Format.Written exposing (Written, read, withEnds, isEnd, isSplit, isCommented)
 
 {-| How a file was laid out: where its lines end, and what has a comment in front of it.
 
 The tree does not say this, and the formatter asks it at every node, as a construct stays on one line or on several.
 
-@docs Written, read, isSplit, isCommented
+@docs Written, read, withEnds, isEnd, isSplit, isCommented
 
 -}
 
-import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Token exposing (Mark(..), Token(..), startsWith)
 import Syntax.Word exposing (Word)
 
 
@@ -20,7 +20,7 @@ type alias Written =
 
 {-| Reads the words.
 
-The lines of a comment and of a text do not count, as they stay as they are. What comes after a `do` does, also if nobody began a new line there: the formatter will, and all around the `do` has several lines then.
+The lines of a comment and of a text do not count, as they stay as they are. (Where the last of them ends can matter: `Format.Write` finds that.) What comes after a `do` does, also if nobody began a new line there: the formatter will, and all around the `do` has several lines then.
 
 -}
 read : List Word -> Written
@@ -34,7 +34,7 @@ endsOf : List Word -> List Int
 endsOf words =
     case words of
         { token, text, span } :: rest ->
-            if token == Mark Dot || isEmpty token rest then
+            if isEmpty token rest || endsWithDot token && Maybe.map .token (List.head rest) == Just (Mark Do) then
                 -- `r.do` is a field, and what is between `[` and `]` will be nothing.
                 endsOf (List.drop 1 rest)
 
@@ -46,6 +46,18 @@ endsOf words =
 
         [] ->
             []
+
+
+{-| Whether a name right after it is that of a field, as in `r.do`, `x=.do` and `\\r->.do`.
+-}
+endsWithDot : Token -> Bool
+endsWithDot token =
+    case token of
+        Operator text ->
+            String.endsWith "." text
+
+        _ ->
+            token == Mark Dot
 
 
 {-| Whether this is a bracket that the next word closes, with a blank between them.
@@ -70,7 +82,7 @@ isField words =
                 isField rest
 
             else
-                token == Mark Equals || token == Mark Colon
+                startsWith Equals token || token == Mark Colon
 
         [] ->
             False
@@ -94,6 +106,20 @@ afterComments isAfter words =
 
         [] ->
             []
+
+
+{-| The same with these ends as well.
+-}
+withEnds : List Int -> Written -> Written
+withEnds more written =
+    { written | ends = List.sort (more ++ written.ends) }
+
+
+{-| Whether a line ends at this place.
+-}
+isEnd : Int -> Written -> Bool
+isEnd place { ends } =
+    next place ends == Just place
 
 
 {-| Whether a line ends between two places.

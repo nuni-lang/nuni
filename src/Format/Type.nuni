@@ -2,18 +2,25 @@ module Format.Type exposing (type_, qualified, context, constraint)
 
 {-| The gaps in a type.
 
+A type of several lines has one for each argument of the function, with the arrow in front:
+
+    List a
+    -> Int
+    -> Maybe a
+
 @docs type_, qualified, context, constraint
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, enter, isLong)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, enter, hasLines)
 import Format.Group exposing (extended, following, grouped, listed, listedClosely)
 import Source exposing (Span)
 import Syntax exposing (..)
 import Syntax.Token as Token
 
 
-{-| -}
+{-| One type, after this gap.
+-}
 type_ : Place -> Gap -> Type -> List Piece
 type_ place before (Type span form) =
     let
@@ -71,7 +78,7 @@ arrows : Place -> Gap -> Span -> List Type -> List Piece
 arrows place start span parts =
     let
         ( arrow, side ) =
-            if isLong place span then
+            if hasLines place span then
                 ( below place start.indent, beside place (start.indent + 3) )
 
             else
@@ -121,7 +128,8 @@ context place start { span, constraints } =
             listedClosely place start span (List.map (\one gap -> constraint place gap one) constraints) ++ [ Next (beside place start.indent) ]
 
 
-{-| -}
+{-| `Eq a`: the class, and beside it the type.
+-}
 constraint : Place -> Gap -> Constraint -> List Piece
 constraint place start one =
     Next start :: type_ place (beside place start.indent) one.type_

@@ -1,12 +1,12 @@
 module Syntax.Rule exposing
-    ( taking, broken, mark, word, several, separated, enclosed
+    ( taking, broken, mark, word, several, separated, enclosed, recordFields
     , lowerName, upperName, moduleName, fieldName, operatorName
-    , isLower, isOperator
+    , operatorIfThere, isLower
     )
 
 {-| What many rules of the grammar are made of.
 
-A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `enclosed` are the `{ }`, the lists and the brackets in the notation of the specification.
+A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `enclosed` are the `*`, the lists and the brackets of the specification.
 
 
 # Words and signs
@@ -16,20 +16,20 @@ A rule is a `Reader`. These are the small ones, and the ways to make a larger on
 
 # Names
 
-@docs lowerName, upperName, moduleName, fieldName, operatorName, isLower, isOperator
+@docs lowerName, upperName, moduleName, fieldName, operatorName, operatorIfThere, isLower
 
 
 # Rules made of rules
 
-@docs several, separated, enclosed
+@docs several, separated, enclosed, recordFields
 
 -}
 
 import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Name)
-import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
-import Syntax.Token exposing (Mark(..), Token(..), spelling)
+import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, lookWord, spanned, take)
+import Syntax.Token exposing (Mark(..), Token(..), reserved, spelling)
 
 
 {-| Takes the next word, which has been looked at.
@@ -94,13 +94,15 @@ expect wanted message =
 -- NAMES
 
 
-{-| -}
+{-| The name of a value or of a type variable, without a module in front of it.
+-}
 lowerName : Reader Name
 lowerName =
     called lower "expected a name with a small letter"
 
 
-{-| -}
+{-| The name of a type, a constructor or a class that is defined here, so without a module as well.
+-}
 upperName : Reader Name
 upperName =
     called upper "expected a name with a capital letter"
@@ -126,37 +128,23 @@ moduleName =
 -}
 fieldName : Reader Name
 fieldName =
-    called
-        (\token ->
-            case token of
-                Mark If ->
-                    Just "if"
+    do
+        found <- lookWord
+        case found of
+            Just { token, text, span } ->
+                if isLower token || reserved text /= Nothing then
+                    taking { span = span, text = text }
 
-                Mark Then ->
-                    Just "then"
+                else
+                    noField
 
-                Mark Else ->
-                    Just "else"
+            Nothing ->
+                noField
 
-                Mark Case ->
-                    Just "case"
 
-                Mark Of ->
-                    Just "of"
-
-                Mark Let ->
-                    Just "let"
-
-                Mark In ->
-                    Just "in"
-
-                Mark Do ->
-                    Just "do"
-
-                _ ->
-                    lower token
-        )
-        "expected the name of a field"
+noField : Reader Name
+noField =
+    broken Syntax "expected the name of a field" { span = { from = 0, to = 0 }, text = "" }
 
 
 {-| An operator in parentheses, with nothing between them: `(+)`. The `(` is taken already.
@@ -164,37 +152,32 @@ fieldName =
 operatorName : Reader Name
 operatorName =
     do
-        found <- look
-        isWhole <- isOperator
-        case ( isWhole, found ) of
-            ( True, Just (Operator text) ) ->
-                do
-                    ( span, _ ) <- spanned take
-                    take
-                    succeed { span = span, text = text }
+        found <- operatorIfThere
+        case found of
+            Just name ->
+                succeed name
 
-            _ ->
-                do
-                    fail Syntax "expected an operator and `)` right after `(`"
-                    succeed { span = { from = 0, to = 0 }, text = "" }
+            Nothing ->
+                broken Syntax "expected an operator and `)` right after `(`" { span = { from = 0, to = 0 }, text = "" }
 
 
-{-| Whether right after a `(` there is an operator and a `)`.
+{-| The same, or nothing if something else is there.
 -}
-isOperator : Reader Bool
-isOperator =
+operatorIfThere : Reader (Maybe Name)
+operatorIfThere =
     do
         first <- look
         second <- lookAfter
         isTight <- Reader.touches
-        succeed
-            (case ( first, second, isTight ) of
-                ( Just (Operator _), Just (Mark Close), ( True, True ) ) ->
-                    True
+        case ( first, second, isTight ) of
+            ( Just (Operator text), Just (Mark Close), ( True, True ) ) ->
+                do
+                    ( span, _ ) <- spanned take
+                    take
+                    succeed (Just { span = span, text = text })
 
-                _ ->
-                    False
-            )
+            _ ->
+                succeed Nothing
 
 
 called : (Token -> Maybe String) -> String -> Reader Name
@@ -291,3 +274,28 @@ enclosed close message one =
                 separated (Mark Comma) one
         mark close message
         succeed found
+
+
+{-| What is in the braces of a record, as an expression and as a type: `{ x = 1 }`, `{ point | x = 1 }`, `{ r | x : Int }`. Only one that is made of another has to have fields. The `{` is taken already.
+-}
+recordFields : (Token -> Bool) -> Reader a -> Reader ( Maybe Name, List a )
+recordFields isBase field =
+    let
+        ending =
+            "expected `}`, or `,` and another field"
+    in
+    do
+        first <- look
+        second <- lookAfter
+        if Maybe.map isBase first == Just True && second == Just (Mark Bar) then
+            do
+                base <- lowerName
+                take
+                fields <- separated (Mark Comma) field
+                mark CloseRecord ending
+                succeed ( Just base, fields )
+
+        else
+            do
+                fields <- enclosed CloseRecord ending field
+                succeed ( Nothing, fields )

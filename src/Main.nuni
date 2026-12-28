@@ -11,6 +11,7 @@ module Main exposing (main)
 -}
 
 import Command.Format
+import Command.Read
 import Compile
 import Console
 import Env
@@ -64,7 +65,16 @@ main =
 
 read : String -> Task String String
 read file =
-    File.read (Path.from file) |> Task.mapError File.errorToString
+    do
+        bytes <- Command.Read.file (Path.from file)
+        case Command.Read.text file bytes of
+            Ok source ->
+                Task.succeed source
+
+            Err message ->
+                do
+                    Console.print message
+                    Process.exit 1
 
 
 {-| Prints the problems and ends the program, if there are any.

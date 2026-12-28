@@ -1,11 +1,11 @@
 module Syntax.Word.Letter exposing (isSmall, isCapital, isLetter)
 
-{-| The letters of all alphabets, as names can have them: `größe`, `Ωmega`, `名前`.
+{-| The letters of all alphabets, as names can have them: `größe`, `Ωmega`, `x名前`.
 
 What is a letter, and which ones are small or capital, is written in tables of Unicode, version 7.0.0. Here they are as texts, with the numbers of the characters in hexadecimal: `DF-F6` is all from the one to the other, and `101:135` every second one, as many alphabets have a small letter
 after each capital one. The letters `a` to `z` are not in them, as `Syntax.Word.Character` asks for those first.
 
-A letter that is neither small nor capital, as in `名前`, can be in a name but not begin one.
+A letter that is neither small nor capital, as `名`, can be in a name but not begin one.
 
 @docs isSmall, isCapital, isLetter
 

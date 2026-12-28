@@ -13,10 +13,12 @@ failed = 0
 
 def expect(arguments, code, printed, told="", given="", inside="."):
     global failed
-    done = subprocess.run([COMPILER, "format", *arguments], input=given, capture_output=True, text=True, cwd=inside)
-    if (done.returncode, done.stdout) != (code, printed) or told not in done.stderr or bool(told) != bool(done.stderr):
+    given = given if isinstance(given, bytes) else given.encode()
+    done = subprocess.run([COMPILER, "format", *arguments], input=given, capture_output=True, cwd=inside)
+    out, message = done.stdout.decode(), done.stderr.decode()
+    if (done.returncode, out) != (code, printed) or told not in message or bool(told) != bool(message):
         failed += 1
-        print(f"format {' '.join(arguments)}: {done.returncode}, {done.stdout!r}, {done.stderr!r}")
+        print(f"format {' '.join(arguments)}: {done.returncode}, {out!r}, {message!r}")
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -33,6 +35,10 @@ with tempfile.TemporaryDirectory() as directory:
     expect(["-"], 0, "x = 1\n", given="x=1\n")
     expect(["-"], 1, "", "<stdin>:1:1", given="")
     expect(["-"], 1, "", "<stdin>:1:6", given="x = (\n")
+    # The byte is wrong, and the character before it has two.
+    expect(["-"], 1, "", "<stdin>:1:7", given=b'x = "\xc3\xa9\xff"\n')
+    # Without the carriage return, `-.` would be one operator. So this cannot be laid out, and is refused.
+    expect(["-"], 1, "", "The formatter is wrong", given=b"x = f -\r.y\n")
     expect(["--check", "-"], 1, "-\n", given="x=1\n")
     expect(["--check", "-"], 0, "", given="x = 1\n")
     expect(["-", "src"], 2, "", "standard input", inside=here)
@@ -42,7 +48,7 @@ with tempfile.TemporaryDirectory() as directory:
     # A mistake in one file does not keep the others from being done.
     expect(["--check"], 1, "src/A.nuni\n", "src/B/D.nuni:1:6", inside=here)
     expect(["--check"], 1, f"{here.resolve()}/src/A.nuni\n", "D.nuni", inside=here / "src/B")
-    expect(["--check", "src/.hidden", "src/G.txt"], 1, "src/.hidden/E.nuni\nsrc/G.txt\n", inside=here)
+    expect(["--check", "src/.hidden", "src/G.txt", "src/.hidden/E.nuni"], 1, "src/.hidden/E.nuni\nsrc/G.txt\n", inside=here)
     expect([], 1, "", "D.nuni", inside=here)
     texts["src/A.nuni"] = "x = 1\n"
     expect(["src/A.nuni", "src/B/C.nuni"], 0, "", inside=here)

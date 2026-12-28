@@ -1,16 +1,18 @@
-module Syntax.Parse.Type exposing (qualified, context, constraint, type_, typeTerm, startsType, isVariable)
+module Syntax.Parse.Type exposing (qualified, context, constraint, className, type_, typeTerm, startsType, isVariable)
 
 {-| The rules for types, such as `Eq a => a -> Maybe a`.
 
-@docs qualified, context, constraint, type_, typeTerm, startsType, isVariable
+What is in front of the `=>` looks like a type itself: `Eq a` could be the type `Eq` with an argument. So `context` looks ahead for the `=>` before it reads anything.
+
+@docs qualified, context, constraint, className, type_, typeTerm, startsType, isVariable
 
 -}
 
 import Problem exposing (Kind(..))
 import State exposing (succeed)
-import Syntax exposing (Constraint, Context, Qualified, Type(..), TypeForm(..))
+import Syntax exposing (ClassName, Constraint, Context, Qualified, Type(..), TypeForm(..))
 import Syntax.Reader as Reader exposing (Reader, isAhead, look, spanned, take)
-import Syntax.Rule exposing (broken, enclosed, fieldName, lowerName, mark, separated, several, taking)
+import Syntax.Rule exposing (broken, enclosed, fieldName, mark, recordFields, separated, several, taking)
 import Syntax.Token as Token exposing (Mark(..), Token(..))
 
 
@@ -33,16 +35,11 @@ qualified =
 context : Reader (Maybe Context)
 context =
     do
-        isThere <- isAhead (Operator "=>") isInType
+        isThere <- isAhead ((==) (Mark DoubleArrow)) isInType
         if isThere then
             do
                 ( span, constraints ) <- spanned constraintsBefore
-                arrow <- look
-                if arrow == Just (Operator "=>") then
-                    take
-
-                else
-                    Reader.fail Syntax "expected `=>` after what is required of the types"
+                mark DoubleArrow "expected `=>` after what is required of the types"
                 succeed (Just { span = span, constraints = constraints })
 
         else
@@ -62,7 +59,7 @@ constraintsBefore =
                             enclosed Close "expected `)`, or `,` and what else is required" constraint
                         )
                 if List.length found < 2 then
-                    Reader.tellAt span Syntax "One constraint stands without parentheses: `Eq a =>`"
+                    Reader.tellAt span Syntax "In front of `=>` is one constraint, as in `Eq a =>`, or several in parentheses"
 
                 else
                     succeed ()
@@ -74,28 +71,37 @@ constraintsBefore =
                 succeed [ one ]
 
 
-{-| Constraint = upper TypeTerm
+{-| Constraint = ClassName TypeTerm
 -}
 constraint : Reader Constraint
 constraint =
     do
-        found <- look
         ( span, ( class, about ) ) <-
             spanned
                 (do
-                    ( place, ( home, text ) ) <-
-                        spanned
-                            (case found of
-                                Just (Upper before name) ->
-                                    taking ( before, name )
-
-                                _ ->
-                                    broken Syntax "expected the name of a class, such as `Eq`" ( Nothing, "" )
-                            )
-                    one <- typeTerm
-                    succeed ( { span = place, home = home, text = text }, one )
+                    name <- className
+                    argument <- typeTerm
+                    succeed ( name, argument )
                 )
         succeed { span = span, class = class, type_ = about }
+
+
+{-| ClassName = upper, with the modules in front of it
+-}
+className : Reader ClassName
+className =
+    do
+        found <- look
+        ( span, ( home, text ) ) <-
+            spanned
+                (case found of
+                    Just (Upper before name) ->
+                        taking ( before, name )
+
+                    _ ->
+                        broken Syntax "expected the name of a class, such as `Eq`" ( Nothing, "" )
+                )
+        succeed { span = span, home = home, text = text }
 
 
 isInType : Token -> Bool
@@ -130,43 +136,32 @@ type_ =
 -}
 typeApplication : Reader Type
 typeApplication =
-    do
-        ( span, ( first, others ) ) <-
-            spanned
-                (do
-                    ((Type _ form) as function) <- typeTerm
-                    arguments <-
-                        if takesTypes form then
+    let
+        applied make =
+            do
+                ( span, arguments ) <-
+                    spanned
+                        (do
+                            take
                             several startsType typeTerm
+                        )
+                succeed (Type span (make arguments))
+    in
+    do
+        first <- look
+        case first of
+            Just (Upper home name) ->
+                applied (Named home name)
 
-                        else
-                            succeed []
-                    succeed ( function, arguments )
-                )
-        succeed
-            (case first of
-                Type _ (Named home name _) ->
-                    Type span (Named home name others)
+            Just ((Lower Nothing name) as token) ->
+                if isVariable token then
+                    applied (TypeVariable name)
 
-                Type _ (TypeVariable name _) ->
-                    Type span (TypeVariable name others)
+                else
+                    typeTerm
 
-                _ ->
-                    first
-            )
-
-
-takesTypes : TypeForm -> Bool
-takesTypes form =
-    case form of
-        Named _ _ _ ->
-            True
-
-        TypeVariable _ _ ->
-            True
-
-        _ ->
-            False
+            _ ->
+                typeTerm
 
 
 {-| TypeTerm = upper | lower | "()" | "(" Type { "," Type } ")" | "{" Record "}"
@@ -239,22 +234,12 @@ record =
     in
     do
         take
-        second <- Reader.lookAfter
-        if second == Just (Mark Bar) then
-            do
-                base <- lowerName
-                take
-                fields <- separated (Mark Comma) field
-                mark CloseRecord "expected `}`, or `,` and another field"
-                succeed (RecordType (Just base) fields)
-
-        else
-            do
-                fields <- enclosed CloseRecord "expected `}`, or `,` and another field" field
-                succeed (RecordType Nothing fields)
+        ( base, fields ) <- recordFields isVariable field
+        succeed (RecordType base fields)
 
 
-{-| -}
+{-| Whether a type can begin with this word.
+-}
 startsType : Token -> Bool
 startsType token =
     case token of
