@@ -304,6 +304,18 @@ f =
     in
     g 3
 
+# types.let: an annotation separates functions of each other
+wrap x = size [ x ]
+size : List a -> Int
+size list = if List.length list > 1 then both list else List.length list
+both list = wrap 1 + wrap "a" + List.length list
+
+# types.let: without the annotation they have one type
+wrap x = size [ x ]
+size list = if List.length list > 1 then both list else List.length list
+both list = wrap 1 + wrap "a" + List.length list
+=> 4001 3:27-3:30 The argument of `wrap` has the wrong type: It is: String But `wrap` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
 # types.let.once: what calls something has one type
 f =
     let
