@@ -133,7 +133,7 @@ instance Ord Char where
         "List" ->
             """module List exposing
     ( (::), map, map2, filter, filterMap, foldl, foldr, any, all, member
-    , length, reverse, sum, concat, concatMap, range, isEmpty, head
+    , length, reverse, sum, concat, concatMap, range, isEmpty, head, sortWith, get, set, update, push
     )
 
 import Basics exposing (..)
@@ -244,6 +244,36 @@ range lo hi = countDown lo hi []
 countDown : Int -> Int -> List Int -> List Int
 countDown lo hi done = if lo > hi then done else countDown lo (hi - 1) (cons hi done)
 
+sortWith : (a -> a -> Order) -> List a -> List a
+sortWith cmp xs = foldr (insert cmp) [] xs
+
+insert : (a -> a -> Order) -> a -> List a -> List a
+insert cmp x list =
+    case list of
+        [] -> [ x ]
+        y :: rest ->
+            case cmp x y of
+                GT -> cons y (insert cmp x rest)
+                _ -> cons x list
+
+get : Int -> List a -> Maybe a
+get i xs = if i < 0 || i >= length xs then Nothing else Just (at xs i)
+
+set : Int -> a -> List a -> List a
+set i value xs = if i < 0 || i >= length xs then xs else put xs i value
+
+update : Int -> (a -> a) -> List a -> List a
+update i change xs = if i < 0 || i >= length xs then xs else put xs i (change (at xs i))
+
+at : List a -> Int -> a
+at = Nuni.Kernel.List.at
+
+put : List a -> Int -> a -> List a
+put = Nuni.Kernel.List.put
+
+push : a -> List a -> List a
+push = Nuni.Kernel.List.push
+
 isEmpty : List a -> Bool
 isEmpty xs =
     case xs of
@@ -258,13 +288,27 @@ head list =
 """
 
         "Debug" ->
-            """module Debug exposing (toString)
+            """module Debug exposing (toString, log, todo)
 
+import Basics exposing (..)
 import String exposing (String)
+import List exposing (foldr)
 import Nuni.Kernel.Debug
 
 toString : a -> String
 toString = Nuni.Kernel.Debug.toString
+
+showList : List a -> String
+showList xs = "[" ++ foldr (\\x rest -> toString x ++ (if rest == "" then "" else ",") ++ rest) "" xs ++ "]"
+
+log : String -> a -> a
+log label value = always value (write label (toString value))
+
+write : String -> String -> Bool
+write = Nuni.Kernel.Debug.log
+
+todo : String -> a
+todo = Nuni.Kernel.Debug.todo
 """
 
         _ ->
@@ -376,16 +420,10 @@ class Eq a => Ord a where
     compare : a -> a -> Order
 
 instance Ord Int where
-    compare a b =
-        if Nuni.Kernel.Basics.lt a b then LT
-        else if Nuni.Kernel.Basics.eq a b then EQ
-        else GT
+    compare = Nuni.Kernel.Basics.compare
 
 instance Ord Float where
-    compare a b =
-        if Nuni.Kernel.Basics.lt a b then LT
-        else if Nuni.Kernel.Basics.eq a b then EQ
-        else GT
+    compare = Nuni.Kernel.Basics.compare
 
 type Order = LT | EQ | GT
 

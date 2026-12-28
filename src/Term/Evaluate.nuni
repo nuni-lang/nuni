@@ -1,4 +1,4 @@
-module Term.Evaluate exposing (evaluate)
+module Term.Evaluate exposing (evaluate, observe, Outcome)
 
 {-| What a program means.
 
@@ -7,11 +7,12 @@ give (John Reynolds, _Definitional interpreters for higher-order programming lan
 
 `Term.Evaluate.Primitive` has the values, and what a primitive makes of them.
 
-@docs evaluate
+@docs evaluate, observe, Outcome
 
 -}
 
 import Dict exposing (Dict)
+import Primitive exposing (Primitive(..))
 import Term exposing (Function, Program, Term(..))
 import Term.Evaluate.Primitive exposing (Stop(..), Value(..), apply, partOf)
 
@@ -24,23 +25,32 @@ type Entry
     | Ready Value
 
 
-{-| Computes something, and on the way perhaps values of the program that are remembered from then on.
+{-| What there is besides the terms: the values of the program, and what was written with `Debug.log`, the last one first.
+-}
+type alias World =
+    { values : Dict Int Entry, written : List String }
+
+
+{-| Computes something, and on the way perhaps values of the program that are remembered from then on. What was written stays written, also if the program is stopped.
 -}
 type Run a
-    = Run (Dict Int Entry -> Result Stop ( a, Dict Int Entry ))
+    = Run (World -> ( Result Stop a, World ))
 
 
 instance Chain Run where
     andThen next first =
         Run
-            (\known ->
-                do
-                    ( a, after ) <- run first known
-                    run (next a) after
+            (\world ->
+                case run first world of
+                    ( Ok a, after ) ->
+                        run (next a) after
+
+                    ( Err stop, after ) ->
+                        ( Err stop, after )
             )
 
 
-run : Run a -> Dict Int Entry -> Result Stop ( a, Dict Int Entry )
+run : Run a -> World -> ( Result Stop a, World )
 run (Run step) =
     step
 
@@ -49,12 +59,17 @@ run (Run step) =
 -}
 from : Result Stop a -> Run a
 from result =
-    Run (\known -> Result.map (\a -> ( a, known )) result)
+    Run (\world -> ( result, world ))
 
 
 remember : Int -> Entry -> Run ()
 remember number entry =
-    Run (\known -> Ok ( (), Dict.insert number entry known ))
+    Run (\world -> ( Ok (), { world | values = Dict.insert number entry world.values } ))
+
+
+write : String -> Run ()
+write line =
+    Run (\world -> ( Ok (), { world | written = line :: world.written } ))
 
 
 {-| What names stand for: values, and for a `Join` what is done with the values it is given.
@@ -66,7 +81,20 @@ type alias Scope =
 {-| The value of `main`. All others are computed before it, in their order, but one that needs itself perhaps already when another one reads it.
 -}
 evaluate : Program -> Result Stop Value
-evaluate { functions, values, main } =
+evaluate =
+    observe >> .result
+
+
+{-| All that somebody can see of a program: its result, or why it has none, and what it wrote with `Debug.log` before that.
+-}
+type alias Outcome =
+    { written : List String, result : Result Stop Value }
+
+
+{-| The same as `evaluate`, with what was written. Two programs that mean the same have the same outcome: nothing is left out, done twice, or done in another order.
+-}
+observe : Program -> Outcome
+observe { functions, values, main } =
     let
         scope =
             { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, locals = Dict.empty, joins = Dict.empty }
@@ -78,8 +106,11 @@ evaluate { functions, values, main } =
             do
                 _ <- all (.name >> .number >> read scope) values
                 read scope main.number
+
+        ( result, { written } ) =
+            run all_ { values = waiting, written = [] }
     in
-    run all_ waiting |> Result.map Tuple.first
+    { written = List.reverse written, result = result }
 
 
 {-| A value of the program.
@@ -87,7 +118,7 @@ evaluate { functions, values, main } =
 read : Scope -> Int -> Run Value
 read scope number =
     do
-        entry <- Run (\known -> find "value" number known |> Result.map (\found -> ( found, known )))
+        entry <- Run (\world -> ( find "value" number world.values, world ))
         case entry of
             Ready value ->
                 from (Ok value)
@@ -160,7 +191,18 @@ term scope whole =
         Primitive primitive arguments ->
             do
                 given <- all (term scope) arguments
-                from (apply primitive given)
+                case ( primitive, given ) of
+                    ( Outside { name } _, [ Characters label, Characters text ] ) ->
+                        if name == "Debug.log" then
+                            do
+                                write (label ++ ": " ++ text)
+                                from (Ok (Integer 0))
+
+                        else
+                            from (apply primitive given)
+
+                    _ ->
+                        from (apply primitive given)
 
         Make { tag } parts ->
             do
