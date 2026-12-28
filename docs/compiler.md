@@ -163,9 +163,10 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. The rest of
 the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. Messages say why a type is needed and what may have been meant, and imports without a use are told and removed by `check --fix`. What comes next: step 6, the optimizations, and only then the server for editors. Today's server works, and slow programs are what keeps this compiler from taking over.
 Of step 6 there are (2026-12-28), on terms (`Term.Optimize`): simplifying and copying small functions, a copy of a function for each function it is given, joining a function that makes a list with the one that takes it apart, asking a list
-for its size, taking an element out of its list while it is changed, and making lists in a loop. On blocks: lending what a function only looks at (`Block.Lend`), and taking objects apart and using their memory again (`Block.Reuse`).
-Against the Rust compiler, the programs of `bench/programs` take 0.65 to 4.3 times as long; before all this it was up to 73 times. The slowest are `Sort`, `Records` and `Points`, as the Rust compiler holds a small record as its bare fields and this one makes
-an object of each. That is next, and then making objects other than lists in a loop. Two programs of `tests` still wait: `Circles` and `ParallelLimits`.
+for its size, taking an element out of its list while it is changed, making lists in a loop, sorting by numbers (`Term.Sort`), and one loop for functions that call each other last (`Term.Merge`). On blocks: lending what a function only looks at (`Block.Lend`),
+taking objects apart and using their memory again (`Block.Reuse`), building a list in the memory of the one that is walked (`Block.Refill`), and making an object before its last part is there, so that a function that copies a tree or a stack is a loop (`Block.Ahead`).
+Small records, tuples, `Maybe`, `Result` and other small choices are held as their bare parts (`Layout`).
+Against the Rust compiler, the programs of `bench/programs` take 0.7 to 1.25 times as long; before all this it was up to 73 times. The slowest are `Parse`, `Lookup` and `Words`. All programs of `tests` that need no server or terminal of their own are right.
 
 For the classes it was decided:
 
