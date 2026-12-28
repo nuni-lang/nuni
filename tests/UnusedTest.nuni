@@ -58,6 +58,8 @@ leftOut =
             \_ -> "\\y -> Debug.log \"never\" (y + n)" |> isComputed False
         , test "a division by a number that is not 0" <|
             \_ -> "n // 2" |> isComputed False
+        , test "the rest of such a division" <|
+            \_ -> "modBy 3 n + remainderBy 4 m" |> isComputed False
         , test "one that only another one uses" <|
             \_ -> "(let y = n * 2 in y + m)" |> isComputed False
         ]
@@ -76,6 +78,14 @@ kept =
             \_ -> "m // (n - 1)" |> isComputed True
         , test "if it divides a number by what is not known" <|
             \_ -> "2 // (n - 1)" |> isComputed True
+        , test "if it is the rest of a division by what is not known" <|
+            \_ -> "modBy (n - 1) m" |> isComputed True
+        , test "if it is the other rest of one" <|
+            \_ -> "remainderBy (n - 1) m" |> isComputed True
+        , test "if it is a value of the program that is computed when it is read" <|
+            \_ -> circle "let x = b in S (Debug.log \"a\" 1) (\\_ -> b)" |> keeps optimize
+        , test "or if that is read before something else is done" <|
+            \_ -> circle "let x = b in S (Debug.log \"a\" 1) (\\_ -> x)" |> keeps simplify
         , test "if it is computed by a function that calls itself, which may have no end" <|
             \_ -> "loop n" |> isComputed True
         , test "if a function does it that a list has" <|
@@ -83,6 +93,13 @@ kept =
         , test "if it is a part of what is not used" <|
             \_ -> "f n =\n  let x = ( n, Debug.log \"n\" n ) in 1\nmain = String.fromInt (f 2)" |> keeps simplify
         ]
+
+
+{-| Two values that need each other, `b` through a function only. `a` is computed like this.
+-}
+circle : String -> String
+circle value =
+    "type S = S Int (Int -> S)\na : S\na = " ++ value ++ "\nb : S\nb = S (Debug.log \"b\" 2) (\\_ -> a)\nmain =\n  case a of\n    S n f ->\n      case f 0 of\n        S m _ -> String.fromInt (n + m)\n"
 
 
 {-| A function that calls the one before it twice, and so on: this many, one after the other.
@@ -112,6 +129,8 @@ copies =
                         [ keeps simplify
                         , termsOf >> Result.map (simplify >> every >> List.length >> (\size -> size < 40000)) >> Expect.equal (Ok True)
                         ]
+        , test "but not so often that the caller gets too large" <|
+            \_ -> "f a b = if a > b then a * 3 + b else if a == b then a - b * 2 else b * 2 + a\nmain = String.fromInt (g 1)\ng n = " ++ String.join " + " (List.repeat 1500 "f n 2") ++ "\n" |> termsOf |> Result.map (simplify >> calls "f" >> (\left -> left > 0)) |> Expect.equal (Ok True)
         , test "with a value that is used twice computed once" <|
             \_ -> "f a = a * a + a\nmain = String.fromInt (f (Debug.log \"a\" 3))" |> keeps simplify
         , test "with names that are there already" <|

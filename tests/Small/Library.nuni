@@ -325,7 +325,7 @@ basics =
     , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
     , Eq, Ord(..), Num, Append, Chain
     , Bool(..), not, (&&), (||), xor
-    , (++), negate, abs, clamp
+    , (++), negate, abs, clamp, modBy, remainderBy
     , identity, always, (<|), (|>), (<<), (>>)
     )
 
@@ -388,6 +388,12 @@ fdiv = Nuni.Kernel.Basics.fdiv
 
 idiv : Int -> Int -> Int
 idiv = Nuni.Kernel.Basics.idiv
+
+modBy : Int -> Int -> Int
+modBy = Nuni.Kernel.Basics.modBy
+
+remainderBy : Int -> Int -> Int
+remainderBy = Nuni.Kernel.Basics.remainderBy
 
 class Eq a where
     eq : a -> a -> Bool

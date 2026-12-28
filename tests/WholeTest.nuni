@@ -92,6 +92,8 @@ others =
             \_ -> counter "case rest of\n        [] -> n\n        _ :: more -> count (n + 1) more" |> gives False
         , test "it ends with something else than the number" <|
             \_ -> "count n list =\n  case list of\n    [] -> 0\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (count 1 [ 1, 2 ])" |> gives False
+        , test "it ends with what is left of the list" <|
+            \_ -> "count : Int -> List Int -> List Int\ncount n list =\n  case list of\n    [] -> list\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (List.sum (count 1 [ 1, 2 ]))" |> gives False
         , test "it adds a fraction" <|
             \_ -> "count n list =\n  case list of\n    [] -> n\n    _ :: rest -> count (n + 1.5) rest\nmain = String.fromFloat (count 1 [ 1, 2 ])" |> gives False
         ]

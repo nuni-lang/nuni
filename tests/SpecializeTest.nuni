@@ -4,15 +4,20 @@ module SpecializeTest exposing (order)
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (means)
+import Passes exposing (keeps, means)
+import Term.Optimize exposing (optimize)
 import Test exposing (Test, describe, test)
 
 
-{-| What a program writes, line by line.
+{-| What a program writes, line by line, also after the optimizations. Those may find that nobody needs a value, but not leave out what it writes.
 -}
 writes : List String -> String -> Expectation
 writes expected source =
-    means source |> Result.map .written |> Expect.equal (Ok expected)
+    Expect.all
+        [ means >> Result.map .written >> Expect.equal (Ok expected)
+        , keeps optimize
+        ]
+        source
 
 
 {-| `eval.top` in the specification: a value is computed before `main`, after those that it names, wherever it does.
