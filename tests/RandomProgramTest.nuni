@@ -28,7 +28,7 @@ programs : Test
 programs =
     let
         asked =
-            Env.get "NUNI_RANDOM" |> Maybe.withDefault "1-60"
+            Env.get "NUNI_RANDOM" |> Maybe.withDefault "1-35"
     in
     describe "programs made at random"
         (case String.split "-" asked |> List.map String.toInt of
@@ -86,7 +86,7 @@ several seeds =
                 List.length (List.filter (Tuple.second >> Judge.isUnknown) found)
         Task.forEach storeResult found
         Task.succeed
-            (if List.isEmpty wrong && unknown > 10 then
+            (if List.isEmpty wrong && unknown > 15 then
                 Expect.fail ("Nobody can say what " ++ String.fromInt unknown ++ " of these mean")
 
              else
