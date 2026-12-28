@@ -116,6 +116,8 @@ joining =
             \_ -> left (Small.alone "f : Int -> Int\nf n = List.range 1 n |> List.map ((+) 1) |> List.filter ((<) 2) |> List.map ((*) 3) |> List.sum\nmain = String.fromInt (f 9)") |> Expect.equal (Ok 2)
         , test "also if it is the same function each time" <|
             \_ -> left (Small.alone "add : Int -> Int -> Int\nadd n x = x + n\nf : Int -> List Int -> Int\nf n list = list |> List.map (add n) |> List.map (add 2) |> List.map (add (n * 2)) |> List.map (add 4) |> List.sum\nmain = String.fromInt (f 9 [ 1 ])") |> Expect.equal (Ok 1)
+        , test "a chain in what is done with each element is one too" <|
+            \_ -> left (Small.alone "step : Int -> Int\nstep n = List.range 1 9 |> List.map ((+) n) |> List.filter ((<) 2) |> List.map ((*) 3) |> List.sum\nmain = List.range 1 9 |> List.map step |> List.sum |> String.fromInt") |> Expect.equal (Ok 3)
         , Test.task "a function that puts lists of its own together has an end"
             (do
                 project <- Command.Project.read places (Path.from "tests/programs/walks.nuni")

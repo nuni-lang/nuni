@@ -38,16 +38,16 @@ import Term exposing (Function, Local, Name, Program, Term(..), foldWithin, fres
 import Term.Simplify.Unused exposing (Quiet, isQuiet)
 
 
-{-| The functions that were made so far, by who takes apart, at which place it gets that, and who makes it. `links` says of how many functions each of them is made.
+{-| The functions that were made so far, by who takes apart, at which place it gets that, and who makes it. `parts` has the numbers of the functions that each of them is made of.
 -}
 type alias Fused =
-    { names : Dict ( Int, Int, Int ) Name, links : Dict Int Int }
+    { names : Dict ( Int, Int, Int ) Name, parts : Dict Int (List Int) }
 
 
 {-| -}
 none : Fused
 none =
-    { names = Dict.empty, links = Dict.empty }
+    { names = Dict.empty, parts = Dict.empty }
 
 
 {-| How many functions one is made of at most, and how large it may be at first.
@@ -61,13 +61,13 @@ type alias Work =
     { fused : Fused, next : Int, made : List Function, changed : Bool }
 
 
-{-| `makers` are the functions that make something piece by piece, and `takers` those that take an argument apart, with its place. `links` says how many functions a new one can be made of that the definition we are in asks for.
+{-| `makers` are the functions that make something piece by piece, and `takers` those that take an argument apart, with its place. `own` are the parts of the function that we are in, if it was joined.
 
-A chain that somebody wrote may be as long as the limit. But a function that was joined asks for no larger one than itself: where a function walks a tree and puts the lists of its branches together, what is joined of it has a longer chain in it each time.
+Such a function may ask for others to be joined, but not for one that has all of its own parts in it and more. Where a function walks a tree and puts the lists of its branches together, what is joined of it has such a longer chain in it each time, and that had no end but the limit.
 
 -}
 type alias Here =
-    { functions : Dict Int Function, quiet : Quiet, makers : Set Int, takers : Set ( Int, Int ), links : Int }
+    { functions : Dict Int Function, quiet : Quiet, makers : Set Int, takers : Set ( Int, Int ), own : List Int }
 
 
 {-| Joins each such pair, but only one link of a chain. Also gives the numbers of the functions and values that are to be simplified now.
@@ -86,7 +86,7 @@ fuse before program =
             , quiet = { functions = harmless onRead functions, onRead = onRead }
             , makers = List.filter makes functions |> List.map (.name >> .number) |> Set.fromList
             , takers = List.concatMap takenApart functions |> Set.fromList
-            , links = limits.links
+            , own = []
             }
 
         numbers =
@@ -105,7 +105,7 @@ fuse before program =
         inside one =
             do
                 change (\work -> { work | changed = False })
-                body <- joined { here | links = Dict.get one.name.number before.links |> Maybe.withDefault limits.links } one.body
+                body <- joined { here | own = Dict.get one.name.number before.parts |> Maybe.withDefault [] } one.body
                 { changed } <- get
 
                 -- A value can be put in the place of its name for a join that is then refused. Without another one, all stays as it was.
@@ -383,17 +383,17 @@ join here taker place maker =
             key =
                 ( taker.number, place, maker.number )
 
-            linksOf { number } =
-                Dict.get number fused.links |> Maybe.withDefault 1
+            partsOf { number } =
+                Dict.get number fused.parts |> Maybe.withDefault [ number ]
 
-            links =
-                linksOf taker + linksOf maker
+            parts =
+                partsOf taker ++ partsOf maker
         case ( Dict.get key fused.names, Dict.get taker.number here.functions, Dict.get maker.number here.functions ) of
             ( Just name, _, _ ) ->
                 succeed (Just name)
 
             ( Nothing, Just outer, Just inner ) ->
-                if links > here.links || size inner.body + pieces inner.body * size outer.body > limits.size then
+                if List.length parts > limits.links || isLonger here.own parts || size inner.body + pieces inner.body * size outer.body > limits.size then
                     succeed Nothing
 
                 else
@@ -407,13 +407,24 @@ join here taker place maker =
                                 { work
                                     | next = next + 1
                                     , made = around name outer place inner :: work.made
-                                    , fused = { names = Dict.insert key name work.fused.names, links = Dict.insert next links work.fused.links }
+                                    , fused = { names = Dict.insert key name work.fused.names, parts = Dict.insert next parts work.fused.parts }
                                 }
                             )
                         succeed (Just name)
 
             _ ->
                 succeed Nothing
+
+
+{-| Whether the second has all that is in the first, each at least as often, and more.
+-}
+isLonger : List Int -> List Int -> Bool
+isLonger own parts =
+    let
+        timesIn list one =
+            List.length (List.filter ((==) one) list)
+    in
+    not (List.isEmpty own) && List.length parts > List.length own && List.all (\one -> timesIn parts one >= timesIn own one) own
 
 
 {-| How many of the results are there to be seen.
