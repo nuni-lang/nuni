@@ -26,7 +26,7 @@ import Compile exposing (Earlier, Report, checkAfter, nothingYet)
 import Console
 import Dict exposing (Dict)
 import Duration
-import Editor.Answer exposing (answer, diagnostics, layout)
+import Editor.Answer exposing (answer, diagnostics, layout, unreadable)
 import Editor.Protocol as Protocol exposing (Message(..), Notice(..), Question(..), Topic(..))
 import Editor.Protocol.Frame exposing (framed, messages)
 import Editor.Protocol.Position exposing (Unit(..))
@@ -266,7 +266,7 @@ fresh state =
         do
             roots <- Task.sequence (List.map (rootOf state) (Dict.keys state.open))
             found <- Task.sequence (List.map (checked state) (List.unique roots))
-            told <- tell state (List.concatMap (Tuple.second >> diagnosticsOf state.unit) found)
+            told <- tell state (List.concatMap (diagnosticsOf state.unit (List.map2 Tuple.pair roots (Dict.keys state.open))) found)
             Task.succeed { state | known = Dict.fromList found, told = told, since = Quiet }
 
     else
@@ -317,14 +317,16 @@ checked { places, open, known } root =
         |> Task.map (Tuple.pair root)
 
 
-diagnosticsOf : Unit -> Known -> List { path : String, all : Value }
-diagnosticsOf unit known =
+{-| Of a project that cannot be read, the open files say so, each with the root it belongs to. No file is the place of that, and without a word it would look as if all were well.
+-}
+diagnosticsOf : Unit -> List ( String, String ) -> ( String, Known ) -> List { path : String, all : Value }
+diagnosticsOf unit files ( root, known ) =
     case known of
         Ok { project, report } ->
             diagnostics unit project report
 
-        Err _ ->
-            []
+        Err why ->
+            List.filter (\( around, _ ) -> around == root) files |> List.map (\( _, path ) -> { path = path, all = unreadable why })
 
 
 {-| Tells the editor of each file that has something else to show than before. An open one is told each time it got another text, also that nothing is wrong with it.

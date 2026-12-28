@@ -1,10 +1,10 @@
-module Editor.Answer exposing (answer, layout, diagnostics)
+module Editor.Answer exposing (answer, layout, diagnostics, unreadable)
 
 {-| What is said to an editor, in the words of the protocol.
 
 `Editor` and the modules below it know the answers. Here places become lines and columns, and modules become files.
 
-@docs answer, layout, diagnostics
+@docs answer, layout, diagnostics, unreadable
 
 -}
 
@@ -283,6 +283,24 @@ diagnostic unit lines problem =
                     []
                 )
         )
+
+
+{-| What there is to say about a file whose project cannot be read, at its beginning.
+-}
+unreadable : String -> Value
+unreadable why =
+    let
+        start =
+            Encode.object [ ( "line", Encode.int 0 ), ( "character", Encode.int 0 ) ]
+    in
+    Encode.list identity
+        [ Encode.object
+            [ ( "range", Encode.object [ ( "start", start ), ( "end", start ) ] )
+            , ( "severity", Encode.int 1 )
+            , ( "source", Encode.string "nuni" )
+            , ( "message", Encode.string ("Nothing is checked, as this project cannot be read:\n\n" ++ why) )
+            ]
+        ]
 
 
 {-| 1 is a mistake, 3 something to know, and 4 a hint.

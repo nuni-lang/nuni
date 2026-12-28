@@ -325,6 +325,27 @@ server =
                             , answerTo "textDocument/completion" [ "result", "0", "label" ] all
                             ]
                         )
+        , withFiles "why a project cannot be read, until it can" [ ( "nuni.toml", "[project]\nname = 1\n" ), ( "src/A.nuni", a ) ] <|
+            \here ->
+                let
+                    file =
+                        Path.join "src/A.nuni" here
+
+                    solo =
+                        Path.join "Solo.nuni" here
+
+                    severity one =
+                        if into [ "params", "uri" ] one == Just (Encode.string (uri file)) then
+                            into [ "params", "diagnostics", "0", "severity" ] one
+
+                        else
+                            Nothing
+                in
+                do
+                    all <- hears [] [ opens solo a, opens file a, waits file ]
+                    write (Path.join "nuni.toml" here) (Tuple.second manifest)
+                    mended <- hears [] [ opens file a, waits file ]
+                    Task.succeed (Expect.equal ( [ Encode.int 1 ], [ [] ], [ [] ] ) ( List.filterMap severity all, toldAbout solo all, toldAbout file mended ))
         , withFiles "what is not known is refused, and what is no message too" [] <|
             \here ->
                 do
