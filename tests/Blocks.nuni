@@ -2,7 +2,7 @@ module Blocks exposing (Pass, after, right, steps, counts, functionsOf, named, t
 
 {-| What the tests of the passes on blocks have in common.
 
-There is no interpreter for blocks. So a test asks two things: does `Block.Check` still find every reference in its place (`right`), and is there what the pass is for? What such programs print is compared with the other compiler (`tests/compare.py`).
+There is no interpreter for blocks. So a test asks two things: does `Block.Check` still find every reference in its place (`right`), and is there what the pass is for? What such programs print is asked of those in `tests/programs`.
 
 @docs Pass, after, right, steps, counts, functionsOf, named, textOf
 
