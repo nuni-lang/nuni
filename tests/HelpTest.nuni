@@ -1,0 +1,43 @@
+module HelpTest exposing (help)
+
+{-| What `compiler help` says, and that it knows every command.
+-}
+
+import Expect
+import File
+import Help
+import Path
+import Task
+import Test exposing (Test, describe, test)
+
+
+help : Test
+help =
+    describe "help"
+        [ test "one command" <|
+            \_ -> Help.about "remove" |> Expect.equal (Ok "compiler remove NAME\n    Makes it depend on that no more.\n    The package is still there if another one needs it.\n")
+        , test "a command that is written in two ways" <|
+            \_ -> Help.about "update" |> Result.map (String.lines >> List.take 2) |> Expect.equal (Ok [ "compiler update [NAME]", "compiler update --lock" ])
+        , test "no line is too long for a terminal" <|
+            \_ -> String.lines Help.everything |> List.filter (\line -> String.length line > 100) |> Expect.equal []
+        , test "a name that is nearly right" <|
+            \_ -> Help.unknown "biuld" |> String.contains "`build`" |> Expect.equal True
+        , Test.task "each command of `Main` is in it, but for those of our own tests" <|
+            do
+                source <- File.read (Path.from "src/Main.nuni") |> Task.mapError File.errorToString
+                let
+                    -- A command begins a line of the `case`: `"check" :: arguments ->` or `[ "lsp" ] ->`.
+                    named line =
+                        if String.startsWith "        \"" line || String.startsWith "        [ \"" line then
+                            String.split "\"" line |> List.get 1
+
+                        else
+                            Nothing
+
+                    isMissing name =
+                        not (List.member name [ "become", "translate", "verdicts", "syntax", "--version", "--help" ]) && Result.withDefault "" (Help.about name) == ""
+
+                    all =
+                        String.lines source |> List.filterMap named
+                Task.succeed (Expect.equal ( True, [] ) ( List.length all > 15, List.filter isMissing all ))
+        ]

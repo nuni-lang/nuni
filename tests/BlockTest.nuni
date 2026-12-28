@@ -1,4 +1,4 @@
-module BlockTest exposing (counting, missingCounts, programs)
+module BlockTest exposing (counting, joining, folding, missingCounts, programs)
 
 {-| What comes out of the later languages, for programs that are there to be read.
 -}
@@ -16,6 +16,7 @@ import Path
 import Problem exposing (Problem)
 import Project exposing (Project)
 import Task
+import Term
 import Term.Evaluate as Evaluate
 import Term.Evaluate.Primitive exposing (Stop(..), Value(..))
 import Small
@@ -102,6 +103,43 @@ counting =
         ]
 
 
+{-| How many functions are left of a program whose lists are joined.
+-}
+joining : Test
+joining =
+    let
+        left project =
+            stagesOf project |> Result.map (\{ simple } -> List.length simple.functions) |> Result.mapError (List.map .message)
+    in
+    describe "joining lists"
+        [ test "a chain is one loop" <|
+            \_ -> left (Small.alone "f : Int -> Int\nf n = List.range 1 n |> List.map ((+) 1) |> List.filter ((<) 2) |> List.map ((*) 3) |> List.sum\nmain = String.fromInt (f 9)") |> Expect.equal (Ok 2)
+        , test "also if it is the same function each time" <|
+            \_ -> left (Small.alone "add : Int -> Int -> Int\nadd n x = x + n\nf : Int -> List Int -> Int\nf n list = list |> List.map (add n) |> List.map (add 2) |> List.map (add (n * 2)) |> List.map (add 4) |> List.sum\nmain = String.fromInt (f 9 [ 1 ])") |> Expect.equal (Ok 1)
+        , Test.task "a function that puts lists of its own together has an end"
+            (do
+                project <- Command.Project.read places (Path.from "tests/programs/walks.nuni")
+                Task.succeed (left project |> Result.map (\count -> count < 20) |> Expect.equal (Ok True))
+            )
+        ]
+
+
+{-| To go through the parts of a term is the same as to go through a list of them.
+-}
+folding : Test
+folding =
+    Test.task "a fold over the parts of a term" <|
+        do
+            project <- Command.Project.read places (Path.from "tests/programs/walks.nuni")
+            let
+                bodies =
+                    stagesOf project |> Result.map (.term >> .functions >> List.map .body) |> Result.withDefault []
+
+                isWrong term =
+                    Term.foldWithin (::) [] term /= List.reverse (Term.within term) || List.any isWrong (Term.within term)
+            Task.succeed (Expect.equal ( False, 0 ) ( List.isEmpty bodies, List.length (List.filter isWrong bodies) ))
+
+
 {-| What a program prints, which is in a file beside it. The interpreter has to find the same, and the count of references has to be right.
 -}
 isRight : String -> Project -> Expectation
@@ -161,7 +199,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "endless", "flat", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples" ]
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "endless", "flat", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
         )
 
 

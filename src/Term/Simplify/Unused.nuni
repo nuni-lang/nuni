@@ -20,7 +20,7 @@ import Primitive exposing (Primitive(..))
 import Runtime
 import Set exposing (Set)
 import State exposing (State, change, get, succeed)
-import Term exposing (Term(..), rebuild, within)
+import Term exposing (Term(..), foldWithin, rebuild)
 
 
 {-| The functions that are quiet, whatever they are given, and the values that are computed when something reads them. The latter could need themselves, so to read one is not quiet.
@@ -54,7 +54,7 @@ isQuiet quiet term =
                 _ ->
                     True
     in
-    itself && List.all (isQuiet quiet) (within term)
+    itself && foldWithin (\one before -> before && isQuiet quiet one) True term
 
 
 {-| These have the divisor first.

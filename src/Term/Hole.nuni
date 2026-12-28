@@ -26,7 +26,7 @@ import Dict exposing (Dict)
 import Layout exposing (Layout(..), isCounted)
 import Primitive exposing (Primitive(..))
 import State exposing (eachNamed, optional, succeed)
-import Term exposing (Local, Numbering, Program, Term(..), fresh, mentions, rebuild, within)
+import Term exposing (Local, Numbering, Program, Term(..), foldWithin, fresh, mentions, rebuild)
 
 
 {-| -}
@@ -188,7 +188,7 @@ useOf place joins term =
                 and Fills (go value)
 
             else
-                List.foldl (\one before -> and (go one) before) None (within term)
+                foldWithin (\one before -> and (go one) before) None term
 
         Let _ value body ->
             and (go body) (go value)
@@ -203,7 +203,7 @@ useOf place joins term =
             List.foldl (\one before -> and (go one) before) None arguments |> and (Dict.get number joins |> Maybe.withDefault Other)
 
         _ ->
-            List.foldl (\one before -> and (go one) before) None (within term)
+            foldWithin (\one before -> and (go one) before) None term
 
 
 {-| What two do of which the second here comes first: `value |> go |> and later`.

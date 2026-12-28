@@ -61,12 +61,16 @@ optimize program =
 -}
 withoutLists : Int -> Fused -> Program -> Program
 withoutLists left fused program =
-    let
-        next =
-            fuse fused program
-    in
-    if left == 0 || Set.isEmpty next.changed then
+    if left == 0 then
         program
 
     else
-        simplifyOnly (\number -> Set.member number next.changed) next.program |> withoutLists (left - 1) next.fused
+        let
+            next =
+                fuse fused program
+        in
+        if Set.isEmpty next.changed then
+            program
+
+        else
+            simplifyOnly (\number -> Set.member number next.changed) next.program |> withoutLists (left - 1) next.fused

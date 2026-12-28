@@ -1,0 +1,202 @@
+module Help exposing (overview, everything, about, unknown)
+
+{-| What can somebody ask the compiler to do, and how?
+
+There is one list of the commands. A line of each makes the overview, and `compiler help` has all of it:
+
+    compiler help           every command, projects, and what the program ends with
+    compiler help build     one of them
+
+@docs overview, everything, about, unknown
+
+-}
+
+import Similar exposing (didYouMean, similar)
+
+
+{-| `forms` are the ways to write it, `short` is its line in the overview, and `long` says the rest in paragraphs.
+-}
+type alias Command =
+    { name : String, forms : List String, short : String, long : List String }
+
+
+commands : List Command
+commands =
+    [ { name = "new"
+      , forms = [ "DIRECTORY" ]
+      , short = "makes a project to begin with"
+      , long = [ "It gets a `nuni.toml`, a `Main` that says hello, and a test of it. `.` is the directory that you are in. Files that are there already stay as they are." ]
+      }
+    , { name = "run"
+      , forms = [ "[--release] [--watch] [-- ARGUMENT…]", "[--release] [--watch] PATH [ARGUMENT…]" ]
+      , short = "makes a program and goes on as it"
+      , long =
+            [ "The arguments are for the program. It ends with the program's own code."
+            , "A program of a project also gets the variables in the `.env` beside `nuni.toml`, one `NAME=value` on each line, unless they are set already. So do its tests and benchmarks. A program that `build` made does not read that file."
+            ]
+      }
+    , { name = "build"
+      , forms = [ "[--release] [--watch] [-o OUT] [PATH]" ]
+      , short = "makes a program"
+      , long =
+            [ "The path is a project, whose `Main` it builds, or a file: a module in `src` with its project, or one that is a program by itself. Without a path it is the project that you are in. The program is `.nuni/` and the name of the module if nothing else is said."
+            , "With `--release` it runs as fast as it can. Without that it does the same and is made in less time: of a large project, only the parts are compiled that have changed."
+            , "The compiler of C is the one that `NUNI_CC` names, or `cc`."
+            ]
+      }
+    , { name = "check"
+      , forms = [ "[--fix] [--json] [--watch] [PATH]" ]
+      , short = "says what is wrong with a project"
+      , long =
+            [ "Nothing is made. If nothing is wrong, it tells which imports are not used, and `--fix` removes those, unless a comment would be lost."
+            , "`--json` prints one object for each mistake and each import that is not used, on a line of its own, for other programs to read."
+            ]
+      }
+    , { name = "test"
+      , forms = [ "[--release] [--watch] [--filter TEXT] [PATH…]" ]
+      , short = "runs the tests in `tests`"
+      , long = [ "With paths it is those in these files and directories, and with `--filter` those with this text in their names. `compiler doc Test` and `compiler doc Expect` say how to write one." ]
+      }
+    , { name = "bench"
+      , forms = [ "[--watch] [--filter TEXT] [PATH…]" ]
+      , short = "measures what is in `benchmarks`"
+      , long = [ "They are always built as with `--release`. `compiler doc Benchmark` says how to write one." ]
+      }
+    , { name = "format"
+      , forms = [ "[--check] [PATH…]", "[--check] -" ]
+      , short = "lays out files in the one style"
+      , long = [ "Without paths it is the files of the project. `--check` changes nothing and tells which files it would change. `-` reads the standard input and writes to the standard output." ]
+      }
+    , { name = "add"
+      , forms = [ "[--dev] DIRECTORY", "[--dev] ADDRESS [VERSION]" ]
+      , short = "makes the project depend on a package"
+      , long =
+            [ "From an address such as `github.com/you/csv` it takes the latest version that works with this nuni, or at least the one that you name: another package may need a later one. If the repository has no versions, it is the commit that is there now. A package in a directory is used as it is there."
+            , "`--dev` is for a package that only tests and benchmarks use."
+            ]
+      }
+    , { name = "remove"
+      , forms = [ "NAME" ]
+      , short = "makes it depend on that no more"
+      , long = [ "The package is still there if another one needs it." ]
+      }
+    , { name = "update"
+      , forms = [ "[NAME]", "--lock" ]
+      , short = "takes later versions of packages"
+      , long = [ "It takes only versions that should break nothing, and tells of others. `--lock` takes none, and makes `nuni.lock` fit a `nuni.toml` that you changed by hand." ]
+      }
+    , { name = "tree"
+      , forms = [ "" ]
+      , short = "shows which package needs which"
+      , long = []
+      }
+    , { name = "doc"
+      , forms = [ "[NAME]" ]
+      , short = "says what a module or a value is for"
+      , long = [ "The name is one such as `List`, `List.map` or only `map`. Without one it lists the modules that there are." ]
+      }
+    , { name = "explain"
+      , forms = [ "MISTAKE" ]
+      , short = "says what a kind of mistake means"
+      , long = [ "It goes by its code or its title: `3002`, or `shadowing`." ]
+      }
+    , { name = "lsp"
+      , forms = [ "" ]
+      , short = "answers an editor"
+      , long = [ "It speaks the language server protocol on the standard input and output." ]
+      }
+    , { name = "licenses"
+      , forms = [ "" ]
+      , short = "shows the licences of what a program can have in it"
+      , long = []
+      }
+    , { name = "help"
+      , forms = [ "[COMMAND]" ]
+      , short = "says all of this in full"
+      , long = []
+      }
+    ]
+
+
+{-| What belongs to no command.
+-}
+others : List String
+others =
+    [ "With `--watch`, the commands `check`, `run`, `build`, `test` and `bench` begin again each time a source changes."
+    , "`compiler --version` says which nuni this is."
+    , "A command ends with 0 if all went well, and with 1 if there is a mistake, a test failed or it could not do what you asked for. `format` ends with 1 if a file has a mistake or `--check` finds one to change, and with 2 if it could not do what you asked for."
+    ]
+
+
+{-| A line for each command.
+-}
+overview : String
+overview =
+    let
+        line { name, short } =
+            "    " ++ String.padRight 12 ' ' name ++ short ++ "\n"
+    in
+    "compiler COMMAND …\n\n" ++ String.concat (List.map line commands)
+
+
+{-| Every command with all that there is to say.
+-}
+everything : String
+everything =
+    List.map page commands ++ List.map (paragraph "") others |> String.join "\n"
+
+
+{-| One command, or that there is none of this name.
+-}
+about : String -> Result String String
+about name =
+    case List.find (\one -> one.name == name) commands of
+        Just one ->
+            Ok (page one)
+
+        Nothing ->
+            Err (unknown name)
+
+
+{-| For somebody who asks for a command that there is not.
+-}
+unknown : String -> String
+unknown name =
+    let
+        hint =
+            similar name (List.map .name commands) |> didYouMean |> Maybe.map (\text -> " " ++ text) |> Maybe.withDefault ""
+    in
+    "There is no command `" ++ name ++ "`." ++ hint ++ "\n\n" ++ String.trimRight overview
+
+
+page : Command -> String
+page { name, forms, short, long } =
+    let
+        form one =
+            String.trimRight ("compiler " ++ name ++ " " ++ one) ++ "\n"
+
+        summary =
+            String.toUpper (String.left 1 short) ++ String.dropLeft 1 short ++ "."
+    in
+    String.concat (List.map form forms ++ List.map (paragraph "    ") (summary :: long))
+
+
+{-| Lines of at most 100 characters.
+-}
+paragraph : String -> String -> String
+paragraph margin text =
+    let
+        add word ( line, before ) =
+            if line == "" then
+                ( margin ++ word, before )
+
+            else if String.length line + 1 + String.length word > 100 then
+                ( margin ++ word, line :: before )
+
+            else
+                ( line ++ " " ++ word, before )
+
+        ( last, lines ) =
+            List.foldl add ( "", [] ) (String.words text)
+    in
+    List.reverse (last :: lines) |> List.map (\line -> line ++ "\n") |> String.concat

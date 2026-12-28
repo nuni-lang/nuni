@@ -1,0 +1,44 @@
+module Main exposing (main)
+
+-- A function that puts the lists of its own calls together. What is joined of `concatMap` and `again` has another `concatMap` of `again` in it, and that must have an end.
+
+
+type Tree
+    = Leaf Int
+    | Under Int Tree
+    | Many (List Tree)
+
+
+names : Tree -> List Int
+names tree =
+    let
+        again one =
+            case one of
+                Leaf n ->
+                    [ n ]
+
+                Under n step ->
+                    n :: again step
+
+                Many trees ->
+                    List.concatMap again trees
+    in
+    again tree |> List.filterMap (\n -> if n > 1 then Just (n + 1) else Nothing)
+
+
+parts : Tree -> List Tree
+parts tree =
+    case tree of
+        Leaf _ ->
+            [ tree ]
+
+        Under _ one ->
+            [ one ]
+
+        Many trees ->
+            List.reverse trees
+
+
+main : String
+main =
+    names (Many [ Leaf 1, Under 2 (Leaf 2) ]) |> List.sum |> String.fromInt

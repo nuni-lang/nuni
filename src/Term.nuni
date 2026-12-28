@@ -1,4 +1,4 @@
-module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, freshName, names, readLate, within, rebuild, mapWithin, ends, mentions, moved, shifted, size, layoutOf)
+module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, freshName, names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, moved, shifted, size, layoutOf)
 
 {-| The third language: what is computed.
 
@@ -31,7 +31,7 @@ right, and `Let` before its body.
 
 # Looking through a term
 
-@docs names, readLate, within, rebuild, mapWithin, ends, mentions, size, layoutOf
+@docs names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, size, layoutOf
 
 -}
 
@@ -122,7 +122,7 @@ names : Term -> List Name
 names term =
     let
         add one found =
-            List.foldl add
+            foldWithin add
                 (case one of
                     Call name _ _ ->
                         name :: found
@@ -136,7 +136,7 @@ names term =
                     _ ->
                         found
                 )
-                (within one)
+                one
     in
     add term [] |> List.reverse
 
@@ -188,6 +188,42 @@ within term =
 
         _ ->
             []
+
+
+{-| Goes through the terms that a term is made of, from left to right. It is `List.foldl step start (within term)` without a list, for what looks at each term of the program.
+-}
+foldWithin : (Term -> a -> a) -> a -> Term -> a
+foldWithin step start term =
+    case term of
+        Let _ value body ->
+            step value start |> step body
+
+        Part _ value ->
+            step value start
+
+        Tag value ->
+            step value start
+
+        Join _ _ body rest ->
+            step body start |> step rest
+
+        Switch value cases others ->
+            let
+                after =
+                    List.foldl (\( _, one ) -> step one) (step value start) cases
+            in
+            case others of
+                Just last ->
+                    step last after
+
+                Nothing ->
+                    after
+
+        Apply function _ arguments ->
+            List.foldl step (step function start) arguments
+
+        _ ->
+            List.foldl step start (within term)
 
 
 {-| The same term with something else in the place of each term it is made of, from left to right.
@@ -278,14 +314,14 @@ mentions local term =
             number == local.number
 
         _ ->
-            List.any (mentions local) (within term)
+            foldWithin (\one isFound -> isFound || mentions local one) False term
 
 
 {-| Of how many terms it is made, with itself.
 -}
 size : Term -> Int
 size term =
-    List.foldl (\one sum -> size one + sum) 1 (within term)
+    foldWithin (\one sum -> size one + sum) 1 term
 
 
 {-| Steps that need new names. What else they share is their business.

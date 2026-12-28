@@ -25,7 +25,7 @@ import Layout exposing (Layout(..), Projection(..), given)
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
-import Term exposing (Function, Local, Name, Term(..), fresh, freshNumber, layoutOf, size, within)
+import Term exposing (Function, Local, Name, Term(..), foldWithin, fresh, freshNumber, layoutOf, size)
 import Term.Evaluate.Primitive as Evaluate
 
 
@@ -99,7 +99,7 @@ goesOf : Term -> Dict Int Int
 goesOf body =
     let
         count term counts =
-            List.foldl count
+            foldWithin count
                 (case term of
                     Go number _ ->
                         Dict.update number (Maybe.withDefault 0 >> (+) 1 >> Just) counts
@@ -107,7 +107,7 @@ goesOf body =
                     _ ->
                         counts
                 )
-                (within term)
+                term
     in
     count body Dict.empty
 
@@ -783,7 +783,7 @@ readsOf value isAnswered term =
             number == value.number
 
         inside reads =
-            List.foldl (\one -> Maybe.andThen (\before -> add before one)) (Just reads) (within term)
+            foldWithin (\one -> Maybe.andThen (\before -> add before one)) (Just reads) term
 
         add reads one =
             readsOf value isAnswered one |> Maybe.map (\new -> reads ++ List.filter (\read -> not (List.member read reads)) new)

@@ -34,7 +34,7 @@ import Graph
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
-import Term exposing (Function, Local, Name, Program, Term(..), freshName, names, readLate, rebuild, shifted, moved, size, within)
+import Term exposing (Function, Local, Name, Program, Term(..), foldWithin, freshName, names, readLate, rebuild, shifted, moved, size)
 import Term.Simplify.Unused exposing (Quiet, isQuiet)
 
 
@@ -61,10 +61,13 @@ type alias Work =
     { fused : Fused, next : Int, made : List Function, changed : Bool }
 
 
-{-| `makers` are the functions that make something piece by piece, and `takers` those that take an argument apart, with its place.
+{-| `makers` are the functions that make something piece by piece, and `takers` those that take an argument apart, with its place. `links` says how many functions a new one can be made of that the definition we are in asks for.
+
+A chain that somebody wrote may be as long as the limit. But a function that was joined asks for no larger one than itself: where a function walks a tree and puts the lists of its branches together, what is joined of it has a longer chain in it each time.
+
 -}
 type alias Here =
-    { functions : Dict Int Function, quiet : Quiet, makers : Set Int, takers : Set ( Int, Int ) }
+    { functions : Dict Int Function, quiet : Quiet, makers : Set Int, takers : Set ( Int, Int ), links : Int }
 
 
 {-| Joins each such pair, but only one link of a chain. Also gives the numbers of the functions and values that are to be simplified now.
@@ -83,6 +86,7 @@ fuse before program =
             , quiet = { functions = harmless onRead functions, onRead = onRead }
             , makers = List.filter makes functions |> List.map (.name >> .number) |> Set.fromList
             , takers = List.concatMap takenApart functions |> Set.fromList
+            , links = limits.links
             }
 
         numbers =
@@ -101,9 +105,18 @@ fuse before program =
         inside one =
             do
                 change (\work -> { work | changed = False })
-                body <- joined here one.body
+                body <- joined { here | links = Dict.get one.name.number before.links |> Maybe.withDefault limits.links } one.body
                 { changed } <- get
-                succeed ( { one | body = body }, changed )
+
+                -- A value can be put in the place of its name for a join that is then refused. Without another one, all stays as it was.
+                succeed
+                    ( if changed then
+                        { one | body = body }
+
+                      else
+                        one
+                    , changed
+                    )
 
         ( ( ours, computed ), end ) =
             State.run start
@@ -330,7 +343,7 @@ usesOf here local term =
             both (go asked) (List.map (Tuple.second >> go) cases ++ List.filterMap (Maybe.map go) [ others ] |> List.foldl oneOf Never)
 
         _ ->
-            List.foldl (go >> both) Never (within term)
+            foldWithin (go >> both) Never term
 
 
 {-| The term with a value in the place of a name. Where that is on several ways, each has it once.
@@ -380,7 +393,7 @@ join here taker place maker =
                 succeed (Just name)
 
             ( Nothing, Just outer, Just inner ) ->
-                if links > limits.links || size inner.body + pieces inner.body * size outer.body > limits.size then
+                if links > here.links || size inner.body + pieces inner.body * size outer.body > limits.size then
                     succeed Nothing
 
                 else
