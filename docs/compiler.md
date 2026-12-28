@@ -294,7 +294,7 @@ The owner decided on 2026-12-28: first right, then fast. It is right when all of
 - [ ] Damaged source files never stop the compiler.
 - [ ] No test needs the compiler in Rust any more.
 - [x] The tests of all packages pass, also with real servers for Postgres and Redis (2026-12-28).
-- [ ] The programs in `tests/host`, on x86-64 and on ARM.
+- [ ] The programs in `tests/host`, on x86-64 (2026-12-28: all right, with the tests of the compiler in Rust; they still have to be written in nuni) and on ARM.
 - [ ] The server for editors, in a real editor.
 - [ ] A new program of some size, written with it from the beginning.
 - [ ] No program of ours takes longer to compile and run than an eighth more than with the compiler in Rust without a known reason, and none takes time that grows faster with its input.
