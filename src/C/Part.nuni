@@ -23,6 +23,7 @@ import Block exposing (Atom(..), Block, Counted(..), Fixed, Function, Operation(
 import Bitwise
 import Dict exposing (Dict)
 import Layout exposing (Layout(..))
+import Primitive exposing (Primitive(..))
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Name)
 
@@ -173,7 +174,7 @@ constantHashes functions all =
     List.foldl (\{ number, operation } constants -> Dict.insert number (ofOperation { functions = functions, constants = constants } operation 4) constants) Dict.empty all
 
 
-{-| Adds what is done in a block: which functions it calls and makes values of, and its numbers and texts. That tells most copies apart.
+{-| Adds what is done in a block: which functions it calls and makes values of, what it asks the runtime for, and its numbers and texts. That tells most copies apart, and those that only add where others multiply are not worth more.
 -}
 inside : Hashes -> Block Counted -> Int -> Int
 inside known { steps, end } before =
@@ -209,6 +210,9 @@ ofOperation known operation before =
                 Make { tag } _ ->
                     tag
 
+                Primitive (Outside { name } _) _ ->
+                    mix 2 name
+
                 _ ->
                     2
     in
@@ -220,6 +224,9 @@ ofAtom known atom before =
     case atom of
         Whole n ->
             mixNumber before n
+
+        Fraction x ->
+            mix before (String.fromFloat x)
 
         Text text ->
             mix before text

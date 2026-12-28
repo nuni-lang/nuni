@@ -1,15 +1,16 @@
-module PartTest exposing (runtime, names, files)
+module PartTest exposing (runtime, names, apart, files, inFiles)
 
 {-| Does a large program stay the same where nobody changed it?
 -}
 
-import Block exposing (Counted(..), Operation(..), Program, Step(..))
+import Block exposing (Atom(..), Counted(..), End(..), Operation(..), Program, Step(..))
 import C
 import C.Part
 import C.Runtime
 import Compile
 import Expect
-import Set
+import Layout exposing (Layout(..))
+import Set exposing (Set)
 import Small
 import Test exposing (Test, describe, test)
 
@@ -103,3 +104,52 @@ names =
 files : Test
 files =
     test "a small program is one file" <| \_ -> program [ "all xs = sum (each count xs)" ] |> Result.map C.isLarge |> Expect.equal (Ok False)
+
+
+{-| The names of all functions, among them copies of `each` or, if that becomes a part of it, of `sum`, which are held alike. One of them does this for each `x`.
+-}
+copies : String -> Result String (Set Int)
+copies one =
+    program [ "all xs = sum (each (\\x -> " ++ one ++ ") xs) + sum (each (\\x -> modBy 3 x) xs) + sum (each more xs)" ]
+        |> Result.map (C.Part.named >> .functions >> List.map (.name >> .number) >> Set.fromList)
+
+
+apart : Test
+apart =
+    let
+        differ one two =
+            Result.map2 (\first second -> ( Set.size (Set.diff first second), Set.size (Set.diff second first) )) (copies one) (copies two) |> Expect.equal (Ok ( 1, 1 ))
+    in
+    describe "what a copy does is a part of its name, and all others keep theirs"
+        [ test "a number" <| \_ -> differ "x + 1" "x + 2"
+        , test "a `Float`" <| \_ -> differ "if String.fromFloat 1.5 == String.fromInt x then 1 else 2" "if String.fromFloat 2.5 == String.fromInt x then 1 else 2"
+        , test "a text" <| \_ -> differ "if String.fromInt x == \"a\" then 1 else 2" "if String.fromInt x == \"b\" then 1 else 2"
+        , test "a list that is a constant" <| \_ -> differ "List.length (List.push x [ 1, 2 ])" "List.length (List.push x [ 1, 3 ])"
+        , test "what it asks the runtime for" <| \_ -> differ "modBy 7 x" "remainderBy 7 x"
+        ]
+
+
+{-| So many functions, each with more steps than a small program has. They call each other, or they would be copied to where they are called.
+-}
+inFiles : Test
+inFiles =
+    test "a function is in the file that its name says, and in no other" <|
+        \_ ->
+            let
+                steps count =
+                    List.repeat count (Do (Set { number = 1, text = "", layout = Integer } (Copy (Whole 1))))
+
+                function number count =
+                    { name = { number = number, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }, lent = Set.empty, result = Integer, blocks = [ { number = 0, parameters = [], steps = steps count, end = Return (Whole 0) } ] }
+
+                filesOf counts =
+                    program [ "all xs = 1" ]
+                        |> Result.map (\one -> { one | functions = List.indexedMap function counts, values = [] })
+                        |> Result.map (\one -> ( C.isLarge one, C.Part.parts one |> List.map (List.map (.name >> .number)) ))
+            in
+            Expect.all
+                [ \_ -> filesOf [ 1000, 1000, 1000, 1000 ] |> Expect.equal (Ok ( False, [ [ 0, 1, 2, 3 ] ] ))
+                , \_ -> filesOf [ 1000, 1000, 1000, 1001 ] |> Expect.equal (Ok ( True, [ [ 0, 2 ], [ 1, 3 ] ] ))
+                , \_ -> filesOf [ 8001, 1, 1, 1, 1 ] |> Expect.equal (Ok ( True, [ [ 0, 4 ], [ 1 ], [ 2 ], [ 3 ] ] ))
+                ]
+                ()
