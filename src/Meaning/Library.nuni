@@ -35,7 +35,7 @@ standIn project =
 -}
 isLater : String -> Bool
 isLater name =
-    List.member name (String.words "^ round floor ceiling truncate Power Chain modBy remainderBy sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite Never never Encode Decode")
+    List.member name (String.words "^ round floor ceiling truncate Power modBy remainderBy sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite Never never Encode Decode")
 
 
 textOf : String -> String
@@ -47,9 +47,12 @@ textOf name =
         "Maybe" ->
             """module Maybe exposing (Maybe(..), withDefault, map, andThen)
 
-import Basics exposing (Ord)
+import Basics exposing (Chain, Ord)
 
 type Maybe a = Nothing | Just a deriving (Ord)
+
+instance Chain Maybe where
+    andThen = andThen
 
 withDefault : a -> Maybe a -> a
 withDefault default maybe =
@@ -71,9 +74,32 @@ andThen callback maybeValue =
 """
 
         "Result" ->
-            """module Result exposing (Result(..), withDefault)
+            """module Result exposing (Result(..), withDefault, map, andThen, mapError)
+
+import Basics exposing (Chain)
 
 type Result error value = Ok value | Err error
+
+instance Chain (Result x) where
+    andThen = andThen
+
+map : (a -> value) -> Result x a -> Result x value
+map func ra =
+    case ra of
+        Ok a -> Ok (func a)
+        Err e -> Err e
+
+andThen : (a -> Result x b) -> Result x a -> Result x b
+andThen callback result =
+    case result of
+        Ok value -> callback value
+        Err msg -> Err msg
+
+mapError : (x -> y) -> Result x a -> Result y a
+mapError f result =
+    case result of
+        Ok v -> Ok v
+        Err e -> Err (f e)
 
 withDefault : a -> Result x a -> a
 withDefault def result =
@@ -267,7 +293,7 @@ basics =
     """module Basics exposing
     ( Int, Float, toFloat, (+), (-), (*), (/), (//)
     , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
-    , Eq, Ord(..), Num, Append
+    , Eq, Ord(..), Num, Append, Chain
     , Bool(..), not, (&&), (||), xor
     , (++), negate, abs, clamp
     , identity, always, (<|), (|>), (<<), (>>)
@@ -396,6 +422,9 @@ xor a b = if a then not b else b
 
 class Append a where
     append : a -> a -> a
+
+class Chain m where
+    andThen : (a -> m b) -> m a -> m b
 
 negate : Num a => a -> a
 negate n = neg n

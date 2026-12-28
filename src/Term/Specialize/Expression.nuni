@@ -25,7 +25,7 @@ import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, elementOf, isInteger, layoutOf, lift, made, named, needsOf, placeIn, placeOf, recordOf, stop)
-import Term.Specialize.Pattern exposing (bound, wish)
+import Term.Specialize.Pattern exposing (wish)
 import Term.Specialize.Record exposing (compareRecords)
 import Term.Specialize.Runtime as Runtime exposing (asksOnly)
 
@@ -90,6 +90,15 @@ expression inside ((Expression { span, type_ } form) as whole) =
 
         Let definitions body ->
             letIn inside definitions body
+
+        Take about pattern value rest ->
+            expression inside (Expression { span = span, type_ = type_ } (taking about pattern value rest))
+
+        Chain { name, at } pattern step rest ->
+            do
+                next <- lift inside [ pattern ] rest
+                given <- expression inside step
+                ofProgram inside whole name at [ next, given ] [ rest, step ]
 
         Record fields ->
             do
@@ -566,6 +575,31 @@ withFunctions inside definitions =
     { inside | locals = List.foldl add inside.locals definitions }
 
 
+{-| `( a, b ) = e` as something simpler. If the names have one type, it is a `case`. If they can have many, as in `( f, g ) = ( identity, always )`, then `e` calls nothing, and each name can be a general value that takes its own part.
+-}
+taking : Scheme Type -> Pattern Node -> Expression Node Used (Scheme Type) -> Expression Node Used (Scheme Type) -> Form Node Used (Scheme Type)
+taking { variables } pattern ((Expression { span } _) as value) ((Expression note _) as rest) =
+    let
+        part ( own, local ) =
+            { name = local
+            , span = span
+            , about = { variables = variables, context = [], type_ = own.type_ }
+            , parameters = []
+            , body = Expression own (Choose value [ ( pattern, Expression own (Use { name = Here local, at = [] }) ) ])
+            }
+    in
+    if List.isEmpty variables then
+        Choose value [ ( pattern, rest ) ]
+
+    else
+        case List.map part (bound pattern) of
+            [] ->
+                Choose value [ ( pattern, rest ) ]
+
+            first :: others ->
+                Let [ first ] (List.foldr (\one after -> Expression note (Let [ one ] after)) rest others)
+
+
 {-| Computes these values first. The last one that was found comes first in the list, and can need those after it.
 -}
 withValues : List Copied -> Term -> Term
@@ -603,9 +637,9 @@ prepare inside ( wanted, body ) =
     do
         branch <- freshNumber
         wishes <- each (\( value, pattern ) -> wish inside pattern |> State.map (Tuple.pair value)) wanted
-        parameters <- each (\( local, type_ ) -> named inside local.name type_) names
+        parameters <- each (\( { type_ }, local ) -> named inside local.name type_) names
         let
             locals =
-                List.foldl (\( ( local, _ ), parameter ) -> Dict.insert local.number (Held parameter)) inside.locals (List.map2 Tuple.pair names parameters)
+                List.foldl (\( ( _, local ), parameter ) -> Dict.insert local.number (Held parameter)) inside.locals (List.map2 Tuple.pair names parameters)
         term <- expression { inside | locals = locals } body
-        succeed { row = Decide.row branch (List.map (\( local, _ ) -> local.number) names) wishes, parameters = parameters, body = term }
+        succeed { row = Decide.row branch (List.map (\( _, local ) -> local.number) names) wishes, parameters = parameters, body = term }

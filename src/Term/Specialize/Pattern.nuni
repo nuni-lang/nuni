@@ -1,10 +1,10 @@
-module Term.Specialize.Pattern exposing (bound, wish)
+module Term.Specialize.Pattern exposing (wish)
 
-{-| What a pattern says, for types that are all known: which names it has, and what it wants of a value.
+{-| What a pattern wants of a value, if all types are known.
 
 `Just n` has the name `n`, and wants the constructor `Just`, whatever is in it. Which numbers a constructor and its parts have is decided here, and `Term.Decide` makes the questions of it.
 
-@docs bound, wish
+@docs wish
 
 -}
 
@@ -15,24 +15,6 @@ import Meaning.Type exposing (Type)
 import State exposing (State, each, succeed)
 import Term.Decide exposing (Question(..), Wish(..))
 import Term.Specialize.Copy exposing (Inside, Making, Node, elementOf, isInteger, layout, recordOf)
-
-
-{-| The names in a pattern, from left to right, with their types.
--}
-bound : Pattern Node -> List ( Local, Type )
-bound (Pattern { type_ } form) =
-    case form of
-        Bind local ->
-            [ ( local, type_ ) ]
-
-        Construct _ parts ->
-            List.concatMap bound parts
-
-        Fields fields ->
-            List.concatMap (Tuple.second >> bound) fields
-
-        _ ->
-            []
 
 
 {-| What a pattern wants of its value.
@@ -48,6 +30,12 @@ wish inside (Pattern note form) =
 
         Bind { number } ->
             succeed (Named number)
+
+        Both first second ->
+            do
+                one <- wish inside first
+                other <- wish inside second
+                succeed (All one other)
 
         Match (Whole n) ->
             succeed (Asks (IsNumber { number = n, among = Nothing }))

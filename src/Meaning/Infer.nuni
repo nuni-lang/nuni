@@ -203,6 +203,44 @@ expression scope expected (Expression span form) =
                 rest <- expression inside expected body
                 found (Let defined rest)
 
+        --  e : t    p : t with x : ∀a. u    gives  r : v
+        -- ───────────────────────────────────────────────
+        --  let p = e in r : v
+        Take _ parts value rest ->
+            do
+                ( ( taken, given ), waiting ) <-
+                    needing scope.given
+                        (deeper
+                            (do
+                                type_ <- unknown
+                                taken <- pattern type_ parts
+                                given <- expression scope type_ value
+                                succeed ( ( type_, taken ), given )
+                            )
+                        )
+                let
+                    ( whole, made_ ) =
+                        taken
+                about <- general [ ofValue value ] (whole :: List.map (Tuple.first >> .type_) (bound made_)) waiting
+                after <- expression (addBound about [ made_ ] scope) expected rest
+                found (Take (schemeOf about whole) made_ given after)
+
+        --  e : m a    p : a  gives  r : m b
+        -- ──────────────────────────────────    if  Chain m
+        --  p <- e; r : m b
+        Chain name parts step rest ->
+            do
+                { type_, at, context } <- nameType scope name
+                _ <- each (\predicate -> Unknown.need { span = span, class = predicate.class, type_ = predicate.type_ }) context
+                parameter <- unknown
+                asked <- unknown
+                after <- unknown
+                expect span type_ (Unknown.function [ Unknown.function [ parameter ] after, asked ] expected)
+                taken <- pattern parameter parts
+                given <- expression scope asked step
+                others <- expression (addBound ofOneType [ taken ] scope) after rest
+                found (Chain { name = name, at = at } taken given others)
+
         --  e : t, for each field
         -- ───────────────────────
         --  { x = e } : { x : t }
@@ -305,7 +343,7 @@ branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Si
 branch scope asked expected ( wanted, body ) =
     do
         matched <- pattern asked wanted
-        rest <- expression (addBound [ matched ] scope) expected body
+        rest <- expression (addBound ofOneType [ matched ] scope) expected body
         succeed ( matched, rest )
 
 
@@ -423,6 +461,12 @@ pattern expected (Pattern span form) =
                         expect span expected type_
                         inner <- each (\( field, part ) -> pattern field part) (List.map2 Tuple.pair fields parts)
                         succeed (Construct constructed inner)
+
+                Both first second ->
+                    do
+                        one_ <- pattern expected first
+                        other <- pattern expected second
+                        succeed (Both one_ other)
         succeed (Pattern { span = span, type_ = expected } found)
 
 
@@ -431,29 +475,11 @@ addLocal number scheme scope =
     { scope | locals = Dict.insert number scheme scope.locals }
 
 
-{-| What a pattern names has one type, that of its place in the pattern.
+{-| What a pattern names has the type of its place in the pattern, which may be general in these variables.
 -}
-addBound : List (Pattern { span : Span, type_ : Type }) -> Scope -> Scope
-addBound patterns scope =
-    let
-        add (Pattern { type_ } form) before =
-            case form of
-                Bind local ->
-                    addLocal local.number (one type_) before
-
-                Construct _ parts ->
-                    addBound parts before
-
-                Fields fields ->
-                    addBound (List.map Tuple.second fields) before
-
-                Mistaken parts ->
-                    addBound parts before
-
-                _ ->
-                    before
-    in
-    List.foldl add scope patterns
+addBound : General -> List Open.Pattern -> Scope -> Scope
+addBound about patterns scope =
+    List.concatMap bound patterns |> List.foldl (\( { type_ }, { number } ) -> addLocal number (schemeOf about type_)) scope
 
 
 
@@ -544,10 +570,10 @@ together place scope members =
                         each (\{ member, type_ } -> definition inside type_ member) expected
                     )
                 )
-        { variables, context } <- general place.generality members (List.map (.about >> .type_) found) waiting
+        whole <- general (List.map place.generality members) (List.map (.about >> .type_) found) waiting
         let
             schemes =
-                List.map (\one_ -> { one_ | about = { variables = variables, context = context, type_ = one_.about.type_ } }) found
+                List.map (\one_ -> { one_ | about = schemeOf whole one_.about.type_ }) found
         succeed ( schemes, List.foldl (\{ name, about } -> place.add name about) scope schemes )
 
 
@@ -576,14 +602,27 @@ type Generality
     | OfOneType
 
 
-{-| What a group of definitions leaves open, as variables with their context. The group is as general as the least general of it.
+{-| The variables of a definition or of a group, and what has to be so for the types in their place.
 -}
-general : (Untyped name -> Generality) -> List (Untyped name) -> List Type -> List Need -> Learning { variables : List Int, context : List (Predicate Type) }
-general generality members types waiting =
-    let
-        all =
-            List.map generality members
+type alias General =
+    { variables : List Int, context : List (Predicate Type) }
 
+
+ofOneType : General
+ofOneType =
+    { variables = [], context = [] }
+
+
+schemeOf : General -> Type -> Scheme
+schemeOf { variables, context } type_ =
+    { variables = variables, context = context, type_ = type_ }
+
+
+{-| What definitions of these types leave open, as variables with their context. A group is as general as the least general of it.
+-}
+general : List Generality -> List Type -> List Need -> Learning General
+general all types waiting =
+    let
         toOutside =
             do
                 _ <- each Unknown.need waiting
@@ -628,7 +667,7 @@ function scope span expected parameters body =
         result <- unknown
         expect span expected (Unknown.function types result)
         taken <- each (\( type_, parameter ) -> pattern type_ parameter) (List.map2 Tuple.pair types parameters)
-        found <- expression (addBound taken scope) result body
+        found <- expression (addBound ofOneType taken scope) result body
         succeed ( taken, found )
 
 
@@ -661,10 +700,18 @@ ofModule =
 -}
 generalityOf : Definition name note Name about -> Generality
 generalityOf { parameters, body } =
-    if not (List.isEmpty parameters) then
+    if List.isEmpty parameters then
+        ofValue body
+
+    else
         OfAllTypes
 
-    else if callsNothing body then
+
+{-| For what is computed once.
+-}
+ofValue : Expression note Name about -> Generality
+ofValue body =
+    if callsNothing body then
         WithoutContext
 
     else

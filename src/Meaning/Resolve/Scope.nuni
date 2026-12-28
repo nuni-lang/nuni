@@ -1,8 +1,8 @@
-module Meaning.Resolve.Scope exposing (Scope, enter, bound)
+module Meaning.Resolve.Scope exposing (Scope, enter)
 
 {-| What names mean at some place within a definition.
 
-@docs Scope, enter, bound
+@docs Scope, enter
 
 -}
 
@@ -44,24 +44,3 @@ enter scope new =
                 new
         once NamedTwice "name" (List.map (\( span, { name } ) -> { span = span, text = name }) new)
         succeed { scope | locals = List.foldl (\( _, made ) -> Dict.insert made.name made) scope.locals new }
-
-
-{-| What a pattern names, and where.
--}
-bound : Pattern Span -> List ( Span, Local )
-bound (Pattern span form) =
-    case form of
-        Bind made ->
-            [ ( span, made ) ]
-
-        Construct _ parts ->
-            List.concatMap bound parts
-
-        Fields fields ->
-            List.concatMap (Tuple.second >> bound) fields
-
-        Mistaken parts ->
-            List.concatMap bound parts
-
-        _ ->
-            []

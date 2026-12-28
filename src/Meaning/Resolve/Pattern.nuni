@@ -25,13 +25,6 @@ pattern scope (Syntax.Pattern span form) =
         make found =
             succeed (Pattern span found)
 
-        -- The names in it are known nevertheless.
-        notYet what parts =
-            do
-                tell NotYet span ("I do not know " ++ what ++ " yet")
-                inner <- each (pattern scope) parts
-                make (Mistaken inner)
-
         together parts =
             do
                 inner <- each (pattern scope) parts
@@ -102,7 +95,10 @@ pattern scope (Syntax.Pattern span form) =
             make Anything
 
         Syntax.As inner name ->
-            notYet "`as`" [ inner, named name ]
+            do
+                first <- pattern scope inner
+                second <- pattern scope (named name)
+                make (Both first second)
 
         Syntax.CharacterPattern c ->
             make (Match (Character c))

@@ -31,12 +31,13 @@ type alias Row =
     { questions : List ( Local, Question ), bindings : List ( Int, Local ), parameters : List Int, branch : Int }
 
 
-{-| What a pattern wants of a value. `Named` says by which number the program knows the value.
+{-| What a pattern wants of a value. `Named` says by which number the program knows the value. `All` wants two things of it, of which one at most is a question.
 -}
 type Wish
     = Whatever
     | Named Int
     | Asks Question
+    | All Wish Wish
 
 
 {-| `IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with what is wanted of their parts. `among` is how many answers there are, if they come to an end. `IsCons` has how an element of the list is held, and what is wanted of the first one and of the rest.
@@ -68,6 +69,9 @@ wanting wishes before =
 
                 Named name ->
                     { after | bindings = ( name, value ) :: after.bindings }
+
+                All one other ->
+                    add ( value, one ) (add ( value, other ) after)
 
                 Asks question ->
                     { after | questions = ( value, question ) :: after.questions }

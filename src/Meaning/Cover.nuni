@@ -22,20 +22,20 @@ check { groups } =
     List.concat groups
         |> List.concatMap
             (\{ parameters, body } ->
-                List.filterMap parameter parameters ++ expression body
+                List.concatMap (single "parameter") parameters ++ expression body
             )
 
 
-{-| A parameter has to match every value on its own.
+{-| A pattern that is the only one has to match every value.
 -}
-parameter : Pattern { note | span : Span } -> Maybe Problem
-parameter ((Pattern { span } _) as pattern) =
+single : String -> Pattern { note | span : Span } -> List Problem
+single what ((Pattern { span } _) as pattern) =
     case missing 4 [ outline pattern ] of
         [] ->
-            Nothing
+            []
 
         forgotten ->
-            Just { kind = UnsafePattern, span = span, message = "This parameter does not match " ++ listed forgotten }
+            [ { kind = UnsafePattern, span = span, message = "This " ++ what ++ " does not match " ++ listed forgotten } ]
 
 
 expression : Expression { note | span : Span } use about -> List Problem
@@ -47,10 +47,16 @@ expression ((Expression { span } form) as whole) =
                     choice span (List.map Tuple.first branches)
 
                 Let definitions _ ->
-                    List.concatMap .parameters definitions |> List.filterMap parameter
+                    List.concatMap .parameters definitions |> List.concatMap (single "parameter")
 
                 Lambda parameters _ ->
-                    List.filterMap parameter parameters
+                    List.concatMap (single "parameter") parameters
+
+                Take _ taken _ _ ->
+                    single "pattern" taken
+
+                Chain _ taken _ _ ->
+                    single "pattern" taken
 
                 _ ->
                     []
@@ -95,6 +101,10 @@ outline (Pattern _ form) =
 
         Mistaken _ ->
             Exhaustive.Anything
+
+        -- The second is a name.
+        Both first _ ->
+            outline first
 
         Match literal ->
             Exhaustive.Literal literal

@@ -17,9 +17,9 @@ import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
 import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, once, qualified, tell)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, qualified, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
-import Meaning.Resolve.Scope exposing (Scope, bound, enter)
+import Meaning.Resolve.Scope exposing (Scope, enter)
 import Meaning.Resolve.Type exposing (annotated)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -58,74 +58,152 @@ function scope parameters body =
         succeed ( taken, found )
 
 
-{-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order. Functions that need each other are one `Let` together, but no value can need itself.
+{-| One line of a `let`: a definition, or a pattern that takes a value apart.
 -}
-local : Scope -> Span -> List Syntax.Definition -> Syntax.Expression -> State Naming Named
-local scope span definitions body =
+type Line
+    = Defines (Definition Local Span Name (Maybe Signature))
+    | Takes (Pattern Span) Named
+
+
+{-| The lines of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` or `Take` in another, in that order. Functions that need each other are one `Let` together, but no value can need itself. `inner` is what comes after them, which knows their names.
+-}
+local : Scope -> Span -> List Syntax.Binding -> (Scope -> State Naming Named) -> State Naming Named
+local scope span bindings inner =
     let
-        new { equation } =
-            do
-                made <- fresh equation.name.text
-                succeed ( equation.name.span, made )
+        names binding =
+            case binding of
+                Syntax.Defined { equation } ->
+                    pattern scope (Syntax.Pattern equation.name.span (Syntax.Bind equation.name.text))
 
-        one inside ( ( _, made ), written ) =
-            do
-                about <- annotated scope.types scope.variables written
-                definition inside made about written.equation
+                Syntax.Taken _ written _ ->
+                    pattern scope written
 
-        cyclic members =
-            case List.filter (.parameters >> List.isEmpty) members of
-                value :: _ ->
-                    tell CyclicValue value.span ("`" ++ value.name.name ++ "` needs itself before it can be computed")
+        line inside ( binding, (Pattern _ form) as made ) =
+            case ( binding, form ) of
+                ( Syntax.Defined written, Bind name ) ->
+                    do
+                        about <- annotated scope.types scope.variables written
+                        definition inside name about written.equation |> State.map Defines
 
-                [] ->
-                    succeed ()
+                ( Syntax.Taken _ _ value, _ ) ->
+                    expression inside value |> State.map (Takes made)
+
+                _ ->
+                    impossible "a definition has a name"
 
         check group =
             case group of
                 Cycle members ->
-                    cyclic members
+                    List.concatMap (Tuple.second >> values) members |> List.head |> Maybe.map cyclic |> Maybe.withDefault (succeed ())
 
                 Single _ ->
                     succeed ()
+
+        cyclic ( place, { name } ) =
+            tell CyclicValue place ("`" ++ name ++ "` needs itself before it can be computed")
+
+        around group rest =
+            Expression span
+                (case Graph.members group of
+                    [ ( _, Takes taken value ) ] ->
+                        Take Nothing taken value rest
+
+                    members ->
+                        Let (List.filterMap (Tuple.second >> defined) members) rest
+                )
     in
     do
-        made <- each new definitions
-        inside <- enter scope made
-        found <- each (one inside) (List.map2 Tuple.pair made definitions)
-        inner <- expression inside body
+        made <- each names bindings
+        inside <- enter scope (List.concatMap bound made)
+        lines <- each (line inside) (List.map2 Tuple.pair bindings made)
+        rest <- inner inside
         let
+            -- Each line by its place, and in which one a name is made.
+            placeOf =
+                List.indexedMap (\i one -> List.map (\( _, { number } ) -> ( number, i )) (bound one)) made |> List.concat |> Dict.fromList
+
             groups =
-                Graph.groups (.name >> .number) locals found
+                Graph.groups Tuple.first (Tuple.second >> needed >> List.filterMap (\number -> Dict.get number placeOf)) (List.indexedMap Tuple.pair lines)
         _ <- each check groups
-        succeed (List.foldr (\group rest -> Expression span (Let (Graph.members group) rest)) inner groups)
+        succeed (List.foldr around rest groups)
 
 
-defined : Syntax.Binding -> Maybe Syntax.Definition
-defined binding =
-    case binding of
-        Syntax.Defined found ->
+{-| What a line computes at once, by its names. A function is computed when it is called.
+-}
+values : Line -> List ( Span, Local )
+values line =
+    case line of
+        Defines { name, span, parameters } ->
+            if List.isEmpty parameters then
+                [ ( span, name ) ]
+
+            else
+                []
+
+        Takes taken _ ->
+            bound taken
+
+
+defined : Line -> Maybe (Definition Local Span Name (Maybe Signature))
+defined line =
+    case line of
+        Defines found ->
             Just found
 
-        Syntax.Taken _ _ _ ->
+        Takes _ _ ->
             Nothing
 
 
-{-| The numbers of the names within its definition that this one needs. The names of a `let` are numbered in the order they are written, and those it needs come in that order too.
+{-| The numbers of the names within its definition that a line needs. The names of a `let` are numbered in the order they are written, and those it needs come in that order too.
 -}
-locals : Definition name note Name about -> List Int
-locals { body } =
-    uses body
-        |> List.filterMap
-            (\name ->
-                case name of
-                    Here { number } ->
-                        Just number
+needed : Line -> List Int
+needed line =
+    let
+        numberOf name =
+            case name of
+                Here { number } ->
+                    Just number
 
-                    _ ->
-                        Nothing
-            )
+                _ ->
+                    Nothing
+    in
+    uses
+        (case line of
+            Defines { body } ->
+                body
+
+            Takes _ value ->
+                value
+        )
+        |> List.filterMap numberOf
         |> List.sort
+
+
+{-| The lines of a `do`, where each knows the names of those before it. A line that is only a step finds `()`.
+-}
+steps : Scope -> List Syntax.Step -> Syntax.Expression -> State Naming Named
+steps scope before last =
+    let
+        chain place taken step others =
+            do
+                found <- expression scope step
+                made <- pattern scope taken
+                inside <- enter scope (bound made)
+                rest <- steps inside others last
+                succeed (Expression place (Chain (OfClass Global.chain "andThen") made found rest))
+    in
+    case before of
+        [] ->
+            expression scope last
+
+        (Syntax.BindStep place taken step) :: others ->
+            chain place taken step others
+
+        (Syntax.RunStep ((Syntax.Expression place _) as step)) :: others ->
+            chain place (Syntax.Pattern place Syntax.UnitPattern) step others
+
+        (Syntax.LetStep place bindings) :: others ->
+            local scope place bindings (\inside -> steps inside others last)
 
 
 
@@ -140,11 +218,6 @@ expression scope (Syntax.Expression span form) =
 
         make found =
             succeed (Expression span found)
-
-        notYet what =
-            do
-                tell NotYet span ("I do not know " ++ what ++ " yet")
-                make Mistake
 
         together parts =
             do
@@ -227,15 +300,7 @@ expression scope (Syntax.Expression span form) =
                 make (Choose asked found)
 
         Syntax.Let bindings body ->
-            let
-                definitions =
-                    List.filterMap defined bindings
-            in
-            if List.length definitions == List.length bindings then
-                local scope span definitions body
-
-            else
-                notYet "patterns in a `let`"
+            local scope span bindings (\inside -> expression inside body)
 
         Syntax.Parentheses inner ->
             again inner
@@ -262,8 +327,8 @@ expression scope (Syntax.Expression span form) =
                 found <- again value
                 make (Access found { name = name.text, span = name.span })
 
-        Syntax.Do _ _ ->
-            notYet "`do`"
+        Syntax.Do before last ->
+            steps scope before last
 
         Syntax.Lambda parameters body ->
             do

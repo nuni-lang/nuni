@@ -1,6 +1,6 @@
 module Meaning exposing
     ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, View(..), view, outside, Union, Derived, Constructor, Constructed
-    , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
+    , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), bound, Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
     , variablesOf, replace, constructorsOf
@@ -274,7 +274,9 @@ type Expression note use about
 
 {-| The fields of a `Record` are in the order in which they are written, as they are computed in that order. `Lambda` is `\x y -> x`, `Accessor` is `.name`, and `Update` is `{ point | x = 1 }`.
 
-`Let` has one group of definitions, and the next group is a `Let` within it.
+`Let` has one group of definitions, and the next group is a `Let` within it. `Take` is `( a, b ) = e` in one, with what comes after it: each name has a type of its own, and what is said about them has the variables that all of these may have.
+
+`Chain` is `p <- e` in a `do`, with the lines after it. It names the method that is called: `andThen (\p -> rest) e`.
 
 `Mistake` stands where something is wrong that has been told already. A program with one goes no further than its types (`Compile`).
 -}
@@ -285,6 +287,8 @@ type Form note use about
     | If (Expression note use about) (Expression note use about) (Expression note use about)
     | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
     | Let (List (Definition Local note use about)) (Expression note use about)
+    | Take about (Pattern note) (Expression note use about) (Expression note use about)
+    | Chain use (Pattern note) (Expression note use about) (Expression note use about)
     | Record (List ( String, Expression note use about ))
     | ListOf (List (Expression note use about))
     | Lambda (List (Pattern note)) (Expression note use about)
@@ -322,7 +326,7 @@ type Pattern note
     = Pattern note (PatternForm note)
 
 
-{-| `Fields` is `{ x, y }`, where each part is a name.
+{-| `Fields` is `{ x, y }`, where each part is a name. `Both` is `p as x`: the value has to match both, and the second is a name.
 
 `Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
 -}
@@ -332,7 +336,35 @@ type PatternForm note
     | Construct Constructed (List (Pattern note))
     | Match Literal
     | Fields (List ( String, Pattern note ))
+    | Both (Pattern note) (Pattern note)
     | Mistaken (List (Pattern note))
+
+
+{-| The names in a pattern, from left to right, and what is noted of each.
+-}
+bound : Pattern note -> List ( note, Local )
+bound (Pattern note form) =
+    case form of
+        Bind local ->
+            [ ( note, local ) ]
+
+        Construct _ parts ->
+            List.concatMap bound parts
+
+        Fields fields ->
+            List.concatMap (Tuple.second >> bound) fields
+
+        Both first second ->
+            bound first ++ bound second
+
+        Mistaken parts ->
+            List.concatMap bound parts
+
+        Anything ->
+            []
+
+        Match _ ->
+            []
 
 
 {-| It is the value and not its text: `16` and `0x10` are the same. No pattern is a `Fraction`.
@@ -457,6 +489,22 @@ walk steps (Expression a form) =
                         newBody <- again body
                         succeed (Let newDefinitions newBody)
 
+                Take about pattern value rest ->
+                    do
+                        newAbout <- steps.about about
+                        newPattern <- walkPattern steps.note pattern
+                        newValue <- again value
+                        newRest <- again rest
+                        succeed (Take newAbout newPattern newValue newRest)
+
+                Chain use pattern step rest ->
+                    do
+                        used <- steps.use use
+                        newPattern <- walkPattern steps.note pattern
+                        newStep <- again step
+                        newRest <- again rest
+                        succeed (Chain used newPattern newStep newRest)
+
                 Record fields ->
                     eachNamed again fields |> State.map Record
 
@@ -528,6 +576,12 @@ within (Expression _ form) =
         Let definitions body ->
             List.map .body definitions ++ [ body ]
 
+        Take _ _ value rest ->
+            [ value, rest ]
+
+        Chain _ _ step rest ->
+            [ step, rest ]
+
         Record fields ->
             List.map Tuple.second fields
 
@@ -566,6 +620,9 @@ needsAtOnce nameOf { body } =
 
                 Lambda _ _ ->
                     []
+
+                Chain used _ step _ ->
+                    nameOf used :: again step
 
                 Let definitions result ->
                     List.concatMap again (List.map .body (List.filter (.parameters >> List.isEmpty) definitions) ++ [ result ])
@@ -614,4 +671,10 @@ walkPattern note (Pattern a form) =
 
                 Fields fields ->
                     eachNamed (walkPattern note) fields |> State.map Fields
+
+                Both first second ->
+                    do
+                        newFirst <- walkPattern note first
+                        newSecond <- walkPattern note second
+                        succeed (Both newFirst newSecond)
         succeed (Pattern b new)

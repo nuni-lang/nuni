@@ -1,0 +1,189 @@
+module Main exposing (main)
+
+-- `do`, patterns in a `let`, and `as`.
+
+
+type State s a
+    = State (s -> ( a, s ))
+
+
+instance Chain (State s) where
+    andThen next (State step) =
+        State
+            (\s ->
+                let
+                    ( a, between ) =
+                        step s
+
+                    (State after) =
+                        next a
+                in
+                after between
+            )
+
+
+run : State s a -> s -> ( a, s )
+run (State step) s =
+    step s
+
+
+succeed : a -> State s a
+succeed a =
+    State (\s -> ( a, s ))
+
+
+count : State Int Int
+count =
+    State (\n -> ( n, n + 1 ))
+
+
+type Tree a
+    = Leaf
+    | Node (Tree a) a (Tree a)
+
+
+{-| The same tree with a number for each place, from left to right.
+-}
+numbered : Tree a -> State Int (Tree ( Int, a ))
+numbered tree =
+    case tree of
+        Leaf ->
+            succeed Leaf
+
+        Node left x right ->
+            do
+                newLeft <- numbered left
+                n <- count
+                newRight <- numbered right
+                succeed (Node newLeft ( n, x ) newRight)
+
+
+show : (a -> String) -> Tree a -> String
+show one tree =
+    case tree of
+        Leaf ->
+            "."
+
+        Node left x right ->
+            "(" ++ show one left ++ one x ++ show one right ++ ")"
+
+
+half : Int -> Result String Int
+half n =
+    if n // 2 * 2 == n then
+        Ok (n // 2)
+
+    else
+        Err (String.fromInt n ++ " is odd")
+
+
+quarter : Int -> Result String String
+quarter n =
+    do
+        a <- half n
+        let
+            text =
+                "then " ++ String.fromInt a
+
+            join b =
+                text ++ " and " ++ String.fromInt b
+        b <- half a
+        only (b > 0) "too small"
+        Ok (join b)
+
+
+only : Bool -> error -> Result error ()
+only isRight error =
+    if isRight then
+        Ok ()
+
+    else
+        Err error
+
+
+said : Result String String -> String
+said result =
+    case result of
+        Ok text ->
+            text
+
+        Err text ->
+            "no: " ++ text
+
+
+twice : Chain m => (a -> m a) -> a -> m a
+twice f a =
+    do
+        b <- f a
+        f b
+
+
+firstTwo : List a -> Maybe ( a, List a )
+firstTwo xs =
+    case xs of
+        (x :: ((_ :: _) as rest)) as all ->
+            Just ( x, all ++ rest )
+
+        _ ->
+            Nothing
+
+
+names : { first : String, last : String } -> String
+names ({ first, last } as person) =
+    first ++ last ++ person.first
+
+
+main : String
+main =
+    let
+        tree =
+            Node (Node Leaf "a" Leaf) "b" (Node Leaf "c" (Node Leaf "d" Leaf))
+
+        ( done, next ) =
+            run (numbered tree) 10
+
+        -- Each name can have many types.
+        ( same, ( first, none ) ) =
+            ( \one -> one, ( \a _ -> a, [] ) )
+
+        { x, y } =
+            { y = same 1, x = same "x" }
+
+        (( p, _ ) as pair) =
+            ( y + 1, "pair" )
+
+        -- After what it needs, wherever that is.
+        ( late, _ ) =
+            ( early ++ "!", () )
+
+        early =
+            "early"
+
+        _ =
+            "nobody asks"
+
+        () =
+            ()
+
+        lengths =
+            ( List.length (1 :: none), List.length ("" :: none) )
+    in
+    [ show (\( n, text ) -> String.fromInt n ++ text) done ++ String.fromInt next
+    , said (quarter 12)
+    , said (quarter 6)
+    , said (quarter 0)
+    , said (quarter 3)
+    , said (twice half 20 |> Result.map String.fromInt)
+    , String.fromInt (Maybe.withDefault 0 (twice (\n -> Just (n * 3)) 2))
+    , case firstTwo [ 1, 2, 3 ] of
+        Just ( n, all ) ->
+            String.fromInt n ++ ":" ++ String.fromInt (List.length all)
+
+        Nothing ->
+            "none"
+    , names { first = "a", last = "b" }
+    , x ++ String.fromInt y ++ String.fromInt p ++ (\( _, text ) -> text) pair
+    , late ++ first "1" () ++ String.fromInt (first 1 "")
+    , (\( a, b ) -> String.fromInt (a + b)) lengths
+    ]
+        |> List.foldl (\one before -> before ++ one ++ "\n") ""

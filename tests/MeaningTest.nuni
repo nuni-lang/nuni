@@ -223,7 +223,5 @@ limits =
             , ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
             , ( "more parts than a byte can count", "type T = T" ++ String.repeat 256 " Int" ++ "\nf = 1" )
             , ( "an operator that comes later", "f = 2 ^ 3" )
-            , ( "`as`", "type T = T Int\nf t =\n  case t of\n    T x as u -> x" )
-            , ( "a pattern in a `let`", "type T = T Int\nf t =\n  let\n    (T x) = t\n  in\n  x" )
             ]
         )
