@@ -126,7 +126,7 @@ standardInput isCheck =
 files : Bool -> List Path -> Task String ()
 files isCheck paths =
     do
-        found <- Task.sequence (List.map Command.Read.below paths)
+        found <- Task.sequence (List.map (Command.Read.below [ "nuni" ]) paths)
         done <- Task.sequence (List.map (one isCheck) (List.unique (List.concat found)))
         if List.all identity done then
             Task.succeed ()

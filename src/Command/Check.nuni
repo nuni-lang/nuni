@@ -1,0 +1,79 @@
+module Command.Check exposing (run, refuse, stop)
+
+{-| Tells what is wrong with a project, or with a file that is a program by itself.
+
+@docs run, refuse, stop
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Compile
+import Console
+import Path exposing (Path)
+import Problem exposing (Problem)
+import Process
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import Task exposing (Task)
+
+
+{-| -}
+run : Path -> Task String ()
+run path =
+    do
+        known <- places
+        report <- Command.Project.read known path |> Task.map Compile.check
+        case Compile.mistakes report of
+            [] ->
+                Task.succeed ()
+
+            wrong ->
+                stop (told wrong ++ notChecked report)
+
+
+{-| Tells these mistakes and ends the program, which has failed.
+-}
+refuse : List ( Module, List Problem ) -> Task String ()
+refuse wrong =
+    stop (told wrong)
+
+
+{-| What is wrong, in the words for a person.
+-}
+told : List ( Module, List Problem ) -> List String
+told =
+    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
+
+
+{-| Who mends what was told may find more, and should not be surprised.
+-}
+notChecked : Compile.Report -> List String
+notChecked { modules } =
+    let
+        isBlocked ( _, outcome ) =
+            case outcome of
+                Blocked _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    case List.length (List.filter isBlocked modules) of
+        0 ->
+            []
+
+        1 ->
+            [ "1 module is not checked, as it needs one of these." ]
+
+        count ->
+            [ String.fromInt count ++ " modules are not checked, as they need one of these." ]
+
+
+{-| Prints this and ends the program, which has failed.
+-}
+stop : List String -> Task String ()
+stop lines =
+    do
+        Console.print (String.join "\n" lines)
+        Process.exit 1

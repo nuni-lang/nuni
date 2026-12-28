@@ -1,0 +1,232 @@
+module Command.Vendor exposing (Linked, forParts)
+
+{-| The libraries in C that the runtime brings with it, in its directory `vendor`. Only a program that needs one is linked with it.
+
+One is compiled once, and its objects are kept in the user's cache. They are found by a hash of all that they are made of, so nothing there is ever out of date.
+
+@docs Linked, forParts
+
+-}
+
+import Bytes
+import Command.Cc as Cc exposing (Mode(..))
+import Command.Places exposing (Places)
+import Command.Read
+import Crypto
+import File
+import Path exposing (Path)
+import Random
+import Runtime exposing (Part(..))
+import Task exposing (Task)
+
+
+{-| What the compiler of C is told besides the program: where the headers are, and what to link.
+-}
+type alias Linked =
+    { includes : List String, objects : List String }
+
+
+{-| A library, by the name of its directory. `forFile` has further options for one of its files, on a processor of Intel or AMD.
+-}
+type alias Library =
+    { name : String, options : List String, forFile : String -> List String }
+
+
+{-| -}
+forParts : Places -> Mode -> List Part -> Task String Linked
+forParts places mode parts =
+    let
+        needed =
+            List.concatMap libraries parts
+
+        -- Much of them is for what no program can ask for.
+        rest =
+            (if List.isEmpty needed then
+                []
+
+             else
+                [ "-Wl,--gc-sections" ]
+            )
+                ++
+                    (if List.member Tls parts then
+                        -- The system has these.
+                        [ "-lssl", "-lcrypto" ]
+
+                     else
+                        []
+                    )
+    in
+    do
+        objects <- Task.sequence (List.map (built places mode) needed)
+        Task.succeed
+            { includes = List.concatMap (\{ name } -> [ "-I", Path.toString (directory places name) ]) needed
+            , objects = List.concat objects ++ rest
+            }
+
+
+directory : Places -> String -> Path
+directory { runtime } name =
+    runtime |> Path.join "vendor" |> Path.join name
+
+
+libraries : Part -> List Library
+libraries part =
+    case part of
+        Sqlite ->
+            [ sqlite ]
+
+        Crypto ->
+            [ plain "monocypher" [] ]
+
+        Deflate ->
+            -- One of its files asks the system with a name that plain C11 hides.
+            [ plain "libdeflate" [ "-ffunction-sections", "-D_GNU_SOURCE" ], zlib ]
+
+        Zstd ->
+            [ plain "zstd" [ "-ffunction-sections" ] ]
+
+        _ ->
+            []
+
+
+plain : String -> List String -> Library
+plain name options =
+    { name = name, options = options, forFile = \_ -> [] }
+
+
+{-| A connection belongs to one thread, a text in double quotes is no string, and what no program here can reach is left out.
+-}
+sqlite : Library
+sqlite =
+    plain "sqlite" [ "-DSQLITE_THREADSAFE=2", "-DSQLITE_DQS=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OMIT_DEPRECATED", "-DSQLITE_OMIT_SHARED_CACHE", "-DSQLITE_DEFAULT_MEMSTATUS=0", "-DSQLITE_DEFAULT_FOREIGN_KEYS=1", "-DSQLITE_ENABLE_FTS5" ]
+
+
+{-| Set up as its own build does. It looks by itself which instructions the processor has, so each of its files may use those that its name tells.
+-}
+zlib : Library
+zlib =
+    { name = "zlib-ng"
+    , options = [ "-ffunction-sections", "-DHAVE_ATTRIBUTE_ALIGNED", "-DHAVE_BUILTIN_ASSUME_ALIGNED", "-DHAVE_BUILTIN_CTZ", "-DHAVE_BUILTIN_CTZLL", "-DHAVE_VISIBILITY_HIDDEN", "-DHAVE_VISIBILITY_INTERNAL", "-DWITH_ALL_FALLBACKS", "-DWITH_OPTIM", "-DWITHOUT_CHORBA", "-DWITHOUT_CHORBA_SSE", "-DZLIBNG_NATIVE_API" ]
+    , forFile =
+        \file ->
+            [ "-DHAVE_CPUID_GNU", "-DX86_FEATURES", "-DX86_HAVE_XSAVE_INTRIN", "-DX86_SSE2", "-DX86_SSSE3", "-DX86_SSE41", "-DX86_SSE42", "-DX86_PCLMULQDQ_CRC", "-DX86_AVX2" ]
+                ++
+                    (if String.endsWith "x86_features.c" file then
+                        [ "-mxsave" ]
+
+                     else if String.endsWith "_pclmulqdq.c" file then
+                        [ "-msse4.2", "-mpclmul" ]
+
+                     else if String.endsWith "_ssse3.c" file then
+                        [ "-mssse3" ]
+
+                     else if String.endsWith "_sse42.c" file then
+                        [ "-msse4.2" ]
+
+                     else if String.endsWith "_avx2.c" file then
+                        [ "-mavx2", "-mbmi2" ]
+
+                     else
+                        []
+                    )
+    }
+
+
+{-| The objects of a library, which are compiled first if nobody needed them before.
+-}
+built : Places -> Mode -> Library -> Task String (List String)
+built places wanted { name, options, forFile } =
+    let
+        source =
+            directory places name
+
+        -- Who tries out a program does not try out the library: it is always compiled to be fast.
+        mode =
+            if wanted == Checked then
+                Checked
+
+            else
+                Release
+    in
+    do
+        { processor, text } <- Cc.identity mode
+        files <- Command.Read.below [ "c", "h" ] source
+        contents <- Task.sequence (List.map Command.Read.file files)
+        let
+            isIntel =
+                processor == "x86_64"
+
+            optionsFor file =
+                options
+                    ++
+                        (if isIntel then
+                            forFile file
+
+                         else
+                            []
+                        )
+
+            inside file =
+                String.dropLeft (String.length (Path.toString source) + 1) (Path.toString file)
+
+            sources =
+                files
+                    |> List.filter (\file -> Path.extension file == Just "c")
+                    |> List.map inside
+                    |> List.filter (\file -> isIntel || not (String.startsWith "arch/x86/" file))
+
+            objectOf file =
+                String.replace "/" "-" file ++ ".o"
+
+            -- What each file is called counts too, and where it ends, so its own hash stands for what is in it.
+            made =
+                text :: List.map (\file -> String.join " " (file :: optionsFor file)) sources ++ List.map2 (\file content -> inside file ++ hash content) files contents
+
+            kept =
+                places.built |> Path.join (name ++ "-" ++ String.left 16 (hash (Bytes.fromString (String.join "\n" made))))
+
+            compile to file =
+                Cc.run mode (optionsFor file ++ [ "-w", "-I", Path.toString source, "-c", Path.toString (Path.join file source), "-o", Path.toString (Path.join (objectOf file) to) ])
+        isThere <- Command.Read.exists kept
+        if isThere then
+            Task.succeed ()
+
+        else
+            do
+                let
+                    own =
+                        places.built |> Path.join ("new-" ++ Bytes.toHex (Random.bytes 8))
+                File.makeDirectory own |> Task.mapError File.errorToString
+                fourAtOnce (List.map (compile own) sources)
+                -- Only now does it have its name, so nobody finds half of it. If another program was faster, its objects are as good.
+                moved <- Task.attempt (File.rename { from = own, to = kept })
+                wasFaster <- Command.Read.exists kept
+                case moved of
+                    Err problem ->
+                        if wasFaster then
+                            File.remove own |> Task.mapError File.errorToString
+
+                        else
+                            Task.fail (File.errorToString problem)
+
+                    Ok () ->
+                        Task.succeed ()
+        Task.succeed (List.map (\file -> Path.toString (Path.join (objectOf file) kept)) sources)
+
+
+hash : Bytes.Bytes -> String
+hash content =
+    Bytes.toHex (Crypto.hash Crypto.sha256 content)
+
+
+{-| A compiler of C needs much memory, so there are never more than four.
+-}
+fourAtOnce : List (Task x ()) -> Task x ()
+fourAtOnce tasks =
+    if List.isEmpty tasks then
+        Task.succeed ()
+
+    else
+        do
+            _ <- Task.concurrent (List.take 4 tasks)
+            fourAtOnce (List.drop 4 tasks)

@@ -28,10 +28,10 @@ standardInput =
     Stream.collect Console.stdin
 
 
-{-| The file itself, or the files of nuni in this directory and those in it. What is hidden stays out, and so does what a link leads to.
+{-| The file itself, or the files with one of these extensions in this directory and those in it. What is hidden stays out, and so does what a link leads to.
 -}
-below : Path -> Task String (List Path)
-below path =
+below : List String -> Path -> Task String (List Path)
+below extensions path =
     let
         inside child =
             do
@@ -43,9 +43,9 @@ below path =
                     else
                         Task.succeed Other
                 if kind == Directory then
-                    below child
+                    below extensions child
 
-                else if kind == RegularFile && Path.extension child == Just "nuni" then
+                else if kind == RegularFile && List.any (\extension -> Path.extension child == Just extension) extensions then
                     Task.succeed [ child ]
 
                 else

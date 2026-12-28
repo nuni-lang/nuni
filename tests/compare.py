@@ -19,7 +19,6 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-import checked
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -57,8 +56,9 @@ def program(file, directory):
     wanted = ended(run(out + ".other"))
     if wanted[1] != expected:
         return f"the other prints {wanted[1]!r}"
-    if err := checked.compile(out + ".c", out + ".checked"):
-        return "not built with checks: " + err
+    code, said, err = run(compiler, "build", "--checked", str(file), out + ".checked")
+    if code != 0:
+        return "not built with checks: " + said + err
     for binary in (out, out + ".checked"):
         found = ended(run(binary))
         if found != wanted:

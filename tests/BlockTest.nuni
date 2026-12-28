@@ -107,7 +107,7 @@ printed result =
 -}
 places : Places
 places =
-    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", fetched = Path.from "" }
+    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", fetched = Path.from "", built = Path.from "" }
 
 
 programs : Test

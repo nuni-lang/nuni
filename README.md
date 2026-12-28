@@ -36,7 +36,7 @@ Of a whole project it knows which modules and packages there are, which one each
 
 Type classes it knows as well: classes with others above them, instances, what a definition needs, `deriving`, and numbers of any type.
 
-The library is that of `nuni`, read as any other module is. What it asks of the runtime in C is listed in `Runtime`, a line for each function. Programs that need SQLite, cryptography or compression are translated, but not linked yet, as those libraries in C are not built here. It has no optimizations, so programs are slower than those of the compiler in Rust.
+The library is that of `nuni`, read as any other module is. What it asks of the runtime in C is listed in `Runtime`, a line for each function. The libraries in C that the runtime brings with it, such as SQLite, are compiled when a program first needs them, and kept in `~/.cache/nuni/built`. It has no optimizations, so programs are slower than those of the compiler in Rust.
 
 ## Using it
 
@@ -45,7 +45,7 @@ It needs the runtime in C, which it looks for in a clone of `nuni` beside this d
 ```sh
 nuni build                                  # makes .nuni/Main with the nuni of today
 .nuni/Main check [PATH]                     # says what is wrong with a project, or with a file that is a program by itself
-.nuni/Main build PATH OUT                   # makes a program
+.nuni/Main build [--release] PATH OUT       # makes a program
 .nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 ```
 
@@ -57,7 +57,7 @@ python3 tests/pure.py                       # only `Main` and `Command` touch an
 python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
 python3 tests/conformance.py .nuni/Main all # the cases of the specification: how many are right, not known yet, and wrong
-python3 tests/library.py .nuni/Main         # the programs in `nuni/tests/run`, which use the library, with checks for memory
+python3 tests/library.py .nuni/Main         # the programs in `nuni/tests`, which use all of the library, with checks for memory: some minutes
 python3 tests/itself.py .nuni/Main          # it compiles itself, twice, and both have to be the same: more than a minute
 
 # Against the compiler in Rust:

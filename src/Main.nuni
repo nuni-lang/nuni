@@ -3,7 +3,7 @@ module Main exposing (main)
 {-| The program:
 
     compiler check [PATH]           tells what is wrong with a project, or with a file that is a program by itself
-    compiler build PATH OUT         makes a program
+    compiler build [MODE] PATH OUT  makes a program, with `--release` a fast one, and with `--checked` one that watches its memory, for our own tests
     compiler format …               lays out files: `Command.Format` has the rest
     compiler translate PATH OUT     only writes it in C, for our own tests
     compiler verdicts PATH          what becomes of each module, for our own tests
@@ -11,25 +11,18 @@ module Main exposing (main)
 
 -}
 
+import Command.Build
+import Command.Cc exposing (Mode(..), modeFrom)
+import Command.Check
 import Command.Format
-import Command.Places exposing (Places, places)
-import Command.Project
 import Command.Read
 import Command.Verdicts
-import Compile
 import Console
 import Env
-import File
-import Global exposing (Global)
-import Path exposing (Path)
-import Problem exposing (Problem)
-import Process
-import Project exposing (Project)
-import Project.Check exposing (Outcome(..))
-import Project.Modules exposing (Module)
+import Path
+import Problem
 import Syntax.Outline
 import Syntax.Parse
-import Runtime exposing (Part(..))
 import Task exposing (Task)
 
 
@@ -41,19 +34,27 @@ main =
                 found <- Command.Read.projectAround Env.workingDirectory
                 case found of
                     Just directory ->
-                        check directory
+                        Command.Check.run directory
 
                     Nothing ->
                         Task.fail "There is no project here. Which file?"
 
         [ "check", path ] ->
-            check (Path.from path)
+            Command.Check.run (Path.from path)
 
         [ "build", path, out ] ->
-            build (Path.from path) (\known compiled -> translate known compiled out)
+            Command.Build.run Development (Path.from path) out
+
+        [ "build", mode, path, out ] ->
+            case modeFrom mode of
+                Just known ->
+                    Command.Build.run known (Path.from path) out
+
+                Nothing ->
+                    Task.fail usage
 
         [ "translate", path, out ] ->
-            build (Path.from path) (\_ { program } -> File.write (Path.from out) program |> Task.mapError File.errorToString)
+            Command.Build.translate (Path.from path) out
 
         "format" :: arguments ->
             Command.Format.run arguments
@@ -68,124 +69,12 @@ main =
                     Console.print (Syntax.Outline.outline tree)
 
                 else
-                    stop (List.map (Problem.short source) problems)
+                    Command.Check.stop (List.map (Problem.short source) problems)
 
         _ ->
-            Task.fail "compiler check [PATH]\ncompiler build PATH OUT\ncompiler format [--check] [PATH…]"
+            Task.fail usage
 
 
-check : Path -> Task String ()
-check path =
-    do
-        known <- places
-        report <- Command.Project.read known path |> Task.map Compile.check
-        case Compile.mistakes report of
-            [] ->
-                Task.succeed ()
-
-            wrong ->
-                stop (told wrong ++ notChecked report)
-
-
-{-| What is wrong, in the words for a person.
--}
-told : List ( Module, List Problem ) -> List String
-told =
-    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
-
-
-{-| Who mends what was told may find more, and should not be surprised.
--}
-notChecked : Compile.Report -> List String
-notChecked { modules } =
-    let
-        isBlocked ( _, outcome ) =
-            case outcome of
-                Blocked _ ->
-                    True
-
-                _ ->
-                    False
-    in
-    case List.length (List.filter isBlocked modules) of
-        0 ->
-            []
-
-        1 ->
-            [ "1 module is not checked, as it needs one of these." ]
-
-        count ->
-            [ String.fromInt count ++ " modules are not checked, as they need one of these." ]
-
-
-{-| Prints this and ends the program, which has failed.
--}
-stop : List String -> Task String ()
-stop lines =
-    do
-        Console.print (String.join "\n" lines)
-        Process.exit 1
-
-
-{-| Compiles the program that starts in the module `Main` of a project, or in the file, and goes on with what comes out.
--}
-build : Path -> (Places -> { program : String, parts : List Part } -> Task String ()) -> Task String ()
-build path next =
-    do
-        known <- places
-        project <- Command.Project.read known path
-        case startOf project of
-            Nothing ->
-                Task.fail "The project has no module `Main`, where a program starts"
-
-            Just start ->
-                case Compile.compile start (Compile.check project) of
-                    Ok compiled ->
-                        next known compiled
-
-                    Err wrong ->
-                        stop (told wrong)
-
-
-startOf : Project -> Maybe Global
-startOf { root } =
-    List.find (\{ name, needsHeader } -> name == "Main" || not needsHeader) root.sources
-        |> Maybe.map (\{ name } -> { home = { package = root.manifest.name, name = name }, name = "main" })
-
-
-{-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
--}
-translate : Places -> { program : String, parts : List Part } -> String -> Task String ()
-translate { runtime } { program, parts } out =
-    let
-        source =
-            out ++ ".c"
-    in
-    do
-        File.write (Path.from source) program |> Task.mapError File.errorToString
-        { exit, stderr } <-
-            Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ] ++ libraries parts)
-                |> Task.mapError Process.errorToString
-        if exit == Process.Exited 0 then
-            Task.succeed ()
-
-        else
-            Task.fail stderr
-
-
-{-| What the system has for these parts. The libraries in C that `nuni` brings itself, as SQLite, are not built here yet.
--}
-libraries : List Part -> List String
-libraries parts =
-    if List.member Tls parts then
-        [ "-lssl", "-lcrypto" ]
-
-    else
-        []
-
-
-{-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types. The rest is as in the repository `nuni`, where each flag has its reason (`toolchain.rs`).
--}
-flags : List String
-flags =
-    [ "-std=c11", "-O2", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
+usage : String
+usage =
+    "compiler check [PATH]\ncompiler build [--release] PATH OUT\ncompiler format [--check] [PATH…]"

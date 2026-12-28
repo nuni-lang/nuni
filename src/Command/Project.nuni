@@ -126,7 +126,7 @@ package directory parts =
                             Task.succeed []
 
                         _ ->
-                            below (Path.join name directory)
+                            below [ "nuni" ] (Path.join name directory)
                 Task.sequence (List.filterMap (source (Path.join name directory) isForTests) found)
     in
     do
