@@ -310,6 +310,7 @@ type PatternForm note
 type Literal
     = Whole Int
     | Text String
+    | Character Char
 
 
 {-| -}

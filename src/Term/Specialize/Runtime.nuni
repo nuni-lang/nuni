@@ -35,7 +35,7 @@ answer : String -> Maybe Global -> Answer
 answer name type_ =
     case ( Dict.get name relations, Dict.get name primitives ) of
         ( Just { relation, otherwise }, _ ) ->
-            if type_ == Just Global.int then
+            if type_ == Just Global.int || type_ == Just Global.char then
                 Does (CompareInt relation)
 
             else if type_ == Just Global.string then

@@ -54,6 +54,10 @@ wish inside (Pattern note form) =
         Match (Text text) ->
             succeed (Asks (IsText text))
 
+        -- The runtime has a character as its number in Unicode.
+        Match (Character c) ->
+            succeed (Asks (IsNumber { number = Char.toCode c, among = Nothing }))
+
         -- A record is always what it has to be. What is asked are only its parts.
         Fields fields ->
             if List.isEmpty fields then

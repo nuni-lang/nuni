@@ -110,7 +110,10 @@ instance Eq Char where
     eq a b = Nuni.Kernel.Basics.eq a b
 
 instance Ord Char where
-    compare a b = Nuni.Kernel.Basics.compare a b
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
 """
 
         "List" ->

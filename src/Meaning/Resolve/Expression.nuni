@@ -220,8 +220,8 @@ expression scope (Syntax.Expression span form) =
         Syntax.Fraction _ ->
             notYet "numbers with a fraction or an exponent"
 
-        Syntax.Character _ ->
-            notYet "single characters"
+        Syntax.Character c ->
+            make (Literal (Character c))
 
         Syntax.OperatorName _ ->
             notYet "operators as functions"

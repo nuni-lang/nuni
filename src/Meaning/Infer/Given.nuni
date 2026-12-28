@@ -30,6 +30,9 @@ literalType literal =
         Text _ ->
             Unknown.applied Global.string []
 
+        Character _ ->
+            Unknown.applied Global.char []
+
 
 
 -- DECLARATIONS AND ANNOTATIONS

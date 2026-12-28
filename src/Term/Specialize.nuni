@@ -230,6 +230,9 @@ expression inside ((Expression { type_ } form) as whole) =
         Literal (Text text) ->
             succeed (Term.Text text)
 
+        Literal (Character c) ->
+            succeed (Term.Whole (Char.toCode c))
+
         Use { name, at } ->
             use inside whole name at
 

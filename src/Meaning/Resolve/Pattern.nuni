@@ -103,8 +103,8 @@ pattern scope (Syntax.Pattern span form) =
         Syntax.As inner name ->
             notYet "`as`" [ inner, named name ]
 
-        Syntax.CharacterPattern _ ->
-            notYet "single characters" []
+        Syntax.CharacterPattern c ->
+            make (Match (Character c))
 
         Syntax.UnitPattern ->
             together []

@@ -138,6 +138,9 @@ toString pattern =
         Exhaustive.Literal (Text text) ->
             "\"" ++ text ++ "\""
 
+        Exhaustive.Literal (Character c) ->
+            "'" ++ String.fromChar c ++ "'"
+
         Exhaustive.Anything ->
             "_"
 
