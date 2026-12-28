@@ -127,14 +127,23 @@ lines =
     List.map (\line -> line ++ "\n") >> String.concat
 
 
-{-| It would need all memory after a few dozen calls, so nobody can wait for a limit on calls alone.
+{-| These would need all memory after a few dozen calls, or after five, so nobody can wait for a limit on calls alone.
 -}
 large : Test
 large =
-    Test.task "a text that gets three times as long in each round has no end either" <|
-        do
-            packages <- Judge.library
-            let
-                source =
-                    "module Main exposing (main)\n\n\ngrow : Int -> String -> String\ngrow n text =\n    if n == 0 then\n        text\n\n    else\n        grow (n - 1) (text ++ text ++ text)\n\n\nmain : String\nmain =\n    grow 60 \"a\"\n"
-            Task.succeed (Judge.judged (Judge.start packages source) source |> Expect.equal (Unknown "it takes too long"))
+    describe "a text has no end either if in each round it gets"
+        (List.map
+            (\( name, longer ) ->
+                Test.task name <|
+                    do
+                        packages <- Judge.library
+                        let
+                            source =
+                                "module Main exposing (main)\n\n\ngrow : Int -> String -> String\ngrow n text =\n    if n == 0 then\n        text\n\n    else\n        grow (n - 1) (" ++ longer ++ ")\n\n\nmain : String\nmain =\n    grow 60 \"ab\"\n"
+                        Task.succeed (Judge.judged (Judge.start packages source) source |> Expect.equal (Unknown "it takes too long"))
+            )
+            [ ( "three times as long", "text ++ text ++ text" )
+            , ( "as long as it is multiplied with itself", "String.replace \"\" text text" )
+            , ( "as often as it has letters", "String.repeat (String.length text) text" )
+            ]
+        )

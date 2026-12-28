@@ -88,18 +88,29 @@ calls count =
         )
 
 
-{-| What a primitive makes. A long text takes as long as some calls: one that is put together from itself in each round would fill the memory long before there were many of those.
+{-| What a primitive makes of these. A long text takes as long as some calls: one that is put together from itself in each round would fill the memory long before there were many of those.
 -}
-made : Result Stop Value -> Run Value
-made result =
+computed : Primitive -> List Value -> Run Value
+computed primitive given =
     do
-        case result of
-            Ok (Characters text) ->
+        -- Before it is made, as these make a text that is as long as two others multiplied.
+        case ( primitive, given ) of
+            ( Outside { name } _, [ Characters between, Sequence parts ] ) ->
+                calls (if name == "String.join" then String.length between * List.length parts // 64 else 0)
+
+            ( Outside { name } _, [ Integer times, Characters part ] ) ->
+                calls (if name == "String.repeat" then clamp 0 0xFFFFFFFF times * String.length part // 64 else 0)
+
+            _ ->
+                from (Ok ())
+        value <- from (apply primitive given)
+        case value of
+            Characters text ->
                 calls (String.length text // 64)
 
             _ ->
                 from (Ok ())
-        from result
+        from (Ok value)
 
 
 write : String -> Run ()
@@ -241,10 +252,10 @@ term scope whole =
                                 from (Ok (Integer 0))
 
                         else
-                            made (apply primitive given)
+                            computed primitive given
 
                     _ ->
-                        made (apply primitive given)
+                        computed primitive given
 
         Make { tag } parts ->
             do
