@@ -306,10 +306,11 @@ type PatternForm note
     | Mistaken (List (Pattern note))
 
 
-{-| It is the value and not its text: `16` and `0x10` are the same.
+{-| It is the value and not its text: `16` and `0x10` are the same. No pattern is a `Fraction`.
 -}
 type Literal
     = Whole Int
+    | Fraction Float
     | Text String
     | Character Char
 

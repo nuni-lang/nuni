@@ -52,6 +52,9 @@ wish inside (Pattern note form) =
         Match (Whole n) ->
             succeed (Asks (IsNumber { number = n, among = Nothing }))
 
+        Match (Fraction _) ->
+            impossible "the grammar has no pattern for a `Float`"
+
         Match (Text text) ->
             succeed (Asks (IsText text))
 

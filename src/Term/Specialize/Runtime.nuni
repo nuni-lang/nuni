@@ -12,7 +12,7 @@ import Dict exposing (Dict)
 import Global exposing (Global)
 import Layout exposing (Layout)
 import Meaning exposing (..)
-import Primitive exposing (Primitive(..), Relation(..))
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 
 
 {-| What a name of the runtime is for some type:
@@ -34,23 +34,21 @@ type Answer
 -}
 answer : String -> Maybe Global -> Maybe Layout -> Answer
 answer name type_ held =
-    case ( Dict.get name relations, Dict.get name primitives, ( name, held ) ) of
+    let
+        does known =
+            Maybe.andThen (\global -> Dict.get global known) type_
+    in
+    case ( Dict.get name relations, does (Dict.get name primitives |> Maybe.withDefault Dict.empty), ( name, held ) ) of
         ( Just { relation, otherwise }, _, _ ) ->
-            if type_ == Just Global.int || type_ == Just Global.char then
-                Does (CompareInt relation)
+            case does compared of
+                Just values ->
+                    Does (Compare values relation)
 
-            else if type_ == Just Global.string then
-                Does (CompareText relation)
+                Nothing ->
+                    otherwise
 
-            else
-                otherwise
-
-        ( Nothing, Just { does, for }, _ ) ->
-            if type_ == Just for then
-                Does does
-
-            else
-                NoAnswer
+        ( Nothing, Just primitive, _ ) ->
+            Does primitive
 
         ( Nothing, Nothing, ( "Basics.tag", _ ) ) ->
             Unchanged
@@ -61,6 +59,18 @@ answer name type_ held =
 
         _ ->
             NoAnswer
+
+
+{-| The types with values that the runtime compares by itself.
+-}
+compared : Dict Global Compared
+compared =
+    Dict.fromList
+        [ ( Global.int, Numbers Ints )
+        , ( Global.char, Numbers Ints )
+        , ( Global.float, Numbers Floats )
+        , ( Global.string, Texts )
+        ]
 
 
 relations : Dict String { relation : Relation, otherwise : Answer }
@@ -79,20 +89,28 @@ relations =
         ]
 
 
-primitives : Dict String { does : Primitive, for : Global }
+{-| What a name does for each type of its first argument.
+-}
+primitives : Dict String (Dict Global Primitive)
 primitives =
     let
-        forInt name primitive =
-            ( name, { does = primitive, for = Global.int } )
+        numbers name primitive =
+            ( name, Dict.fromList [ ( Global.int, primitive Ints ), ( Global.float, primitive Floats ) ] )
+
+        only name type_ primitive =
+            ( name, Dict.singleton type_ primitive )
     in
     Dict.fromList
-        [ forInt "Basics.add" Add
-        , forInt "Basics.sub" Subtract
-        , forInt "Basics.mul" Multiply
-        , forInt "Basics.idiv" Quotient
-        , forInt "Basics.negate" Negate
-        , forInt "String.fromInt" TextOfInt
-        , ( "String.append", { does = Append, for = Global.string } )
+        [ numbers "Basics.add" Add
+        , numbers "Basics.sub" Subtract
+        , numbers "Basics.mul" Multiply
+        , numbers "Basics.negate" Negate
+        , only "Basics.idiv" Global.int Quotient
+        , only "Basics.fdiv" Global.float Divide
+        , only "Basics.toFloat" Global.int FloatOfInt
+        , only "String.fromInt" Global.int (TextOf Ints)
+        , only "String.fromFloat" Global.float (TextOf Floats)
+        , only "String.append" Global.string Append
         ]
 
 

@@ -1,34 +1,49 @@
-module Primitive exposing (Primitive(..), Relation(..), result, takes)
+module Primitive exposing (Primitive(..), Numbers(..), Compared(..), Relation(..), result, takes)
 
 {-| What the runtime does for a program: all that cannot be written in nuni itself.
 
 What the compiler has to know of a primitive is said here and nowhere else.
 
-@docs Primitive, Relation, result, takes
+@docs Primitive, Numbers, Compared, Relation, result, takes
 
 -}
 
 import Layout exposing (Layout(..))
 
 
-{-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0.
+{-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0. `Divide` is `/`, which never stops it.
 
 The last three are for lists. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. Both have to know how an element is held. `HasFirst` is 1 for a list with an element, and 0 for `[]`.
 
 -}
 type Primitive
-    = Add
-    | Subtract
-    | Multiply
+    = Add Numbers
+    | Subtract Numbers
+    | Multiply Numbers
+    | Negate Numbers
     | Quotient
-    | Negate
-    | CompareInt Relation
-    | CompareText Relation
+    | Divide
+    | FloatOfInt
+    | Compare Compared Relation
     | Append
-    | TextOfInt
+    | TextOf Numbers
     | MakeList Layout
     | Cons Layout
     | HasFirst
+
+
+{-| Those of the type `Int`, or of `Float`.
+-}
+type Numbers
+    = Ints
+    | Floats
+
+
+{-| What the runtime can compare by itself. Every two `Float`s are in some order: not a number comes after all the others, and is equal to itself.
+-}
+type Compared
+    = Numbers Numbers
+    | Texts
 
 
 {-| -}
@@ -44,11 +59,38 @@ type Relation
 {-| -}
 result : Primitive -> Layout
 result primitive =
+    let
+        held numbers =
+            case numbers of
+                Ints ->
+                    Integer
+
+                Floats ->
+                    Floating
+    in
     case primitive of
+        Add numbers ->
+            held numbers
+
+        Subtract numbers ->
+            held numbers
+
+        Multiply numbers ->
+            held numbers
+
+        Negate numbers ->
+            held numbers
+
+        Divide ->
+            Floating
+
+        FloatOfInt ->
+            Floating
+
         Append ->
             Reference
 
-        TextOfInt ->
+        TextOf _ ->
             Reference
 
         MakeList _ ->
@@ -57,7 +99,13 @@ result primitive =
         Cons _ ->
             Slice
 
-        _ ->
+        Quotient ->
+            Integer
+
+        Compare _ _ ->
+            Integer
+
+        HasFirst ->
             Integer
 
 

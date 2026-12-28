@@ -28,6 +28,9 @@ literalType literal =
         Whole _ ->
             Unknown.applied Global.int []
 
+        Fraction _ ->
+            Unknown.applied Global.float []
+
         Text _ ->
             Unknown.applied Global.string []
 

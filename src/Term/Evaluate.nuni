@@ -11,7 +11,7 @@ give (John Reynolds, _Definitional interpreters for higher-order programming lan
 
 import Dict exposing (Dict)
 import Layout exposing (Projection(..))
-import Primitive exposing (Primitive(..), Relation(..))
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 import Term exposing (Function, Program, Term(..))
 
 
@@ -19,6 +19,7 @@ import Term exposing (Function, Program, Term(..))
 -}
 type Value
     = Integer Int
+    | Floating Float
     | Characters String
     | Made Int (List Value)
     | Sequence (List Value)
@@ -78,6 +79,9 @@ term scope whole =
     case whole of
         Whole n ->
             Ok (Integer n)
+
+        Fraction x ->
+            Ok (Floating x)
 
         Text text ->
             Ok (Characters text)
@@ -172,14 +176,29 @@ names locals values known =
 apply : Primitive -> List Value -> Result Stop Value
 apply primitive given =
     case ( primitive, given ) of
-        ( Add, [ Integer a, Integer b ] ) ->
+        ( Add Ints, [ Integer a, Integer b ] ) ->
             Ok (Integer (a + b))
 
-        ( Subtract, [ Integer a, Integer b ] ) ->
+        ( Add Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a + b))
+
+        ( Subtract Ints, [ Integer a, Integer b ] ) ->
             Ok (Integer (a - b))
 
-        ( Multiply, [ Integer a, Integer b ] ) ->
+        ( Subtract Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a - b))
+
+        ( Multiply Ints, [ Integer a, Integer b ] ) ->
             Ok (Integer (a * b))
+
+        ( Multiply Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a * b))
+
+        ( Negate Ints, [ Integer a ] ) ->
+            Ok (Integer (negate a))
+
+        ( Negate Floats, [ Floating a ] ) ->
+            Ok (Floating (negate a))
 
         ( Quotient, [ Integer a, Integer b ] ) ->
             if b == 0 then
@@ -188,20 +207,29 @@ apply primitive given =
             else
                 Ok (Integer (a // b))
 
-        ( Negate, [ Integer a ] ) ->
-            Ok (Integer (negate a))
+        ( Divide, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a / b))
 
-        ( CompareInt relation, [ Integer a, Integer b ] ) ->
+        ( FloatOfInt, [ Integer a ] ) ->
+            Ok (Floating (toFloat a))
+
+        ( Compare (Numbers Ints) relation, [ Integer a, Integer b ] ) ->
             Ok (truth (holds relation (compare a b)))
 
-        ( CompareText relation, [ Characters a, Characters b ] ) ->
+        ( Compare (Numbers Floats) relation, [ Floating a, Floating b ] ) ->
+            Ok (truth (holds relation (compare a b)))
+
+        ( Compare Texts relation, [ Characters a, Characters b ] ) ->
             Ok (truth (holds relation (compare a b)))
 
         ( Append, [ Characters a, Characters b ] ) ->
             Ok (Characters (a ++ b))
 
-        ( TextOfInt, [ Integer a ] ) ->
+        ( TextOf Ints, [ Integer a ] ) ->
             Ok (Characters (String.fromInt a))
+
+        ( TextOf Floats, [ Floating a ] ) ->
+            Ok (Characters (String.fromFloat a))
 
         ( MakeList _, _ ) ->
             Ok (Sequence given)

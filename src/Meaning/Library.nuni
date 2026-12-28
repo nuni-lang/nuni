@@ -35,7 +35,7 @@ standIn project =
 -}
 isLater : String -> Bool
 isLater name =
-    List.member name (String.words "/ ^ <| |> << >> toFloat round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
+    List.member name (String.words "^ <| |> << >> round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
 
 
 textOf : String -> String
@@ -71,7 +71,7 @@ withDefault def result =
 """
 
         "String" ->
-            """module String exposing (String, fromInt, append)
+            """module String exposing (String, fromInt, fromFloat, append)
 
 import Basics exposing (..)
 import Nuni.Kernel.Basics
@@ -93,6 +93,9 @@ instance Append String where
 
 fromInt : Int -> String
 fromInt n = Nuni.Kernel.String.fromInt n
+
+fromFloat : Float -> String
+fromFloat x = Nuni.Kernel.String.fromFloat x
 
 append : String -> String -> String
 append a b = a ++ b
@@ -174,7 +177,7 @@ onto done list =
 basics : String
 basics =
     """module Basics exposing
-    ( Int, Float, (+), (-), (*), (//)
+    ( Int, Float, toFloat, (+), (-), (*), (/), (//)
     , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
     , Eq, Ord(..), Num, Append
     , Bool(..), not, (&&), (||), xor
@@ -195,6 +198,7 @@ infix right 5 (++) = append
 infix left 6 (+) = add
 infix left 6 (-) = sub
 infix left 7 (*) = mul
+infix left 7 (/) = fdiv
 infix left 7 (//) = idiv
 
 type Int = Int
@@ -226,6 +230,12 @@ instance Num Float where
     sub a b = Nuni.Kernel.Basics.sub a b
     mul a b = Nuni.Kernel.Basics.mul a b
     neg a = Nuni.Kernel.Basics.negate a
+
+toFloat : Int -> Float
+toFloat n = Nuni.Kernel.Basics.toFloat n
+
+fdiv : Float -> Float -> Float
+fdiv a b = Nuni.Kernel.Basics.fdiv a b
 
 idiv : Int -> Int -> Int
 idiv a b = Nuni.Kernel.Basics.idiv a b
@@ -270,7 +280,10 @@ instance Ord Int where
         else GT
 
 instance Ord Float where
-    compare a b = Nuni.Kernel.Basics.compare a b
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
 
 type Order = LT | EQ | GT
 

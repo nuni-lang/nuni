@@ -145,6 +145,9 @@ toString pattern =
         Exhaustive.Literal (Whole n) ->
             String.fromInt n
 
+        Exhaustive.Literal (Fraction x) ->
+            String.fromFloat x
+
         Exhaustive.Literal (Text text) ->
             "\"" ++ text ++ "\""
 

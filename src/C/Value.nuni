@@ -10,7 +10,7 @@ import Block exposing (Atom(..), Operation(..))
 import Dict exposing (Dict)
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..), Projection(..), Shape, arranged)
-import Primitive exposing (Primitive(..), Relation(..))
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 import Term exposing (Local, Name)
 
 
@@ -52,6 +52,9 @@ typeOf layout =
         Integer ->
             "int64_t"
 
+        Floating ->
+            "double"
+
         Reference ->
             "nuni_w"
 
@@ -79,6 +82,9 @@ wordsOf layout name =
         Integer ->
             [ "(nuni_w)" ++ name ]
 
+        Floating ->
+            [ "nuni_float_word(" ++ name ++ ")" ]
+
         Reference ->
             [ name ]
 
@@ -91,6 +97,9 @@ wordsOf layout name =
 ofWords : Layout -> List String -> String
 ofWords layout words =
     case layout of
+        Floating ->
+            "nuni_word_float(" ++ String.concat words ++ ")"
+
         Slice ->
             "(nuni_list){" ++ String.join ", (int64_t)" words ++ "}"
 
@@ -112,6 +121,9 @@ atom texts one =
         Whole n ->
             integer n
 
+        Fraction x ->
+            fraction x
+
         Text text ->
             "(nuni_w)&nu_s" ++ String.fromInt (Dict.get text texts |> Maybe.withDefault 0)
 
@@ -128,6 +140,21 @@ integer n =
 
     else
         "INT64_C(" ++ String.fromInt n ++ ")"
+
+
+{-| The shortest text that is read as this number again. Without a point or an exponent, C would take it for a whole one.
+-}
+fraction : Float -> String
+fraction x =
+    let
+        text =
+            String.fromFloat x
+    in
+    if String.any (\c -> c == '.' || c == 'e') text then
+        text
+
+    else
+        text ++ ".0"
 
 
 {-| What an operation gives.
@@ -193,28 +220,46 @@ primitive one arguments =
     let
         call name =
             name ++ "(" ++ String.join ", " arguments ++ ")"
+
+        by numbers ofInts ofFloats =
+            case numbers of
+                Ints ->
+                    call ofInts
+
+                Floats ->
+                    call ofFloats
+
+        -- These give NUNI_LT, NUNI_EQ or NUNI_GT, which are in this order.
+        ordered name relation =
+            "nuni_bool(" ++ call name ++ " " ++ sign relation ++ " NUNI_EQ)"
     in
     case one of
-        Add ->
-            call "nuni_add"
+        Add numbers ->
+            by numbers "nuni_add" "nuni_float_add"
 
-        Subtract ->
-            call "nuni_sub"
+        Subtract numbers ->
+            by numbers "nuni_sub" "nuni_float_sub"
 
-        Multiply ->
-            call "nuni_mul"
+        Multiply numbers ->
+            by numbers "nuni_mul" "nuni_float_mul"
+
+        Negate numbers ->
+            by numbers "nuni_negate" "nuni_float_negate"
 
         Quotient ->
             call "nuni_div"
 
-        Negate ->
-            call "nuni_negate"
+        Divide ->
+            call "nuni_float_div"
+
+        FloatOfInt ->
+            call "nuni_to_float"
 
         Append ->
             call "nuni_str_append"
 
-        TextOfInt ->
-            call "nuni_from_int"
+        TextOf numbers ->
+            by numbers "nuni_from_int" "nuni_from_float"
 
         HasFirst ->
             "!" ++ call "nuni_list_empty"
@@ -225,12 +270,14 @@ primitive one arguments =
         Cons _ ->
             impossible "`list` writes it"
 
-        CompareInt relation ->
+        Compare (Numbers Ints) relation ->
             "nuni_bool(" ++ String.join (" " ++ sign relation ++ " ") arguments ++ ")"
 
-        -- `nuni_str_compare` gives NUNI_LT, NUNI_EQ or NUNI_GT, which are in this order.
-        CompareText relation ->
-            "nuni_bool(" ++ call "nuni_str_compare" ++ " " ++ sign relation ++ " NUNI_EQ)"
+        Compare (Numbers Floats) relation ->
+            ordered "nuni_float_compare" relation
+
+        Compare Texts relation ->
+            ordered "nuni_str_compare" relation
 
 
 sign : Relation -> String

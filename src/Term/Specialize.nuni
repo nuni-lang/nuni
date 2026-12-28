@@ -28,7 +28,7 @@ import Meaning exposing (..)
 import Meaning.Comparison as Comparison exposing (Comparison)
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Primitive(..))
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..))
 import Problem exposing (Kind(..))
 import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
@@ -216,7 +216,7 @@ textOf (Pattern _ form) =
 
 
 expression : Inside -> Expression Node Used (Scheme Type) -> State Making Term
-expression inside ((Expression { type_ } form) as whole) =
+expression inside ((Expression { span, type_ } form) as whole) =
     case form of
         -- 1 of another type of numbers is `fromInt 1`.
         Literal (Whole n) ->
@@ -226,7 +226,12 @@ expression inside ((Expression { type_ } form) as whole) =
                     succeed (Term.Whole n)
 
                 else
-                    call inside whole (OfClass Global.num "fromInt") [ held ] [ Term.Whole n ] []
+                    do
+                        int <- made (Type.Constructor Global.int)
+                        call inside whole (OfClass Global.num "fromInt") [ held ] [ Term.Whole n ] [ Expression { span = span, type_ = int } form ]
+
+        Literal (Fraction x) ->
+            succeed (Term.Fraction x)
 
         Literal (Text text) ->
             succeed (Term.Text text)
@@ -452,7 +457,7 @@ runtime inside ((Expression { span } _) as whole) kernel given arguments =
                 do
                     { definition, types } <- meant inside (OfClass class method) (List.take 1 ofArguments)
                     ( found, _ ) <- copyFor inside whole definition types
-                    succeed (Term.Primitive (CompareInt is) [ Term.Call found Integer given, Term.Whole number ])
+                    succeed (Term.Primitive (Compare (Numbers Ints) is) [ Term.Call found Integer given, Term.Whole number ])
 
             _ ->
                 do

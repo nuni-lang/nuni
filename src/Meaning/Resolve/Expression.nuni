@@ -217,8 +217,8 @@ expression scope (Syntax.Expression span form) =
         Syntax.Broken ->
             make Mistake
 
-        Syntax.Fraction _ ->
-            notYet "numbers with a fraction or an exponent"
+        Syntax.Fraction x ->
+            make (Literal (Fraction x))
 
         Syntax.Character c ->
             make (Literal (Character c))

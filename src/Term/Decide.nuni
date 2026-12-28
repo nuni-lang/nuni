@@ -19,7 +19,7 @@ had. On any one way through the tree, each question is asked at most once. A row
 
 import Impossible exposing (impossible)
 import Layout exposing (Layout, Projection(..), Shape)
-import Primitive exposing (Primitive(..), Relation(..))
+import Primitive exposing (Compared(..), Primitive(..), Relation(..))
 import Set exposing (Set)
 import State exposing (each, succeed)
 import Term exposing (Local, Numbering, Term(..), fresh)
@@ -138,7 +138,7 @@ ask value question rows =
             do
                 yes <- answer question
                 no <- decide (List.filter (\one -> Maybe.map (isSame question) (questionOf value one) /= Just True) rows)
-                succeed (Just (Switch (Primitive (CompareText Equal) [ Get value, Text text ]) (List.filterMap identity [ yes ]) no))
+                succeed (Just (Switch (Primitive (Compare Texts Equal) [ Get value, Text text ]) (List.filterMap identity [ yes ]) no))
 
         IsNumber { among } ->
             switch (Get value) among

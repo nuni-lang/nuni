@@ -193,6 +193,9 @@ immediate term =
         Term.Whole n ->
             Just (Whole n)
 
+        Term.Fraction x ->
+            Just (Fraction x)
+
         Term.Text text ->
             Just (Text text)
 

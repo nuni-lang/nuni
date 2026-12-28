@@ -87,6 +87,7 @@ type Operation
 type Atom
     = Held Local
     | Whole Int
+    | Fraction Float
     | Text String
     | Read Name Layout
 

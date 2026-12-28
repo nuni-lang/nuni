@@ -19,6 +19,8 @@ module Layout exposing (Layout(..), isCounted, Shape, Projection(..), given, Arr
 
 {-| `Integer` has 64 bits. A type whose constructors have no parts is one too: the number says which of them it is.
 
+A `Floating` is a `Float`, which has as many bits and other instructions of the processor.
+
 A `Reference` is what the runtime counts the holders of. It is the address of an object, or stands for a constructor without parts of a type where others have some, and then there is nothing to count.
 
 A `Slice` is a list: a reference to a block of elements, and the place there where the list begins. So the rest of a list is the same block and another place, and nothing is made for it. It is one value all the same, with one name.
@@ -26,6 +28,7 @@ A `Slice` is a list: a reference to a block of elements, and the place there whe
 -}
 type Layout
     = Integer
+    | Floating
     | Reference
     | Slice
 
@@ -43,6 +46,9 @@ words : Layout -> { counted : Int, others : Int }
 words layout =
     case layout of
         Integer ->
+            { counted = 0, others = 1 }
+
+        Floating ->
             { counted = 0, others = 1 }
 
         Reference ->

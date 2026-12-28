@@ -85,6 +85,7 @@ and others, _Compiling without continuations_, 2017.)
 -}
 type Term
     = Whole Int
+    | Fraction Float
     | Text String
     | Get Local
     | Read Name Layout
@@ -186,6 +187,9 @@ layoutOf term =
     case term of
         Whole _ ->
             Integer
+
+        Fraction _ ->
+            Floating
 
         Text _ ->
             Reference

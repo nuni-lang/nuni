@@ -286,6 +286,9 @@ layout inside type_ =
                     if name == Global.list then
                         Slice
 
+                    else if name == Global.float then
+                        Floating
+
                     else if List.member name [ Global.int, Global.char ] || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
                         Integer
 
