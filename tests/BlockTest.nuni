@@ -5,6 +5,8 @@ module BlockTest exposing (counting, missingCounts, programs)
 
 import Block exposing (Counted(..))
 import Block.Check as Check
+import Block.Count as Count
+import Block.Sequence as Sequence
 import Command.Places exposing (Places)
 import Command.Project
 import Compile
@@ -50,7 +52,8 @@ counts source =
     in
     stagesOf (Small.alone source)
         |> Result.mapError (List.map .message >> String.join ", ")
-        |> Result.map (\{ block } -> List.head block.functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
+        -- Before it is simplified, as there the function would be copied to where it is called.
+        |> Result.map (\{ term } -> List.head (Count.count (Sequence.sequence term)).functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
 
 
 counting : Test
@@ -75,9 +78,10 @@ isRight expected project =
         Err problems ->
             Expect.fail (String.join "\n" (List.map .message problems))
 
-        Ok { term, block } ->
+        Ok { term, simple, block } ->
             Expect.all
                 [ \_ -> printed (Evaluate.evaluate term) |> Expect.equal expected
+                , \_ -> printed (Evaluate.evaluate simple) |> Expect.equal expected
                 , \_ -> Check.check block |> Expect.equal []
                 ]
                 ()
@@ -125,7 +129,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "aliases", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
+            [ "aliases", "builds", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
         )
 
 

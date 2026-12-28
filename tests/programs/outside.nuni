@@ -1,0 +1,12 @@
+module Main exposing (main)
+
+-- A place outside of the list stops the program, also if nothing reads what comes of it.
+
+
+main : String
+main =
+    let
+        _ =
+            List.set -1 'a' []
+    in
+    "not reached"

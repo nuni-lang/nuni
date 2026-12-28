@@ -1,4 +1,4 @@
-module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, names, layoutOf)
+module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, names, within, rebuild, size, layoutOf)
 
 {-| The third language: what is computed.
 
@@ -31,14 +31,14 @@ right, and `Let` before its body.
 
 # Looking through a term
 
-@docs names, layoutOf
+@docs names, within, rebuild, size, layoutOf
 
 -}
 
 import Global exposing (Global)
 import Layout exposing (Layout(..), Projection, Shape)
 import Primitive exposing (Primitive)
-import State exposing (State, change, get, succeed)
+import State exposing (State, change, each, eachNamed, get, optional, succeed)
 
 
 {-| The values are in the order in which they have to be computed, and `main` is one of them.
@@ -177,6 +177,64 @@ within term =
 
         _ ->
             []
+
+
+{-| The same term with something else in the place of each term it is made of, from left to right.
+-}
+rebuild : (Term -> State s Term) -> Term -> State s Term
+rebuild step term =
+    case term of
+        Call name layout arguments ->
+            State.map (Call name layout) (each step arguments)
+
+        Close name captured ->
+            State.map (Close name) (each step captured)
+
+        Apply function layout arguments ->
+            do
+                called <- step function
+                State.map (Apply called layout) (each step arguments)
+
+        Primitive primitive arguments ->
+            State.map (Primitive primitive) (each step arguments)
+
+        Make shape parts ->
+            State.map (Make shape) (each step parts)
+
+        Tag value ->
+            State.map Tag (step value)
+
+        Part projection value ->
+            State.map (Part projection) (step value)
+
+        Let local value body ->
+            do
+                first <- step value
+                State.map (Let local first) (step body)
+
+        Switch value cases others ->
+            do
+                asked <- step value
+                found <- eachNamed step cases
+                State.map (Switch asked found) (optional step others)
+
+        Join number parameters body rest ->
+            do
+                first <- step body
+                State.map (Join number parameters first) (step rest)
+
+        Go number arguments ->
+            State.map (Go number) (each step arguments)
+
+        _ ->
+            succeed term
+
+
+{-| Of how many terms it is made, with itself.
+-}
+size : Term -> Int
+size term =
+    List.foldl (\one sum -> size one + sum) 1 (within term)
 
 
 {-| Steps that need new names. What else they share is their business.

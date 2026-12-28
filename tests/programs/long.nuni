@@ -1,0 +1,17 @@
+module Main exposing (main)
+
+-- A list that is too long to be made by calls within calls. The interpreter does not run this one, as it calls itself for each element.
+
+
+count : Int -> Int -> List Int
+count from to =
+    if from > to then
+        []
+
+    else
+        from :: count (from + 1) to
+
+
+main : String
+main =
+    count 1 300000 |> List.map (\n -> n * 2) |> List.filter (\n -> modBy 3 n == 0) |> List.sum |> String.fromInt

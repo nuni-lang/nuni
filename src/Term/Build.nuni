@@ -1,0 +1,172 @@
+module Term.Build exposing (inLoops)
+
+{-| Makes a list from its front to its end, in a loop.
+
+    map f list =
+        case list of
+            [] -> []
+            x :: rest -> f x :: map f rest
+
+As it stands, this calls itself for each element and puts the element in front of what comes back, so a list of a million elements needs a million places on the stack. But what is in front is known before the call. So there is another function that gets the list so far, and adds to its end:
+
+    map f list =
+        map₁ [] f list
+
+    map₁ done f list =
+        case list of
+            [] -> done
+            x :: rest -> map₁ (done, f x) f rest
+
+That one calls itself last, which is a jump. (Daan Leijen and Anton Lorenzen, _Tail recursion modulo context_, 2023.)
+
+The list so far is not an ordinary one. Nobody else can have it, so an element is written behind the last one, and nothing is copied (`Primitive.Extend`). Where the function would give something else than its own call, that is what comes after it (`Primitive.Finish`).
+
+@docs inLoops
+
+-}
+
+import Layout exposing (Layout(..))
+import Primitive exposing (Primitive(..))
+import State exposing (eachNamed, optional, succeed)
+import Term exposing (Function, Local, Name, Numbering, Program, Term(..), fresh)
+
+
+{-| -}
+inLoops : Program -> Program
+inLoops program =
+    let
+        numbers =
+            List.map (.name >> .number) program.functions ++ List.map (.name >> .number) program.values
+
+        first =
+            1 + List.foldl max 0 numbers
+
+        both one ( next, done ) =
+            if one.result == Slice && puts one.name one.body then
+                let
+                    worker =
+                        { number = next, copyOf = one.name.copyOf }
+                in
+                ( next + 1, loop worker one :: around worker one :: done )
+
+            else
+                ( next, one :: done )
+    in
+    { program | functions = List.foldl both ( first, [] ) program.functions |> Tuple.second |> List.reverse }
+
+
+{-| Whether it puts something in front of what its own call gives, as the last thing it does.
+-}
+puts : Name -> Term -> Bool
+puts name term =
+    case together term of
+        Let _ _ body ->
+            puts name body
+
+        Switch _ cases others ->
+            List.any (Tuple.second >> puts name) cases || (Maybe.map (puts name) others |> Maybe.withDefault False)
+
+        Join _ _ body rest ->
+            puts name body || puts name rest
+
+        Primitive (Cons _) [ _, rest ] ->
+            isOwn name (together rest) || puts name rest
+
+        _ ->
+            False
+
+
+isOwn : Name -> Term -> Bool
+isOwn name term =
+    case term of
+        Call { number } _ _ ->
+            number == name.number
+
+        _ ->
+            False
+
+
+{-| `let rest = map f xs in x :: rest` is `x :: map f xs`, if `x` is there already.
+-}
+together : Term -> Term
+together term =
+    case term of
+        Let local ((Call _ _ _) as value) (Primitive (Cons element) [ (Get x) as given, Get rest ]) ->
+            if rest.number == local.number && x.number /= local.number then
+                Primitive (Cons element) [ given, value ]
+
+            else
+                term
+
+        _ ->
+            term
+
+
+{-| The function under its old name, which begins with nothing.
+-}
+around : Name -> Function -> Function
+around worker one =
+    { one | body = Call worker Slice (Primitive Begin [] :: List.map Get (one.captures ++ one.parameters)) }
+
+
+loop : Name -> Function -> Function
+loop worker one =
+    let
+        ( ( done, body ), { next } ) =
+            State.run { next = one.size }
+                (do
+                    local <- fresh "done" Reference
+                    inside <- after one.name worker local one.body
+                    succeed ( local, inside )
+                )
+    in
+    { one | name = worker, size = next, captures = [], parameters = done :: one.captures ++ one.parameters, body = body }
+
+
+{-| What the function gives, behind the list so far.
+-}
+after : Name -> Name -> Local -> Term -> Numbering {} Term
+after name worker done term =
+    let
+        go =
+            after name worker done
+
+        end value =
+            succeed (Primitive Finish [ Get done, value ])
+    in
+    case together term of
+        Let local value body ->
+            State.map (Let local value) (go body)
+
+        Switch asked cases others ->
+            do
+                some <- eachNamed go cases
+                State.map (Switch asked some) (optional go others)
+
+        Join number parameters body rest ->
+            do
+                last <- go body
+                State.map (Join number parameters last) (go rest)
+
+        Go _ _ ->
+            succeed term
+
+        Primitive (Cons element) [ first, rest ] ->
+            do
+                more <- fresh "done" Reference
+                State.map (Let more (Primitive (Extend element) [ Get done, first ])) (after name worker more rest)
+
+        Primitive (MakeList element) (first :: rest) ->
+            do
+                more <- fresh "done" Reference
+                State.map (Let more (Primitive (Extend element) [ Get done, first ])) (after name worker more (Primitive (MakeList element) rest))
+
+        Call { number } _ arguments ->
+            if number == name.number then
+                succeed (Call worker Slice (Get done :: arguments))
+
+            else
+                end term
+
+        _ ->
+            end term

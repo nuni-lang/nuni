@@ -1,4 +1,4 @@
-module Runtime exposing (Function, Part(..), find)
+module Runtime exposing (Function, Part(..), find, isQuiet)
 
 {-| The functions of the runtime, which is written in C: what the library calls `Nuni.Kernel.String.length` is `nuni_str_char_count` there.
 
@@ -6,7 +6,7 @@ What the compiler has to know of each is in one table, and it is not much. What 
 
 What depends on the type it is used at is not here, such as `Basics.add` or `Dict.hash` (`Term.Specialize.Runtime`).
 
-@docs Function, Part, find
+@docs Function, Part, find, isQuiet
 
 -}
 
@@ -41,6 +41,13 @@ type Part
 find : String -> Maybe Function
 find name =
     Dict.get name functions
+
+
+{-| Whether all it does is to give its result, so that nobody can tell if it was called. One that can stop the program does more, and so does all that is about the world outside.
+-}
+isQuiet : Function -> Bool
+isQuiet { name, part } =
+    part == Always && List.any (\module_ -> String.startsWith module_ name) [ "Basics.", "Bitwise.", "Char.", "String.", "List.", "Dict." ] && not (List.member name [ "Basics.modBy", "Basics.remainderBy", "List.outside", "List.part" ])
 
 
 {-| One that only looks at its arguments.

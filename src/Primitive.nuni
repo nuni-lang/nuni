@@ -14,7 +14,9 @@ import Runtime exposing (Function)
 
 {-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0. `Divide` is `/`, which never stops it. `Order` is what `compare` gives.
 
-Six are for lists, and all but `HasFirst` have to know how an element is held. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. `HasFirst` is 1 for a list with an element, and 0 for `[]`. `At` looks up the element at a place, which has to be there, and `Put` has another one there. `Push` adds one at the end.
+Those for lists have to know how an element is held, but for `HasFirst`. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. `HasFirst` is 1 for a list with an element, and 0 for `[]`. `At` looks up the element at a place, which has to be there, and `Put` has another one there. `Push` adds one at the end.
+
+Three more are for a list that is made from its front (`Term.Build`). `Begin` is one without an element so far, `Extend` puts an element behind the last one, and `Finish` gives the list, going on with another one. Until then it is a `Reference` with one holder.
 
 `Outside` is a function of the runtime, and how its result is held.
 
@@ -36,6 +38,9 @@ type Primitive
     | At Layout
     | Put Layout
     | Push Layout
+    | Begin
+    | Extend Layout
+    | Finish
     | Outside Function Layout
 
 
@@ -106,6 +111,15 @@ result primitive =
         Push _ ->
             Slice
 
+        Begin ->
+            Reference
+
+        Extend _ ->
+            Reference
+
+        Finish ->
+            Slice
+
         Outside _ layout ->
             layout
 
@@ -146,6 +160,12 @@ takes primitive =
             True
 
         Push _ ->
+            True
+
+        Extend _ ->
+            True
+
+        Finish ->
             True
 
         Outside function _ ->

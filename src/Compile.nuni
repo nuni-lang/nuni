@@ -65,6 +65,7 @@ import Project.Modules exposing (Import, Module)
 import Runtime exposing (Part)
 import State exposing (State(..))
 import Term
+import Term.Optimize exposing (optimize)
 import Term.Specialize
 
 
@@ -188,10 +189,10 @@ compile start report =
     stages start report |> Result.map (\{ block } -> { program = C.print block, parts = C.partsOf block })
 
 
-{-| A program without mistakes in each of the later languages.
+{-| A program without mistakes in each of the later languages. `simple` is `term` after `Term.Optimize`.
 -}
 type alias Stages =
-    { term : Term.Program, block : Block.Program Block.Counted }
+    { term : Term.Program, simple : Term.Program, block : Block.Program Block.Counted }
 
 
 {-| The project has to have the module that `start` is of.
@@ -250,7 +251,11 @@ stages start report =
         ( [], Just begin ) ->
             case Term.Specialize.specialize completed.declared begin.start whole of
                 Ok term ->
-                    Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+                    let
+                        simple =
+                            optimize term
+                    in
+                    Ok { term = term, simple = simple, block = Block.Sequence.sequence simple |> Block.Count.count }
 
                 Err { home, problem } ->
                     Err (at home problem)

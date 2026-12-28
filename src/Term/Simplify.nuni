@@ -1,0 +1,203 @@
+module Term.Simplify exposing (simplify)
+
+{-| Makes a program do less, which does the same.
+
+A program is written in small functions that say what they mean, and `Maybe.andThen` gets another one as a value. For the computer that is a lot of ado: calls, objects that are made to be taken apart at once, and questions with a known answer. Here small functions are copied to where they are called, and what is known there is worked out.
+
+`Term.Simplify.Rewrite` does that for one function, and `Term.Simplify.Unused` takes away what is left over. The one finds work for the other, so they take turns until nothing is found.
+
+Each function comes after those that it calls, so what is copied is as simple as it can be.
+
+@docs simplify
+
+-}
+
+import Dict exposing (Dict)
+import Graph exposing (Group(..))
+import Set exposing (Set)
+import State
+import Term exposing (Function, Program, Start(..), Term(..), names, size)
+import Term.Simplify.Rewrite as Rewrite exposing (Copied, rewrite)
+import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
+
+
+{-| What is known of the functions that are done.
+-}
+type alias Done =
+    { functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int, quiet : Set Int, uses : Dict Int Int, simple : List Function }
+
+
+{-| A function of at most this size is copied wherever it is called.
+-}
+small : Int
+small =
+    40
+
+
+{-| One that is called from one place only is copied there unless it is larger than this.
+-}
+large : Int
+large =
+    4000
+
+
+{-| -}
+simplify : Program -> Program
+simplify { functions, values, main } =
+    let
+        literal { name, body } =
+            case body of
+                Whole _ ->
+                    Just ( name.number, body )
+
+                Fraction _ ->
+                    Just ( name.number, body )
+
+                Text _ ->
+                    Just ( name.number, body )
+
+                _ ->
+                    Nothing
+
+        begin =
+            { functions = Dict.empty
+            , counts = Dict.fromList (List.map (\one -> ( one.name.number, List.length one.captures + List.length one.parameters )) functions)
+            , literals = Dict.fromList (List.filterMap literal values)
+            , onRead = List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+            , quiet = Set.empty
+            , uses = usesOf (List.map .body functions ++ List.map .body values)
+            , simple = []
+            }
+
+        done =
+            Graph.groups (.name >> .number) (.body >> names >> List.map .number) functions |> List.foldl group begin
+
+        simpleValue one =
+            let
+                ( body, next ) =
+                    simpler done [] one.size one.body
+            in
+            { one | body = body, size = next }
+    in
+    needed { functions = List.reverse done.simple, values = List.map simpleValue values, main = main } { functions = done.quiet, onRead = done.onRead }
+
+
+usesOf : List Term -> Dict Int Int
+usesOf bodies =
+    List.concatMap names bodies |> List.foldl (\{ number } -> Dict.update number (Maybe.withDefault 0 >> (+) 1 >> Just)) Dict.empty
+
+
+{-| Functions that call each other are not copied: that would have no end.
+-}
+group : Group Function -> Done -> Done
+group together done =
+    case together of
+        Single one ->
+            let
+                simple =
+                    simpleFunction done one
+
+                isUsedOnce =
+                    Dict.get one.name.number done.uses == Just 1
+
+                isCopied =
+                    size simple.body
+                        <=
+                            (if isUsedOnce then
+                                large
+
+                             else
+                                small
+                            )
+
+                number =
+                    one.name.number
+            in
+            { done
+                | simple = simple :: done.simple
+                , functions =
+                    if isCopied then
+                        Dict.insert number (Rewrite.copied simple) done.functions
+
+                    else
+                        done.functions
+                , quiet =
+                    if isQuiet { functions = done.quiet, onRead = done.onRead } simple.body then
+                        Set.insert number done.quiet
+
+                    else
+                        done.quiet
+            }
+
+        Cycle several ->
+            { done | simple = List.foldl (\one -> (::) (simpleFunction done one)) done.simple several }
+
+
+simpleFunction : Done -> Function -> Function
+simpleFunction done one =
+    let
+        ( body, next ) =
+            simpler done (one.captures ++ one.parameters) one.size one.body
+    in
+    { one | body = body, size = next }
+
+
+{-| How often the two take turns at most.
+-}
+rounds : Int
+rounds =
+    6
+
+
+{-| A simpler body, and how many numbers it has for its names.
+-}
+simpler : Done -> List Term.Local -> Int -> Term -> ( Term, Int )
+simpler done parameters next body =
+    let
+        turn left before from =
+            let
+                ( written, work ) =
+                    State.run { next = from, changed = False, grown = 0 } (rewrite (Rewrite.start done before parameters) before)
+
+                ( after, isFound ) =
+                    withoutUnused { functions = done.quiet, onRead = done.onRead } written
+            in
+            if left > 1 && (work.changed || isFound) then
+                turn (left - 1) after work.next
+
+            else
+                ( after, work.next )
+    in
+    turn rounds body next
+
+
+{-| The program without what `main` does not need. A value that does something when it is computed stays all the same.
+-}
+needed : Program -> Term.Simplify.Unused.Quiet -> Program
+needed { functions, values, main } quiet =
+    let
+        bodies =
+            Dict.fromList (List.map (\one -> ( one.name.number, one.body )) functions ++ List.map (\one -> ( one.name.number, one.body )) values)
+
+        reach waiting seen =
+            case waiting of
+                [] ->
+                    seen
+
+                number :: rest ->
+                    if Set.member number seen then
+                        reach rest seen
+
+                    else
+                        reach (List.foldl (.number >> (::)) rest (Dict.get number bodies |> Maybe.map names |> Maybe.withDefault [])) (Set.insert number seen)
+
+        does one =
+            not (isQuiet quiet one.body)
+
+        found =
+            reach (main.number :: List.map (.name >> .number) (List.filter does values)) Set.empty
+
+        isFound name =
+            Set.member name.number found
+    in
+    { functions = List.filter (.name >> isFound) functions, values = List.filter (.name >> isFound) values, main = main }

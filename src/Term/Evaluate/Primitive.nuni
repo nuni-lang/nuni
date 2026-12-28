@@ -103,6 +103,15 @@ apply primitive given =
         ( Push _, [ Sequence list, value ] ) ->
             Ok (Sequence (List.push value list))
 
+        ( Begin, [] ) ->
+            Ok (Sequence [])
+
+        ( Extend _, [ Sequence list, value ] ) ->
+            Ok (Sequence (List.push value list))
+
+        ( Finish, [ Sequence list, Sequence rest ] ) ->
+            Ok (Sequence (list ++ rest))
+
         ( Outside { name } _, _ ) ->
             ofRuntime name given
 

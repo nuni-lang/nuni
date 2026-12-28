@@ -1,0 +1,32 @@
+module Term.Optimize exposing (optimize)
+
+{-| The optimizations of a program, in their order.
+
+`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls.
+
+Then `Term.Whole` finds loops that count a list. What it puts in their place is small, so it can be copied to where it is called.
+
+Last, `Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
+
+@docs optimize
+
+-}
+
+import Term exposing (Program)
+import Term.Build exposing (inLoops)
+import Term.Copy exposing (forFunctions)
+import Term.Simplify exposing (simplify)
+import Term.Whole exposing (wholeLists)
+
+
+{-| How often a copy leads to another one. A function that is passed on through an object is known after the first time.
+-}
+turns : Int
+turns =
+    3
+
+
+{-| -}
+optimize : Program -> Program
+optimize program =
+    List.foldl (\_ -> forFunctions >> simplify) (simplify program) (List.range 1 turns) |> wholeLists |> simplify |> inLoops

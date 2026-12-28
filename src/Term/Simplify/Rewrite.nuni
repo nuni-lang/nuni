@@ -1,0 +1,833 @@
+module Term.Simplify.Rewrite exposing (Here, Copied, Work, start, copied, rewrite)
+
+{-| Goes through a term once and works out what is known already.
+
+    orZero (Just n)             let m = Just n in               n
+                                switch tag m
+                                    1 -> part 0 m
+                                    0 -> 0
+
+The function is copied to where it is called. Then we know what `m` is, and so which way the `switch` goes and what the part is. Nobody needs `m` any more, and `Term.Simplify.Unused` leaves it out. (Simon Peyton Jones and Simon Marlow, _Secrets of the Glasgow Haskell Compiler inliner_, 2002.)
+
+
+# How
+
+We read one term and write another one. A name in the first stands for an _atom_ of the second, which is a name or a number, and can be written any number of times. Each name we write is a new one, so a function can be copied to two places and no name is there twice.
+
+What has to be computed first gets a name of its own (`float`), and stays in its order: nuni promises that arguments are computed from left to right.
+
+@docs Here, Copied, Work, start, copied, rewrite
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout, Projection(..), given)
+import Primitive exposing (Primitive(..))
+import Set exposing (Set)
+import State exposing (State, change, each, eachNamed, get, optional, succeed)
+import Term exposing (Function, Local, Name, Term(..), fresh, freshNumber, layoutOf, size, within)
+import Term.Evaluate.Primitive as Evaluate
+
+
+{-| What is known at a place. `functions` are those that can be copied, `counts` how many captures and parameters each function has, `literals` the values of the program that are only a number or a text, and `onRead` those that a read has to compute.
+
+`atoms` has what the names stand for that we read, and `joins` the same for joins. `known` is about the names that we write. `goes` says how often each join of the code we read is gone to, and `depth` how many copies we are within.
+
+-}
+type alias Here =
+    { functions : Dict Int Copied
+    , counts : Dict Int Int
+    , literals : Dict Int Term
+    , onRead : Set Int
+    , atoms : Dict Int Term
+    , joins : Dict Int Code
+    , known : Dict Int Known
+    , goes : Dict Int Int
+    , depth : Int
+    }
+
+
+{-| A function to copy, and how often each of its joins is gone to.
+-}
+type alias Copied =
+    { function : Function, goes : Dict Int Int }
+
+
+{-| What a join has become: another one, or code that is written where something goes to it. That code sees what the join saw.
+-}
+type Code
+    = Renamed Int
+    | Written (List Local) Term { atoms : Dict Int Term, joins : Dict Int Code, goes : Dict Int Int }
+
+
+{-| What we know of the value of a name. `Answers` has the answer to the question that a `Switch` asks of it, which is its number, its tag, or whether a list has a first element, if we know it, and those of its parts that we know. `Does` is a function with what it captures.
+-}
+type Known
+    = Answers (Maybe Int) (List ( Projection, Term ))
+    | Does Name (List Term)
+
+
+{-| `next` is the next number, and `changed` whether anything was found. `grown` is how much was copied so far.
+-}
+type alias Work =
+    { next : Int, changed : Bool, grown : Int }
+
+
+{-| Where a function begins. Its parameters have names already.
+-}
+start : { a | functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int } -> Term -> List Local -> Here
+start { functions, counts, literals, onRead } body parameters =
+    { functions = functions
+    , counts = counts
+    , literals = literals
+    , onRead = onRead
+    , atoms = List.map (\local -> ( local.number, Get local )) parameters |> Dict.fromList
+    , joins = Dict.empty
+    , known = Dict.empty
+    , goes = goesOf body
+    , depth = 0
+    }
+
+
+{-| -}
+copied : Function -> Copied
+copied function =
+    { function = function, goes = goesOf function.body }
+
+
+goesOf : Term -> Dict Int Int
+goesOf body =
+    let
+        count term counts =
+            List.foldl count
+                (case term of
+                    Go number _ ->
+                        Dict.update number (Maybe.withDefault 0 >> (+) 1 >> Just) counts
+
+                    _ ->
+                        counts
+                )
+                (within term)
+    in
+    count body Dict.empty
+
+
+{-| No function gets larger by copies than this. The compiler of C takes more than twice as long for one of twice the size.
+-}
+largest : Int
+largest =
+    4000
+
+
+{-| A function that gets itself as a value could be copied without an end, though it never calls itself by its name. So this is how deep it goes.
+-}
+deepest : Int
+deepest =
+    30
+
+
+found : State Work ()
+found =
+    change (\work -> { work | changed = True })
+
+
+{-| -}
+rewrite : Here -> Term -> State Work Term
+rewrite here term =
+    case term of
+        Get { number } ->
+            succeed (Dict.get number here.atoms |> Maybe.withDefault term)
+
+        Read { number } _ ->
+            succeed (Dict.get number here.literals |> Maybe.withDefault term)
+
+        Let local value body ->
+            do
+                written <- rewrite here value
+                case questionOf local body |> Maybe.andThen (unlessNot (\asked -> meets here asked.question written)) of
+                    Just asked ->
+                        meet here asked written
+
+                    Nothing ->
+                        float here local.text written (\inner atom -> rewrite (with local atom inner) body)
+
+        Call name layout arguments ->
+            do
+                values <- each (rewrite here) arguments
+                call here name layout values
+
+        Apply function layout arguments ->
+            do
+                called <- rewrite here function
+                float here "" called <|
+                    \inner atom ->
+                        do
+                            values <- each (rewrite inner) arguments
+                            apply inner atom layout values
+
+        Tag value ->
+            do
+                written <- rewrite here value
+                float here "" written (\inner atom -> succeed (answerOf inner atom |> Maybe.map Whole |> Maybe.withDefault (Tag atom)))
+
+        Primitive HasFirst [ list ] ->
+            do
+                written <- rewrite here list
+                float here "" written (\inner atom -> succeed (answerOf inner atom |> Maybe.map Whole |> Maybe.withDefault (Primitive HasFirst [ atom ])))
+
+        Part projection value ->
+            do
+                written <- rewrite here value
+                float here "" written (\inner atom -> succeed (partOf inner projection atom |> Maybe.withDefault (Part projection atom)))
+
+        Primitive primitive arguments ->
+            do
+                values <- each (rewrite here) arguments
+                succeed (computed primitive values)
+
+        Switch asked cases others ->
+            do
+                written <- rewrite here asked
+                outside here written <|
+                    \inner question ->
+                        if meets inner ItsNumber question then
+                            do
+                                value <- fresh "" (layoutOf question)
+                                meet inner { question = ItsNumber, value = value, cases = cases, others = others } question
+
+                        else
+                            choose inner question cases others
+
+        Join number parameters body rest ->
+            let
+                times =
+                    Dict.get number here.goes |> Maybe.withDefault 0
+
+                code =
+                    Written parameters body { atoms = here.atoms, joins = here.joins, goes = here.goes }
+            in
+            if times == 1 || size body <= 6 && not (goesOn body) then
+                do
+                    found
+                    rewrite { here | joins = Dict.insert number code here.joins } rest
+
+            else
+                do
+                    new <- freshNumber
+                    locals <- each renamed parameters
+                    after <- rewrite (withAll parameters (List.map Get locals) here) body
+                    before <- rewrite { here | joins = Dict.insert number (Renamed new) here.joins } rest
+                    succeed (Join new locals after before)
+
+        Go number arguments ->
+            do
+                values <- each (rewrite here) arguments
+                case Dict.get number here.joins of
+                    Just (Renamed new) ->
+                        succeed (Go new values)
+
+                    Just (Written parameters body { atoms, joins, goes }) ->
+                        floatAll here (List.map2 Tuple.pair parameters values) (\inner given_ -> rewrite (withAll parameters given_ { inner | atoms = atoms, joins = joins, goes = goes }) body)
+
+                    Nothing ->
+                        succeed (Go number values)
+
+        _ ->
+            Term.rebuild (rewrite here) term
+
+
+unlessNot : (a -> Bool) -> a -> Maybe a
+unlessNot holds a =
+    if holds a then
+        Just a
+
+    else
+        Nothing
+
+
+{-| Whether it ends by going to a join of its own function. Such code cannot be written twice, or a join that is gone to once would be gone to twice.
+-}
+goesOn : Term -> Bool
+goesOn body =
+    not (Dict.isEmpty (goesOf body))
+
+
+renamed : Local -> State Work Local
+renamed { text, layout } =
+    fresh text layout
+
+
+with : Local -> Term -> Here -> Here
+with { number } atom here =
+    { here | atoms = Dict.insert number atom here.atoms }
+
+
+withAll : List Local -> List Term -> Here -> Here
+withAll locals atoms here =
+    List.foldl (\( local, atom ) -> with local atom) here (List.map2 Tuple.pair locals atoms)
+
+
+
+-- NAMES FOR WHAT IS COMPUTED
+
+
+{-| Goes on with an atom that has the value of a term that we wrote. What has to be computed for it stands before what comes next.
+-}
+float : Here -> String -> Term -> (Here -> Term -> State Work Term) -> State Work Term
+float here text written next =
+    outside here written <|
+        \inner value ->
+            if isAtom inner value then
+                next inner value
+
+            else
+                parts inner value <|
+                    \within_ whole ->
+                        do
+                            local <- fresh text (layoutOf whole)
+                            State.map (Let local whole) (next (learn local whole within_) (Get local))
+
+
+{-| The same for several, from left to right.
+-}
+floatAll : Here -> List ( Local, Term ) -> (Here -> List Term -> State Work Term) -> State Work Term
+floatAll here written next =
+    case written of
+        [] ->
+            next here []
+
+        ( local, first ) :: rest ->
+            float here local.text first (\inner atom -> floatAll inner rest (\last atoms -> next last (atom :: atoms)))
+
+
+{-| Goes on with the value of a term, after the names that are in front of it.
+-}
+outside : Here -> Term -> (Here -> Term -> State Work Term) -> State Work Term
+outside here written next =
+    case written of
+        Let local value body ->
+            State.map (Let local value) (outside (learn local value here) body next)
+
+        _ ->
+            next here written
+
+
+{-| If it makes something, then of atoms, so that we know its parts.
+-}
+parts : Here -> Term -> (Here -> Term -> State Work Term) -> State Work Term
+parts here value next =
+    let
+        ofAtoms terms make =
+            floatAll here (List.map (\term -> ( { number = 0, text = "", layout = layoutOf term }, term )) terms) (\inner atoms -> next inner (make atoms))
+    in
+    case value of
+        Make shape terms ->
+            ofAtoms terms (Make shape)
+
+        Close name captured ->
+            ofAtoms captured (Close name)
+
+        Primitive (Cons element) terms ->
+            ofAtoms terms (Primitive (Cons element))
+
+        _ ->
+            next here value
+
+
+{-| A value of the program that is computed when it is read is none, as it matters where that happens.
+-}
+isAtom : Here -> Term -> Bool
+isAtom here term =
+    case term of
+        Whole _ ->
+            True
+
+        Fraction _ ->
+            True
+
+        Text _ ->
+            True
+
+        Get _ ->
+            True
+
+        Read { number } _ ->
+            not (Set.member number here.onRead)
+
+        _ ->
+            False
+
+
+
+-- WHAT IS KNOWN
+
+
+learn : Local -> Term -> Here -> Here
+learn { number } value here =
+    case knownOf here value of
+        Just known ->
+            { here | known = Dict.insert number known here.known }
+
+        Nothing ->
+            here
+
+
+knownOf : Here -> Term -> Maybe Known
+knownOf here value =
+    case value of
+        Get { number } ->
+            Dict.get number here.known
+
+        Whole n ->
+            Just (Answers (Just n) [])
+
+        Make shape terms ->
+            Just (Answers (Just shape.tag) (List.indexedMap (\i part -> ( Field shape i, part )) terms |> List.filter (Tuple.second >> isAtom here)))
+
+        Close name captured ->
+            if List.all (isAtom here) captured then
+                Just (Does name captured)
+
+            else
+                Nothing
+
+        Primitive (Cons element) [ first, rest ] ->
+            Just (Answers (Just 1) (List.filter (Tuple.second >> isAtom here) [ ( Head element, first ), ( Tail, rest ) ]))
+
+        Primitive (MakeList _) terms ->
+            Just
+                (Answers
+                    (if List.isEmpty terms then
+                        Just 0
+
+                     else
+                        Just 1
+                    )
+                    []
+                )
+
+        _ ->
+            Nothing
+
+
+answerOf : Here -> Term -> Maybe Int
+answerOf here value =
+    case knownOf here value of
+        Just (Answers answer _) ->
+            answer
+
+        _ ->
+            Nothing
+
+
+partOf : Here -> Projection -> Term -> Maybe Term
+partOf here projection value =
+    case knownOf here value of
+        Just (Answers _ those) ->
+            List.find (\( other, _ ) -> other == projection) those |> Maybe.map Tuple.second
+
+        _ ->
+            Nothing
+
+
+{-| Arithmetic on numbers that are written there. What the runtime does is left to it, as the interpreter does some of that in another way.
+-}
+computed : Primitive -> List Term -> Term
+computed primitive values =
+    let
+        numberOf value =
+            case value of
+                Whole n ->
+                    Just (Evaluate.Integer n)
+
+                _ ->
+                    Nothing
+
+        numbers =
+            List.filterMap numberOf values
+
+        isOutside =
+            case primitive of
+                Outside _ _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    if isOutside || List.isEmpty values || List.length numbers < List.length values then
+        Primitive primitive values
+
+    else
+        case Evaluate.apply primitive numbers of
+            Ok (Evaluate.Integer n) ->
+                Whole n
+
+            _ ->
+                Primitive primitive values
+
+
+
+-- CALLS
+
+
+{-| A call, or what the function says with these values for its parameters.
+-}
+call : Here -> Name -> Layout -> List Term -> State Work Term
+call here name layout values =
+    do
+        { grown } <- get
+        case Dict.get name.number here.functions of
+            Just { function, goes } ->
+                if grown > largest || here.depth > deepest then
+                    succeed (Call name layout values)
+
+                else
+                    let
+                        parameters =
+                            function.captures ++ function.parameters
+                    in
+                    do
+                        change (\work -> { work | changed = True, grown = work.grown + size function.body })
+                        floatAll here (List.map2 Tuple.pair parameters values) <|
+                            \inner atoms ->
+                                rewrite (withAll parameters atoms { inner | atoms = Dict.empty, joins = Dict.empty, goes = goes, depth = here.depth + 1 }) function.body
+
+            Nothing ->
+                succeed (Call name layout values)
+
+
+{-| If we know which function it is and it gets all its arguments, it is an ordinary call.
+-}
+apply : Here -> Term -> Layout -> List Term -> State Work Term
+apply here function layout values =
+    case knownOf here function of
+        Just (Does name captured) ->
+            if Dict.get name.number here.counts == Just (List.length captured + List.length values) then
+                do
+                    found
+                    call here name layout (captured ++ values)
+
+            else
+                succeed (Apply function layout values)
+
+        _ ->
+            succeed (Apply function layout values)
+
+
+
+-- QUESTIONS
+
+
+{-| What a `Switch` asks: an `Integer` itself, the tag of an object, or whether a list has a first element.
+-}
+type Question
+    = ItsNumber
+    | ItsTag
+    | HasElement
+
+
+type alias Asked =
+    { question : Question, value : Local, cases : List ( Int, Term ), others : Maybe Term }
+
+
+{-| The question that a term begins with, if it is about this name.
+-}
+questionOf : Local -> Term -> Maybe Asked
+questionOf local body =
+    let
+        about question { number } cases others =
+            if number == local.number then
+                Just { question = question, value = local, cases = cases, others = others }
+
+            else
+                Nothing
+    in
+    case body of
+        Switch (Get value) cases others ->
+            about ItsNumber value cases others
+
+        Switch (Tag (Get value)) cases others ->
+            about ItsTag value cases others
+
+        Switch (Primitive HasFirst [ Get value ]) cases others ->
+            about HasElement value cases others
+
+        _ ->
+            Nothing
+
+
+asks : Question -> Term -> Term
+asks question value =
+    case question of
+        ItsNumber ->
+            value
+
+        ItsTag ->
+            Tag value
+
+        HasElement ->
+            Primitive HasFirst [ value ]
+
+
+{-| The case that is right for a question we wrote. In each case, the answer is known.
+-}
+choose : Here -> Term -> List ( Int, Term ) -> Maybe Term -> State Work Term
+choose here question cases others =
+    let
+        knowing answer =
+            case question of
+                Get { number } ->
+                    learnAnswer number answer
+
+                Tag (Get { number }) ->
+                    learnAnswer number answer
+
+                Primitive HasFirst [ Get { number } ] ->
+                    learnAnswer number answer
+
+                _ ->
+                    here
+
+        learnAnswer number answer =
+            { here | known = Dict.insert number (Answers (Just answer) []) here.known }
+
+        oneOf answer =
+            case List.find (\( number, _ ) -> number == answer) cases of
+                Just ( _, next ) ->
+                    do
+                        found
+                        rewrite here next
+
+                Nothing ->
+                    case others of
+                        Just next ->
+                            do
+                                found
+                                rewrite here next
+
+                        Nothing ->
+                            asIs
+
+        asIs =
+            do
+                written <- each (\( answer, next ) -> State.map (Tuple.pair answer) (rewrite (knowing answer) next)) cases
+                State.map (Switch question written) (optional (rewrite here) others)
+    in
+    case ( question, answerOf here question ) of
+        ( Whole n, _ ) ->
+            oneOf n
+
+        ( Get _, Just n ) ->
+            oneOf n
+
+        _ ->
+            asIs
+
+
+
+-- A QUESTION ABOUT A CHOICE
+
+
+{-| Whether this ends in several ways, and one of them has the answer already.
+-}
+meets : Here -> Question -> Term -> Bool
+meets here question written =
+    let
+        isChoice term =
+            case term of
+                Let _ _ body ->
+                    isChoice body
+
+                Switch _ _ _ ->
+                    True
+
+                Join _ _ _ _ ->
+                    True
+
+                _ ->
+                    False
+
+        knows inner term =
+            case term of
+                Let local value body ->
+                    knows (learn local value inner) body
+
+                Switch _ cases others ->
+                    List.any (Tuple.second >> knows inner) cases || (Maybe.map (knows inner) others |> Maybe.withDefault False)
+
+                Join _ _ body rest ->
+                    knows inner body || knows inner rest
+
+                _ ->
+                    answerOf inner term /= Nothing
+    in
+    isChoice written && knows here written
+
+
+{-| One case of the question, as a join. It gets the parts of the value that it reads, or if it needs all of it, the value.
+-}
+type alias Target =
+    { answer : Maybe Int, join : Int, parameters : List Local, reads : Maybe (List Projection), body : Term }
+
+
+{-| Asks the question at each end of a choice, where some ends know the answer:
+
+    case (if c then Just n else Nothing) of         if c then
+        Just x -> f x                                   f n
+        Nothing -> 0                                else
+                                                        0
+
+So the `Just` is never made. Each case is a join, as several ends can go to it. (_Compiling without continuations_ has this too.)
+
+-}
+meet : Here -> Asked -> Term -> State Work Term
+meet here { question, value, cases, others } written =
+    do
+        found
+        some <- each (\( answer, next ) -> target here value (Just answer) next) cases
+        rest <- optional (target here value Nothing) others
+        let
+            targets =
+                some ++ List.filterMap identity [ rest ]
+        body <- send here question targets written
+        succeed (List.foldl (\one before -> Join one.join one.parameters one.body before) body targets)
+
+
+target : Here -> Local -> Maybe Int -> Term -> State Work Target
+target here value answer next =
+    do
+        join <- freshNumber
+        whole <- renamed value
+        case readsOf value (answer /= Nothing) next of
+            Just reads ->
+                do
+                    locals <- each (given >> fresh "") reads
+                    let
+                        known =
+                            Answers answer (List.map2 (\read local -> ( read, Get local )) reads locals)
+                    body <- rewrite (with value (Get whole) { here | known = Dict.insert whole.number known here.known }) next
+                    succeed { answer = answer, join = join, parameters = locals, reads = Just reads, body = body }
+
+            Nothing ->
+                do
+                    body <- rewrite (with value (Get whole) { here | known = Dict.insert whole.number (Answers answer []) here.known }) next
+                    succeed { answer = answer, join = join, parameters = [ whole ], reads = Nothing, body = body }
+
+
+{-| The parts of this value that a term reads, or nothing if it needs the value for something else. To ask for its answer is nothing else if that is known.
+-}
+readsOf : Local -> Bool -> Term -> Maybe (List Projection)
+readsOf value isAnswered term =
+    let
+        isValue { number } =
+            number == value.number
+
+        inside reads =
+            List.foldl (\one -> Maybe.andThen (\before -> add before one)) (Just reads) (within term)
+
+        add reads one =
+            readsOf value isAnswered one |> Maybe.map (\new -> reads ++ List.filter (\read -> not (List.member read reads)) new)
+    in
+    case term of
+        Get local ->
+            if isValue local then
+                Nothing
+
+            else
+                Just []
+
+        Part projection (Get local) ->
+            Just
+                (if isValue local then
+                    [ projection ]
+
+                 else
+                    []
+                )
+
+        Tag (Get local) ->
+            if isValue local && not isAnswered then
+                Nothing
+
+            else
+                Just []
+
+        Primitive HasFirst [ Get local ] ->
+            if isValue local && not isAnswered then
+                Nothing
+
+            else
+                Just []
+
+        _ ->
+            inside []
+
+
+{-| The choice, with each end going to the case that it answers.
+-}
+send : Here -> Question -> List Target -> Term -> State Work Term
+send here question targets written =
+    case written of
+        Let local value body ->
+            State.map (Let local value) (send (learn local value here) question targets body)
+
+        Switch asked cases others ->
+            do
+                some <- eachNamed (send here question targets) cases
+                State.map (Switch asked some) (optional (send here question targets) others)
+
+        Join number locals body rest ->
+            do
+                after <- send here question targets body
+                State.map (Join number locals after) (send here question targets rest)
+
+        Go _ _ ->
+            succeed written
+
+        _ ->
+            parts here written (\inner value -> finish inner question targets value)
+
+
+{-| Goes from an end to its case, with what that wants. If the answer is not known, it has to be asked here.
+-}
+finish : Here -> Question -> List Target -> Term -> State Work Term
+finish here question targets value =
+    let
+        goTo from one =
+            case one.reads of
+                Nothing ->
+                    Go one.join [ from ]
+
+                Just reads ->
+                    Go one.join (List.map (\projection -> partOf here projection from |> Maybe.withDefault (Part projection from)) reads)
+
+        isFor answer one =
+            one.answer == Just answer || one.answer == Nothing
+
+        canGo one =
+            case one.reads of
+                Just reads ->
+                    isAtom here value || List.all (\projection -> partOf here projection value /= Nothing) reads
+
+                Nothing ->
+                    True
+    in
+    case answerOf here value |> Maybe.andThen (\answer -> List.find (isFor answer) targets) of
+        Just one ->
+            if canGo one then
+                succeed (goTo value one)
+
+            else
+                named here value (\atom -> goTo atom one)
+
+        Nothing ->
+            named here value <|
+                \atom ->
+                    Switch (asks question atom)
+                        (List.filterMap (\one -> Maybe.map (\answer -> ( answer, goTo atom one )) one.answer) targets)
+                        (List.find (\one -> one.answer == Nothing) targets |> Maybe.map (goTo atom))
+
+
+named : Here -> Term -> (Term -> Term) -> State Work Term
+named here value next =
+    float here "" value (\_ atom -> succeed (next atom))

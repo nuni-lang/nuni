@@ -1,0 +1,124 @@
+module Term.Whole exposing (wholeLists)
+
+{-| Asks a list for its size, where a function counts its elements one by one.
+
+The library says what `List.length` is in the simplest way:
+
+    length list =
+        foldl (\_ n -> n + 1) 0 list
+
+After `Term.Copy` and `Term.Simplify` that is a loop, which goes through all of the list and adds 1 each time. A list knows its size, so the answer is there at once. Whoever writes such a loop by hand gets the same.
+
+It comes after a loop had the chance to become one with what makes the list.
+
+@docs wholeLists
+
+-}
+
+import Dict
+import Layout exposing (Projection(..))
+import Primitive exposing (Numbers(..), Primitive(..))
+import Runtime
+import Term exposing (Function, Local, Program, Term(..))
+
+
+{-| -}
+wholeLists : Program -> Program
+wholeLists program =
+    { program | functions = List.map (\one -> counted one |> Maybe.map (\body -> { one | body = body }) |> Maybe.withDefault one) program.functions }
+
+
+{-| What a function computes that goes through a list and adds 1 for each element:
+
+    count n list =
+        case list of
+            [] -> n
+            _ :: rest -> count (n + 1) rest
+
+It can have its two parameters in any order.
+
+-}
+counted : Function -> Maybe Term
+counted { name, captures, parameters, body } =
+    let
+        with number list =
+            case body of
+                Switch (Primitive HasFirst [ Get asked ]) [ ( 0, Get result ), ( 1, next ) ] Nothing ->
+                    if asked.number == list.number && result.number == number.number && again number list (unfolded next) then
+                        Runtime.find "List.size"
+                            |> Maybe.map (\size -> Primitive (Add Ints) [ Get number, Primitive (Outside size Layout.Integer) [ Get list ] ])
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        again number list next =
+            case next of
+                Call called _ arguments ->
+                    called.number == name.number && List.map2 (isNext number list) parameters arguments == [ True, True ]
+
+                _ ->
+                    False
+    in
+    case ( captures, parameters ) of
+        ( [], [ first, second ] ) ->
+            case with first second of
+                Just found ->
+                    Just found
+
+                Nothing ->
+                    with second first
+
+        _ ->
+            Nothing
+
+
+{-| Whether a parameter gets what it should: the number is one more, and the list is the rest.
+-}
+isNext : Local -> Local -> Local -> Term -> Bool
+isNext number list parameter given =
+    case given of
+        Primitive (Add Ints) [ Get before, Whole 1 ] ->
+            parameter.number == number.number && before.number == number.number
+
+        Primitive (Add Ints) [ Whole 1, Get before ] ->
+            parameter.number == number.number && before.number == number.number
+
+        Part Tail (Get before) ->
+            parameter.number == list.number && before.number == list.number
+
+        _ ->
+            False
+
+
+{-| The term with the names in front of it put in their places.
+-}
+unfolded : Term -> Term
+unfolded term =
+    let
+        go known rest =
+            case rest of
+                Let local value body ->
+                    go (Dict.insert local.number value known) body
+
+                Call name layout arguments ->
+                    Call name
+                        layout
+                        (List.map
+                            (\given ->
+                                case given of
+                                    Get { number } ->
+                                        Dict.get number known |> Maybe.withDefault given
+
+                                    _ ->
+                                        given
+                            )
+                            arguments
+                        )
+
+                _ ->
+                    rest
+    in
+    go Dict.empty term

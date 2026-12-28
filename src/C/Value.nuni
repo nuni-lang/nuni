@@ -241,6 +241,9 @@ assign texts local operation =
         Primitive (Push element) [ into, one ] ->
             is (written "nuni_list_push" [ atom texts into ] element one)
 
+        Primitive (Extend element) [ into, one ] ->
+            is (written "nuni_list_add" [ atom texts into ] element one)
+
         Primitive (Outside { c, isWord } layout) arguments ->
             let
                 call =
@@ -389,6 +392,15 @@ primitive one arguments =
 
         Push _ ->
             impossible "`assign` writes it"
+
+        Extend _ ->
+            impossible "`assign` writes it"
+
+        Begin ->
+            "NUNI_EMPTY"
+
+        Finish ->
+            call "nuni_list_end"
 
         Outside _ _ ->
             impossible "`assign` writes it"

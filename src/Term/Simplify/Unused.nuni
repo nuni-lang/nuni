@@ -1,0 +1,138 @@
+module Term.Simplify.Unused exposing (Quiet, isQuiet, withoutUnused)
+
+{-| Leaves out what is computed and then not used.
+
+That is only right if nobody can tell. In
+
+    let
+        x =
+            Debug.log "here" 1
+    in
+    2
+
+the message has to appear, though nobody needs `x`. What can stop the program or go on for ever has to stay too. All else is _quiet_.
+
+@docs Quiet, isQuiet, withoutUnused
+
+-}
+
+import Primitive exposing (Primitive(..))
+import Runtime
+import Set exposing (Set)
+import State exposing (State, change, get, succeed)
+import Term exposing (Term(..), rebuild, within)
+
+
+{-| The functions that are quiet, whatever they are given, and the values that are computed when something reads them. The latter could need themselves, so to read one is not quiet.
+-}
+type alias Quiet =
+    { functions : Set Int, onRead : Set Int }
+
+
+{-| To make a function does nothing yet, but we never know what one that is a value does when it gets its arguments.
+-}
+isQuiet : Quiet -> Term -> Bool
+isQuiet quiet term =
+    let
+        itself =
+            case term of
+                Call { number } _ _ ->
+                    Set.member number quiet.functions
+
+                Read { number } _ ->
+                    not (Set.member number quiet.onRead)
+
+                Apply _ _ _ ->
+                    False
+
+                Primitive (Outside function _) arguments ->
+                    Runtime.isQuiet function || isDivision function.name && dividesByNumber (List.head arguments)
+
+                Primitive Quotient arguments ->
+                    dividesByNumber (List.get 1 arguments)
+
+                _ ->
+                    True
+    in
+    itself && List.all (isQuiet quiet) (within term)
+
+
+{-| These have the divisor first.
+-}
+isDivision : String -> Bool
+isDivision name =
+    name == "Basics.modBy" || name == "Basics.remainderBy"
+
+
+dividesByNumber : Maybe Term -> Bool
+dividesByNumber divisor =
+    case divisor of
+        Just (Whole n) ->
+            n /= 0
+
+        _ ->
+            False
+
+
+{-| The term without them, and whether there were any.
+
+It is read backwards: whoever comes to a name knows already whether something after it needs that.
+
+-}
+withoutUnused : Quiet -> Term -> ( Term, Bool )
+withoutUnused quiet term =
+    State.run { needed = Set.empty, found = False } (needed quiet term) |> Tuple.mapSecond .found
+
+
+{-| The names and the joins that something needs. Their numbers are different ones.
+-}
+type alias Seen =
+    { needed : Set Int, found : Bool }
+
+
+needed : Quiet -> Term -> State Seen Term
+needed quiet term =
+    let
+        needs number =
+            change (\seen -> { seen | needed = Set.insert number seen.needed })
+
+        leaveOut =
+            change (\seen -> { seen | found = True })
+    in
+    case term of
+        Get { number } ->
+            do
+                needs number
+                succeed term
+
+        Let local value body ->
+            do
+                after <- needed quiet body
+                seen <- get
+                if not (Set.member local.number seen.needed) && isQuiet quiet value then
+                    do
+                        leaveOut
+                        succeed after
+
+                else
+                    State.map (\first -> Let local first after) (needed quiet value)
+
+        Join number parameters body rest ->
+            do
+                before <- needed quiet rest
+                seen <- get
+                if Set.member number seen.needed then
+                    State.map (\after -> Join number parameters after before) (needed quiet body)
+
+                else
+                    do
+                        leaveOut
+                        succeed before
+
+        Go number _ ->
+            do
+                needs number
+                rebuild (needed quiet) term
+
+        _ ->
+            rebuild (needed quiet) term
