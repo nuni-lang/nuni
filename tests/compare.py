@@ -3,7 +3,7 @@
 
     tests/compare.py NUNI COMPILER [NAME...]
 
-tests/programs: both have to print what is in the file `.txt` beside the program, and end with the same exit code. The program that is made here runs once as it is, and once with
+tests/programs: files, and directories with a project. Both have to print what is in the file `.txt` beside the program, and end with the same exit code. The program that is made here runs once as it is, and once with
 the checks of the compiler of C and of the runtime, which find an object that is used after it is freed, or never freed.
 
 tests/mistakes: both have to find the same mistakes: the same number, and a place within what is underlined here. If they rightly
@@ -32,7 +32,9 @@ def run(*command):
 
 
 def outside(file, directory):
-    """A copy where no project is, as the other compiler only takes files of a project from its src."""
+    """A copy where no project is, as the other compiler only takes files of a project from its src. A directory is a project itself."""
+    if file.is_dir():
+        return pathlib.Path(shutil.copytree(file, f"{directory}/{file.name}.project"))
     return pathlib.Path(shutil.copy(file, directory))
 
 
@@ -73,7 +75,8 @@ def place(text):
 def mistakes(file, directory):
     text = file.read_text()
     file = outside(file, directory)
-    found = [line.split(" ") for line in run(compiler, "check", "--short", str(file))[1].splitlines()]
+    lines = [line.split(" ") for line in run(compiler, "verdicts", str(file))[1].splitlines()]
+    found = [line[:2] for line in lines if line[0].isdigit()]
     problems = [json.loads(line) for line in run(nuni, "check", "--message-format", "json", str(file))[1].splitlines()]
     wanted = [(str(p["code"]), f"{p['start']['line']}:{p['start']['column']}") for p in problems if p["kind"] == "error"]
     # What the other tells of patterns although a type is wrong is told here once the types are right.
@@ -89,7 +92,7 @@ def mistakes(file, directory):
 
 def main():
     names = sys.argv[3:]
-    work = [(kind, file) for kind, where in ((program, "programs"), (mistakes, "mistakes")) for file in sorted((HERE / where).glob("*.nuni"))
+    work = [(kind, file) for kind, where in ((program, "programs"), (mistakes, "mistakes")) for file in sorted(path for path in (HERE / where).iterdir() if path.suffix == ".nuni" or path.is_dir())
             if not names or file.stem in names]
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda item: (item[1], item[0](item[1], directory)), work))

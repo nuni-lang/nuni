@@ -1,0 +1,89 @@
+module Meaning.Library exposing (interface, unions)
+
+{-| What this compiler knows of the library, until it can read the library itself. Then this module goes.
+
+@docs interface, unions
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Meaning exposing (..)
+import Meaning.Interface as Interface exposing (Exposed, Interface)
+import Meaning.Resolve.Naming exposing (boolean, constructorsOf)
+import Primitive
+import Project
+import Set
+
+
+{-| What others can know of a module of the library, if it is one.
+-}
+interface : Home -> Maybe Interface
+interface home =
+    if List.member home.package [ Project.core, Project.testing ] then
+        Just { exposed = exposed home, schemes = Dict.empty }
+
+    else
+        Nothing
+
+
+{-| The types of the library that have constructors.
+-}
+unions : Dict Global Union
+unions =
+    let
+        maybe =
+            { name = global "Maybe" "Maybe", parameters = [ "a" ], constructors = [ { name = "Just", fields = [ Variable "a" ] }, { name = "Nothing", fields = [] } ] }
+
+        result =
+            { name = global "Result" "Result"
+            , parameters = [ "x", "a" ]
+            , constructors = [ { name = "Ok", fields = [ Variable "a" ] }, { name = "Err", fields = [ Variable "x" ] } ]
+            }
+    in
+    List.map (\union -> ( union.name, union )) [ (boolean True).union, maybe, result ] |> Dict.fromList
+
+
+global : String -> String -> Global
+global module_ name =
+    { home = { package = Project.core, name = module_ }, name = name }
+
+
+exposed : Home -> Exposed
+exposed home =
+    let
+        nothing =
+            Interface.nothing
+
+        own =
+            Dict.values unions |> List.filter (\union -> union.name.home == home)
+
+        withUnions before =
+            { before
+                | types = List.map (\union -> ( union.name.name, { global = union.name, parameters = List.length union.parameters, constructors = List.map .name union.constructors } )) own |> Dict.fromList |> Dict.union before.types
+                , constructors = List.concatMap constructorsOf own |> Dict.fromList
+            }
+
+        simple names =
+            { nothing | types = List.map (\name -> ( name, { global = { home = home, name = name }, parameters = 0, constructors = [] } )) names |> Dict.fromList }
+    in
+    withUnions <|
+        case home.name of
+            "Basics" ->
+                simple [ "Int", "Float" ]
+
+            "String" ->
+                let
+                    text =
+                        simple [ "String" ]
+                in
+                { text | values = Dict.singleton "fromInt" (Primitive Primitive.TextOfInt) }
+
+            "Char" ->
+                simple [ "Char" ]
+
+            "List" ->
+                { nothing | operators = Set.singleton "::" }
+
+            _ ->
+                nothing

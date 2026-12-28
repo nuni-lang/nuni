@@ -1,6 +1,5 @@
 module Meaning.Resolve.Naming exposing
     ( Naming, tell, once, fresh
-    , Scope, enter, bound
     , boolean, constructorsOf
     , plural, qualified
     )
@@ -11,11 +10,6 @@ module Meaning.Resolve.Naming exposing
 # Going through the module
 
 @docs Naming, tell, once, fresh
-
-
-# What names mean here
-
-@docs Scope, enter, bound
 
 
 # Constructors
@@ -29,12 +23,12 @@ module Meaning.Resolve.Naming exposing
 
 -}
 
-import Dict exposing (Dict)
-import Global exposing (Global)
+import Dict
+import Global
 import Meaning exposing (..)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
-import State exposing (State, change, each, get, succeed)
+import State exposing (State, change, get, succeed)
 import Syntax
 
 
@@ -80,57 +74,6 @@ fresh name =
         { next } <- get
         change (\naming -> { naming | next = next + 1 })
         succeed { number = next, name = name }
-
-
-
--- SCOPES
-
-
-{-| What names mean at some place.
--}
-type alias Scope =
-    { constructors : Dict String Constructed, tops : Dict String Global, locals : Dict String Local }
-
-
-{-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.
--}
-enter : Scope -> List ( Span, Local ) -> State Naming Scope
-enter scope new =
-    let
-        isThere name =
-            Dict.member name scope.locals || Dict.member name scope.tops
-    in
-    do
-        _ <-
-            each
-                (\( span, { name } ) ->
-                    if isThere name then
-                        tell Shadowing span ("There is a `" ++ name ++ "` here already")
-
-                    else
-                        succeed ()
-                )
-                new
-        once NamedTwice "name" (List.map (\( span, { name } ) -> { span = span, text = name }) new)
-        succeed { scope | locals = List.foldl (\( _, made ) -> Dict.insert made.name made) scope.locals new }
-
-
-{-| What a pattern names, and where.
--}
-bound : Pattern Span -> List ( Span, Local )
-bound (Pattern span form) =
-    case form of
-        Bind made ->
-            [ ( span, made ) ]
-
-        Construct _ parts ->
-            List.concatMap bound parts
-
-        Mistaken parts ->
-            List.concatMap bound parts
-
-        _ ->
-            []
 
 
 

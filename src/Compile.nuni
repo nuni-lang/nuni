@@ -1,6 +1,8 @@
-module Compile exposing (compile, check, Stages, stages)
+module Compile exposing (check, Report, Checked, mistakes, compile, stages, Stages)
 
 {-| The whole compiler on one page.
+
+`Project.Check` takes the modules of a project one after the other. Each is checked with what is known of those it imports, and from all of them together comes one program.
 
 A text becomes a program in C by going from one language to the next. Each has a module that says what it is, and each arrow is a module that says how it is done:
 
@@ -11,8 +13,8 @@ A text becomes a program in C by going from one language to the next. Each has a
       | Meaning.Resolve     finds out what each name means
       | Meaning.Infer       finds the type of everything
       | Meaning.Cover       sees that no `case` forgets a value
+    Meaning                 of each module, and then of all together
       | Meaning.Limits      refuses what comes next does not know yet
-    Meaning
       | Term.Specialize     makes a copy for each type
       | Term.Decide         makes questions of patterns
     Term
@@ -23,7 +25,14 @@ A text becomes a program in C by going from one language to the next. Each has a
 
 `Term.Evaluate` and `Block.Check` are beside this way: they are how the tests know that it is right.
 
-@docs compile, check, Stages, stages
+# Checking
+
+@docs check, Report, Checked, mistakes
+
+
+# Translating
+
+@docs compile, stages, Stages
 
 -}
 
@@ -31,65 +40,87 @@ import Block
 import Block.Count
 import Block.Sequence
 import C
-import Global exposing (Global, Home)
+import Dict
+import Global exposing (Global)
 import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Infer
+import Meaning.Interface exposing (Interface)
+import Meaning.Library
 import Meaning.Limits
 import Meaning.Resolve
-import Meaning.Type exposing (Types)
+import Meaning.Type as Type exposing (Type, Types)
 import Problem exposing (Kind(..), Problem)
-import Syntax.Parse exposing (File)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Import, Module)
+import Source exposing (Span)
+import State exposing (State(..))
 import Term
 import Term.Specialize
 
 
-{-| The program in C, or what is wrong with it.
--}
-compile : File -> Result (List Problem) String
-compile file =
-    stages file |> Result.map (\{ block } -> C.print "Main" block)
+
+-- CHECKING
 
 
-{-| A program without mistakes in each of the later languages.
+{-| What became of each module, and the table that their types are in.
 -}
-type alias Stages =
-    { term : Term.Program, block : Block.Program Block.Counted }
+type alias Report =
+    { modules : List ( Module, Outcome Checked ), types : Types }
+
+
+{-| A module without mistakes: what others can know of it, and what it does.
+-}
+type alias Checked =
+    { interface : Interface, program : Typed }
 
 
 {-| -}
-stages : File -> Result (List Problem) Stages
-stages file =
-    do
-        { program, types } <- check file
-        let
-            term =
-                Term.Specialize.specialize types start program
-        Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+check : Project -> Report
+check project =
+    let
+        ( modules, types ) =
+            State.run Type.none (Project.Check.check one project)
+    in
+    { modules = modules, types = types }
 
 
-{-| The program with its types, if nothing is wrong with it.
+{-| One module, whose syntax and imports are right.
 
-Each part goes on where the one before it found a mistake, so that all are told at once. But a tree with holes in it has names that seem to be missing, and an unknown type can seem to have values that are forgotten. So the
-syntax has to be right before we ask for names, and the types before we ask what is covered.
+Each part goes on where the one before it found a mistake, so that all are told at once. But an unknown type can seem to have values that are forgotten, so the types have to be right before we ask what is covered.
 
 -}
-check : File -> Result (List Problem) { program : Typed, types : Types }
-check { tree, problems } =
-    let
-        ( resolved, names ) =
-            Meaning.Resolve.resolve home tree
+one : Module -> List ( Import, Checked ) -> State Types (Result (List Problem) Checked)
+one { home, file } imports =
+    State
+        (\before ->
+            case Meaning.Library.interface home of
+                Just interface ->
+                    ( Ok { interface = interface, program = { unions = Dict.empty, groups = [] } }, before )
 
-        inferred =
-            Meaning.Infer.infer resolved
-    in
-    do
-        without problems
-        without (List.sortBy (\problem -> problem.span.from) (names ++ inferred.problems))
-        without (Meaning.Cover.check inferred.program)
-        without (Meaning.Limits.check inferred.program)
-        without (mainProblem inferred.program)
-        Ok { program = inferred.program, types = inferred.types }
+                Nothing ->
+                    let
+                        resolved =
+                            Meaning.Resolve.resolve home (List.map (Tuple.mapSecond .interface) imports) file.tree
+
+                        known =
+                            List.foldl (\( _, { interface } ) -> Dict.union interface.schemes) Dict.empty imports
+
+                        { program, types, problems } =
+                            Meaning.Infer.infer before known resolved.program
+
+                        schemes =
+                            List.concat program.groups |> List.map (\{ name, about } -> ( name, about )) |> Dict.fromList
+                    in
+                    ( do
+                        without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ problems))
+                        without (Meaning.Cover.check program)
+                        without (mainProblems { home = home, name = "main" } program)
+                        Ok { interface = { exposed = resolved.exposed, schemes = schemes }, program = program }
+                    , types
+                    )
+        )
 
 
 without : List Problem -> Result (List Problem) ()
@@ -101,29 +132,122 @@ without problems =
         Err problems
 
 
-{-| A file is a program by itself so far, whatever its name.
+{-| A program is started by its `main`, which is a text to print. In another module than `Main`, a function may be called so too, such as an element of a page.
 -}
-home : Home
-home =
-    { package = "program", name = "Main" }
-
-
-start : Global
-start =
-    { home = home, name = "main" }
-
-
-{-| A program is started by its `main`, which is a text to print.
--}
-mainProblem : Typed -> List Problem
-mainProblem { groups } =
-    case List.concat groups |> List.find (\{ name } -> name == start) of
+mainProblems : Global -> Typed -> List Problem
+mainProblems main_ { groups } =
+    case List.concat groups |> List.find (\{ name } -> name == main_) of
         Nothing ->
-            [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `main`" } ]
+            []
 
         Just { span, about } ->
-            if Meaning.Type.toString about.type_ == "String" then
+            case Type.shape about.type_ of
+                Type.Constructor found ->
+                    if found == Global.string then
+                        []
+
+                    else
+                        notText span about.type_
+
+                Type.Function _ _ ->
+                    if main_.home.name == "Main" then
+                        notText span about.type_
+
+                    else
+                        []
+
+                _ ->
+                    notText span about.type_
+
+
+notText : Span -> Type -> List Problem
+notText span type_ =
+    [ { kind = BadMain, span = span, message = "`main` has to be a `String`, and this is `" ++ Type.toString type_ ++ "`" } ]
+
+
+{-| What is wrong, with the module where it is. A module that was not checked because of another has nothing wrong.
+-}
+mistakes : Report -> List ( Module, List Problem )
+mistakes { modules } =
+    List.filterMap
+        (\( module_, outcome ) ->
+            case outcome of
+                Rejected problems ->
+                    Just ( module_, problems )
+
+                Circular problems ->
+                    Just ( module_, problems )
+
+                Accepted _ ->
+                    Nothing
+
+                Blocked _ ->
+                    Nothing
+        )
+        modules
+
+
+
+-- TRANSLATING
+
+
+{-| The program in C that starts with this definition, or what is wrong with it.
+-}
+compile : Global -> Report -> Result (List ( Module, List Problem )) String
+compile start report =
+    stages start report |> Result.map (\{ block } -> C.print block)
+
+
+{-| A program without mistakes in each of the later languages.
+-}
+type alias Stages =
+    { term : Term.Program, block : Block.Program Block.Counted }
+
+
+{-| The project has to have the module that `start` is of.
+-}
+stages : Global -> Report -> Result (List ( Module, List Problem )) Stages
+stages start report =
+    let
+        checked =
+            List.filterMap
+                (\( module_, outcome ) ->
+                    case outcome of
+                        Accepted { program } ->
+                            Just ( module_, program )
+
+                        _ ->
+                            Nothing
+                )
+                report.modules
+
+        -- From here on it does not matter which module something is from.
+        whole =
+            { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Meaning.Library.unions checked
+            , groups = List.concatMap (Tuple.second >> .groups) checked
+            }
+
+        limits =
+            List.map (Tuple.mapSecond (Meaning.Limits.check whole)) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
+
+        isThere =
+            List.concat whole.groups |> List.any (\{ name } -> name == start)
+
+        noStart =
+            if isThere then
                 []
 
             else
-                [ { kind = BadMain, span = span, message = "`main` has to be a `String`, and this is `" ++ Meaning.Type.toString about.type_ ++ "`" } ]
+                List.filter (\( { home }, _ ) -> home == start.home) checked
+                    |> List.map (\( module_, _ ) -> ( module_, [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "`" } ] ))
+    in
+    case mistakes report ++ limits ++ noStart of
+        [] ->
+            let
+                term =
+                    Term.Specialize.specialize report.types start whole
+            in
+            Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+
+        wrong ->
+            Err wrong

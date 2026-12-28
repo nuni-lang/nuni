@@ -1,0 +1,48 @@
+module Meaning.Interface exposing (Interface, Exposed, KnownType, nothing, and)
+
+{-| What the rest of a program can know of a module.
+
+`module Shape exposing (Shape, area)` lets others write `Shape` and `area`. That is one question, and what these mean is another: the type of `area` may well speak of a type that is not exposed. So an interface has the names that others may write, and apart from them the types of what is defined.
+
+@docs Interface, Exposed, KnownType, nothing, and
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning exposing (Constructed, Name, Scheme)
+import Set exposing (Set)
+
+
+{-| -}
+type alias Interface =
+    { exposed : Exposed, schemes : Dict Global Scheme }
+
+
+{-| Names and what they mean. Types, constructors and values are apart, as `type Shape = Shape Int` makes a type and a constructor of one name.
+-}
+type alias Exposed =
+    { types : Dict String KnownType, constructors : Dict String Constructed, values : Dict String Name, operators : Set String }
+
+
+{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself.
+-}
+type alias KnownType =
+    { global : Global, parameters : Int, constructors : List String }
+
+
+{-| -}
+nothing : Exposed
+nothing =
+    { types = Dict.empty, constructors = Dict.empty, values = Dict.empty, operators = Set.empty }
+
+
+{-| What is in one or the other.
+-}
+and : Exposed -> Exposed -> Exposed
+and one other =
+    { types = Dict.union one.types other.types
+    , constructors = Dict.union one.constructors other.constructors
+    , values = Dict.union one.values other.values
+    , operators = Set.union one.operators other.operators
+    }

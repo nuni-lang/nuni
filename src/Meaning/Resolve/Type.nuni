@@ -10,6 +10,8 @@ import Dict exposing (Dict)
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
+import Meaning.Interface exposing (KnownType)
+import Meaning.Resolve.Import exposing (Imported, ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -17,10 +19,10 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| The types there are by the names they have here, and how many parameters each takes.
+{-| The types of the module itself, and those it imports.
 -}
 type alias Known =
-    Dict String { global : Global, parameters : Int }
+    { own : Dict String KnownType, imported : Imported }
 
 
 {-| A type that the module declares.
@@ -45,10 +47,7 @@ union known global { name, parameters, constructors } =
                 succeed { name = written.name.text, fields = fields }
     in
     do
-        if List.member name.text [ "Int", "String", "Bool" ] then
-            tell NotYet name.span ("The language has a type `" ++ name.text ++ "`, and I cannot tell another one from it yet")
-
-        else if List.length constructors > 256 then
+        if List.length constructors > 256 then
             tell NotYet name.span "I do not know types with more than 256 constructors yet"
 
         else
@@ -92,16 +91,19 @@ annotation known variables (Syntax.Type span form) =
         Syntax.Named home name arguments ->
             do
                 found <- each again arguments
-                case ( home, Dict.get name known ) of
-                    ( Nothing, Just { global, parameters } ) ->
+                case meaning known.own known.imported.types home name of
+                    [ ( _, { global, parameters } ) ] ->
                         if parameters == List.length arguments then
                             succeed (Named global found)
 
                         else
                             mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
-                    _ ->
-                        mistaken UnknownType span ("I cannot find a type `" ++ qualified home name ++ "`")
+                    [] ->
+                        mistaken (unknown UnknownType known.imported home) span ("I cannot find a type `" ++ qualified home name ++ "`")
+
+                    several ->
+                        mistaken AmbiguousName span (ambiguous home name several)
 
         Syntax.BrokenType ->
             succeed Unclear

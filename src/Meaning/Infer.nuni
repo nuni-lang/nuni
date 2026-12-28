@@ -48,11 +48,13 @@ type alias Untyped name =
 
 {-| The program with its types, the table that they are in, and the mistakes by their place in the file.
 
+The first argument is the table so far. It has to be one for all modules of a program, or the same number would be another type in another module. The second has the types of what is imported.
+
 If there are mistakes, the types are what could be found all the same.
 
 -}
-infer : Resolved -> { program : Typed, types : Types, problems : List Problem }
-infer { unions, groups } =
+infer : Types -> Dict Global Meaning.Scheme -> Resolved -> { program : Typed, types : Types, problems : List Problem }
+infer known schemes { unions, groups } =
     let
         next members before =
             let
@@ -61,8 +63,11 @@ infer { unions, groups } =
             in
             { scope = scope, types = learned.types, problems = learned.problems, groups = found :: before.groups }
 
+        imported =
+            Dict.map (\_ { variables, type_ } -> { variables = variables, type_ = Settled type_ }) schemes
+
         all =
-            List.foldl next { scope = { tops = Dict.empty, locals = Dict.empty }, types = Type.none, problems = [], groups = [] } groups
+            List.foldl next { scope = { tops = imported, locals = Dict.empty }, types = known, problems = [], groups = [] } groups
     in
     { program = { unions = unions, groups = List.reverse all.groups }
     , types = all.types

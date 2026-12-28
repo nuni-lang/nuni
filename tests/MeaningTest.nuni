@@ -10,8 +10,10 @@ import Meaning.Type as Type
 import Meaning.Unify as Unify
 import Meaning.Unknown as Unknown
 import Problem exposing (Kind(..))
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import Small
 import State
-import Syntax.Parse exposing (parse)
 import Test exposing (Test, describe, test)
 
 
@@ -54,9 +56,26 @@ operators =
 -}
 typesOf : String -> Result (List Kind) (List String)
 typesOf source =
-    Compile.check (parse (source ++ "\nmain = \"\"\n"))
-        |> Result.mapError (List.map .kind)
-        |> Result.map (\{ program } -> List.concat program.groups |> List.filter (\{ name } -> name.name /= "main") |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_))
+    let
+        report =
+            Compile.check (Small.alone (source ++ "\nmain = \"\"\n"))
+    in
+    case Compile.stages { home = { package = "program", name = "Main" }, name = "main" } report of
+        Err wrong ->
+            Err (List.concatMap Tuple.second wrong |> List.map .kind)
+
+        Ok _ ->
+            Ok (List.concatMap typesIn report.modules |> List.filter (not << String.startsWith "main"))
+
+
+typesIn : ( Module, Outcome Compile.Checked ) -> List String
+typesIn ( _, outcome ) =
+    case outcome of
+        Accepted { program } ->
+            List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_)
+
+        _ ->
+            []
 
 
 types : Test
@@ -122,8 +141,6 @@ limits =
             , ( "a function in a `let`", "f x =\n  let\n    g y = y\n  in\n  g x" )
             , ( "a list", "f = [ 1 ]" )
             , ( "a fraction", "f = 1.5" )
-            , ( "an import", "import List\nf = 1" )
-            , ( "another type with the name of one of the language", "type String = A\nf = 1" )
             , ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
             , ( "more parts than a byte can count", "type T = T" ++ String.repeat 256 " Int" ++ "\nf = 1" )
             , ( "an operator that comes later", "f = 1 |> 2 == 3 == 4" )

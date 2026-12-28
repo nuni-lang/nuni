@@ -47,6 +47,11 @@ type Kind
     | NamedTwice
     | CyclicValue
     | NameClash
+    | NotDefined
+    | ExposedTwice
+    | NotExposed
+    | ConstructorAlone
+    | AmbiguousName
     | ConstructorClash
     | UnknownVariable
     | NumberOfArguments
@@ -149,6 +154,21 @@ describe kind =
 
         NameClash ->
             ( 3005, "NAME CLASH" )
+
+        NotDefined ->
+            ( 3006, "BAD EXPOSING" )
+
+        ExposedTwice ->
+            ( 3007, "BAD EXPOSING" )
+
+        NotExposed ->
+            ( 3010, "BAD IMPORT" )
+
+        ConstructorAlone ->
+            ( 3011, "BAD IMPORT" )
+
+        AmbiguousName ->
+            ( 3013, "AMBIGUOUS NAME" )
 
         UnknownType ->
             ( 3008, "UNKNOWN NAME" )

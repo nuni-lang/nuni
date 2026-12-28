@@ -1,0 +1,100 @@
+module NamesTest exposing (names)
+
+{-| What names mean in a program of several modules.
+-}
+
+import Compile
+import Expect exposing (Expectation)
+import Meaning.Type as Type
+import Problem
+import Project.Check exposing (Outcome(..))
+import Small
+import Test exposing (Test, describe, test)
+
+
+{-| The types of what the last module defines, or what is wrong with it. The modules are given by their texts without a header, which is `module A exposing (..)` if the first line does not say it.
+-}
+last : List ( String, String ) -> Result (List Int) (List String)
+last files =
+    let
+        whole ( name, text ) =
+            ( name
+            , if String.startsWith "module" text then
+                text
+
+              else
+                "module " ++ name ++ " exposing (..)\n" ++ text
+            )
+    in
+    case List.reverse (Compile.check (Small.project (List.map whole files))).modules of
+        ( _, Accepted { program } ) :: _ ->
+            Ok (List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_))
+
+        ( _, Rejected problems ) :: _ ->
+            Err (List.map (.kind >> Problem.code) problems)
+
+        _ ->
+            Err []
+
+
+is : Result (List Int) (List String) -> List ( String, String ) -> (() -> Expectation)
+is expected files =
+    \_ -> last files |> Expect.equal expected
+
+
+names : Test
+names =
+    let
+        a =
+            ( "A", "type T = One Int | Two\nsize : T -> Int\nsize t = 1\nsame x = x" )
+
+        b =
+            ( "B", "type T = Three\nsize = \"b\"" )
+    in
+    describe "names of other modules"
+        [ test "with the name of the module, or without" <|
+            is (Ok [ "x : Int", "y : Int" ]) [ a, ( "M", "import A exposing (T(..), size)\nx = A.size A.Two\ny = size (One 1)" ) ]
+        , test "with another name for the module, and then not with its own" <|
+            is (Err [ 3001 ]) [ a, ( "M", "import A as B\nx = B.size B.Two\ny = A.same 1" ) ]
+        , test "what works for every type does so in each module" <|
+            is (Ok [ "y : Int", "x : String" ]) [ a, ( "M", "import A\ny = A.same 1\nx = A.same \"\"" ) ]
+        , test "types of one name are two" <|
+            is (Err [ 4001 ]) [ a, b, ( "M", "import A\nimport B\nx = A.size B.Three" ) ]
+        , test "the same type by two ways is one" <|
+            is (Ok [ "x : Int" ]) [ a, ( "B", "import A\nmake = A.One" ), ( "C", "import B\nt = B.make 1" ), ( "M", "import A\nimport C\nx = A.size C.t" ) ]
+        , test "each module knows other types first" <|
+            -- With a table for each module, `Int` here and `String` there would have the same number, and this would fit.
+            is (Err [ 4001 ]) [ ( "A", "a = 1" ), ( "B", "b = \"\"" ), ( "M", "import A\nimport B\nx = if True then A.a else B.b" ) ]
+        , test "what is not exposed is not there" <|
+            is (Err [ 3010, 3001, 3008 ]) [ ( "A", "module A exposing (a)\ntype T = T\na = 1\nb = 2" ), ( "M", "import A exposing (b)\nx = A.b\ny : A.T\ny = 1" ) ]
+        , test "a type without its constructors" <|
+            is (Err [ 3026 ]) [ ( "A", "module A exposing (T, t)\ntype T = T\nt = T" ), ( "M", "import A exposing (T(..))\nx : T\nx = A.t\ny = T" ) ]
+        , test "a constructor is no type" <|
+            is (Err [ 3011 ]) [ a, ( "M", "import A exposing (Two)\nx = 1" ) ]
+        , test "a header that says too much, and twice" <|
+            is (Err [ 3006, 3007 ]) [ ( "M", "module M exposing (y, x, x)\nx = 1" ) ]
+        , test "two modules have it, and nobody asks" <|
+            is (Ok [ "x : Int" ]) [ a, b, ( "M", "import A exposing (..)\nimport B exposing (..)\nx = 1" ) ]
+        , test "two modules have it" <|
+            is (Err [ 3013, 3013 ]) [ a, b, ( "M", "import A exposing (..)\nimport B exposing (..)\nx = size\ny : T\ny = Three" ) ]
+        , test "the one that is asked for by its name" <|
+            is (Ok [ "x : String" ]) [ a, b, ( "M", "import B exposing (size)\nimport A exposing (..)\nx = size" ) ]
+        , test "and its own before all others" <|
+            is (Ok [ "size : Int", "x : Int" ]) [ a, b, ( "M", "import B exposing (size)\nsize = 1\nx = size" ) ]
+        , test "a module that is imported twice is one" <|
+            is (Ok [ "x : T -> Int" ]) [ a, ( "M", "import A exposing (..)\nimport A as Z exposing (size)\nimport A as Z\nx = Z.size" ) ]
+        , test "two modules under one name" <|
+            is (Err [ 3013 ]) [ a, b, ( "M", "import A as Z\nimport B as Z\nx = Z.size\ny = Z.same 1" ) ]
+        , test "a name that takes the library's place takes all of it" <|
+            is (Err [ 3001 ]) [ a, ( "M", "import A as String\nx = String.fromInt 1" ) ]
+        , test "and the library's is there again if it is imported too" <|
+            is (Ok [ "x : String" ]) [ a, ( "M", "import A as String\nimport String\nx = String.fromInt (String.same 1)" ) ]
+        , test "a type may be called as one of the library" <|
+            is (Ok [ "x : Int", "y : String" ]) [ ( "M", "type Int = A\nx : Int\nx = A\ny = String.fromInt 1" ) ]
+        , test "and is another one" <|
+            is (Err [ 4001 ]) [ ( "M", "type Int = A\nx = String.fromInt A" ) ]
+        , test "a `main` that is a function starts no program" <|
+            is (Ok [ "main : a -> a" ]) [ ( "Page", "main x = x" ) ]
+        , test "but in `Main` it would have to" <|
+            is (Err [ 6001 ]) [ ( "Main", "main x = x" ) ]
+        ]

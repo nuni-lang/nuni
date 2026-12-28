@@ -71,7 +71,7 @@ demand program global at =
             ( Nothing, found ) ->
                 let
                     name =
-                        { number = Dict.size names, text = global.name }
+                        { number = Dict.size names, copyOf = global }
 
                     new =
                         Maybe.map (\definition -> [ { name = name, definition = definition, at = at } ]) found |> Maybe.withDefault []

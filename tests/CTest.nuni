@@ -28,9 +28,9 @@ jumps =
                     { number = 2, text = "b", layout = Integer }
 
                 name =
-                    { number = 0, text = "f" }
+                    { number = 0, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }
             in
-            C.Function.function { home = "Main", texts = Dict.empty }
+            C.Function.function Dict.empty
                 'f'
                 { name = name, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
                 |> List.filter (String.contains "goto")

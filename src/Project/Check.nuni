@@ -15,22 +15,27 @@ If `A` were checked nevertheless, what is wrong with `B` would be told once more
 import Dict exposing (Dict)
 import Global exposing (Home)
 import Problem exposing (Kind(..), Problem)
-import Project.Modules exposing (Import, Module)
+import Project exposing (Project)
+import Project.Modules exposing (Import, Module, inOrder)
 import State exposing (State, succeed)
 
 
 {-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked. A module that is not even read has no note, as what is wrong is told where somebody imports it.
+
+If modules are `Circular`, they are the only outcomes there are, as no order can be found for the others either.
+
 -}
 type Outcome a
     = Accepted a
     | Rejected (List Problem)
     | Blocked (List Problem)
+    | Circular (List Problem)
 
 
-{-| The outcome of each module, in the same order. The first argument checks one, and is only asked if all that it imports was accepted. The modules have to be in the order of `Project.Modules`, each after those it imports.
+{-| The outcome of each module, each after those it imports. The first argument checks one, and is only asked if all that it imports was accepted.
 -}
-check : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> List Module -> State s (List ( Module, Outcome a ))
-check one modules =
+check : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> Project -> State s (List ( Module, Outcome a ))
+check one project =
     let
         go known done rest =
             case rest of
@@ -51,7 +56,12 @@ check one modules =
                             (( next, outcome ) :: done)
                             others
     in
-    go Dict.empty [] modules
+    case inOrder project of
+        Ok modules ->
+            go Dict.empty [] modules
+
+        Err circular ->
+            succeed (List.map (\member -> ( member, Circular member.problems )) circular)
 
 
 {-| `known` has the modules that were accepted. What is wrong with the imports of a module itself is more than a note, and comes first.

@@ -1,0 +1,201 @@
+module Meaning.Resolve.Import exposing (Imported, Names, imported, meaning, unknown, ambiguous)
+
+{-| What the imports of a module bring, and what a name from them means.
+
+    import Text as T exposing (size)
+    import List exposing (..)
+
+Here `size` is that of `Text`, though `List` may have one too: somebody has asked for it by its name, and `(..)` only takes what comes. A name means what is nearest:
+
+  - what the module itself defines,
+  - then what an `import` names in its list,
+  - then what a `(..)` brings,
+  - then what every module imports, so that the library can grow and takes no name away from anybody.
+
+Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
+
+@docs Imported, Names, imported, meaning, unknown, ambiguous
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Home)
+import Meaning exposing (Constructed, Name)
+import Meaning.Interface exposing (Exposed, Interface, KnownType)
+import Meaning.Resolve.Exposing exposing (Whose(..), select)
+import Meaning.Resolve.Naming exposing (Naming, qualified)
+import Problem exposing (Kind(..))
+import Project
+import Project.Modules exposing (Import)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| `ofLibrary` has the names under which modules of the library are known here.
+-}
+type alias Imported =
+    { types : Names KnownType, constructors : Names Constructed, values : Names Name, ofLibrary : List String }
+
+
+{-| What each name means that can be written, by what stands before the point and by the name itself. Nothing stands before a name alone.
+-}
+type Names a
+    = Names (Dict ( String, String ) (Nearest a))
+
+
+type alias Nearest a =
+    { nearness : Nearness, found : List ( Home, a ) }
+
+
+{-| The later ones are nearer.
+-}
+type Nearness
+    = Always
+    | WithAll
+    | ByName
+    deriving (Eq, Ord)
+
+
+{-| What this name means, with `Json` for `Json.encode`: nothing, one thing, or several of which none is nearer. The first argument has what the module defines itself. That comes before all else, and has nothing before its name. What is imported comes with the module it is from.
+-}
+meaning : Dict String a -> Names a -> Maybe String -> String -> List ( Maybe Home, a )
+meaning own (Names known) qualifier name =
+    case ( qualifier, Dict.get name own ) of
+        ( Nothing, Just found ) ->
+            [ ( Nothing, found ) ]
+
+        _ ->
+            Dict.get ( Maybe.withDefault "" qualifier, name ) known |> Maybe.map (.found >> List.map (Tuple.mapFirst Just)) |> Maybe.withDefault []
+
+
+{-| The message for a name that means several things.
+-}
+ambiguous : Maybe String -> String -> List ( Maybe Home, a ) -> String
+ambiguous qualifier name several =
+    let
+        origins =
+            List.filterMap Tuple.first several |> List.map (\home -> "`" ++ home.name ++ "`")
+    in
+    "`" ++ qualified qualifier name ++ "` can be that of " ++ String.join " or of " origins
+
+
+{-| All imports of a module together. An entry of a list that its module does not expose is told, and brings nothing.
+
+With `import Text as String`, the module says what `String` is, and then the library's is not to be found under this name, not even what `Text` lacks. Otherwise it would take a look into `Text` to know what `String.length` is.
+
+-}
+imported : List ( Import, Interface ) -> State Naming Imported
+imported imports =
+    let
+        qualifierOf { written } =
+            Maybe.withDefault written.name written.alias |> .text
+
+        taken =
+            List.map Tuple.first imports |> List.filter (\use -> not use.isDefault) |> List.map qualifierOf
+
+        isDisplaced use =
+            use.isDefault && List.member (qualifierOf use) taken
+
+        bring ( use, { exposed } ) =
+            let
+                qualified =
+                    if isDisplaced use then
+                        identity
+
+                    else
+                        add ByName use.home (qualifierOf use) exposed
+            in
+            case use.written.exposed of
+                Nothing ->
+                    succeed qualified
+
+                Just list ->
+                    do
+                        chosen <- select (whose use) exposed list
+                        succeed (qualified >> add (nearnessOf use list) use.home "" chosen)
+    in
+    do
+        steps <- each bring imports
+        succeed (List.foldl (\step before -> step before) { types = none, constructors = none, values = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
+
+
+none : Names a
+none =
+    Names Dict.empty
+
+
+nearnessOf : Import -> Syntax.Exposing -> Nearness
+nearnessOf { isDefault } list =
+    case ( isDefault, list ) of
+        ( True, _ ) ->
+            Always
+
+        ( False, Syntax.Everything _ ) ->
+            WithAll
+
+        ( False, Syntax.Only _ _ ) ->
+            ByName
+
+
+whose : Import -> Whose
+whose ({ written, isDefault } as use) =
+    if isDefault then
+        OfEveryModule
+
+    else if isOfLibrary use then
+        OfLibrary written.name.text
+
+    else
+        OfImport written.name.text
+
+
+isOfLibrary : Import -> Bool
+isOfLibrary { home } =
+    List.member home.package [ Project.core, Project.testing ]
+
+
+{-| What a name is that nothing here is called: a mistake of this kind, or only `NotYet` if it is said to be of the library. That goes when the library is read.
+-}
+unknown : Kind -> Imported -> Maybe String -> Kind
+unknown kind { ofLibrary } qualifier =
+    if Maybe.map (\name -> List.member name ofLibrary) qualifier == Just True then
+        NotYet
+
+    else
+        kind
+
+
+{-| All of this can be written with that before it.
+-}
+add : Nearness -> Home -> String -> Exposed -> Imported -> Imported
+add nearness home qualifier exposed before =
+    let
+        with new names =
+            Dict.foldl (\name what -> addOne nearness ( qualifier, name ) ( home, what )) names new
+    in
+    { before
+        | types = with exposed.types before.types
+        , constructors = with exposed.constructors before.constructors
+        , values = with exposed.values before.values
+    }
+
+
+{-| What is nearer takes the place of what was there, and what is further away does not matter. A module that is imported twice brings the same thing twice, which is one.
+-}
+addOne : Nearness -> ( String, String ) -> ( Home, a ) -> Names a -> Names a
+addOne nearness key ( home, what ) (Names known) =
+    let
+        first =
+            { nearness = nearness, found = [ ( home, what ) ] }
+
+        merged before =
+            if nearness > before.nearness then
+                first
+
+            else if nearness < before.nearness || List.any (\( other, _ ) -> other == home) before.found then
+                before
+
+            else
+                { before | found = List.push ( home, what ) before.found }
+    in
+    Names (Dict.update key (Maybe.map merged >> Maybe.withDefault first >> Just) known)

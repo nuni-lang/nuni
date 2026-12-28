@@ -1,0 +1,15 @@
+module Pair exposing (Pair(..), first, swap)
+
+
+type Pair a b
+    = Pair a b
+
+
+swap : Pair a b -> Pair b a
+swap (Pair a b) =
+    Pair b a
+
+
+first : Pair a b -> a
+first (Pair a _) =
+    a

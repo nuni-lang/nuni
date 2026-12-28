@@ -9,10 +9,16 @@ import Compile
 import Expect exposing (Expectation)
 import File
 import Path
+import Problem exposing (Problem)
 import Task
 import Term.Evaluate as Evaluate exposing (Value(..))
-import Syntax.Parse exposing (parse)
+import Small
 import Test exposing (Test, describe, test)
+
+
+stagesOf : String -> Result (List Problem) Compile.Stages
+stagesOf source =
+    Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone source)) |> Result.mapError (List.concatMap Tuple.second)
 
 
 {-| The counting of the first function of a program, block by block: `+x` for a `Share`, `-x` for a `Release`, and `.` for a step.
@@ -38,7 +44,7 @@ counts source =
                 Release local ->
                     "-" ++ name local
     in
-    Compile.stages (parse source)
+    stagesOf source
         |> Result.mapError (List.map .message >> String.join ", ")
         |> Result.map (\{ block } -> List.head block.functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
 
@@ -59,7 +65,7 @@ counting =
 -}
 isRight : String -> String -> Expectation
 isRight expected source =
-    case Compile.stages (parse source) of
+    case stagesOf source of
         Err problems ->
             Expect.fail (String.join "\n" (List.map .message problems))
 
@@ -112,7 +118,7 @@ missingCounts =
         (File.read (Path.from "tests/programs/owners.nuni")
             |> Task.map
                 (\source ->
-                    case Compile.stages (parse source) of
+                    case stagesOf source of
                         Err _ ->
                             Expect.fail "it has mistakes"
 

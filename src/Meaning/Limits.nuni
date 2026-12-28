@@ -27,15 +27,16 @@ type alias Known =
     { parameters : Dict Global Int, unions : Dict Global Union }
 
 
-{-| -}
-check : Typed -> List Problem
-check { unions, groups } =
+{-| What is not known in one module of this whole program.
+-}
+check : Typed -> Typed -> List Problem
+check whole { groups } =
     let
         definitions =
             List.concat groups
 
         known =
-            { unions = unions, parameters = List.map (\one -> ( one.name, List.length one.parameters )) definitions |> Dict.fromList }
+            { unions = whole.unions, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
     in
     List.concatMap grows groups
         ++ List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions

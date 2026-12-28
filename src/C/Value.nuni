@@ -1,8 +1,8 @@
-module C.Value exposing (Names, global, variable, typeOf, atom, integer, value, object)
+module C.Value exposing (Texts, global, variable, typeOf, atom, integer, value, object)
 
-{-| Names, types and values as C has them.
+{-| Texts, types and values as C has them.
 
-@docs Names, global, variable, typeOf, atom, integer, value, object
+@docs Texts, global, variable, typeOf, atom, integer, value, object
 
 -}
 
@@ -17,17 +17,17 @@ import Term exposing (Local, Name)
 -- NAMES AND TYPES
 
 
-{-| The module, and the number of each text that is written in the program.
+{-| The number of each text that is written in the program.
 -}
-type alias Names =
-    { home : String, texts : Dict String Int }
+type alias Texts =
+    Dict String Int
 
 
 {-| `f` is for functions, `g` for the values of the program, and `m` for the functions that make those.
 -}
-global : Names -> Char -> Name -> String
-global { home } kind { number, text } =
-    "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" home ++ "$" ++ text
+global : Char -> Name -> String
+global kind { number, copyOf } =
+    "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" copyOf.home.name ++ "$" ++ copyOf.name
 
 
 {-| -}
@@ -60,8 +60,8 @@ typeOf layout =
 
 
 {-| -}
-atom : Names -> Atom -> String
-atom names one =
+atom : Texts -> Atom -> String
+atom texts one =
     case one of
         Held local ->
             variable local
@@ -70,10 +70,10 @@ atom names one =
             integer n
 
         Text text ->
-            "(nuni_w)&nu_s" ++ String.fromInt (Dict.get text names.texts |> Maybe.withDefault 0)
+            "(nuni_w)&nu_s" ++ String.fromInt (Dict.get text texts |> Maybe.withDefault 0)
 
         Read name _ ->
-            global names 'g' name
+            global 'g' name
 
 
 {-| C has no number that is written as the smallest one.
@@ -89,23 +89,23 @@ integer n =
 
 {-| What an operation gives.
 -}
-value : Names -> Operation -> String
-value names operation =
+value : Texts -> Operation -> String
+value texts operation =
     case operation of
         Copy one ->
-            atom names one
+            atom texts one
 
         Call name arguments ->
-            global names 'f' name ++ "(" ++ String.join ", " (List.map (atom names) arguments) ++ ")"
+            global 'f' name ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")"
 
         Primitive one arguments ->
-            primitive one (List.map (atom names) arguments)
+            primitive one (List.map (atom texts) arguments)
 
         Tag one ->
-            "nuni_tag(" ++ atom names one ++ ")"
+            "nuni_tag(" ++ atom texts one ++ ")"
 
         Part shape i one ->
-            "(" ++ typeOf (List.get i shape.parts |> Maybe.withDefault Integer) ++ ")NUNI_F(" ++ atom names one ++ ")[" ++ String.fromInt (slot shape i) ++ "]"
+            "(" ++ typeOf (List.get i shape.parts |> Maybe.withDefault Integer) ++ ")NUNI_F(" ++ atom texts one ++ ")[" ++ String.fromInt (slot shape i) ++ "]"
 
         Make shape _ ->
             "(nuni_w)" ++ String.fromInt (2 * shape.tag + 1)
@@ -194,10 +194,10 @@ slot { parts } i =
 
 {-| A constructor without parts is no object, but a number that is no address: these are odd.
 -}
-object : Names -> String -> Shape -> List Atom -> List String
-object names name shape parts =
+object : Texts -> String -> Shape -> List Atom -> List String
+object texts name shape parts =
     if List.isEmpty parts then
-        [ name ++ " = " ++ value names (Make shape parts) ++ ";" ]
+        [ name ++ " = " ++ value texts (Make shape parts) ++ ";" ]
 
     else
         let
@@ -205,6 +205,6 @@ object names name shape parts =
                 List.filter ((==) Reference) shape.parts |> List.length
 
             fill i part =
-                "NUNI_F(" ++ name ++ ")[" ++ String.fromInt (slot shape i) ++ "] = (nuni_w)" ++ atom names part ++ ";"
+                "NUNI_F(" ++ name ++ ")[" ++ String.fromInt (slot shape i) ++ "] = (nuni_w)" ++ atom texts part ++ ";"
         in
         (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, references, List.length parts ]) ++ ");") :: List.indexedMap fill parts

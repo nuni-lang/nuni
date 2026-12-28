@@ -1,0 +1,80 @@
+module Small exposing (package, uses, library, alone, project)
+
+{-| Small projects for the tests, without any file. The library in them has the names of its modules and nothing else.
+
+@docs package, uses, library, alone, project
+
+-}
+
+import Bytes
+import Dict
+import Project exposing (Package, Project)
+import Project.Manifest exposing (Dependency, Origin(..))
+
+
+{-| A package with modules as `( name, imports )`, which has all of them for others but `Hidden`. The name of a module for tests begins with `Test`.
+-}
+package : String -> List Dependency -> List ( String, String ) -> Package
+package name needs files =
+    { manifest =
+        { name = name
+        , since = Nothing
+        , exposed = List.map Tuple.first files |> List.filter (\module_ -> module_ /= "Hidden" && not (isForTests module_))
+        , dependencies = List.filter (\use -> not (isForTests use.name)) needs
+        , testDependencies = List.filter (\use -> isForTests use.name) needs
+        }
+    , sources =
+        List.map
+            (\( module_, imports ) ->
+                { name = module_
+                , path = module_ ++ ".nuni"
+                , isForTests = isForTests module_
+                , needsHeader = True
+                , content = Bytes.fromString ("module " ++ module_ ++ " exposing (..)\n" ++ imports ++ "\nx = 1\n")
+                }
+            )
+            files
+    }
+
+
+isForTests : String -> Bool
+isForTests name =
+    String.startsWith "test" (String.toLower name)
+
+
+uses : String -> Dependency
+uses name =
+    { name = name, origin = Directory "", renamed = [] }
+
+
+library : List Package
+library =
+    [ package Project.core [] (( "Dict", "import List" ) :: ( "Hidden", "" ) :: ( "List", "import Basics\nimport Nuni.Kernel.List" ) :: List.map (\name -> ( name, "" )) [ "Basics", "Debug", "Maybe", "Result", "String", "Char", "Tuple", "Codec" ])
+    , package Project.testing [] [ ( "Expect", "" ) ]
+    ]
+
+
+{-| A program in one file.
+-}
+alone : String -> Project
+alone source =
+    Project.alone (named library) "Main.nuni" (Bytes.fromString source)
+
+
+{-| A project `p` of these modules, each with its whole text.
+-}
+project : List ( String, String ) -> Project
+project files =
+    let
+        root =
+            package "p" [] files
+
+        with one ( _, text ) =
+            { one | content = Bytes.fromString text }
+    in
+    { root = { root | sources = List.map2 with root.sources files }, packages = named library }
+
+
+named : List Package -> Dict.Dict String Package
+named packages =
+    List.map (\one -> ( one.manifest.name, one )) packages |> Dict.fromList

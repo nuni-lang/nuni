@@ -42,7 +42,7 @@ type alias Books =
 -}
 check : Program Counted -> List String
 check { functions, values } =
-    List.concatMap (\{ name, blocks } -> function name.text blocks) functions ++ List.concatMap (\{ name, blocks } -> function name.text blocks) values
+    List.concatMap (\{ name, blocks } -> function name.copyOf.name blocks) functions ++ List.concatMap (\{ name, blocks } -> function name.copyOf.name blocks) values
 
 
 function : String -> List (Block Counted) -> List String

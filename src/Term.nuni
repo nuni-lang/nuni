@@ -35,6 +35,7 @@ right, and `Let` before its body.
 
 -}
 
+import Global exposing (Global)
 import Layout exposing (Layout(..), Shape)
 import Primitive exposing (Primitive)
 import State exposing (State, change, get, succeed)
@@ -58,10 +59,10 @@ type alias Value =
     { name : Name, size : Int, layout : Layout, body : Term }
 
 
-{-| A definition as it is used at some types. The number is another for each, and the text is for people.
+{-| A definition as it is used at some types. The number is another for each, and what it is a copy of is for people.
 -}
 type alias Name =
-    { number : Int, text : String }
+    { number : Int, copyOf : Global }
 
 
 {-| A name within a function, with a number of its own there.

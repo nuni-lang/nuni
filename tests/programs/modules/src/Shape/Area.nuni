@@ -1,0 +1,23 @@
+module Shape.Area exposing (size, unit)
+
+import Shape exposing (Shape(..))
+
+
+{-| It is computed before the program starts, and needs a function of another module for it.
+-}
+unit =
+    Shape.size (Square 1) * hidden
+
+
+hidden =
+    10
+
+
+size : Shape -> Int
+size shape =
+    case shape of
+        Dot ->
+            0
+
+        Square n ->
+            n * n

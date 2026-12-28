@@ -28,14 +28,13 @@ Each arrow is a function: here is the input, and here is the output. Only `Main`
 
 A thin slice through everything: from a file to a program that runs.
 
-It knows one module `Main`, functions, whole numbers, texts, types with constructors, `if`, `case`, `let` for values, operators, type annotations, and definitions that work for every type.
+It knows programs of many modules, also from packages, with all that `import` and `exposing` can say. In them it knows functions, whole numbers, texts, types with constructors, `if`, `case`, `let` for values, operators, type annotations, and definitions that work for every type.
 
 Of the first part, from the text to `Syntax`, it knows everything: it reads the whole language, and lays out any file.
 
-Of a whole project it knows which modules and packages there are, which one each `import` means, in which order they can be checked, and what cannot be checked because of another. `Project` and the modules in it do that. It is not joined to the
-rest yet, which still takes one file.
+Of a whole project it knows which modules and packages there are, which one each `import` means, in which order they can be checked, and what cannot be checked because of another. `Project` and the modules in it do that.
 
-The later parts do not know, and say so: other modules and the library (but `String.fromInt`), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
+The later parts do not know, and say so: the library (but `Bool`, `Maybe`, `Result` and `String.fromInt`, which `Meaning.Library` says by hand), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
 types whose constructors have no parts. It has no optimizations.
 
 ## Using it
@@ -44,8 +43,8 @@ It needs the runtime in C, which it looks for in a clone of `nuni` beside this d
 
 ```sh
 nuni build                                  # makes .nuni/Main with the nuni of today
-.nuni/Main check FILE                       # says what is wrong
-.nuni/Main build FILE OUT                   # makes a program
+.nuni/Main check [PATH]                     # says what is wrong with a project, or with a file that is a program by itself
+.nuni/Main build PATH OUT                   # makes a program
 .nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 ```
 
@@ -56,6 +55,7 @@ nuni test                                   # each part by itself
 python3 tests/pure.py                       # only `Main` and `Command` touch anything outside
 python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
+python3 tests/conformance.py .nuni/Main all # the cases of the specification: how many are right, not known yet, and wrong
 
 # Against the compiler in Rust:
 python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module
@@ -66,7 +66,7 @@ python3 tests/formats.py NUNI .nuni/Main FILE…      # how it lays out each fil
 
 `trees.py` and `formats.py` take any files of nuni, such as those in the repository `nuni` and in the packages. `tests/on_purpose.py` lists the few that differ, and why.
 
-`tests/programs` are programs, which have to print what is in the file `.txt` beside them, and to end as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
+`tests/programs` are programs, some of several modules, which have to print what is in the file `.txt` beside them, and to end as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
 find the same ones. If they differ and this one is right, the file says why.
 
 Two modules are only for tests. `Term.Evaluate` says what a term means, so that all that comes after can be compared with it. `Block.Check` finds a value that is let go too early, twice or never, without running anything.

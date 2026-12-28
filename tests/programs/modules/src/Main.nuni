@@ -1,0 +1,46 @@
+module Main exposing (main)
+
+import Pair exposing (Pair(..))
+import Shape exposing (Shape(..))
+import Shape.Area as Area
+
+
+{-| Three modules have a `size`, two have a value that needs one of another module, and one function is used at types of all of them.
+-}
+main =
+    let
+        swapped =
+            Pair.swap (Pair (Area.size (Square 3)) (Shape.size Dot))
+
+        texts =
+            Pair.swap (Pair Dot "a text")
+    in
+    String.fromInt (Pair.first swapped)
+        ++ " "
+        ++ String.fromInt (size (Just Area.unit))
+        ++ " "
+        ++ Pair.first texts
+        ++ " "
+        ++ named Nothing
+
+
+{-| This one is of the library, and `Shape` has a type of its own that is called so.
+-}
+named : Maybe Int -> String
+named found =
+    case found of
+        Just n ->
+            String.fromInt n
+
+        Nothing ->
+            Shape.name (Shape.Just Dot)
+
+
+size : Maybe Int -> Int
+size found =
+    case found of
+        Just n ->
+            n
+
+        Nothing ->
+            0

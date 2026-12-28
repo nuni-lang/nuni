@@ -14,7 +14,9 @@ import Global exposing (Global)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Operator, Tree(..))
-import Meaning.Resolve.Naming exposing (Naming, Scope, boolean, bound, enter, fresh, plural, qualified, tell)
+import Meaning.Resolve.Import exposing (ambiguous, meaning, unknown)
+import Meaning.Resolve.Naming exposing (Naming, boolean, fresh, plural, qualified, tell)
+import Meaning.Resolve.Scope exposing (Scope, bound, enter)
 import Meaning.Resolve.Type exposing (Known, annotated)
 import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
@@ -129,84 +131,88 @@ locals { body } =
 pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
 pattern scope (Syntax.Pattern span form) =
     let
+        make found =
+            succeed (Pattern span found)
+
         -- The names in it are known nevertheless.
         notYet what parts =
             do
                 tell NotYet span ("I do not know " ++ what ++ " yet")
                 inner <- each (pattern scope) parts
-                succeed (Mistaken inner)
+                make (Mistaken inner)
 
         named name =
             Syntax.Pattern name.span (Syntax.Bind name.text)
     in
-    do
-        found <-
-            case form of
-                Syntax.Anything ->
-                    succeed Anything
+    case form of
+        Syntax.ParenthesesPattern inner ->
+            pattern scope inner
 
-                Syntax.Bind name ->
-                    do
-                        made <- fresh name
-                        succeed (Bind made)
+        Syntax.Anything ->
+            make Anything
 
-                Syntax.WholePattern n ->
-                    succeed (Match (Whole n))
+        Syntax.Bind name ->
+            do
+                made <- fresh name
+                make (Bind made)
 
-                Syntax.TextPattern text ->
-                    succeed (Match (Text text))
+        Syntax.WholePattern n ->
+            make (Match (Whole n))
 
-                Syntax.Construct home name parts ->
-                    do
-                        inner <- each (pattern scope) parts
-                        case ( home, Dict.get name scope.constructors ) of
-                            ( Nothing, Just constructed ) ->
-                                let
-                                    wanted =
-                                        List.length constructed.constructor.fields
-                                in
-                                if wanted == List.length parts then
-                                    succeed (Construct constructed inner)
+        Syntax.TextPattern text ->
+            make (Match (Text text))
 
-                                else
-                                    do
-                                        tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
-                                        succeed (Mistaken inner)
+        Syntax.Construct home name parts ->
+            do
+                inner <- each (pattern scope) parts
+                case meaning scope.own.constructors scope.imported.constructors home name of
+                    [ ( _, constructed ) ] ->
+                        let
+                            wanted =
+                                List.length constructed.constructor.fields
+                        in
+                        if wanted == List.length parts then
+                            make (Construct constructed inner)
 
-                            _ ->
-                                do
-                                    tell UnknownConstructor span ("I cannot find a constructor `" ++ qualified home name ++ "`")
-                                    succeed (Mistaken inner)
+                        else
+                            do
+                                tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
+                                make (Mistaken inner)
 
-                Syntax.ParenthesesPattern inner ->
-                    do
-                        (Pattern _ found) <- pattern scope inner
-                        succeed found
+                    [] ->
+                        do
+                            -- What it is applied to is not wrong.
+                            tell (unknown UnknownConstructor scope.imported home) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                            make (Mistaken inner)
 
-                Syntax.BrokenPattern ->
-                    succeed Anything
+                    several ->
+                        do
+                            tell AmbiguousName span (ambiguous home name several)
+                            make (Mistaken inner)
 
-                Syntax.As inner name ->
-                    notYet "`as`" [ inner, named name ]
+        Syntax.BrokenPattern ->
+            make Anything
 
-                Syntax.CharacterPattern _ ->
-                    notYet "single characters" []
+        Syntax.As inner name ->
+            notYet "`as`" [ inner, named name ]
 
-                Syntax.UnitPattern ->
-                    notYet "`()`" []
+        Syntax.CharacterPattern _ ->
+            notYet "single characters" []
 
-                Syntax.TuplePattern parts ->
-                    notYet "tuples" parts
+        Syntax.UnitPattern ->
+            notYet "`()`" []
 
-                Syntax.ListPattern parts ->
-                    notYet "lists" parts
+        Syntax.TuplePattern parts ->
+            notYet "tuples" parts
 
-                Syntax.Conses parts ->
-                    notYet "lists" parts
+        Syntax.ListPattern parts ->
+            notYet "lists" parts
 
-                Syntax.RecordPattern names ->
-                    notYet "records" (List.map named names)
-        succeed (Pattern span found)
+        Syntax.Conses parts ->
+            notYet "lists" parts
+
+        Syntax.RecordPattern names ->
+            notYet "records" (List.map named names)
 
 
 
@@ -332,41 +338,49 @@ branch scope ( wanted, body ) =
         succeed ( found, inner )
 
 
+{-| A name in an expression. One with a capital letter is a constructor, and the others are nearest within the definition.
+-}
 variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Annotation))
 variable scope span home name =
     let
-        nearest =
-            [ Dict.get name scope.locals |> Maybe.map Here
-            , Dict.get name scope.tops |> Maybe.map Top
-            , Dict.get name scope.constructors |> Maybe.map Make
-            ]
+        isConstructor =
+            String.any Char.isUpper (String.left 1 name)
 
         found =
-            case ( home, name ) of
-                ( Nothing, _ ) ->
-                    List.filterMap identity nearest |> List.head
+            case ( isConstructor, home, Dict.get name scope.locals ) of
+                ( True, _, _ ) ->
+                    meaning scope.own.constructors scope.imported.constructors home name |> List.map (Tuple.mapSecond Make)
 
-                ( Just "String", "fromInt" ) ->
-                    Just (Primitive TextOfInt)
+                ( False, Nothing, Just local_ ) ->
+                    [ ( Nothing, Here local_ ) ]
 
                 _ ->
-                    Nothing
+                    meaning scope.own.values scope.imported.values home name
     in
     case found of
-        Just meaning ->
-            succeed (Use meaning)
+        [ ( _, one ) ] ->
+            succeed (Use one)
 
-        Nothing ->
+        [] ->
             do
                 tell
-                    (if String.any Char.isUpper (String.left 1 name) then
-                        UnknownConstructor
+                    (unknown
+                        (if isConstructor then
+                            UnknownConstructor
 
-                     else
-                        UnknownName
+                         else
+                            UnknownName
+                        )
+                        scope.imported
+                        home
                     )
                     span
                     ("I cannot find `" ++ qualified home name ++ "`")
+                succeed Mistake
+
+        several ->
+            do
+                tell AmbiguousName span (ambiguous home name several)
                 succeed Mistake
 
 

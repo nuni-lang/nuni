@@ -2,12 +2,12 @@ module Meaning.Resolve exposing (resolve)
 
 {-| Finds out what each name means (chapter 5 of the specification).
 
-A name means the nearest thing of that name: what the definition itself names, then what the module defines, then what comes with the language. nuni has no shadowing, so there is only one such thing among the first two, and
+A name means the nearest thing of that name: what the definition itself names, then what the module defines, then what it imports. nuni has no shadowing, so there is only one such thing among the first two, and
 a second one is a mistake.
 
 What is in a scope is found by walking down the tree, and the numbers of the names and the mistakes by going through it from left to right. So the first is a parameter here, and the second is the state.
 
-`Meaning.Resolve.Naming` has both. `Meaning.Resolve.Type` and `Meaning.Resolve.Expression` go through the tree, and here is what concerns the module as a whole.
+`Meaning.Resolve.Scope` and `Meaning.Resolve.Naming` have them, and `Meaning.Resolve.Import` has what other modules bring. `Meaning.Resolve.Type` and `Meaning.Resolve.Expression` go through the tree, and here is what concerns the module as a whole.
 
 Afterwards no name has to be looked up again. The definitions are in groups, in the order in which their types can be found.
 
@@ -19,46 +19,49 @@ import Dict
 import Global exposing (Global, Home)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
+import Meaning.Interface exposing (Exposed, Interface)
+import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Expression as Expression
-import Meaning.Resolve.Naming exposing (Naming, boolean, constructorsOf, once, tell)
+import Meaning.Resolve.Import exposing (Imported, imported)
+import Meaning.Resolve.Naming exposing (Naming, constructorsOf, once, tell)
 import Meaning.Resolve.Type as Type
 import Problem exposing (Kind(..), Problem)
+import Project.Modules exposing (Import)
+import Set
 import Source exposing (Span)
 import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| What the names of a module mean, and what is wrong with them, by the place in the file.
+{-| What the names of a module mean, what of it others can name, and what is wrong with its names, by the place in the file.
 -}
-resolve : Home -> Syntax.Module -> ( Resolved, List Problem )
-resolve home written =
+resolve : Home -> List ( Import, Interface ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem }
+resolve home imports written =
     let
-        ( program, { problems } ) =
+        ( ( program, exposed ), { problems } ) =
             State.run { next = 0, problems = [] }
                 (do
-                    alone written
-                    inModule home written.declarations
+                    notYet written
+                    brought <- imported imports
+                    ( found, own ) <- inModule home brought written.declarations
+                    given <-
+                        case written.header of
+                            Just header ->
+                                select OfHeader own header.exposed
+
+                            Nothing ->
+                                succeed own
+                    succeed ( found, given )
                 )
     in
-    ( program, List.reverse problems |> List.sortBy (\problem -> problem.span.from) )
+    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from) }
 
 
-{-| A file is a program by itself so far.
+{-| What a module may have that this compiler does not know.
 -}
-alone : Syntax.Module -> State Naming ()
-alone { header, imports, infixes, declarations } =
+notYet : Syntax.Module -> State Naming ()
+notYet { infixes, declarations } =
     let
-        exposes names =
-            case names of
-                Syntax.Only _ [ Syntax.ExposedValue { text } ] ->
-                    text == "main"
-
-                Syntax.Only _ _ ->
-                    False
-
-                Syntax.Everything _ ->
-                    True
-
         other { span, form } =
             case form of
                 Syntax.DeclareAlias _ ->
@@ -82,24 +85,15 @@ alone { header, imports, infixes, declarations } =
                     succeed ()
     in
     do
-        case header of
-            Just { name, exposed } ->
-                if name.text == "Main" && exposes exposed then
-                    succeed ()
-
-                else
-                    tell NotYet name.span "I only know a module `Main` that exposes `main` or `..` yet"
-
-            Nothing ->
-                succeed ()
-        _ <- each (\{ span } -> tell NotYet span "I do not know imports yet") imports
         _ <- each (\{ span } -> tell Syntax span "Only the library says what an operator is") infixes
         _ <- each other declarations
         succeed ()
 
 
-inModule : Home -> List Syntax.Declaration -> State Naming Resolved
-inModule home declarations =
+{-| The definitions with their meaning, and all that the module could expose.
+-}
+inModule : Home -> Imported -> List Syntax.Declaration -> State Naming ( Resolved, Exposed )
+inModule home brought declarations =
     let
         written =
             List.filterMap unionOf declarations
@@ -110,30 +104,32 @@ inModule home declarations =
         global { text } =
             { home = home, name = text }
 
+        typeOf { name, parameters, constructors } =
+            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) constructors } )
+
         known =
-            Dict.fromList
-                (List.map (\one -> ( one.name, { global = one, parameters = 0 } )) [ Global.int, Global.string, Global.bool ]
-                    ++ List.map (\{ name, parameters } -> ( name.text, { global = global name, parameters = List.length parameters } )) written
-                )
+            { own = Dict.fromList (List.map typeOf written), imported = brought }
+
+        -- `List` is there without being defined, so it is not among what the module can expose.
+        withBuiltIn =
+            { known | own = Dict.insert "List" (Dict.get "List" known.own |> Maybe.withDefault { global = Global.list, parameters = 1, constructors = [] }) known.own }
     in
     do
         once NameClash "type" (List.map .name written)
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
         once NameClash "value" (List.map (.equation >> .name) defined)
-        unions <- each (\one -> Type.union known (global one.name) one) written
+        unions <- each (\one -> Type.union withBuiltIn (global one.name) one) written
         let
-            all =
-                (boolean True).union :: unions
-
-            scope =
-                { constructors = Dict.fromList (List.concatMap constructorsOf all)
-                , tops = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, global equation.name )) defined)
-                , locals = Dict.empty
+            own =
+                { types = known.own
+                , constructors = Dict.fromList (List.concatMap constructorsOf unions)
+                , values = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined)
+                , operators = Set.empty
                 }
-        definitions <- each (\one -> Expression.definition known scope (global one.equation.name) one) defined
+        definitions <- each (\one -> Expression.definition withBuiltIn { own = own, imported = brought, locals = Dict.empty } (global one.equation.name) one) defined
         groups <- each group (Graph.groups .name needs definitions)
         cycles definitions
-        succeed { unions = Dict.fromList (List.map (\one -> ( one.name, one )) all), groups = groups }
+        succeed ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions), groups = groups }, own )
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union

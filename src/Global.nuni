@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, bool, int, string)
+module Global exposing (Global, Home, bool, int, string, list)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,7 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, string
+@docs bool, int, string, list
 
 -}
 
@@ -43,6 +43,13 @@ int =
 string : Global
 string =
     core "String" "String"
+
+
+{-| Every module has this type, and none defines it. It counts as one of the module `List`, where all that belongs to it is.
+-}
+list : Global
+list =
+    core "List" "List"
 
 
 core : String -> String -> Global

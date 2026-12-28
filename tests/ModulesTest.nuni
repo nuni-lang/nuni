@@ -10,49 +10,8 @@ import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
 import State
 import Syntax
+import Small exposing (library, package, uses)
 import Test exposing (Test, describe, test)
-
-
-{-| A package with modules as `( name, imports )`, which has all of them for others but `Hidden`. The name of a module for tests begins with `Test`.
--}
-package : String -> List Dependency -> List ( String, String ) -> Package
-package name needs files =
-    { manifest =
-        { name = name
-        , since = Nothing
-        , exposed = List.map Tuple.first files |> List.filter (\module_ -> module_ /= "Hidden" && not (isForTests module_))
-        , dependencies = List.filter (\use -> not (isForTests use.name)) needs
-        , testDependencies = List.filter (\use -> isForTests use.name) needs
-        }
-    , sources =
-        List.map
-            (\( module_, imports ) ->
-                { name = module_
-                , path = module_ ++ ".nuni"
-                , isForTests = isForTests module_
-                , needsHeader = True
-                , content = Bytes.fromString ("module " ++ module_ ++ " exposing (..)\n" ++ imports ++ "\nx = 1\n")
-                }
-            )
-            files
-    }
-
-
-isForTests : String -> Bool
-isForTests name =
-    String.startsWith "test" (String.toLower name)
-
-
-uses : String -> Dependency
-uses name =
-    { name = name, origin = Directory "", renamed = [] }
-
-
-library : List Package
-library =
-    [ package Project.core [] (( "Dict", "import List" ) :: ( "Hidden", "" ) :: ( "List", "import Basics\nimport Nuni.Kernel.List" ) :: List.map (\name -> ( name, "" )) [ "Basics", "Debug", "Maybe", "Result", "String", "Char", "Tuple", "Codec" ])
-    , package Project.testing [] [ ( "Expect", "" ) ]
-    ]
 
 
 {-| The modules that are not of the library, in their order, each with the numbers and places of its problems.
@@ -217,10 +176,11 @@ outcomesOf bad files =
                 Blocked problems ->
                     "blocked " ++ shown module_ problems
 
+                Circular problems ->
+                    "circular " ++ shown module_ problems
+
         ( found_, checked ) =
-            inOrder { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
-                |> Result.withDefault []
-                |> check one
+            check one { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
                 |> State.run []
     in
     ( List.filter (\( { home }, _ ) -> home.package == "p") found_ |> List.map said, List.filter (String.startsWith "p:") checked )
@@ -249,6 +209,8 @@ outcomes =
             \_ -> outcomesOf [ "Tuple" ] [ ( "M", "" ) ] |> Expect.equal ( [ "blocked p:M 2006@7" ], [] )
         , test "and where it is written, if it is" <|
             \_ -> outcomesOf [ "Tuple" ] [ ( "M", "import Tuple" ) ] |> Expect.equal ( [ "blocked p:M 2006@30" ], [] )
+        , test "in a cycle, nothing is checked" <|
+            \_ -> outcomesOf [] [ ( "M", "import M" ), ( "A", "" ) ] |> Expect.equal ( [ "circular p:M 2005@30" ], [] )
         , test "a module with the name of one that all import is not read" <|
             \_ -> outcomesOf [] [ ( "List", "y = (" ) ] |> Expect.equal ( [ "blocked p:List" ], [] )
         ]

@@ -1,8 +1,8 @@
-module Command.Project exposing (read, library)
+module Command.Project exposing (read)
 
 {-| Reads all files of a project, and those of the packages it uses. What comes out is a `Project`, which knows of no disk any more.
 
-@docs read, library
+@docs read
 
 -}
 
@@ -17,10 +17,28 @@ import Project.Manifest as Manifest exposing (Dependency, Origin(..))
 import Task exposing (Task)
 
 
-{-| The project in this directory.
+{-| The project in this directory, or a file that is a program by itself. It fits together, or that is what fails.
 -}
 read : Places -> Path -> Task String Project
-read places directory =
+read places path =
+    do
+        about <- File.info path |> Task.mapError File.errorToString
+        project <-
+            if about.kind == File.Directory then
+                inDirectory places path
+
+            else
+                Task.map2 (\known content -> Project.alone known (Path.toString path) content) (library places) (Command.Read.file path)
+        case Project.mistakes project of
+            [] ->
+                Task.succeed project
+
+            mistakes ->
+                Task.fail (String.join "\n" mistakes)
+
+
+inDirectory : Places -> Path -> Task String Project
+inDirectory places directory =
     do
         root <- package directory [ ( "src", False ), ( "tests", True ), ( "benchmarks", True ) ]
         given <- library places

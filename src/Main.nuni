@@ -2,26 +2,30 @@ module Main exposing (main)
 
 {-| The program:
 
-    compiler check FILE             tells what is wrong
-    compiler check --short FILE     the same, a line for each: CODE LINE:COLUMN-LINE:COLUMN
-    compiler build FILE OUT         makes a program
+    compiler check [PATH]           tells what is wrong with a project, or with a file that is a program by itself
+    compiler build PATH OUT         makes a program
     compiler format …               lays out files: `Command.Format` has the rest
-    compiler syntax FILE            shows the tree of a file, for our own tests
-    compiler modules PATH           what becomes of the modules of a project or a file, for our own tests
+    compiler verdicts PATH          what becomes of each module, for our own tests
+    compiler syntax FILE            the tree of a file, for our own tests
 
 -}
 
 import Command.Format
-import Command.Modules
-import Command.Places exposing (places)
+import Command.Places exposing (Places, places)
+import Command.Project
 import Command.Read
+import Command.Verdicts
 import Compile
 import Console
 import Env
 import File
-import Path
+import Global exposing (Global)
+import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
 import Syntax.Outline
 import Syntax.Parse
 import Task exposing (Task)
@@ -30,70 +34,129 @@ import Task exposing (Task)
 main : Task String ()
 main =
     case Env.arguments of
-        [ "check", "--short", file ] ->
+        [ "check" ] ->
             do
-                given <- read file
-                tell (Problem.short given.source) (Compile.check given)
+                found <- Command.Read.projectAround Env.workingDirectory
+                case found of
+                    Just directory ->
+                        check directory
 
-        [ "check", file ] ->
-            do
-                given <- read file
-                tell (Problem.toString { path = file, source = given.source }) (Compile.check given)
+                    Nothing ->
+                        Task.fail "There is no project here. Which file?"
 
-        [ "build", file, out ] ->
-            do
-                given <- read file
-                let
-                    result =
-                        Compile.compile given
-                tell (Problem.toString { path = file, source = given.source }) result
-                build (Result.withDefault "" result) out
+        [ "check", path ] ->
+            check (Path.from path)
+
+        [ "build", path, out ] ->
+            build (Path.from path) out
 
         "format" :: arguments ->
             Command.Format.run arguments
 
+        [ "verdicts", path ] ->
+            Command.Verdicts.run (Path.from path)
+
         [ "syntax", file ] ->
             do
-                given <- read file
-                tell (Problem.short given.source) (if List.isEmpty given.problems then Ok () else Err given.problems)
-                Console.print (Syntax.Outline.outline given.tree)
+                { source, tree, problems } <- Command.Read.file (Path.from file) |> Task.map Syntax.Parse.fromBytes
+                if List.isEmpty problems then
+                    Console.print (Syntax.Outline.outline tree)
 
-        [ "modules", path ] ->
-            Command.Modules.run (Path.from path)
+                else
+                    stop (List.map (Problem.short source) problems)
 
         _ ->
-            Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT\ncompiler format [--check] [PATH…]"
+            Task.fail "compiler check [PATH]\ncompiler build PATH OUT\ncompiler format [--check] [PATH…]"
 
 
-read : String -> Task String Syntax.Parse.File
-read file =
-    Command.Read.file (Path.from file) |> Task.map Syntax.Parse.fromBytes
+check : Path -> Task String ()
+check path =
+    do
+        known <- places
+        report <- Command.Project.read known path |> Task.map Compile.check
+        case Compile.mistakes report of
+            [] ->
+                Task.succeed ()
+
+            wrong ->
+                stop (told wrong ++ notChecked report)
 
 
-{-| Prints the problems and ends the program, if there are any.
+{-| What is wrong, in the words for a person.
 -}
-tell : (Problem -> String) -> Result (List Problem) a -> Task String ()
-tell toString result =
-    case result of
-        Ok _ ->
-            Task.succeed ()
+told : List ( Module, List Problem ) -> List String
+told =
+    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
 
-        Err problems ->
-            do
-                Console.print (String.join "\n" (List.map toString problems))
-                Process.exit 1
+
+{-| Who mends what was told may find more, and should not be surprised.
+-}
+notChecked : Compile.Report -> List String
+notChecked { modules } =
+    let
+        isBlocked ( _, outcome ) =
+            case outcome of
+                Blocked _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    case List.length (List.filter isBlocked modules) of
+        0 ->
+            []
+
+        1 ->
+            [ "1 module is not checked, as it needs one of these." ]
+
+        count ->
+            [ String.fromInt count ++ " modules are not checked, as they need one of these." ]
+
+
+{-| Prints this and ends the program, which has failed.
+-}
+stop : List String -> Task String ()
+stop lines =
+    do
+        Console.print (String.join "\n" lines)
+        Process.exit 1
+
+
+{-| The program starts in the module `Main` of a project, or in the file.
+-}
+build : Path -> String -> Task String ()
+build path out =
+    do
+        known <- places
+        project <- Command.Project.read known path
+        case startOf project of
+            Nothing ->
+                Task.fail "The project has no module `Main`, where a program starts"
+
+            Just start ->
+                case Compile.compile start (Compile.check project) of
+                    Ok program ->
+                        translate known program out
+
+                    Err wrong ->
+                        stop (told wrong)
+
+
+startOf : Project -> Maybe Global
+startOf { root } =
+    List.find (\{ name, needsHeader } -> name == "Main" || not needsHeader) root.sources
+        |> Maybe.map (\{ name } -> { home = { package = root.manifest.name, name = name }, name = "main" })
 
 
 {-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
 -}
-build : String -> String -> Task String ()
-build program out =
+translate : Places -> String -> String -> Task String ()
+translate { runtime } program out =
     let
         source =
             out ++ ".c"
     in
     do
-        { runtime } <- places
         File.write (Path.from source) program |> Task.mapError File.errorToString
         { exit, stderr } <-
             Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ])

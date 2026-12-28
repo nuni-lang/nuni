@@ -1,0 +1,63 @@
+module Meaning.Resolve.Scope exposing (Scope, enter, bound)
+
+{-| What names mean at some place within a definition.
+
+@docs Scope, enter, bound
+
+-}
+
+import Dict exposing (Dict)
+import Meaning exposing (..)
+import Meaning.Interface exposing (Exposed)
+import Meaning.Resolve.Import exposing (Imported)
+import Meaning.Resolve.Naming exposing (Naming, once, tell)
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| `own` has all that the module defines, and `locals` what the definition names itself.
+-}
+type alias Scope =
+    { own : Exposed, imported : Imported, locals : Dict String Local }
+
+
+{-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.
+-}
+enter : Scope -> List ( Span, Local ) -> State Naming Scope
+enter scope new =
+    let
+        isThere name =
+            Dict.member name scope.locals || Dict.member name scope.own.values
+    in
+    do
+        _ <-
+            each
+                (\( span, { name } ) ->
+                    if isThere name then
+                        tell Shadowing span ("There is a `" ++ name ++ "` here already")
+
+                    else
+                        succeed ()
+                )
+                new
+        once NamedTwice "name" (List.map (\( span, { name } ) -> { span = span, text = name }) new)
+        succeed { scope | locals = List.foldl (\( _, made ) -> Dict.insert made.name made) scope.locals new }
+
+
+{-| What a pattern names, and where.
+-}
+bound : Pattern Span -> List ( Span, Local )
+bound (Pattern span form) =
+    case form of
+        Bind made ->
+            [ ( span, made ) ]
+
+        Construct _ parts ->
+            List.concatMap bound parts
+
+        Mistaken parts ->
+            List.concatMap bound parts
+
+        _ ->
+            []
