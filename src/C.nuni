@@ -141,7 +141,8 @@ written own runtime program piece =
         , variables
         , List.map (\one -> own ++ head 'f' one ++ ";") declared
         , if piece.begins then
-            List.map (\one -> own ++ head 'm' one ++ ";") makers ++ List.concatMap (reader own) onRead
+            -- One is called once, and so C would put it into its caller. A small program were then a part of the runtime, and could not say where it stopped.
+            List.map (\one -> "__attribute__((noinline)) " ++ own ++ head 'm' one ++ ";") makers ++ List.concatMap (reader own) onRead
 
           else
             List.map (\one -> own ++ readerHead one ++ ";") onRead

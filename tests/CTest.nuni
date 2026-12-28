@@ -1,12 +1,15 @@
-module CTest exposing (jumps, numbers)
+module CTest exposing (jumps, numbers, places)
 
 import Block exposing (Atom(..), End(..))
+import C
 import C.Function
 import C.Value
+import Compile
 import Dict
 import Expect
 import Layout exposing (Layout(..))
 import Set
+import Small
 import Test exposing (Test, test)
 
 
@@ -36,3 +39,16 @@ jumps =
                 { name = name, lent = Set.empty, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
                 |> List.filter (String.contains "goto")
                 |> Expect.equal [ "    { int64_t n1 = v2$b; int64_t n2 = v1$a; v1$a = n1; v2$b = n2; goto b3; }" ]
+
+
+{-| Where a program stopped is told by the functions that it was in. If C put all of them into the start, there would be none.
+-}
+places : Test
+places =
+    test "what makes a value stays a function of its own" <|
+        \_ ->
+            Compile.check (Small.alone "main = String.fromInt (less 1000000000)\nless n = if n < 100 then n else less (n - 7)")
+                |> Compile.compile { home = { package = "program", name = "Main" }, name = "main" }
+                |> Result.map (C.print >> String.lines >> List.filter (\line -> String.contains "noinline" line && String.contains "$Main$main(void)" line) >> List.length)
+                |> Result.toMaybe
+                |> Expect.equal (Just 1)
