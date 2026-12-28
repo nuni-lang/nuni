@@ -1,0 +1,169 @@
+module Meaning.Derive.Compare exposing (equal, order)
+
+{-| `eq` and `compare` for the values of a type.
+
+    compare a b =
+        case a of
+            Dot -> case b of
+                Dot -> EQ
+                _ -> LT
+            Line x₁ x₂ -> case b of
+                Line y₁ y₂ -> case compare x₁ y₁ of
+                    EQ -> compare x₂ y₂
+                    other -> other
+                _ -> GT
+
+The first constructor is the smallest. Of two values with the same one, and of two records, the first parts that differ decide.
+
+@docs equal, order
+
+-}
+
+import Global
+import Meaning exposing (..)
+import Meaning.Derive.Shape exposing (Shape, Variant)
+import Meaning.Derive.Tree exposing (Tree, anything, call, fresh, local, named, number, use)
+import Meaning.Known exposing (boolean, ordering)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| The two parameters, and whether they are equal.
+-}
+equal : Shape -> State Int ( List (Pattern Span), Tree )
+equal { span, variants } =
+    do
+        a <- fresh "a"
+        b <- fresh "b"
+        found <-
+            if haveNoParts variants then
+                succeed (tagged span "eq" (tagOf span a) (tagOf span b))
+
+            else
+                both span a b (allEqual span) variants (\_ -> use span (Make (boolean False)))
+        succeed ( [ named span a, named span b ], found )
+
+
+{-| The two parameters, and which of them is smaller.
+-}
+order : Shape -> State Int ( List (Pattern Span), Tree )
+order { span, variants } =
+    let
+        less left right otherwise =
+            Expression span (If (tagged span "lt" left right) (is 0) otherwise)
+
+        is n =
+            use span (Make (ordering n))
+    in
+    do
+        a <- fresh "a"
+        b <- fresh "b"
+        place <- fresh "place"
+        found <-
+            if haveNoParts variants then
+                succeed (less (tagOf span a) (tagOf span b) (Expression span (If (tagged span "eq" (tagOf span a) (tagOf span b)) (is 1) (is 2))))
+
+            else
+                do
+                    inner <- both span a b (inOrder span) variants (\tag -> less (number span tag) (local span place) (is 2))
+                    let
+                        placeOf { apart, types, tag } =
+                            ( Pattern span (apart (List.map (\_ -> anything span) types)), number span tag )
+
+                        definition =
+                            { name = place, span = span, about = Nothing, parameters = [], body = Expression span (Choose (local span b) (List.map placeOf variants)) }
+                    succeed
+                        (if List.length variants == 1 then
+                            inner
+
+                         else
+                            Expression span (Let [ definition ] inner)
+                        )
+        succeed ( [ named span a, named span b ], found )
+
+
+{-| Such a value is only the number of its constructor. A type with one constructor has nothing to compare.
+-}
+haveNoParts : List Variant -> Bool
+haveNoParts variants =
+    List.length variants > 1 && List.all (.types >> List.isEmpty) variants
+
+
+tagOf : Span -> Local -> Tree
+tagOf span name =
+    call span (Kernel "Basics.tag") [ local span name ]
+
+
+tagged : Span -> String -> Tree -> Tree -> Tree
+tagged span name left right =
+    call span (Kernel ("Basics." ++ name)) [ left, right ]
+
+
+{-| Takes both values apart. If they are the same variant, `same` says what comes out for the pairs of their parts, and if not, `differ` does, for the number of the first.
+-}
+both : Span -> Local -> Local -> (List ( Tree, Tree ) -> State Int Tree) -> List Variant -> (Int -> Tree) -> State Int Tree
+both span a b same variants differ =
+    let
+        branch { apart, types, tag } =
+            do
+                xs <- each (\_ -> fresh "x") types
+                ys <- each (\_ -> fresh "y") types
+                inner <- same (List.map2 (\x y -> ( local span x, local span y )) xs ys)
+                let
+                    with names =
+                        Pattern span (apart (List.map (named span) names))
+
+                    others =
+                        if List.length variants == 1 then
+                            []
+
+                        else
+                            [ ( anything span, differ tag ) ]
+                succeed ( with xs, Expression span (Choose (local span b) (( with ys, inner ) :: others)) )
+    in
+    do
+        branches <- each branch variants
+        succeed (Expression span (Choose (local span a) branches))
+
+
+allEqual : Span -> List ( Tree, Tree ) -> State Int Tree
+allEqual span pairs =
+    let
+        ask ( x, y ) =
+            call span (OfClass Global.eq "eq") [ x, y ]
+    in
+    succeed
+        (case List.reverse pairs of
+            [] ->
+                use span (Make (boolean True))
+
+            last :: before ->
+                List.foldl (\pair rest -> Expression span (If (ask pair) rest (use span (Make (boolean False))))) (ask last) before
+        )
+
+
+inOrder : Span -> List ( Tree, Tree ) -> State Int Tree
+inOrder span pairs =
+    let
+        ask ( x, y ) =
+            call span (OfClass Global.ord "compare") [ x, y ]
+    in
+    case pairs of
+        [] ->
+            succeed (use span (Make (ordering 1)))
+
+        [ last ] ->
+            succeed (ask last)
+
+        first :: others ->
+            do
+                other <- fresh "other"
+                rest <- inOrder span others
+                succeed
+                    (Expression span
+                        (Choose (ask first)
+                            [ ( Pattern span (Construct (ordering 1) []), rest )
+                            , ( named span other, local span other )
+                            ]
+                        )
+                    )

@@ -178,7 +178,7 @@ inModule home declared brought { imports, infixes, declarations } =
                 , own = own
                 , imported = brought
                 , locals = Dict.empty
-                , kernels = List.map (.name >> .text) imports |> List.filter (\name -> isOfNuni home && String.startsWith "Nuni.Kernel." name)
+                , isOfNuni = isOfNuni home
                 }
 
             allClasses =
@@ -287,7 +287,7 @@ instanceOf { form } =
 -}
 constructorsIn : Home -> Syntax.Name -> List Syntax.Constructor -> List Syntax.Constructor
 constructorsIn home { text } constructors =
-    if home.package == Project.core && List.map (.name >> .text) constructors == [ text ] then
+    if List.member { home = home, name = text } [ Global.int, Global.float, Global.char, Global.string ] then
         []
 
     else

@@ -399,7 +399,7 @@ variable scope span home name =
                     meaning scope.own.constructors scope.imported.constructors home name
 
                 ( False, Just before, _ ) ->
-                    if List.member before scope.kernels then
+                    if scope.isOfNuni && String.startsWith "Nuni.Kernel." before then
                         Means (Kernel (String.dropLeft (String.length "Nuni.Kernel.") before ++ "." ++ name))
 
                     else

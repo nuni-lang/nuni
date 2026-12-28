@@ -20,7 +20,7 @@ import Dict
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (Predicate, variablesOf)
-import Meaning.Comparison as Comparison
+import Meaning.Structural as Structural exposing (Structural(..))
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
 import Meaning.Unify exposing (unify)
@@ -146,7 +146,7 @@ step relied need ( asked, found ) =
 
             -- Of a record, each field and the rest need what it needs.
             ( Shaped (Type.Record fields rest), _ ) ->
-                if Comparison.ofClass need.class == Nothing then
+                if Structural.ofClass need.class == Nothing then
                     and (Without need)
 
                 else
@@ -378,7 +378,7 @@ withDefaults level open waiting =
                 succeed (List.filterMap waitingFor left)
 
 
-{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and `()` is the simplest type there is. The rest of a record is `{}`.
+{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and `()` is the simplest type there is. But what is read by `Decode` says what the text has to be, so that is no such class. The rest of a record is `{}`.
 -}
 default : Declared -> Bool -> List Global -> Maybe Type
 default declared isRecord classes =
@@ -389,7 +389,7 @@ default declared isRecord classes =
     if isNumber_ then
         Just (Unknown.applied Global.int [])
 
-    else if List.all (\class -> Comparison.ofClass class /= Nothing) classes then
+    else if List.all (\class -> List.member (Structural.ofClass class) [ Just Equality, Just Ordering, Just Encoding ]) classes then
         Just
             (if isRecord then
                 Unknown.record [] Nothing

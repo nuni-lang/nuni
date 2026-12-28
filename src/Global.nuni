@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, unit, pair, triple, num, eq, ord, chain, and, or)
+module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, unit, pair, triple, result, num, eq, ord, chain, codec, record, and, or)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,7 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, float, order, char, string, list, unit, pair, triple, isTuple, num, eq, ord, chain, and, or
+@docs bool, int, float, order, char, string, list, unit, pair, triple, isTuple, result, num, eq, ord, chain, codec, record, and, or
 
 -}
 
@@ -140,6 +140,26 @@ triple =
 isTuple : Global -> Bool
 isTuple global =
     List.member global [ unit, pair, triple ]
+
+
+{-| -}
+result : Global
+result =
+    core "Result" "Result"
+
+
+{-| The classes and functions of `Codec`.
+-}
+codec : String -> Global
+codec =
+    core "Codec"
+
+
+{-| A name for all records with these fields, by which their instances are known. No name in a program has a point in it.
+-}
+record : List String -> Global
+record names =
+    core "Basics" (String.join "." ("record" :: names))
 
 
 core : String -> String -> Global

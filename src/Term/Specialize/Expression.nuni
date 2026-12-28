@@ -15,7 +15,6 @@ import Global exposing (Global)
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..), Projection(..))
 import Meaning exposing (..)
-import Meaning.Comparison as Comparison exposing (Comparison)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Compared(..), Numbers(..), Primitive(..))
 import Problem exposing (Kind(..))
@@ -26,7 +25,6 @@ import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, elementOf, isInteger, layoutOf, lift, made, named, needsOf, placeIn, placeOf, recordOf, stop)
 import Term.Specialize.Pattern exposing (wish)
-import Term.Specialize.Record exposing (compareRecords)
 import Term.Specialize.Runtime as Runtime exposing (asksOnly)
 
 
@@ -478,29 +476,12 @@ meant : Inside -> Name -> List Type -> State Making { definition : Definition Gl
 meant inside name at =
     do
         types <- each (concrete inside) at
-        case ( chosen inside name types, comparisonOf name, types ) of
-            ( Just found, _, _ ) ->
+        case chosen inside name types of
+            Just found ->
                 succeed found
 
-            ( Nothing, Just comparison, [ record ] ) ->
-                do
-                    definition <- compareRecords comparison record
-                    succeed { definition = definition, types = types }
-
-            _ ->
+            Nothing ->
                 impossible "`Meaning.Infer` has seen that there is an instance"
-
-
-{-| Which of the two comparisons a method is, if it is one.
--}
-comparisonOf : Name -> Maybe Comparison
-comparisonOf name =
-    case name of
-        OfClass class method ->
-            Comparison.ofClass class |> Maybe.andThen (\one -> if Comparison.methodOf one == method then Just one else Nothing)
-
-        _ ->
-            Nothing
 
 
 

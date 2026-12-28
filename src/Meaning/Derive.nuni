@@ -1,4 +1,4 @@
-module Meaning.Derive exposing (derive)
+module Meaning.Derive exposing (derive, records)
 
 {-| Instances that nobody writes.
 
@@ -9,21 +9,20 @@ Values of a type are equal if they have the same constructor and equal parts, an
         | Line a a
         deriving (Ord)
 
-What comes out is what a person would write, an instance with its definitions, and it goes on as if somebody had:
+`Encode` and `Decode` can be asked for as well. What comes out is what a person would write, an instance with its definitions, and it goes on as if somebody had:
 
     instance Ord a => Ord (Shape a) where
         compare a b =
             case a of
-                Dot -> case b of
-                    Dot -> EQ
-                    _ -> …
-                Line x₁ x₂ -> case b of
-                    Line y₁ y₂ -> case compare x₁ y₁ of
-                        EQ -> compare x₂ y₂
-                        other -> other
-                    _ -> …
+                …
 
-@docs derive
+`Meaning.Derive.Compare` and `Meaning.Derive.Codec` say what is there. Tuples have an instance of each of these classes too, which is in the module of the class.
+
+A record has no name, and there are as many kinds of them as there are in a program. So once the whole program is known, each set of fields gets its instances, as if it were a type with a parameter for each field:
+
+    instance (Ord x, Ord y) => Ord { x : x, y : y } where …
+
+@docs derive, records
 
 -}
 
@@ -31,17 +30,20 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (..)
 import Meaning.Class as Class
-import Meaning.Comparison as Comparison exposing (Comparison(..))
 import Meaning.Declared exposing (Declared)
 import Meaning.Infer.Given as Given
 import Meaning.Infer.Needs as Needs
-import Meaning.Known exposing (boolean, ordering)
+import Meaning.Derive.Codec as Codec
+import Meaning.Derive.Compare as Compare
+import Meaning.Derive.Shape as Shape exposing (Shape)
+import Meaning.Known as Known
+import Meaning.Structural as Structural exposing (Structural(..))
 import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Type(..))
 import Problem exposing (Kind(..), Problem)
 import Set exposing (Set)
 import Source exposing (Span)
-import State exposing (State, change, each, get, succeed)
+import State exposing (each, succeed)
 
 
 {-| The module with its derived instances, which are declared now, and what cannot be derived.
@@ -52,26 +54,34 @@ derive home declared program =
         unions =
             Dict.values program.unions |> List.filter (\{ constructors } -> not (List.isEmpty constructors))
 
+        -- The module of a class has the instances for tuples.
+        ofTuples =
+            List.concatMap (\class -> List.map (\union -> ( ( class, union.name ), union.span )) Known.tuples)
+                (List.map Structural.classOf [ Equality, Ordering, Encoding, Decoding ] |> List.filter (\class -> class.home == home))
+
+        all =
+            Dict.union program.unions (Dict.fromList (List.map (\union -> ( union.name, union )) Known.tuples))
+
         asked =
-            List.concatMap (\union -> List.map (\one -> ( ( one.class, union.name ), one.span )) union.derived) unions
+            ofTuples ++ List.concatMap (\union -> List.map (\one -> ( ( one.class, union.name ), one.span )) union.derived) unions
 
         ( possible, impossible ) =
-            List.partition (\( ( class, _ ), _ ) -> Comparison.ofClass class /= Nothing) asked
+            List.partition (\( ( class, _ ), _ ) -> Structural.ofClass class /= Nothing) asked
 
         implied =
             List.map (\union -> ( Global.eq, union.name )) unions |> List.filter (\key -> not (Dict.member key declared.instances) && Dict.member Global.eq declared.classes)
 
         { contexts, failed } =
-            solve home declared program.unions (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList) Dict.empty
+            solve home declared all (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList) Dict.empty
 
         complete =
-            assuming home declared program.unions contexts
+            assuming home declared all contexts
 
         instances =
             List.filterMap (\key -> Dict.get key complete.instances) (Dict.keys contexts)
 
         definitions =
-            List.concatMap (definitionsOf declared program.unions) instances
+            List.concatMap (definitionsOf declared all) instances
 
         missing =
             List.filterMap
@@ -128,7 +138,7 @@ assuming : Home -> Declared -> Dict Global Union -> Dict ( Global, Global ) Cont
 assuming home declared unions contexts =
     let
         made =
-            Dict.toList contexts |> List.filterMap (\( ( class, type_ ) as key, context ) -> Dict.get type_ unions |> Maybe.map (\union -> ( key, instanceOf home class context union )))
+            Dict.toList contexts |> List.filterMap (\( ( class, type_ ) as key, context ) -> Dict.get type_ unions |> Maybe.map (\union -> ( key, instanceOf home class context (Shape.ofUnion union) )))
     in
     { declared | instances = Dict.union (Dict.fromList made) declared.instances }
 
@@ -156,7 +166,7 @@ parameterOf missing =
             Nothing
 
 
-{-| Looks for the instances that the parts of a type need, as anybody does who compares two of its values, while nothing is known of its parameters.
+{-| Looks for the instances that the parts of a type need, as anybody does who asks something of its values, while nothing is known of its parameters.
 -}
 missingFor : Declared -> Dict Global Union -> Global -> Global -> List Missing
 missingFor declared unions class type_ =
@@ -216,150 +226,89 @@ whyNot ( class, type_ ) span missing =
 -- THE INSTANCES
 
 
-instanceOf : Home -> Global -> Context -> Union -> Instance
-instanceOf home class context union =
-    let
-        at =
-            Annotation union.span
-    in
+instanceOf : Home -> Global -> Context -> Shape -> Instance
+instanceOf home class context { name, span, type_ } =
     { home = home
     , class = class
-    , type_ = union.name
-    , head = List.foldl (\name before -> at (Applied before (at (Variable name)))) (at (Named union.name)) union.parameters
-    , span = union.span
-    , context = Set.toList context |> List.map (\( needed, variable ) -> { class = needed, variable = variable, span = union.span })
-    , methods = Comparison.ofClass class |> Maybe.map (Comparison.methodOf >> List.singleton) |> Maybe.withDefault []
+    , type_ = name
+    , head = type_
+    , span = span
+    , context = Set.toList context |> List.map (\( needed, variable ) -> { class = needed, variable = variable, span = span })
+    , methods = Structural.ofClass class |> Maybe.map (Structural.methodOf >> List.singleton) |> Maybe.withDefault []
     }
 
 
 definitionsOf : Declared -> Dict Global Union -> Instance -> List (Definition Global Span Name (Maybe Signature))
 definitionsOf declared unions instance =
+    Dict.get instance.type_ unions |> Maybe.map (Shape.ofUnion >> definitionsFor declared instance) |> Maybe.withDefault []
+
+
+{-| What this instance says for the values of this shape.
+-}
+definitionsFor : Declared -> Instance -> Shape -> List (Definition Global Span Name (Maybe Signature))
+definitionsFor declared instance shape =
     let
-        define union class comparison method =
-            State.run 0 (body union comparison)
-                |> Tuple.first
-                |>
-                    (\( parameters, found ) ->
-                        { name = Class.implementation instance method.name
-                        , span = union.span
-                        , about = Just (Class.signatureIn instance class method)
-                        , parameters = parameters
-                        , body = found
-                        }
-                    )
+        written one =
+            case one of
+                Equality ->
+                    Compare.equal shape
+
+                Ordering ->
+                    Compare.order shape
+
+                Encoding ->
+                    Codec.encode shape
+
+                Decoding ->
+                    Codec.decode shape
+
+        define class one method =
+            let
+                ( ( parameters, body ), _ ) =
+                    State.run 0 (written one)
+            in
+            { name = Class.implementation instance method.name
+            , span = shape.span
+            , about = Just (Class.signatureIn instance class method)
+            , parameters = parameters
+            , body = body
+            }
     in
-    case ( Dict.get instance.type_ unions, Dict.get instance.class declared.classes, Comparison.ofClass instance.class ) of
-        ( Just union, Just class, Just comparison ) ->
-            List.filterMap (Class.methodOf class) instance.methods |> List.map (define union class comparison)
+    case ( Dict.get instance.class declared.classes, Structural.ofClass instance.class ) of
+        ( Just class, Just one ) ->
+            List.filterMap (Class.methodOf class) instance.methods |> List.map (define class one)
 
         _ ->
             []
 
 
 
--- WHAT THEY SAY
+-- RECORDS
 
 
-{-| Trees as `Meaning.Resolve` makes them. The state is the number of the next name.
+{-| The instances for all records of a program.
 -}
-type alias Tree =
-    Expression Span Name (Maybe Signature)
-
-
-fresh : String -> State Int Local
-fresh name =
-    do
-        number <- get
-        change ((+) 1)
-        succeed { number = number, name = name }
-
-
-{-| `eq a b` or `compare a b` for the values of a type: the two parameters, and what comes out.
--}
-body : Union -> Comparison -> State Int ( List (Pattern Span), Tree )
-body union comparison =
+records : Declared -> { declared : Declared, program : Resolved }
+records declared =
     let
-        at =
-            Expression union.span
+        shapes =
+            List.map Shape.ofRecord (Type.records declared.types)
 
-        use name =
-            at (Use name)
+        classes =
+            List.map Structural.classOf [ Equality, Ordering, Encoding, Decoding ] |> List.filter (\class -> Dict.member class declared.classes)
 
-        call name arguments =
-            at (Call (use name) arguments)
+        made shape =
+            List.map (\class -> ( shape, instanceOf class.home class (Set.fromList (List.map (Tuple.pair class) shape.parameters)) shape )) classes
 
-        kernel name left right =
-            call (Kernel ("Basics." ++ name)) [ left, right ]
+        all =
+            List.concatMap made shapes
 
-        -- The number of the constructor, for a type whose values have nothing else.
-        tagOf local =
-            call (Kernel "Basics.tag") [ use (Here local) ]
+        instances =
+            List.map Tuple.second all
 
-        pattern =
-            Pattern union.span
-
-        constructed =
-            constructorsOf union |> List.map Tuple.second
-
-        hasNoParts =
-            List.all (.fields >> List.isEmpty) union.constructors
-
-        order tag =
-            use (Make (ordering tag))
-
-        ask ( x, y ) =
-            call (OfClass (Comparison.classOf comparison) (Comparison.methodOf comparison)) [ x, y ]
-
-        compared a b differ one =
-            do
-                xs <- each (\_ -> fresh "x") one.constructor.fields
-                ys <- each (\_ -> fresh "y") one.constructor.fields
-                same <- Comparison.inOrder union.span identity comparison (List.map2 (\x y -> ask ( use (Here x), use (Here y) )) xs ys)
-                let
-                    with locals =
-                        pattern (Construct one (List.map (Bind >> pattern) locals))
-                succeed
-                    ( with xs
-                    , at (Choose (use (Here b)) (( with ys, same ) :: List.map (\else_ -> ( pattern Anything, else_ one.tag )) differ))
-                    )
-
-        choose a b differ =
-            do
-                branches <- each (compared a b differ) constructed
-                succeed (at (Choose (use (Here a)) branches))
-
-        smaller left right otherwise =
-            at (If (kernel "lt" left right) (order 0) otherwise)
-
-        number n =
-            at (Literal (Whole n))
+        with =
+            { declared | instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) instances)) declared.instances }
     in
-    do
-        a <- fresh "a"
-        b <- fresh "b"
-        found <-
-            case ( comparison, hasNoParts, constructed ) of
-                ( Equality, True, _ ) ->
-                    succeed (kernel "eq" (tagOf a) (tagOf b))
-
-                ( Ordering, True, _ ) ->
-                    succeed (smaller (tagOf a) (tagOf b) (at (If (kernel "eq" (tagOf a) (tagOf b)) (order 1) (order 2))))
-
-                ( _, _, [ _ ] ) ->
-                    choose a b []
-
-                ( Equality, _, _ ) ->
-                    choose a b [ \_ -> use (Make (boolean False)) ]
-
-                ( Ordering, _, _ ) ->
-                    do
-                        place <- fresh "place"
-                        inner <- choose a b [ \tag -> smaller (number tag) (use (Here place)) (order 2) ]
-                        let
-                            hidden one =
-                                ( pattern (Construct one (List.map (\_ -> pattern Anything) one.constructor.fields)), number one.tag )
-
-                            placeOf =
-                                { name = place, span = union.span, about = Nothing, parameters = [], body = at (Choose (use (Here b)) (List.map hidden constructed)) }
-                        succeed (at (Let [ placeOf ] inner))
-        succeed ( [ pattern (Bind a), pattern (Bind b) ], found )
+    { declared = with
+    , program = { unions = Dict.empty, aliases = [], classes = [], instances = instances, groups = List.concatMap (\( shape, instance ) -> definitionsFor with instance shape |> List.map List.singleton) all }
+    }

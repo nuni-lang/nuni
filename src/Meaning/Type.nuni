@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString)
 
 {-| Types, once they are known.
 
@@ -32,7 +32,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # Making types
 
-@docs Types, none, make
+@docs Types, none, make, records
 
 
 # For messages
@@ -238,6 +238,23 @@ flat outside =
 
         _ ->
             outside
+
+
+{-| The names of the fields of all records there are, each set of them once. One that still has a variable as its rest is none that a value has.
+-}
+records : Types -> List (List String)
+records (Types known) =
+    Dict.keys known
+        |> List.filterMap
+            (\one ->
+                case one of
+                    Record fields Nothing ->
+                        Just (List.map Tuple.first fields)
+
+                    _ ->
+                        Nothing
+            )
+        |> List.unique
 
 
 {-| The type of this shape.

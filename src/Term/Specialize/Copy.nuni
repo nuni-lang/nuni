@@ -236,7 +236,7 @@ chosen { program } name at =
             definitionOf global at
 
         ( OfClass class method, first :: others ) ->
-            Type.applied first
+            withInstances first
                 |> Maybe.andThen (\( type_, arguments ) -> Dict.get ( class, type_ ) program.instances |> Maybe.map (Tuple.pair arguments))
                 |> Maybe.andThen
                     (\( arguments, instance ) ->
@@ -249,6 +249,18 @@ chosen { program } name at =
 
         _ ->
             Nothing
+
+
+{-| The name that a type has its instances by, and the types that these are for.
+-}
+withInstances : Type -> Maybe ( Global, List Type )
+withInstances type_ =
+    case Type.shape type_ of
+        Type.Record fields _ ->
+            Just ( Global.record (List.map Tuple.first fields), List.map Tuple.second fields )
+
+        _ ->
+            Type.applied type_
 
 
 

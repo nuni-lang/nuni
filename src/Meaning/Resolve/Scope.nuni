@@ -17,10 +17,10 @@ import Source exposing (Span)
 import State exposing (State, each, succeed)
 
 
-{-| `types` is what the names in annotations mean, and `variables` are the variables of those around this place. `own` has all that the module defines, and `locals` what the definition names itself. `kernels` are the parts of the runtime that a module of the library imports.
+{-| `types` is what the names in annotations mean, and `variables` are the variables of those around this place. `own` has all that the module defines, and `locals` what the definition names itself. If the module `isOfNuni`, it can name what the runtime does.
 -}
 type alias Scope =
-    { types : Known, variables : List String, own : Exposed, imported : Imported, locals : Dict String Local, kernels : List String }
+    { types : Known, variables : List String, own : Exposed, imported : Imported, locals : Dict String Local, isOfNuni : Bool }
 
 
 {-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.

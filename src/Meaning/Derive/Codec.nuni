@@ -1,0 +1,167 @@
+module Meaning.Derive.Codec exposing (encode, decode)
+
+{-| `encode` and `decode` for the values of a type, made of the functions that `Codec` has for it:
+
+    encode { x, y } to =
+        endRecord (writeField False "y" y (writeField True "x" x (startRecord 2 to)))
+
+    decode from =
+        do
+            x <- field "x" from
+            y <- field "y" from
+            Ok { x = x, y = y }
+
+A value with a constructor has the name of that around its parts, and a tuple is a list. What exactly is written is for those functions to say.
+
+@docs encode, decode
+
+-}
+
+import Global
+import Meaning exposing (..)
+import Meaning.Derive.Shape exposing (Kind(..), Shape)
+import Meaning.Derive.Tree exposing (Tree, anything, call, fresh, local, named, number, text, use)
+import Meaning.Known as Known exposing (boolean)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| A function of `Codec`.
+-}
+codec : Span -> String -> List Tree -> Tree
+codec span name =
+    call span (Top (Global.codec name))
+
+
+truth : Span -> Bool -> Tree
+truth span value =
+    use span (Make (boolean value))
+
+
+{-| The value and the format, and the format with the value written.
+-}
+encode : Shape -> State Int ( List (Pattern Span), Tree )
+encode { span, kind, variants } =
+    let
+        do_ =
+            codec span
+
+        written variant parts to =
+            let
+                count =
+                    number span (List.length parts)
+
+                -- Each part after those before it.
+                all part start =
+                    List.foldl (\( i, one ) before -> part i one before) start (List.indexedMap Tuple.pair parts)
+            in
+            case ( kind, parts ) of
+                ( WithFields, _ ) ->
+                    let
+                        field i ( name, value ) before =
+                            do_ "writeField" [ truth span (i == 0), text span name, value, before ]
+                    in
+                    do_ "endRecord" [ List.foldl (\( i, one ) before -> field i one before) (do_ "startRecord" [ count, to ]) (List.indexedMap Tuple.pair (List.map2 Tuple.pair variant.names parts)) ]
+
+                ( Tuple, [] ) ->
+                    do_ "writeUnit" [ to ]
+
+                ( Tuple, _ ) ->
+                    do_ "endTuple" [ all (\i value before -> do_ "writePart" [ truth span (i == 0), value, before ]) (do_ "startTuple" [ count, to ]) ]
+
+                ( WithName, [] ) ->
+                    do_ "writeTag" [ text span variant.name, to ]
+
+                ( WithName, _ ) ->
+                    do_ "endTag" [ count, all (\i value before -> do_ "writeArgument" [ number span i, count, value, before ]) (do_ "startTag" [ text span variant.name, count, to ]) ]
+    in
+    do
+        value <- fresh "value"
+        to <- fresh "to"
+        branches <-
+            each
+                (\variant ->
+                    do
+                        parts <- each (\_ -> fresh "part") variant.types
+                        succeed ( Pattern span (variant.apart (List.map (named span) parts)), written variant (List.map (local span) parts) (local span to) )
+                )
+                variants
+        succeed ( [ named span value, named span to ], Expression span (Choose (local span value) branches) )
+
+
+{-| The format, and the value that is read from it, or what is wrong with it.
+-}
+decode : Shape -> State Int ( List (Pattern Span), Tree )
+decode { span, kind, variants } =
+    let
+        do_ =
+            codec span
+
+        -- A value of which each part is read by a step.
+        read variant steps =
+            do
+                parts <- each (\_ -> fresh "part") steps
+                succeed (List.foldr after (ok (variant.made (List.map (local span) parts))) (List.map2 (\part step -> ( named span part, step )) parts steps))
+
+        after ( pattern, step ) rest =
+            Expression span (Chain (OfClass Global.chain "andThen") pattern step rest)
+
+        ok value =
+            call span (Make Known.ok) [ value ]
+
+        eachPart variant step =
+            List.indexedMap (\i name -> step i name) variant.names |> read variant
+
+        count variant =
+            number span (List.length variant.types)
+
+        parted from variant =
+            case ( kind, variant.types ) of
+                ( WithFields, [] ) ->
+                    succeed (after ( anything span, do_ "isRecord" [ from ] ) (ok (variant.made [])))
+
+                ( WithFields, _ ) ->
+                    eachPart variant (\_ name -> do_ "field" [ text span name, from ])
+
+                ( _, [] ) ->
+                    succeed (do_ "readUnit" [ from ])
+
+                _ ->
+                    eachPart variant (\i _ -> do_ "part" [ number span i, count variant, from ])
+
+        -- What is read has the name of a constructor, and what that holds.
+        tagged tag variant =
+            do
+                found <-
+                    if List.isEmpty variant.types then
+                        succeed (after ( anything span, do_ "bareTag" [ tag ] ) (ok (variant.made [])))
+
+                    else
+                        eachPart variant (\i _ -> do_ "argument" [ text span variant.name, number span i, count variant, tag ])
+                succeed ( Pattern span (Construct Known.pair [ Pattern span (Match (Text variant.name)), anything span ]), found )
+    in
+    do
+        from <- fresh "from"
+        body <-
+            case ( kind, variants ) of
+                ( WithName, _ ) ->
+                    do
+                        tag <- fresh "tag"
+                        branches <- each (tagged (local span tag)) variants
+                        let
+                            names =
+                                List.map (\{ name } -> "\"" ++ name ++ "\"") variants |> String.join ", "
+
+                            none =
+                                ( anything span, do_ "noTag" [ text span names, local span from ] )
+
+                            definition =
+                                { name = tag, span = span, about = Nothing, parameters = [], body = do_ "readTag" [ local span from ] }
+                        succeed (Expression span (Let [ definition ] (Expression span (Choose (local span tag) (branches ++ [ none ])))))
+
+                ( _, variant :: _ ) ->
+                    parted (local span from) variant
+
+                ( _, [] ) ->
+                    succeed (do_ "readUnit" [ local span from ])
+        succeed ( [ named span from ], body )
