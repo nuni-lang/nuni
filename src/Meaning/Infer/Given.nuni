@@ -82,17 +82,20 @@ made union constructor =
         succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = List.map (written images) constructor.fields }
 
 
-{-| The scheme that an annotation says.
+{-| The scheme that a signature says.
 -}
-promise : Annotation -> Learning Scheme
-promise annotation =
-    let
-        names =
-            variablesOf annotation
-    in
+promise : Signature -> Learning Scheme
+promise { variables, context, type_ } =
     do
-        numbers <- Unknown.variables (List.length names)
-        succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) names numbers)) annotation }
+        numbers <- Unknown.variables (List.length variables)
+        let
+            images =
+                Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)
+        succeed
+            { variables = numbers
+            , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
+            , type_ = written images type_
+            }
 
 
 {-| A type as it was written, with these types for its variables.

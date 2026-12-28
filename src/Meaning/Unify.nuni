@@ -139,8 +139,8 @@ takesValues count type_ =
 
                 Constructor name ->
                     do
-                        { types } <- get
-                        case Dict.get name (Type.kinds types) |> Maybe.map (Kind.after count) of
+                        { declared } <- get
+                        case Dict.get name declared.kinds |> Maybe.map (Kind.after count) of
                             Just (Takes (Takes _ _) _) ->
                                 succeed False
 

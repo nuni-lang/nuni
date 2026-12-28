@@ -46,14 +46,14 @@ import Dict
 import Global exposing (Global)
 import Meaning exposing (Typed)
 import Meaning.Cover
+import Meaning.Declared exposing (Declared, none)
+import Meaning.Exposed exposing (Exposed)
 import Meaning.Infer
 import Meaning.Infer.Kinds
-import Meaning.Interface exposing (Interface)
 import Meaning.Library
 import Meaning.Limits
 import Meaning.Main
 import Meaning.Resolve
-import Meaning.Type as Type exposing (Types)
 import Problem exposing (Kind(..), Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
@@ -67,26 +67,26 @@ import Term.Specialize
 -- CHECKING
 
 
-{-| What became of each module, and the table that their types are in.
+{-| What became of each module, and all that they declare.
 -}
 type alias Report =
-    { modules : List ( Module, Outcome Checked ), types : Types }
+    { modules : List ( Module, Outcome Checked ), declared : Declared }
 
 
-{-| A module without mistakes: what others can know of it, and what it does.
+{-| A module without mistakes: what others can name of it, and what it does.
 -}
 type alias Checked =
-    { interface : Interface, program : Typed }
+    { exposed : Exposed, program : Typed }
 
 
 {-| -}
 check : Project -> Report
 check project =
     let
-        ( modules, types ) =
-            State.run (Type.declare Meaning.Library.kinds Type.none) (Project.Check.check one project)
+        ( modules, declared ) =
+            State.run { none | kinds = Meaning.Library.kinds } (Project.Check.check one project)
     in
-    { modules = modules, types = types }
+    { modules = modules, declared = declared }
 
 
 {-| One module, whose syntax and imports are right.
@@ -94,37 +94,31 @@ check project =
 Each part goes on where the one before it found a mistake, so that all are told at once. But an unknown type can seem to have values that are forgotten, so the types have to be right before we ask what is covered.
 
 -}
-one : Module -> List ( Import, Checked ) -> State Types (Result (List Problem) Checked)
+one : Module -> List ( Import, Checked ) -> State Declared (Result (List Problem) Checked)
 one { home, file } imports =
     State
         (\before ->
-            case Meaning.Library.interface home of
-                Just interface ->
-                    ( Ok { interface = interface, program = { unions = Dict.empty, groups = [] } }, before )
+            case Meaning.Library.exposedBy home of
+                Just exposed ->
+                    ( Ok { exposed = exposed, program = { unions = Dict.empty, classes = [], instances = [], groups = [] } }, before )
 
                 Nothing ->
                     let
                         resolved =
-                            Meaning.Resolve.resolve home (List.map (Tuple.mapSecond .interface) imports) file.tree
+                            Meaning.Resolve.resolve home before (List.map (Tuple.mapSecond .exposed) imports) file.tree
 
                         kinds =
                             Meaning.Infer.Kinds.check before resolved.program
 
-                        known =
-                            List.foldl (\( _, { interface } ) -> Dict.union interface.schemes) Dict.empty imports
-
-                        { program, types, problems } =
-                            Meaning.Infer.infer kinds.types known kinds.program
-
-                        schemes =
-                            List.concat program.groups |> List.map (\{ name, about } -> ( name, about )) |> Dict.fromList
+                        { program, declared, problems } =
+                            Meaning.Infer.infer kinds.declared kinds.program
                     in
                     ( do
                         without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ problems))
                         without (Meaning.Cover.check program)
                         without (Meaning.Main.check home program)
-                        Ok { interface = { exposed = resolved.exposed, schemes = schemes }, program = program }
-                    , types
+                        Ok { exposed = resolved.exposed, program = program }
+                    , declared
                     )
         )
 
@@ -197,6 +191,8 @@ stages start report =
         -- From here on it does not matter which module something is from.
         whole =
             { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Meaning.Library.unions checked
+            , classes = List.concatMap (Tuple.second >> .classes) checked
+            , instances = List.concatMap (Tuple.second >> .instances) checked
             , groups = List.concatMap (Tuple.second >> .groups) checked
             }
 
@@ -205,17 +201,20 @@ stages start report =
 
         -- The module can have been left out because of another.
         noStart =
-            List.filter (\( { home }, _ ) -> home == start.home) report.modules
-                |> List.map (\( module_, _ ) -> ( module_, [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `String`" } ] ))
+            at start.home { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `String`" }
+
+        at home problem =
+            List.filter (\( module_, _ ) -> module_.home == home) report.modules |> List.map (\( module_, _ ) -> ( module_, [ problem ] ))
     in
     case mistakes report ++ limits of
         [] ->
             if Meaning.Main.canStart start whole then
-                let
-                    term =
-                        Term.Specialize.specialize report.types start whole
-                in
-                Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+                case Term.Specialize.specialize report.declared start whole of
+                    Ok term ->
+                        Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+
+                    Err { home, span } ->
+                        Err (at home { kind = GrowingType, span = span, message = "This is used at a larger type each time, so there would be no end of types to compile it for" })
 
             else
                 Err noStart

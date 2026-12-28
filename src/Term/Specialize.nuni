@@ -25,32 +25,43 @@ import Graph
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
-import Meaning.Type as Type exposing (Type, Types)
+import Meaning.Declared exposing (Declared)
+import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive(..))
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layoutOf, made, named)
+import Term.Specialize.Copy exposing (Copy, Endless, Inside, Making, Meant(..), Node, chosen, concrete, demand, isInteger, layoutOf, made, named)
 
 
-{-| The program with all copies. `types` is the table its types are in, and the program begins with the definition of this name.
+{-| The program with all copies, or the place where they never end. `declared` has the table its types are in, and the program begins with the definition of this name.
 -}
-specialize : Types -> Global -> Typed -> Term.Program
-specialize types start { unions, groups } =
+specialize : Declared -> Global -> Typed -> Result Endless Term.Program
+specialize declared start { unions, groups } =
     let
-        program =
-            { unions = unions, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
+        inside =
+            { program = { unions = unions, instances = declared.instances, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
+            , home = start.home
+            , types = Dict.empty
+            , locals = Dict.empty
+            , line = Dict.empty
+            }
 
-        ( ( main, found ), _ ) =
-            State.run { names = Dict.empty, waiting = [], types = types, next = 0 }
+        ( ( main, found ), { endless } ) =
+            State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, endless = Nothing }
                 (do
-                    name <- demand program start []
-                    copies <- translateWaiting program []
+                    name <- demand inside { from = 0, to = 0 } start []
+                    copies <- translateWaiting inside []
                     succeed ( name, copies )
                 )
     in
-    { functions = List.filterMap functionOf found, values = inOrder found, main = main }
+    case endless of
+        Just place ->
+            Err place
+
+        Nothing ->
+            Ok { functions = List.filterMap functionOf found, values = inOrder found, main = main }
 
 
 {-| A definition that was translated.
@@ -60,21 +71,24 @@ type Made
     | Value Term.Value
 
 
-{-| Until no copy is waiting. To translate one can put others on the list.
+{-| Until no copy is waiting, or they never end. To translate one can put others on the list.
 -}
-translateWaiting : Known -> List Made -> State Making (List Made)
-translateWaiting program done =
+translateWaiting : Inside -> List Made -> State Making (List Made)
+translateWaiting outside done =
     do
-        { waiting } <- get
-        case waiting of
-            [] ->
+        { waiting, endless } <- get
+        case ( waiting, endless ) of
+            ( [], _ ) ->
                 succeed (List.reverse done)
 
-            next :: rest ->
+            ( _, Just _ ) ->
+                succeed []
+
+            ( next :: rest, Nothing ) ->
                 do
                     change (\making -> { making | waiting = rest, next = 0 })
-                    made <- translate program next
-                    translateWaiting program (made :: done)
+                    made <- translate outside next
+                    translateWaiting outside (made :: done)
 
 
 functionOf : Made -> Maybe Term.Function
@@ -124,11 +138,11 @@ inOrder found =
         |> List.filterMap valueOf
 
 
-translate : Known -> Copy -> State Making Made
-translate program { name, definition, at } =
+translate : Inside -> Copy -> State Making Made
+translate outside { name, definition, at, line } =
     let
         inside =
-            { program = program, types = Dict.fromList (List.map2 Tuple.pair definition.about.variables at), locals = Dict.empty }
+            { outside | home = definition.name.home, types = Dict.fromList (List.map2 Tuple.pair definition.about.variables at), line = line }
     in
     do
         result <- layoutOf inside definition.body
@@ -167,7 +181,7 @@ textOf (Pattern _ form) =
 -- EXPRESSIONS
 
 
-expression : Inside -> Expression Node Used Scheme -> State Making Term
+expression : Inside -> Expression Node Used (Scheme Type) -> State Making Term
 expression inside ((Expression _ form) as whole) =
     case form of
         Literal (Whole n) ->
@@ -210,8 +224,14 @@ expression inside ((Expression _ form) as whole) =
             impossible "a program with a mistake is not translated"
 
 
-use : Inside -> Expression Node Used Scheme -> Name -> List Type -> State Making Term
+use : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> State Making Term
 use inside whole name at =
+    let
+        readCopy =
+            do
+                ( found, held ) <- copyFor inside whole name at
+                succeed (Term.Read found held)
+    in
     case name of
         Here { number } ->
             case Dict.get number inside.locals of
@@ -226,10 +246,11 @@ use inside whole name at =
                 Nothing ->
                     impossible "a name within a definition is made before it is used"
 
-        Top global ->
-            do
-                ( found, held ) <- copyFor inside whole global at
-                succeed (Term.Read found held)
+        Top _ ->
+            readCopy
+
+        OfClass _ _ ->
+            readCopy
 
         _ ->
             call inside whole name at [] []
@@ -237,13 +258,20 @@ use inside whole name at =
 
 {-| `arguments` are those of the program, for their types, and `given` what became of them.
 -}
-call : Inside -> Expression Node Used Scheme -> Name -> List Type -> List Term -> List (Expression Node Used Scheme) -> State Making Term
+call : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
 call inside whole name at given arguments =
-    case name of
-        Top global ->
+    let
+        callCopy =
             do
-                ( found, held ) <- copyFor inside whole global at
+                ( found, held ) <- copyFor inside whole name at
                 succeed (Term.Call found held given)
+    in
+    case name of
+        Top _ ->
+            callCopy
+
+        OfClass _ _ ->
+            callCopy
 
         Make { union, tag } ->
             if isInteger union then
@@ -278,15 +306,21 @@ call inside whole name at given arguments =
             impossible "`Meaning.Limits` refuses functions within a definition"
 
 
-{-| The copy of a definition at these types, and how the result of the expression is held.
+{-| The copy of what this name is at these types, and how the result of the expression is held.
 -}
-copyFor : Inside -> Expression Node Used Scheme -> Global -> List Type -> State Making ( Term.Name, Layout )
-copyFor inside whole global at =
+copyFor : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> State Making ( Term.Name, Layout )
+copyFor inside ((Expression { span } _) as whole) name at =
     do
         types <- each (concrete inside) at
-        found <- demand inside.program global types
-        held <- layoutOf inside whole
-        succeed ( found, held )
+        case chosen inside name types of
+            Just ( global, own ) ->
+                do
+                    found <- demand inside span global own
+                    held <- layoutOf inside whole
+                    succeed ( found, held )
+
+            Nothing ->
+                impossible "`Meaning.Infer` has seen that there is an instance"
 
 
 {-| The definitions of a `let` one after the other, and then its body.
@@ -294,7 +328,7 @@ copyFor inside whole global at =
 A general value is translated again at each use, for the types it has there. It is computed here too, as even one that nobody uses can name a value of the module, and that has to be computed then. Its open types are `_` here.
 
 -}
-letIn : Inside -> List (Definition Local Node Used Scheme) -> Expression Node Used Scheme -> State Making Term
+letIn : Inside -> List (Definition Local Node Used (Scheme Type)) -> Expression Node Used (Scheme Type) -> State Making Term
 letIn inside definitions result =
     case definitions of
         [] ->
@@ -326,7 +360,7 @@ letIn inside definitions result =
 
 {-| The first of these branches whose patterns all match. Each branch is a `Join`, whose parameters are the names in its patterns.
 -}
-choose : Inside -> List ( List ( Term.Local, Pattern Node ), Expression Node Used Scheme ) -> State Making Term
+choose : Inside -> List ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making Term
 choose inside branches =
     do
         prepared <- each (prepare inside) branches
@@ -341,7 +375,7 @@ choose inside branches =
 
 {-| A branch as a row, its parameters, and its body.
 -}
-prepare : Inside -> ( List ( Term.Local, Pattern Node ), Expression Node Used Scheme ) -> State Making { row : Row, parameters : List Term.Local, body : Term }
+prepare : Inside -> ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making { row : Row, parameters : List Term.Local, body : Term }
 prepare inside ( wanted, body ) =
     let
         names =

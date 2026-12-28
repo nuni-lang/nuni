@@ -18,7 +18,6 @@ import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, fresh, qualified, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, bound, enter)
-import Meaning.Resolve.Type exposing (Known, annotated)
 import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -31,7 +30,7 @@ import Syntax.Word.Character exposing (isCapital)
 {-| An expression whose names have their meaning. Nothing is known of its type.
 -}
 type alias Named =
-    Expression Span Name (Maybe Annotation)
+    Expression Span Name (Maybe Signature)
 
 
 
@@ -40,14 +39,9 @@ type alias Named =
 
 {-| `f p = e`, where `e` can use what `p` names.
 -}
-definition : Known -> Scope -> Global -> Syntax.Definition -> State Naming (Definition Global Span Name (Maybe Annotation))
-definition known scope global written =
-    let
-        { name, parameters, body } =
-            written.equation
-    in
+definition : Scope -> Global -> Maybe Signature -> Syntax.Equation -> State Naming (Definition Global Span Name (Maybe Signature))
+definition scope global about { name, parameters, body } =
     do
-        about <- annotated known written
         taken <- each (pattern scope) parameters
         inside <- enter scope (List.concatMap bound taken)
         found <- expression inside body
@@ -251,7 +245,7 @@ branch scope ( wanted, body ) =
 
 {-| A name in an expression. One with a capital letter is a constructor, and the others are nearest within the definition.
 -}
-variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Annotation))
+variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Name (Maybe Signature))
 variable scope span home name =
     let
         isConstructor =

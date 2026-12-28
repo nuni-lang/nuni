@@ -1,0 +1,55 @@
+module Meaning.Exposed exposing (Exposed, KnownType, KnownClass, nothing, and)
+
+{-| What a module lets others name.
+
+This is all that an `import` brings. What the names stand for is true everywhere, whoever can name it, and so it is not here but in `Meaning.Declared`.
+
+@docs Exposed, KnownType, KnownClass, nothing, and
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning exposing (Constructed, Name)
+import Meaning.Operator exposing (Operator)
+
+
+{-| Names and what they mean. Types, classes, constructors and values are apart, as `type Shape = Shape Int` makes a type and a constructor of one name.
+-}
+type alias Exposed =
+    { types : Dict String KnownType
+    , classes : Dict String KnownClass
+    , constructors : Dict String Constructed
+    , values : Dict String Name
+    , operators : Dict String Operator
+    }
+
+
+{-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself.
+-}
+type alias KnownType =
+    { global : Global, parameters : Int, constructors : List String }
+
+
+{-| A class and the names of all its methods. If its module does not expose them, they are not among the values.
+-}
+type alias KnownClass =
+    { global : Global, methods : List String }
+
+
+{-| -}
+nothing : Exposed
+nothing =
+    { types = Dict.empty, classes = Dict.empty, constructors = Dict.empty, values = Dict.empty, operators = Dict.empty }
+
+
+{-| What is in one or the other.
+-}
+and : Exposed -> Exposed -> Exposed
+and one other =
+    { types = Dict.union one.types other.types
+    , classes = Dict.union one.classes other.classes
+    , constructors = Dict.union one.constructors other.constructors
+    , values = Dict.union one.values other.values
+    , operators = Dict.union one.operators other.operators
+    }

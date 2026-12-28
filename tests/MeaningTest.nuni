@@ -2,11 +2,12 @@ module MeaningTest exposing (levels, limits, operators, types)
 
 import Compile
 import Expect
+import Meaning exposing (schemeToString)
 import Meaning.Operator as Operator exposing (Tree(..))
 import Syntax exposing (Side(..))
 import Syntax.Operator exposing (strength)
 import Meaning.Scheme as Scheme
-import Meaning.Type as Type
+import Meaning.Declared as Declared
 import Meaning.Unify as Unify
 import Meaning.Unknown as Unknown
 import Problem exposing (Kind(..))
@@ -72,7 +73,7 @@ typesIn : ( Module, Outcome Compile.Checked ) -> List String
 typesIn ( _, outcome ) =
     case outcome of
         Accepted { program } ->
-            List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_)
+            List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about)
 
         _ ->
             []
@@ -120,7 +121,7 @@ levels : Test
 levels =
     test "an unknown that one from outside becomes is not general" <|
         \_ ->
-            State.run (Unknown.start Type.none [])
+            State.run (Unknown.start Declared.none [])
                 (do
                     outside <- Unknown.unknown
                     inside <- Unknown.deeper Unknown.unknown
@@ -142,7 +143,6 @@ limits =
             , ( "a constructor as a function", "type T = T Int\nf = T" )
             , ( "`==` of types with parts", "type T = T Int\nf = T 1 == T 2" )
             , ( "`==` of any type", "f x y = x == y" )
-            , ( "a definition at larger and larger types", "type P a = P a a\nf : a -> Int -> Int\nf a n = if n == 0 then 0 else g (P a a) (n - 1)\ng : a -> Int -> Int\ng a n = f a n" )
             , ( "a value that needs itself through a function", "f n = if n == 0 then 0 else v\nv = f 0" )
             , ( "a function in a `let`", "f x =\n  let\n    g y = y\n  in\n  g x" )
             , ( "a list", "f = [ 1 ]" )

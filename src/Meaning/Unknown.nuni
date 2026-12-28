@@ -1,6 +1,6 @@
 module Meaning.Unknown exposing
     ( Type(..), function, applied
-    , Learning, Learned, start, tell
+    , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
     , known, last, behind, opened, bind, levelOf, lower, within
     , settle, describe
@@ -20,7 +20,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # Learning
 
-@docs Learning, Learned, start, tell
+@docs Learning, Learned, Need, start, tell, need
 
 
 # Unknowns and variables
@@ -41,6 +41,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 import Global exposing (Global)
 import Impossible exposing (impossible)
+import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Shape(..), Types)
 import Problem exposing (Kind, Problem)
 import Set exposing (Set)
@@ -83,17 +84,23 @@ type alias Learning a =
     State Learned a
 
 
-{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. The last problem is the first.
+{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
 -}
 type alias Learned =
-    { cells : List Cell, level : Int, variables : Int, types : Types, problems : List Problem }
+    { cells : List Cell, level : Int, variables : Int, declared : Declared, types : Types, needs : List Need, problems : List Problem }
 
 
-{-| Nothing is known yet, but these types exist and these problems were found.
+{-| What is used here needs an instance of the class for this type. While the type is unknown, nobody can say whether there is one.
 -}
-start : Types -> List Problem -> Learned
-start types problems =
-    { cells = [], level = 0, variables = 0, types = types, problems = problems }
+type alias Need =
+    { span : Span, class : Global, type_ : Type }
+
+
+{-| Nothing is known yet, but all this was declared, and these problems were found.
+-}
+start : Declared -> List Problem -> Learned
+start declared problems =
+    { cells = [], level = 0, variables = 0, declared = declared, types = declared.types, needs = [], problems = problems }
 
 
 {-| Notes a problem, and goes on.
@@ -101,6 +108,13 @@ start types problems =
 tell : Kind -> Span -> String -> Learning ()
 tell kind span message =
     change (\learned -> { learned | problems = { kind = kind, span = span, message = message } :: learned.problems })
+
+
+{-| Notes that an instance is needed.
+-}
+need : Need -> Learning ()
+need new =
+    change (\learned -> { learned | needs = new :: learned.needs })
 
 
 {-| A new unknown.

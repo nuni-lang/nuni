@@ -1,8 +1,9 @@
 module Meaning exposing
     ( Program, Definition, Annotation(..), AnnotationForm(..), Union, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
-    , Resolved, Typed, Used, Scheme
-    , variablesOf, boolean, constructorsOf
+    , Signature, Constraint, Class, Method, Instance
+    , Resolved, Typed, Used, Scheme, Predicate, schemeToString
+    , variablesOf, replace, boolean, constructorsOf
     , walkDefinition, Steps, uses, needs
     )
 
@@ -17,7 +18,12 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, AnnotationForm, variablesOf, Union, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Union, Constructor, Constructed
+
+
+# Classes
+
+@docs Signature, Constraint, Class, Method, Instance
 
 
 # Expressions
@@ -27,7 +33,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # The two versions
 
-@docs Resolved, Typed, Used, Scheme
+@docs Resolved, Typed, Used, Scheme, Predicate, schemeToString
 
 
 # Constructors
@@ -42,17 +48,17 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 -}
 
 import Dict exposing (Dict)
-import Global exposing (Global)
-import Meaning.Type exposing (Type)
+import Global exposing (Global, Home)
+import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive, Relation)
 import Source exposing (Span)
 import State exposing (State, each, succeed)
 
 
-{-| The definitions are in groups: those of one need each other, and else only those of the groups before it.
+{-| The definitions are in groups: those of one need each other, and else only those of the groups before it. What classes and instances say of their methods comes last, each alone, as nobody can need it by its name (`Meaning.Class`).
 -}
 type alias Program note use about =
-    { unions : Dict Global Union, groups : List (List (Definition Global note use about)) }
+    { unions : Dict Global Union, classes : List Class, instances : List Instance, groups : List (List (Definition Global note use about)) }
 
 
 {-| One of a module, where the name is a `Global`, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
@@ -106,6 +112,27 @@ variablesOf annotation =
     add annotation []
 
 
+{-| A type with these in the place of its variables.
+-}
+replace : Dict String Annotation -> Annotation -> Annotation
+replace images ((Annotation span form) as annotation) =
+    case form of
+        Variable name ->
+            Dict.get name images |> Maybe.withDefault annotation
+
+        Applied function argument ->
+            Annotation span (Applied (replace images function) (replace images argument))
+
+        Arrow from to ->
+            Annotation span (Arrow (replace images from) (replace images to))
+
+        Named _ ->
+            annotation
+
+        Unclear ->
+            annotation
+
+
 {-| A type with its constructors, in the order in which they are declared.
 -}
 type alias Union =
@@ -121,6 +148,36 @@ type alias Constructor =
 -}
 type alias Constructed =
     { union : Union, constructor : Constructor, tag : Int }
+
+
+{-| The type of a definition as it is written, and what has to be so for the types in the place of its variables: `Describe a => a -> String`.
+-}
+type alias Signature =
+    { variables : List String, context : List Constraint, type_ : Annotation }
+
+
+{-| `Describe a`: the type `a` has an instance of the class.
+-}
+type alias Constraint =
+    { class : Global, variable : String, span : Span }
+
+
+{-| `class (Eq a) => Ord a where …`. `above` are the classes that a type has to be of first.
+-}
+type alias Class =
+    { name : Global, span : Span, variable : String, above : List Constraint, methods : List Method }
+
+
+{-| The signature is as it is written, so it does not speak of the class. `hasDefault` is whether the class says what the method does where an instance does not.
+-}
+type alias Method =
+    { name : String, span : Span, signature : Signature, hasDefault : Bool }
+
+
+{-| `instance Describe a => Describe (List a) where …`. `type_` is `List`, and `head` is `List a`. `methods` are those that it says something of.
+-}
+type alias Instance =
+    { home : Home, class : Global, type_ : Global, head : Annotation, span : Span, context : List Constraint, methods : List String }
 
 
 {-| -}
@@ -142,11 +199,12 @@ type Form note use about
     | Mistake
 
 
-{-| `Here` is a name within the definition, and `Top` one of the whole program. `Compared` is one of `==`, `<` and so on, which are for many types. Which function that is depends on the type it is used at.
+{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `Compared` is one of `==`, `<` and so on, which are for many types. Which function that is depends on the type it is used at.
 -}
 type Name
     = Here Local
     | Top Global
+    | OfClass Global String
     | Make Constructed
     | Primitive Primitive
     | Compared Relation
@@ -182,18 +240,45 @@ type Literal
 
 {-| -}
 type alias Resolved =
-    Program Span Name (Maybe Annotation)
+    Program Span Name (Maybe Signature)
 
 
 {-| -}
 type alias Typed =
-    Program { span : Span, type_ : Type } Used Scheme
+    Program { span : Span, type_ : Type } Used (Scheme Type)
 
 
-{-| A type that holds for all types in the place of these variables. Their numbers are unique within a definition of the module, so that a scheme of a `let` can speak of the variables around it too.
+{-| A type that holds for all types in the place of these variables that the context allows. The type is one that is known, or one that is still being found (`Meaning.Unknown`). Their numbers are unique within a definition of the module, so that a scheme of a `let` can speak of the variables around it too.
 -}
-type alias Scheme =
-    { variables : List Int, type_ : Type }
+type alias Scheme t =
+    { variables : List Int, context : List (Predicate t), type_ : t }
+
+
+{-| The type has an instance of the class.
+-}
+type alias Predicate t =
+    { class : Global, type_ : t }
+
+
+{-| As a person writes it above a definition: `Describe a => a -> String`.
+-}
+schemeToString : Scheme Type -> String
+schemeToString { context, type_ } =
+    let
+        predicate one =
+            one.class.name ++ " " ++ Type.toString one.type_
+    in
+    (case context of
+        [] ->
+            ""
+
+        [ one ] ->
+            predicate one ++ " => "
+
+        several ->
+            "(" ++ String.join ", " (List.map predicate several) ++ ") => "
+    )
+        ++ Type.toString type_
 
 
 {-| A name, and the types that the variables of its scheme have here, in that order: `Just 1` uses `Just` at `Int`.

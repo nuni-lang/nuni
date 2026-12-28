@@ -2,6 +2,7 @@ module TypeTest exposing (types)
 
 import Expect
 import Global
+import Meaning.Declared as Declared
 import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Unify exposing (Match(..), unify)
 import Meaning.Unknown as Unknown exposing (Learning, Type(..), applied, function, unknown)
@@ -48,7 +49,7 @@ matched make =
                 said <- Unknown.describe f
                 succeed ( match, said )
     in
-    State.run (Unknown.start Type.none []) steps |> Tuple.first
+    State.run (Unknown.start Declared.none []) steps |> Tuple.first
 
 
 types : Test
@@ -78,7 +79,7 @@ types =
                     all =
                         State.each settled [ result [ text, int ], function [ text ] int, result [ text, int ], function [ text ] int, on (Shaped Unasked) int ]
                 in
-                case State.run (Unknown.start Type.none []) all |> Tuple.first of
+                case State.run (Unknown.start Declared.none []) all |> Tuple.first of
                     [ one, other, again, once, last ] ->
                         Expect.equal ( True, True, False ) ( one == again, other == once, one == other || one == last )
 
@@ -88,7 +89,7 @@ types =
             \_ ->
                 let
                     said type_ =
-                        State.run (Unknown.start Type.none []) (Unknown.describe type_) |> Tuple.first
+                        State.run (Unknown.start Declared.none []) (Unknown.describe type_) |> Tuple.first
                 in
                 List.map said
                     [ result [ function [ int ] text, result [ int, int ] ]

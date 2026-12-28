@@ -8,7 +8,7 @@ module Meaning.Resolve.Scope exposing (Scope, enter, bound)
 
 import Dict exposing (Dict)
 import Meaning exposing (..)
-import Meaning.Interface exposing (Exposed)
+import Meaning.Exposed exposing (Exposed)
 import Meaning.Resolve.Import exposing (Imported)
 import Meaning.Resolve.Naming exposing (Naming, once, tell)
 import Problem exposing (Kind(..))

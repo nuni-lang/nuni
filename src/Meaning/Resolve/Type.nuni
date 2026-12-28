@@ -1,8 +1,8 @@
-module Meaning.Resolve.Type exposing (Known, union, annotated)
+module Meaning.Resolve.Type exposing (Known, union, partial, annotated, signature, longEnough, context, classNamed)
 
 {-| The types that a module declares, and those it writes above its definitions.
 
-@docs Known, union, annotated
+@docs Known, union, partial, annotated, signature, longEnough, context, classNamed
 
 -}
 
@@ -10,7 +10,7 @@ import Dict exposing (Dict)
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
-import Meaning.Interface exposing (KnownType)
+import Meaning.Exposed exposing (KnownClass, KnownType)
 import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
@@ -19,10 +19,10 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| The types of the module itself, and those it imports.
+{-| The types and the classes of the module itself, and those it imports.
 -}
 type alias Known =
-    { own : Dict String KnownType, imported : Imported }
+    { own : Dict String KnownType, classes : Dict String KnownClass, imported : Imported }
 
 
 {-| A type that the module declares.
@@ -62,6 +62,13 @@ union known global { name, parameters, constructors } =
 annotation : Known -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
 annotation known variables =
     inPlace known variables Complete
+
+
+{-| A type that can take others still, as in `instance Chain Maybe`.
+-}
+partial : Known -> Syntax.Type -> State Naming Annotation
+partial known =
+    inPlace known Nothing Partial
 
 
 {-| `Partial` is a place where a type can be that takes others still, such as the `Maybe` in `Holder Maybe`. Whether it has to be one is a question for `Meaning.Kind`.
@@ -161,32 +168,112 @@ wordAt { from } word =
 
 {-| The type above a definition, if there is one, and it has as many parameters as the definition.
 -}
-annotated : Known -> Syntax.Definition -> State Naming (Maybe Annotation)
+annotated : Known -> Syntax.Definition -> State Naming (Maybe Signature)
 annotated known written =
-    let
-        { name, parameters } =
-            written.equation
-    in
     case written.annotation of
         Nothing ->
             succeed Nothing
 
         Just { type_ } ->
             do
-                case type_.context of
-                    Just { span } ->
-                        tell NotYet span "I do not know classes yet"
+                found <- signature known type_
+                isLongEnough <- longEnough written.equation found
+                succeed
+                    (if isLongEnough then
+                        Just found
 
-                    Nothing ->
-                        succeed ()
-                found <- annotation known Nothing type_.type_
-                if allows (List.length parameters) found then
-                    succeed (Just found)
+                     else
+                        Nothing
+                    )
 
-                else
-                    do
-                        tell BadAnnotation name.span ("The type of `" ++ name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length parameters) ++ " it is defined with")
-                        succeed Nothing
+
+{-| A type with its context, as it is written. The context can only speak of variables that the type has.
+-}
+signature : Known -> Syntax.Qualified -> State Naming Signature
+signature known written =
+    do
+        type_ <- annotation known Nothing written.type_
+        found <- context known (variablesOf type_) written.context
+        succeed { variables = variablesOf type_, context = found, type_ = type_ }
+
+
+{-| Tells if a definition has more parameters than its type.
+-}
+longEnough : Syntax.Equation -> Signature -> State Naming Bool
+longEnough { name, parameters } { type_ } =
+    if allows (List.length parameters) type_ then
+        succeed True
+
+    else
+        do
+            tell BadAnnotation name.span ("The type of `" ++ name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length parameters) ++ " it is defined with")
+            succeed False
+
+
+{-| `(Eq a, Describe b) =>`, which can only speak of these variables. A constraint that is wrong is told and left out.
+-}
+context : Known -> List String -> Maybe Syntax.Context -> State Naming (List Constraint)
+context known variables written =
+    let
+        constraint { span, class, type_ } =
+            do
+                found <- classNamed known class
+                case ( variableIn type_, found ) of
+                    ( Just name, Just { global } ) ->
+                        if List.member name variables then
+                            succeed [ { class = global, variable = name, span = span } ]
+
+                        else
+                            do
+                                tell ConstraintOnType (Syntax.typeSpan type_) ("There is no `" ++ name ++ "` in what follows")
+                                succeed []
+
+                    ( Nothing, _ ) ->
+                        do
+                            tell ConstraintOnType (Syntax.typeSpan type_) "A context says something of variables, and this is none"
+                            succeed []
+
+                    ( Just _, Nothing ) ->
+                        succeed []
+    in
+    case written of
+        Nothing ->
+            succeed []
+
+        Just { constraints } ->
+            each constraint constraints |> State.map List.concat
+
+
+variableIn : Syntax.Type -> Maybe String
+variableIn (Syntax.Type _ form) =
+    case form of
+        Syntax.TypeVariable name [] ->
+            Just name
+
+        Syntax.ParenthesesType inner ->
+            variableIn inner
+
+        _ ->
+            Nothing
+
+
+{-| The class of this name, if there is one, or else that is told.
+-}
+classNamed : Known -> Syntax.ClassName -> State Naming (Maybe KnownClass)
+classNamed known { span, home, text } =
+    case meaning known.classes known.imported.classes home text of
+        Means class ->
+            succeed (Just class)
+
+        Unknown ->
+            do
+                tell (unknown UnknownClass known.imported home) span ("I cannot find a class `" ++ qualified home text ++ "`")
+                succeed Nothing
+
+        Ambiguous homes ->
+            do
+                tell AmbiguousName span (ambiguous home text homes)
+                succeed Nothing
 
 
 {-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.

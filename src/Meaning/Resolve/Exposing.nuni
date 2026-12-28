@@ -10,7 +10,8 @@ other names.
 -}
 
 import Dict
-import Meaning.Interface as Interface exposing (Exposed)
+import Meaning exposing (Name(..))
+import Meaning.Exposed as Exposed exposing (Exposed)
 import Meaning.Resolve.Naming exposing (Naming, tell)
 import Problem exposing (Kind(..))
 import Set exposing (Set)
@@ -46,14 +47,14 @@ select whose all written =
                 else
                     succeed ()
                 chosen <- each (entry whose all) entries
-                succeed (List.foldl Interface.and Interface.nothing chosen)
+                succeed (List.foldl Exposed.and Exposed.nothing chosen)
 
 
 entry : Whose -> Exposed -> Syntax.Exposed -> State Naming Exposed
 entry whose all written =
     let
         nothing =
-            Interface.nothing
+            Exposed.nothing
 
         missing name =
             do
@@ -79,6 +80,11 @@ entry whose all written =
     case written of
         Syntax.ExposedValue name ->
             case Dict.get name.text all.values of
+                Just (OfClass class _) ->
+                    do
+                        tell MethodAlone name.span ("`" ++ name.text ++ "` is a method. `" ++ class.name ++ "(..)` stands for the class with all of them")
+                        succeed nothing
+
                 Just value ->
                     succeed { nothing | values = Dict.singleton name.text value }
 
@@ -94,10 +100,30 @@ entry whose all written =
                     missing name
 
         Syntax.ExposedType name ->
-            typeWith (\_ -> []) name
+            case Dict.get name.text all.classes of
+                Just class ->
+                    succeed { nothing | classes = Dict.singleton name.text class }
+
+                Nothing ->
+                    typeWith (\_ -> []) name
 
         Syntax.ExposedUnion name ->
-            typeWith identity name
+            case Dict.get name.text all.classes of
+                Just class ->
+                    let
+                        methods =
+                            Dict.filter (\method _ -> List.member method class.methods) all.values
+                    in
+                    do
+                        if Dict.isEmpty methods && not (List.isEmpty class.methods) then
+                            tell ClosedClass { from = name.span.from, to = name.span.to + String.length "(..)" } ("The methods of `" ++ name.text ++ "` are not exposed by its module. `" ++ name.text ++ "` alone brings the class")
+
+                        else
+                            succeed ()
+                        succeed { nothing | classes = Dict.singleton name.text class, values = methods }
+
+                Nothing ->
+                    typeWith identity name
 
 
 {-| `exposing (Just)` is a mistake of its own, as somebody who writes that means `Maybe(..)`.

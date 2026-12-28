@@ -16,7 +16,7 @@ from pathlib import Path
 
 COMPILER = str(Path(sys.argv[1]).resolve())
 CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance"
-RIGHT = {"grammar": 32, "imports": 11, "layout": 7, "lex": 45, "main": 7, "names": 25, "patterns": 15, "types": 18}
+RIGHT = {"grammar": 32, "imports": 11, "layout": 7, "lex": 45, "main": 7, "names": 56, "patterns": 15, "types": 31}
 
 # Why this compiler is right all the same: `nuni/docs/compiler.md`, "What step 3 does differently".
 END = "what is missing is told where the text before it ends, and not at the start of what comes next"
@@ -28,6 +28,7 @@ ON_PURPOSE = {
     "grammar/expr-prefix-negation-cr.nuni": "a carriage return alone counts as nothing",
     "grammar/nesting-limit.nuni": "there is no limit",
     "grammar/header-exposes-dot-dot-operator.nuni": "the operator is underlined without its parentheses",
+    "names/instance.nuni": "it is only about names, and has an instance for a type of another kind",
     "grammar/type-context-one-in-parens.nuni": "all that stands in the parentheses is underlined",
 }
 

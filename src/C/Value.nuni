@@ -27,7 +27,7 @@ type alias Texts =
 -}
 global : Char -> Name -> String
 global kind { number, copyOf } =
-    "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" copyOf.home.name ++ "$" ++ copyOf.name
+    "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" (copyOf.home.name ++ "$" ++ copyOf.name)
 
 
 {-| -}

@@ -23,63 +23,108 @@ The rules of chapter 6 of the specification are above the code that follows them
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Meaning exposing (..)
-import Meaning.Type as Type exposing (Types)
+import Meaning.Class as Class
+import Meaning.Declared exposing (Declared)
+import Meaning.Type as Type
 import Meaning.Infer.Given as Given exposing (literalType, made, wrong)
+import Meaning.Infer.Needs as Needs exposing (Given)
 import Meaning.Infer.Open as Open
 import Meaning.Scheme as Scheme exposing (Scheme, generalize, instantiate, one)
 import Meaning.Unify exposing (Match(..), poison, unify)
-import Meaning.Unknown as Unknown exposing (Learning, Type(..), deeper, describe, tell, unknown)
+import Meaning.Unknown as Unknown exposing (Learning, Need, Type(..), deeper, describe, levelOf, tell, unknown, within)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
-import State exposing (each, succeed)
+import Set
+import State exposing (change, each, get, succeed)
 
 
-{-| The types of what has a name: for the names of the module, and for those within a definition, by their number.
+{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `given` is what the definitions around say of their variables.
 -}
 type alias Scope =
-    { tops : Dict Global Scheme, locals : Dict Int Scheme }
+    { tops : Dict Global Scheme, locals : Dict Int Scheme, given : Given }
 
 
 {-| A definition whose names have their meaning, and whose types are to be found.
 -}
 type alias Untyped name =
-    Definition name Span Name (Maybe Annotation)
+    Definition name Span Name (Maybe Signature)
 
 
-{-| The program with its types, the table that they are in, and the mistakes by their place in the file.
-
-The first argument is the table so far. It has to be one for all modules of a program, or the same number would be another type in another module. The second has the types of what is imported.
+{-| The program with its types, what is declared now with the types of its definitions, and the mistakes by their place in the file.
 
 If there are mistakes, the types are what could be found all the same.
 
 -}
-infer : Types -> Dict Global Meaning.Scheme -> Resolved -> { program : Typed, types : Types, problems : List Problem }
-infer known schemes { unions, groups } =
+infer : Declared -> Resolved -> { program : Typed, declared : Declared, problems : List Problem }
+infer before { unions, classes, instances, groups } =
     let
-        next members before =
+        next members done =
             let
                 ( ( found, scope ), learned ) =
-                    State.run (Unknown.start before.types before.problems) (topGroup before.scope members)
+                    State.run (Unknown.start { before | types = done.types } done.problems) (topGroup done.scope members)
             in
-            { scope = scope, types = learned.types, problems = learned.problems, groups = found :: before.groups }
+            { scope = scope, types = learned.types, problems = learned.problems, groups = found :: done.groups }
 
-        imported =
-            Dict.map (\_ { variables, type_ } -> { variables = variables, type_ = Settled type_ }) schemes
+        ( methods, start ) =
+            State.run (Unknown.start before []) (methodSchemes classes)
+
+        tops =
+            Dict.union (Dict.fromList methods) (Dict.map (\_ scheme -> openScheme scheme) before.schemes)
 
         all =
-            List.foldl next { scope = { tops = imported, locals = Dict.empty }, types = known, problems = [], groups = [] } groups
+            List.foldl next { scope = { tops = tops, locals = Dict.empty, given = Set.empty }, types = start.types, problems = [], groups = [] } groups
+
+        ( ofMethods, checked ) =
+            State.run (Unknown.start { before | types = all.types } all.problems)
+                (do
+                    _ <- each instanceAbove instances
+                    each (\( name, scheme ) -> Open.settledScheme scheme |> State.map (Tuple.pair name)) methods
+                )
+
+        found_ =
+            List.concat all.groups |> List.map (\{ name, about } -> ( name, about ))
     in
-    { program = { unions = unions, groups = List.reverse all.groups }
-    , types = all.types
-    , problems = List.reverse all.problems |> List.sortBy (\problem -> problem.span.from)
+    { program = { unions = unions, classes = classes, instances = instances, groups = List.reverse all.groups }
+    , declared = { before | types = checked.types, schemes = Dict.union (Dict.fromList (found_ ++ ofMethods)) before.schemes }
+    , problems = List.reverse checked.problems |> List.sortBy (\problem -> problem.span.from)
     }
+
+
+{-| The type of each method, as all who use it see it.
+-}
+methodSchemes : List Class -> Learning (List ( Global, Scheme ))
+methodSchemes classes =
+    List.concatMap (\class -> List.map (Tuple.pair class) class.methods) classes
+        |> each (\( class, method ) -> Given.promise (Class.signature class method) |> State.map (Tuple.pair (Class.valueOf class.name method.name)))
+
+
+{-| Who has an instance of `Ord` has one of `Eq`, if that is above it. So `Ord a` says `Eq a` too, and it can be relied on.
+-}
+instanceAbove : Instance -> Learning ()
+instanceAbove { class, head, span, context } =
+    do
+        { declared } <- get
+        promised <- Given.promise { variables = variablesOf head, context = context, type_ = head }
+        _ <-
+            each
+                (\above ->
+                    do
+                        left <- Needs.look (Needs.given declared promised.context) { span = span, class = above.class, type_ = promised.type_ }
+                        if List.isEmpty left then
+                            succeed ()
+
+                        else
+                            tell InstanceAbove span ("`" ++ above.class.name ++ "` is above `" ++ class.name ++ "`, so it needs an instance here too, and one that needs no more than this one")
+                )
+                (Dict.get class declared.classes |> Maybe.map .above |> Maybe.withDefault [])
+        succeed ()
 
 
 
 -- EXPRESSIONS
 
 
-expression : Scope -> Type -> Expression Span Name (Maybe Annotation) -> Learning Open.Expression
+expression : Scope -> Type -> Expression Span Name (Maybe Signature) -> Learning Open.Expression
 expression scope expected (Expression span form) =
     let
         found new =
@@ -92,12 +137,13 @@ expression scope expected (Expression span form) =
                 expect span expected (literalType literal)
                 found (Literal literal)
 
-        --  x : ∀a. t  in scope
-        -- ─────────────────────
-        --  x : t, with new a
+        --  x : ∀a. C a => t  in scope
+        -- ────────────────────────────
+        --  x : t, with new a, if  C a
         Use name ->
             do
-                { type_, at } <- nameType scope name
+                { type_, at, context } <- nameType scope name
+                _ <- each (\predicate -> Unknown.need { span = span, class = predicate.class, type_ = predicate.type_ }) context
                 expect span expected type_
                 found (Use { name = name, at = at })
 
@@ -149,7 +195,7 @@ expression scope expected (Expression span form) =
 
 {-| Takes the arguments one at a time, as a function does: this one has the type of the next parameter, and what is left is a function for the others. The result is what is left at the end.
 -}
-apply : Scope -> Span -> Type -> List (Expression Span Name (Maybe Annotation)) -> Learning ( List Open.Expression, Type )
+apply : Scope -> Span -> Type -> List (Expression Span Name (Maybe Signature)) -> Learning ( List Open.Expression, Type )
 apply scope span function arguments =
     case arguments of
         [] ->
@@ -170,7 +216,7 @@ spanOf (Expression span _) =
     span
 
 
-branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Annotation) ) -> Learning ( Open.Pattern, Open.Expression )
+branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Signature) ) -> Learning ( Open.Pattern, Open.Expression )
 branch scope asked expected ( wanted, body ) =
     do
         matched <- pattern asked wanted
@@ -178,13 +224,13 @@ branch scope asked expected ( wanted, body ) =
         succeed ( matched, rest )
 
 
-nameType : Scope -> Name -> Learning { type_ : Type, at : List Type }
+nameType : Scope -> Name -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
 nameType scope name =
     let
         relation =
             do
                 a <- unknown
-                succeed { type_ = Unknown.function [ a, a ] (Unknown.applied Global.bool []), at = [ a ] }
+                succeed { type_ = Unknown.function [ a, a ] (Unknown.applied Global.bool []), at = [ a ], context = [] }
     in
     case name of
         Here { number } ->
@@ -193,13 +239,16 @@ nameType scope name =
         Top global ->
             Dict.get global scope.tops |> Maybe.withDefault (one wrong) |> instantiate
 
+        OfClass class method ->
+            Dict.get (Class.valueOf class method) scope.tops |> Maybe.withDefault (one wrong) |> instantiate
+
         Make { union, constructor } ->
             do
                 { type_, arguments, fields } <- made union constructor
-                succeed { type_ = Unknown.function fields type_, at = arguments }
+                succeed { type_ = Unknown.function fields type_, at = arguments, context = [] }
 
         Primitive primitive ->
-            succeed { type_ = Given.primitiveType primitive, at = [] }
+            succeed { type_ = Given.primitiveType primitive, at = [], context = [] }
 
         Compared _ ->
             relation
@@ -319,32 +368,127 @@ group canBeGeneral add scope definitions =
         let
             withPromised =
                 addAll (List.map Tuple.first annotated) promised scope
-        ( types, bodies ) <-
-            deeper
-                (do
-                    expected <- each (\_ -> unknown) unannotated
-                    let
-                        inside =
-                            addAll unannotated (List.map one expected) withPromised
-                    found <- each (\( type_, member ) -> definition inside type_ member) (List.map2 Tuple.pair expected unannotated)
-                    succeed ( expected, found )
+        ( ( types, bodies ), waiting ) <-
+            needing scope.given
+                (deeper
+                    (do
+                        expected <- each (\_ -> unknown) unannotated
+                        let
+                            inside =
+                                addAll unannotated (List.map one expected) withPromised
+                        found <- each (\( type_, member ) -> definition inside type_ member) (List.map2 Tuple.pair expected unannotated)
+                        succeed ( expected, found )
+                    )
                 )
-        variables <- generalize (List.all canBeGeneral unannotated) types
+        { variables, context } <- general canBeGeneral unannotated types waiting
         let
             schemes =
-                List.map (\type_ -> { variables = variables, type_ = type_ }) types
+                List.map (\type_ -> { variables = variables, context = context, type_ = type_ }) types
 
             after =
                 addAll unannotated schemes withPromised
-        checked <-
-            each
-                (\( scheme, ( member, _ ) ) ->
-                    do
-                        found <- deeper (definition (add member.name (one scheme.type_) after) scheme.type_ member)
-                        succeed { found | about = scheme }
-                )
-                (List.map2 Tuple.pair promised annotated)
+        checked <- each (\( scheme, ( member, _ ) ) -> against scheme (add member.name (one scheme.type_) after) member) (List.map2 Tuple.pair promised annotated)
         succeed ( List.map2 (\scheme found -> { found | about = scheme }) schemes bodies ++ checked, after )
+
+
+{-| A definition that has to have this type, whatever the types of its variables are, and that can rely on its context.
+-}
+against : Scheme -> Scope -> Untyped name -> Learning (Open.Definition name)
+against scheme scope member =
+    do
+        { declared, level } <- get
+        let
+            relied =
+                Set.union (Needs.given declared scheme.context) scope.given
+        ( found, waiting ) <- needing relied (deeper (definition { scope | given = relied } scheme.type_ member))
+        _ <- decide level [] waiting
+        succeed { found | about = scheme }
+
+
+{-| What a group of definitions leaves open, as variables with their context. If they cannot be general, nothing is.
+
+A `let` without parameters has one value. If a type in it needs an instance, that value depends on which one it is, so it is of one type, that of the definition around it.
+
+-}
+general : (Untyped name -> Bool) -> List (Untyped name) -> List Type -> List Need -> Learning { variables : List Int, context : List (Predicate Type) }
+general canBeGeneral members types waiting =
+    let
+        isGeneral =
+            List.all canBeGeneral members
+    in
+    do
+        { level } <- get
+        open <- within types
+        if isGeneral then
+            do
+                ofThese <- decide level open waiting
+                variables <- generalize True types
+                succeed { variables = variables, context = List.map (\{ class, type_ } -> { class = class, type_ = type_ }) ofThese }
+
+        else
+            do
+                _ <- generalize False (types ++ List.map .type_ waiting)
+                _ <- each Unknown.need waiting
+                succeed { variables = [], context = [] }
+
+
+{-| Does these steps, and gives back what they need and nobody can say yet. What is known not to be there is told.
+-}
+needing : Given -> Learning a -> Learning ( a, List Need )
+needing relied steps =
+    do
+        { needs } <- get
+        change (\learned -> { learned | needs = [] })
+        a <- steps
+        found <- get
+        change (\learned -> { learned | needs = needs })
+        left <- each (Needs.look relied) (List.reverse found.needs) |> State.map List.concat
+        _ <- each Needs.tellLeft left
+        succeed ( a, List.filterMap Needs.waitingFor left )
+
+
+{-| What becomes of the needs of a definition when all is known of it. The unknowns are those in its type.
+
+  - If one speaks of an unknown from outside, it is for the definition around it to look again.
+  - If it speaks of one in the type, it becomes part of the context.
+  - And if of none of these, nothing will ever say which instance is meant. That is told once for each unknown.
+
+-}
+decide : Int -> List Int -> List Need -> Learning (List Need)
+decide level open waiting =
+    let
+        go told rest context =
+            case rest of
+                [] ->
+                    Needs.shortened (List.reverse context)
+
+                need :: others ->
+                    do
+                        ( head, isApplied ) <- Needs.headOf need.type_
+                        deep <- levelOf head
+                        if deep <= level then
+                            do
+                                Unknown.need need
+                                go told others context
+
+                        else if isApplied then
+                            do
+                                shown <- describe need.type_
+                                tell NoInstance need.span ("This needs an instance of `" ++ need.class.name ++ "` for `" ++ shown ++ "`, and nothing says what type that is. A type annotation can")
+                                go (Set.insert head told) others context
+
+                        else if List.member head open then
+                            go told others (need :: context)
+
+                        else if Set.member head told then
+                            go told others context
+
+                        else
+                            do
+                                tell AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here. A type annotation can")
+                                go (Set.insert head told) others context
+    in
+    go Set.empty waiting []
 
 
 --  p : a  gives  e : b
@@ -392,12 +536,19 @@ callsNothing (Expression _ form) =
 
 {-| Outside of all definitions of the module nothing is left to learn, so here the types get their final form.
 -}
-topGroup : Scope -> List (Untyped Global) -> Learning ( List (Definition Global { span : Span, type_ : Type.Type } Used Meaning.Scheme), Scope )
+topGroup : Scope -> List (Untyped Global) -> Learning ( List (Definition Global { span : Span, type_ : Type.Type } Used (Meaning.Scheme Type.Type)), Scope )
 topGroup scope definitions =
     do
         ( found, after ) <- group (\_ -> True) (\name scheme before -> { before | tops = Dict.insert name scheme before.tops }) scope definitions
         settled <- each (Open.settle (\name -> Dict.get name after.tops |> Maybe.map .variables |> Maybe.withDefault [])) found
         let
             tops =
-                List.foldl (\member -> Dict.insert member.name { variables = member.about.variables, type_ = Settled member.about.type_ }) after.tops settled
+                List.foldl (\member -> Dict.insert member.name (openScheme member.about)) after.tops settled
         succeed ( settled, { after | tops = tops } )
+
+
+{-| A scheme that is known, for who still looks for types.
+-}
+openScheme : Meaning.Scheme Type.Type -> Scheme
+openScheme { variables, context, type_ } =
+    { variables = variables, context = List.map (\predicate -> { class = predicate.class, type_ = Settled predicate.type_ }) context, type_ = Settled type_ }

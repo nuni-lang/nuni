@@ -25,6 +25,7 @@ If an unknown from further out becomes a type that has others in it, those are k
 -}
 
 import Dict exposing (Dict)
+import Meaning exposing (Predicate)
 import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Unknown exposing (Learned, Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
 import State exposing (State, change, each, get, succeed)
@@ -33,14 +34,14 @@ import State exposing (State, change, each, get, succeed)
 {-| A type that holds for all types in the place of these variables.
 -}
 type alias Scheme =
-    { variables : List Int, type_ : Type }
+    Meaning.Scheme Type
 
 
 {-| A scheme that has one type only.
 -}
 one : Type -> Scheme
 one type_ =
-    { variables = [], type_ = type_ }
+    { variables = [], context = [], type_ = type_ }
 
 
 {-| Makes variables of what is general in these types. The definitions of one group get the same variables, as each may have types of the others in its body.
@@ -71,22 +72,30 @@ generalize mayBeGeneral types =
                 succeed []
 
 
-{-| The type of a scheme with a new unknown for each variable, and these unknowns in the order of the variables.
+{-| The type of a scheme with a new unknown for each variable, these unknowns in the order of the variables, and what the context says of them.
 -}
-instantiate : Scheme -> Learning { type_ : Type, at : List Type }
+instantiate : Scheme -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
 instantiate scheme =
     if List.isEmpty scheme.variables then
-        succeed { type_ = scheme.type_, at = [] }
+        succeed { type_ = scheme.type_, at = [], context = scheme.context }
 
     else
         do
             at <- each (\_ -> unknown) scheme.variables
             before <- get
             let
-                ( type_, { learned } ) =
-                    State.run { learned = before, copies = Dict.empty } (replace (Dict.fromList (List.map2 Tuple.pair scheme.variables at)) scheme.type_)
+                images =
+                    Dict.fromList (List.map2 Tuple.pair scheme.variables at)
+
+                ( ( type_, context ), { learned } ) =
+                    State.run { learned = before, copies = Dict.empty }
+                        (do
+                            copy <- replace images scheme.type_
+                            needed <- each (\predicate -> replace images predicate.type_ |> State.map (\about -> { predicate | type_ = about })) scheme.context
+                            succeed ( copy, needed )
+                        )
             change (\_ -> learned)
-            succeed { type_ = type_, at = at }
+            succeed { type_ = type_, at = at, context = context }
 
 
 {-| A type with these in the place of its variables.

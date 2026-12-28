@@ -1,0 +1,34 @@
+module Meaning.Declared exposing (Declared, none)
+
+{-| What the modules of a program declare, as far as they were looked at.
+
+A name can be known in one module and not in another. What it stands for cannot: a type has one kind, a definition one type, and `Eq Int` one instance, wherever somebody asks. So this is one table for the whole program, which each module gets from the one before it and adds to.
+
+A module cannot find something here that it could not know of. It asks for what it can name, and all that such a thing leads to is in modules it depends on.
+
+@docs Declared, none
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning exposing (Class, Instance, Scheme)
+import Meaning.Kind exposing (Kind)
+import Meaning.Type as Type exposing (Type, Types)
+
+
+{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `instances` are found by their class and their type.
+-}
+type alias Declared =
+    { types : Types
+    , kinds : Dict Global Kind
+    , classes : Dict Global Class
+    , instances : Dict ( Global, Global ) Instance
+    , schemes : Dict Global (Scheme Type)
+    }
+
+
+{-| -}
+none : Declared
+none =
+    { types = Type.none, kinds = Dict.empty, classes = Dict.empty, instances = Dict.empty, schemes = Dict.empty }

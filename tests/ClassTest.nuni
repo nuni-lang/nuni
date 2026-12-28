@@ -1,0 +1,157 @@
+module ClassTest exposing (names, types, endless)
+
+{-| Type classes: what they are called, where instances are, and what a definition needs.
+-}
+
+import Compile
+import Expect exposing (Expectation)
+import Global exposing (mainOf)
+import Meaning exposing (schemeToString)
+import Problem exposing (Problem)
+import Project.Check exposing (Outcome(..))
+import Small
+import Test exposing (Test, describe, test)
+
+
+{-| A class and types to write the tests with.
+-}
+start : String
+start =
+    "class Show a where\n  show : a -> String\ntype T = T\ntype L a = N | C a (L a)\ninstance Show T where\n  show _ = \"t\"\ninstance Show a => Show (L a) where\n  show l = case l of\n    N -> \"\"\n    C a r -> show a ++ show r\n"
+
+
+{-| What is wrong with a program that begins so, as a code and the text there.
+-}
+wrong : List ( Int, String ) -> String -> (() -> Expectation)
+wrong expected text =
+    \_ ->
+        let
+            whole =
+                start ++ text
+        in
+        Compile.check (Small.alone whole)
+            |> Compile.mistakes
+            |> List.concatMap Tuple.second
+            |> List.map (\{ kind, span } -> ( Problem.code kind, String.slice span.from span.to whole ))
+            |> Expect.equal expected
+
+
+{-| What is wrong with the last of these modules, by its codes.
+-}
+last : List Int -> List ( String, String ) -> (() -> Expectation)
+last expected files =
+    \_ ->
+        (case List.last (Compile.check (Small.project (List.map (\( name, text ) -> ( name, "module " ++ name ++ " " ++ text )) files))).modules of
+            Just ( _, Accepted _ ) ->
+                []
+
+            Just ( _, Rejected problems ) ->
+                List.map (.kind >> Problem.code) problems
+
+            _ ->
+                [ -1 ]
+        )
+            |> Expect.equal expected
+
+
+names : Test
+names =
+    let
+        a =
+            ( "A", "exposing (..)\nclass Show a where\n  show : a -> String" )
+
+        closed =
+            ( "A", "exposing (Show, use)\nclass Show a where\n  show : a -> String\nuse : Show a => a -> String\nuse x = show x" )
+    in
+    describe "classes and instances of other modules"
+        [ test "an instance in the module of the type" <| last [] [ a, ( "M", "exposing (..)\nimport A exposing (..)\ntype T = T\ninstance Show T where\n  show _ = \"\"\nx = show T" ) ]
+        , test "in no other" <| last [ 3045 ] [ a, ( "B", "exposing (..)\ntype T = T" ), ( "M", "exposing (..)\nimport A exposing (..)\nimport B exposing (..)\ninstance Show T where\n  show _ = \"\"" ) ]
+        , test "nobody has to import it" <|
+            last [] [ a, ( "B", "exposing (..)\nimport A\ntype T = T\ninstance A.Show T where\n  show _ = \"\"" ), ( "C", "exposing (..)\nimport B\nt = B.T" ), ( "M", "exposing (..)\nimport A\nimport C\nx = A.show C.t" ) ]
+        , test "a class without its methods can still be used" <|
+            last [] [ closed, ( "M", "exposing (..)\nimport A exposing (Show)\nx : Show a => a -> String\nx a = A.use a" ) ]
+        , test "but has none to bring" <| last [ 3034 ] [ closed, ( "M", "exposing (..)\nimport A exposing (Show(..))\ny = 1" ) ]
+        , test "a method comes with its class" <| last [ 3040 ] [ a, ( "M", "exposing (..)\nimport A exposing (show)\ny = 1" ) ]
+        , test "there is no second one" <|
+            last [ 3046 ] [ ( "T", "exposing (..)\ntype T = T" ), ( "A", "exposing (..)\nimport T exposing (..)\nclass Show a where\n  show : a -> String\ninstance Show T where\n  show _ = \"\"\ninstance Show T where\n  show _ = \"\"" ) ]
+        ]
+
+
+types : Test
+types =
+    describe "what a definition needs"
+        [ test "nobody has to write a context" <| typesAre [ "f : Show a => a -> String" ] "f x = show x ++ show (C x N)"
+        , test "one that another says is not repeated" <| typesAre [ "f : Ord a => a -> String" ] "class Show a => Ord a where\n  low : a -> a\nf x = show (low x)"
+        , test "two variables" <| typesAre [ "f : (Show b, Show a) => a -> b -> String" ] "f x y = show y ++ show x"
+        , test "a context that says too little" <| wrong [ ( 4008, "show" ) ] "f : a -> String\nf x = show x"
+        , test "one that says enough by a class above" <| wrong [] "class Show a => Ord a where\n  low : a -> a\nf : Ord a => a -> String\nf x = show x"
+        , test "no instance" <| wrong [ ( 4007, "show" ) ] "type U = U\nf = show (C U N)"
+        , test "none for functions" <| wrong [ ( 4007, "show" ) ] "same x = x\nf = show same"
+        , test "nobody knows which" <| wrong [ ( 4009, "show" ) ] "f = show N"
+        , test "an instance needs one of the class above" <| wrong [ ( 4010, "Ord T2" ) ] "type T2 = T2\nclass Show a => Ord a where\n  low : a -> a\ninstance Ord T2 where\n  low x = x"
+        , test "and may not need more for it" <| wrong [ ( 4010, "Ord (L a)" ) ] "class Show a => Ord a where\n  low : a -> a\ninstance Ord (L a) where\n  low x = x"
+        , test "a method of an instance has the type it should" <| wrong [ ( 4001, "1" ) ] "type T2 = T2\ninstance Show T2 where\n  show _ = 1"
+        , test "names of an instance and a method can be the same" <|
+            wrong [] "class Two f where\n  two : f a -> b -> a -> b\ntype P b a = P b a\ninstance Two (P b) where\n  two (P _ _) x _ = x"
+        , test "a value in a `let` has one instance" <|
+            wrong [ ( 4001, "T" ) ] "f x =\n  let\n    g = low x\n  in\n  g\nclass Low a where\n  low : a -> a\ninstance Low Int where\n  low n = n\nh = f 1 == T"
+        ]
+
+
+{-| The types of the definitions after the start.
+-}
+typesAre : List String -> String -> (() -> Expectation)
+typesAre expected text =
+    \_ ->
+        List.concatMap
+            (\( _, outcome ) ->
+                case outcome of
+                    Accepted { program } ->
+                        List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about) |> List.filter (String.startsWith "f ")
+
+                    _ ->
+                        []
+            )
+            (Compile.check (Small.alone (start ++ text))).modules
+            |> Expect.equal expected
+
+
+{-| What is wrong when it is made into a program.
+-}
+made : String -> List Problem
+made text =
+    let
+        report =
+            Compile.check (Small.alone text)
+    in
+    case List.last report.modules of
+        Just ( { home }, _ ) ->
+            case Compile.compile (mainOf home) report of
+                Ok _ ->
+                    []
+
+                Err found ->
+                    List.concatMap Tuple.second found
+
+        Nothing ->
+            []
+
+
+endless : Test
+endless =
+    let
+        codes text =
+            made text |> List.map (.kind >> Problem.code)
+
+        withSize body =
+            "class Size a where\n  size : a -> Int\ntype L a = N | C a (L a)\ninstance Size Int where\n  size n = n\ninstance Size a => Size (L a) where\n  size l = case l of\n    N -> 0\n    C a r -> " ++ body ++ "\nmain = String.fromInt (size (C 1 N))"
+    in
+    describe "uses at larger and larger types"
+        [ test "in an instance" <| \_ -> codes (withSize "size (C r N)") |> Expect.equal [ 8005 ]
+        , test "in two ways at once" <| \_ -> codes (withSize "size (C r N) + size (C (C a N) N)") |> Expect.equal [ 8005 ]
+        , test "smaller ones are no such uses" <| \_ -> codes (withSize "size a + size r") |> Expect.equal []
+        , test "in a definition that says its type" <|
+            \_ -> codes "type L a = N | C a (L a)\nf : a -> Int -> Int\nf x n = if n == 0 then 0 else g (C x N) (n - 1)\ng : a -> Int -> Int\ng x n = f x n\nmain = String.fromInt (f 1 2)" |> Expect.equal [ 8005 ]
+        , test "nobody minds if the program does not use it" <|
+            \_ -> codes "type L a = N | C a (L a)\nf : a -> Int -> Int\nf x n = if n == 0 then 0 else g (C x N) (n - 1)\ng : a -> Int -> Int\ng x n = f x n\nmain = \"\"" |> Expect.equal []
+        ]

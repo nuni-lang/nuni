@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, parts, eachPart, Types, none, declare, kinds, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, eachPart, Types, none, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -17,7 +17,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
     case Type.shape type_ of
         Function from to -> …
 
-@docs Type, Shape, shape, applied, number, isClosed
+@docs Type, Shape, shape, applied, number, isClosed, depth
 
 
 # The parts of a shape
@@ -27,7 +27,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # Making types
 
-@docs Types, none, declare, kinds, make
+@docs Types, none, make
 
 
 # For messages
@@ -38,14 +38,13 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 import Dict exposing (Dict)
 import Global exposing (Global)
-import Meaning.Kind exposing (Kind)
 import State exposing (State, succeed)
 
 
 {-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
 -}
 type Type
-    = Type Int Bool (Shape Type)
+    = Type { number : Int, isClosed : Bool, depth : Int } (Shape Type)
 
 
 {-| What a type is on its outside. What its parts are is left open, as they are known in several ways: here they are types, `Meaning.Unknown` has some that are still being found, and the table below knows them by their numbers.
@@ -68,21 +67,28 @@ type Shape part
 
 {-| -}
 shape : Type -> Shape Type
-shape (Type _ _ outside) =
+shape (Type _ outside) =
     outside
 
 
 {-| -}
 number : Type -> Int
-number (Type n _ _) =
-    n
+number (Type about _) =
+    about.number
 
 
 {-| Whether it is only equal to itself, as nothing in it is a variable or mistaken.
 -}
 isClosed : Type -> Bool
-isClosed (Type _ closed _) =
-    closed
+isClosed (Type about _) =
+    about.isClosed
+
+
+{-| How many types deep it is: `Int` is 1, and `Maybe Int` is 2.
+-}
+depth : Type -> Int
+depth (Type about _) =
+    about.depth
 
 
 {-| A type that has a name, with all that it is applied to: `Result String Int` is `Result`, and `String` and `Int`.
@@ -158,30 +164,16 @@ eachPart step outside =
 -- MAKING TYPES
 
 
-{-| All types there are so far, and the kinds of those that were declared. As the parts of a type are made before it, their numbers say which they are.
+{-| All types there are so far. As the parts of a type are made before it, their numbers say which they are.
 -}
 type Types
-    = Types (Dict Global Kind) (Dict (Shape Int) Type)
+    = Types (Dict (Shape Int) Type)
 
 
 {-| -}
 none : Types
 none =
-    Types Dict.empty Dict.empty
-
-
-{-| These types are declared, and are of these kinds.
--}
-declare : Dict Global Kind -> Types -> Types
-declare new (Types known made) =
-    Types (Dict.union new known) made
-
-
-{-| Which types are declared.
--}
-kinds : Types -> Dict Global Kind
-kinds (Types known _) =
-    known
+    Types Dict.empty
 
 
 {-| The type of this shape.
@@ -189,21 +181,21 @@ kinds (Types known _) =
 make : Shape Type -> State Types Type
 make outside =
     State.State
-        (\(Types declared known) ->
+        (\(Types known) ->
             let
                 key =
                     State.run () (eachPart (number >> succeed) outside) |> Tuple.first
             in
             case Dict.get key known of
                 Just type_ ->
-                    ( type_, Types declared known )
+                    ( type_, Types known )
 
                 Nothing ->
                     let
                         type_ =
-                            Type (Dict.size known) (closes outside) outside
+                            Type { number = Dict.size known, isClosed = closes outside, depth = 1 + (List.map depth (parts outside) |> List.maximum |> Maybe.withDefault 0) } outside
                     in
-                    ( type_, Types declared (Dict.insert key type_ known) )
+                    ( type_, Types (Dict.insert key type_ known) )
         )
 
 
@@ -235,7 +227,7 @@ toString =
 
 
 written : Int -> Type -> String
-written depth type_ =
+written left type_ =
     case shape type_ of
         Mistaken ->
             "_"
@@ -258,37 +250,37 @@ written depth type_ =
 
         Function from to ->
             (if isFunction from then
-                inParentheses depth from
+                inParentheses left from
 
              else
-                written depth from
+                written left from
             )
                 ++ " -> "
-                ++ written depth to
+                ++ written left to
 
         Apply function argument ->
-            written depth function
+            written left function
                 ++ " "
                 ++
                     (case shape argument of
                         Apply _ _ ->
-                            inParentheses depth argument
+                            inParentheses left argument
 
                         Function _ _ ->
-                            inParentheses depth argument
+                            inParentheses left argument
 
                         _ ->
-                            written depth argument
+                            written left argument
                     )
 
 
 inParentheses : Int -> Type -> String
-inParentheses depth type_ =
-    if depth == 0 then
+inParentheses left type_ =
+    if left == 0 then
         "…"
 
     else
-        "(" ++ written (depth - 1) type_ ++ ")"
+        "(" ++ written (left - 1) type_ ++ ")"
 
 
 isFunction : Type -> Bool

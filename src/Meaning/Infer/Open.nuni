@@ -1,10 +1,10 @@
-module Meaning.Infer.Open exposing (Expression, Definition, Pattern, Note, Use, settle)
+module Meaning.Infer.Open exposing (Expression, Definition, Pattern, Note, Use, settle, settledScheme)
 
 {-| Trees whose types are still being found, and how they get their final types.
 
 While `Meaning.Infer` goes through a group of definitions, the notes in its tree have types with unknowns. When it is done with the group, nothing more can be learned of them, and `settle` puts in their place what was found.
 
-@docs Expression, Definition, Pattern, Note, Use, settle
+@docs Expression, Definition, Pattern, Note, Use, settle, settledScheme
 
 -}
 
@@ -49,18 +49,13 @@ type alias Use =
 Within its group, a definition is used before it is general, so such a use has no types yet. It is a use at the variables of the group.
 
 -}
-settle : (Global -> List Int) -> Definition name -> Learning (Meaning.Definition name { span : Span, type_ : Type.Type } Used Meaning.Scheme)
+settle : (Global -> List Int) -> Definition name -> Learning (Meaning.Definition name { span : Span, type_ : Type.Type } Used (Meaning.Scheme Type.Type))
 settle variablesOf =
     let
         note { span, type_ } =
             do
                 found <- Unknown.settle type_
                 succeed { span = span, type_ = found }
-
-        scheme { variables, type_ } =
-            do
-                found <- Unknown.settle type_
-                succeed { variables = variables, type_ = found }
 
         use { name, at } =
             do
@@ -75,4 +70,14 @@ settle variablesOf =
                         )
                 succeed { name = name, at = found }
     in
-    Meaning.walkDefinition { note = note, use = use, about = scheme }
+    Meaning.walkDefinition { note = note, use = use, about = settledScheme }
+
+
+{-| The scheme with the types that were found.
+-}
+settledScheme : Scheme -> Learning (Meaning.Scheme Type.Type)
+settledScheme { variables, context, type_ } =
+    do
+        found <- Unknown.settle type_
+        needed <- each (\predicate -> Unknown.settle predicate.type_ |> State.map (\about -> { class = predicate.class, type_ = about })) context
+        succeed { variables = variables, context = needed, type_ = found }

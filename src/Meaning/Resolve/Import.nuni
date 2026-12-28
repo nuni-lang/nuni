@@ -21,7 +21,7 @@ Of several that are equally near none is the right one. That is a mistake only w
 import Dict exposing (Dict)
 import Global exposing (Home)
 import Meaning exposing (Constructed, Name)
-import Meaning.Interface exposing (Exposed, Interface, KnownType)
+import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
 import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Naming exposing (Naming, qualified)
@@ -35,7 +35,7 @@ import Syntax
 {-| `ofLibrary` has the names under which modules of the library are known here.
 -}
 type alias Imported =
-    { types : Names KnownType, constructors : Names Constructed, values : Names Name, operators : Names Operator, ofLibrary : List String }
+    { types : Names KnownType, classes : Names KnownClass, constructors : Names Constructed, values : Names Name, operators : Names Operator, ofLibrary : List String }
 
 
 {-| What each name means that can be written, by what stands before the point and by the name itself. Nothing stands before a name alone.
@@ -99,7 +99,7 @@ ambiguous qualifier name homes =
 With `import Text as String`, the module says what `String` is, and then the library's is not to be found under this name, not even what `Text` lacks. Otherwise it would take a look into `Text` to know what `String.length` is.
 
 -}
-imported : List ( Import, Interface ) -> State Naming Imported
+imported : List ( Import, Exposed ) -> State Naming Imported
 imported imports =
     let
         qualifierOf { written } =
@@ -111,7 +111,7 @@ imported imports =
         isDisplaced use =
             use.isDefault && List.member (qualifierOf use) taken
 
-        bring ( use, { exposed } ) =
+        bring ( use, exposed ) =
             let
                 qualified =
                     if isDisplaced use then
@@ -131,7 +131,7 @@ imported imports =
     in
     do
         steps <- each bring imports
-        succeed (List.foldl (\step before -> step before) { types = none, constructors = none, values = none, operators = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
+        succeed (List.foldl (\step before -> step before) { types = none, classes = none, constructors = none, values = none, operators = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
 
 
 none : Names a
@@ -190,6 +190,7 @@ add nearness home qualifier exposed before =
     in
     { before
         | types = with exposed.types before.types
+        , classes = with exposed.classes before.classes
         , constructors = with exposed.constructors before.constructors
         , values = with exposed.values before.values
         , operators = with exposed.operators before.operators

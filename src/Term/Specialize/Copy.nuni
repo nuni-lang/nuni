@@ -1,5 +1,5 @@
 module Term.Specialize.Copy exposing
-    ( Making, Known, Copy, Node, demand
+    ( Making, Known, Copy, Line, Endless, Node, demand, chosen
     , Inside, Meant(..), concrete, made, layout, layoutOf, isInteger, named
     )
 
@@ -8,7 +8,7 @@ module Term.Specialize.Copy exposing
 
 # The copies of a program
 
-@docs Making, Known, Copy, Node, demand
+@docs Making, Known, Copy, Line, Endless, Node, demand, chosen
 
 
 # The types in a copy
@@ -18,9 +18,11 @@ module Term.Specialize.Copy exposing
 -}
 
 import Dict exposing (Dict)
-import Global exposing (Global)
+import Global exposing (Global, Home)
+import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
+import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
@@ -29,23 +31,35 @@ import Term exposing (fresh)
 
 {-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, and `waiting` those that are not translated yet.
 
-`next` is the number of the next name within a function.
+`next` is the number of the next name within a function, and `endless` says where copies were found that never end.
 
 -}
 type alias Making =
-    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int }
+    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int, endless : Maybe Endless }
+
+
+{-| The definitions that led to a copy, one using the next: how deep the types were that each had, and how often it had deeper ones than before.
+-}
+type alias Line =
+    Dict Global { depth : Int, grown : Int }
+
+
+{-| A use that needs another copy each time, in this module.
+-}
+type alias Endless =
+    { home : Home, span : Span }
 
 
 {-| A definition with a type for each of its variables.
 -}
 type alias Copy =
-    { name : Term.Name, definition : Definition Global Node Used Scheme, at : List Type }
+    { name : Term.Name, definition : Definition Global Node Used (Scheme Type), at : List Type, line : Line }
 
 
 {-| The program that we copy from.
 -}
 type alias Known =
-    { unions : Dict Global Union, definitions : Dict Global (Definition Global Node Used Scheme) }
+    { unions : Dict Global Union, instances : Dict ( Global, Global ) Instance, definitions : Dict Global (Definition Global Node Used (Scheme Type)) }
 
 
 {-| What is known of each expression.
@@ -55,47 +69,107 @@ type alias Node =
 
 
 {-| The name of a definition at these types. The first time, it is put on the list.
+
+If a definition uses itself at a larger type each time, as with `size (Pair a a)` in `size a`, there would be a copy for each of endlessly many types. Of types up to some depth there are only so many, so such a line gets deeper again and again, and no program that was written for a purpose does that so often. The last one on the
+list is translated first, which follows one line to its end and does not begin many.
+
 -}
-demand : Known -> Global -> List Type -> State Making Term.Name
-demand program global at =
+demand : Inside -> Span -> Global -> List Type -> State Making Term.Name
+demand inside span global at =
     let
         key =
             ( global, List.map Type.number at )
+
+        deep =
+            List.map Type.depth at |> List.maximum |> Maybe.withDefault 0
+
+        reached =
+            case Dict.get global inside.line of
+                Just before ->
+                    if deep > before.depth then
+                        { depth = deep, grown = before.grown + 1 }
+
+                    else
+                        before
+
+                Nothing ->
+                    { depth = deep, grown = 0 }
     in
     do
         { names } <- get
-        case ( Dict.get key names, Dict.get global program.definitions ) of
+        case ( Dict.get key names, Dict.get global inside.program.definitions ) of
             ( Just name, _ ) ->
                 succeed name
 
-            ( Nothing, found ) ->
+            ( Nothing, Just definition ) ->
                 let
                     name =
                         { number = Dict.size names, copyOf = global }
-
-                    new =
-                        Maybe.map (\definition -> [ { name = name, definition = definition, at = at } ]) found |> Maybe.withDefault []
                 in
                 do
-                    change (\making -> { making | names = Dict.insert key name names, waiting = making.waiting ++ new })
+                    change
+                        (\making ->
+                            { making
+                                | names = Dict.insert key name names
+                                , waiting = { name = name, definition = definition, at = at, line = Dict.insert global reached inside.line } :: making.waiting
+                                , endless =
+                                    if reached.grown > often then
+                                        Just { home = inside.home, span = span }
+
+                                    else
+                                        making.endless
+                            }
+                        )
                     succeed name
+
+            ( Nothing, Nothing ) ->
+                impossible "each name of a module is defined"
+
+
+often : Int
+often =
+    32
+
+
+{-| Which definition a name of the program is, and the types for its variables. For a method that is what the instance for its first type says, or else what the class says.
+-}
+chosen : Inside -> Name -> List Type -> Maybe ( Global, List Type )
+chosen { program } name at =
+    case ( name, at ) of
+        ( Top global, _ ) ->
+            Just ( global, at )
+
+        ( OfClass class method, first :: others ) ->
+            Type.applied first
+                |> Maybe.andThen (\( type_, arguments ) -> Dict.get ( class, type_ ) program.instances |> Maybe.map (Tuple.pair arguments))
+                |> Maybe.map
+                    (\( arguments, instance ) ->
+                        if List.member method instance.methods then
+                            ( Class.implementation instance method, arguments ++ others )
+
+                        else
+                            ( Class.valueOf class method, at )
+                    )
+
+        _ ->
+            Nothing
 
 
 
 -- THE TYPES IN A COPY
 
 
-{-| What does not change within a function: the types in the place of the variables, and what the names stand for.
+{-| What does not change within a function: its module, the types in the place of the variables, what the names stand for, and how we came here.
 -}
 type alias Inside =
-    { program : Known, types : Dict Int Type, locals : Dict Int Meant }
+    { program : Known, home : Home, types : Dict Int Type, locals : Dict Int Meant, line : Line }
 
 
 {-| A general value of a `let` calls nothing. So it can be wherever its name is, at the types it has there.
 -}
 type Meant
     = Held Term.Local
-    | General (Definition Local Node Used Scheme)
+    | General (Definition Local Node Used (Scheme Type))
 
 
 {-| A type of the definition with what its variables are in this copy.

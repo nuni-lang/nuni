@@ -66,6 +66,24 @@ type Kind
     | RedundantPattern
     | MissingBranches
     | UnsafePattern
+    | MethodAlone
+    | ClosedClass
+    | UnknownClass
+    | ConstraintOnType
+    | ClassVariable
+    | NoMethod
+    | MissingMethod
+    | MethodTwice
+    | BadInstance
+    | ForeignInstance
+    | SecondInstance
+    | ClassCycle
+    | NoInstance
+    | MissingContext
+    | AmbiguousType
+    | InstanceAbove
+    | BadDeriving
+    | GrowingType
     | BadMain
     | EndlessMain
     | NotYet
@@ -220,6 +238,60 @@ describe kind =
 
         UnsafePattern ->
             ( 5003, "UNSAFE PATTERN" )
+
+        MethodAlone ->
+            ( 3040, "METHOD ALONE" )
+
+        ClosedClass ->
+            ( 3034, "CLOSED CLASS" )
+
+        UnknownClass ->
+            ( 3037, "UNKNOWN NAME" )
+
+        ConstraintOnType ->
+            ( 3038, "BAD CONTEXT" )
+
+        ClassVariable ->
+            ( 3039, "BAD METHOD" )
+
+        NoMethod ->
+            ( 3041, "BAD INSTANCE" )
+
+        MissingMethod ->
+            ( 3042, "MISSING METHOD" )
+
+        MethodTwice ->
+            ( 3043, "NAME CLASH" )
+
+        BadInstance ->
+            ( 3044, "BAD INSTANCE" )
+
+        ForeignInstance ->
+            ( 3045, "BAD INSTANCE" )
+
+        SecondInstance ->
+            ( 3046, "SECOND INSTANCE" )
+
+        ClassCycle ->
+            ( 3047, "CYCLIC CLASS" )
+
+        NoInstance ->
+            ( 4007, "NO INSTANCE" )
+
+        MissingContext ->
+            ( 4008, "MISSING CONTEXT" )
+
+        AmbiguousType ->
+            ( 4009, "AMBIGUOUS TYPE" )
+
+        InstanceAbove ->
+            ( 4010, "MISSING INSTANCE" )
+
+        BadDeriving ->
+            ( 4012, "BAD DERIVING" )
+
+        GrowingType ->
+            ( 8005, "GROWING TYPE" )
 
         BadMain ->
             ( 6001, "BAD MAIN" )

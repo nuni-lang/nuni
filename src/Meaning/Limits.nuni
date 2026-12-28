@@ -11,6 +11,7 @@ They may rely on what is checked here, and so do not speak of it. When one of th
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Meaning exposing (..)
+import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Relation(..))
 import Problem exposing (Kind(..), Problem)
@@ -24,7 +25,7 @@ type alias Node =
 {-| How many parameters each definition has, and the types there are.
 -}
 type alias Known =
-    { parameters : Dict Global Int, unions : Dict Global Union }
+    { parameters : Dict Global Int, methods : Dict Global Int, unions : Dict Global Union }
 
 
 {-| What is not known in one module of this whole program.
@@ -36,10 +37,9 @@ check whole { groups } =
             List.concat groups
 
         known =
-            { unions = whole.unions, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
+            { unions = whole.unions, methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
     in
-    List.concatMap grows groups
-        ++ List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
+    List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
 
 
 notYet : Span -> String -> List Problem
@@ -97,6 +97,9 @@ takes known name =
 
         Top global ->
             Dict.get global known.parameters |> Maybe.withDefault 0
+
+        OfClass class method ->
+            Dict.get (Class.valueOf class method) known.methods |> Maybe.withDefault 0
 
         Make { constructor } ->
             List.length constructor.fields
@@ -161,32 +164,13 @@ comparison known span { name, at } =
             []
 
 
-{-| A definition with a type annotation can be used at another type in its own group. If that type has a part more each time, there would be a copy of the definition for each of endlessly many types. This can be so only if it is used at a type
-that has a variable somewhere within, and all of those are refused.
+{-| An instance is never for a type of functions, so a method takes as many arguments as its type has arrows.
 -}
-grows : List (Definition Global Node Used Scheme) -> List Problem
-grows group =
-    let
-        members =
-            List.map .name group
-
-        isGrowing { name, at } =
-            case name of
-                Top global ->
-                    List.member global members && List.any hasVariableWithin at
-
-                _ ->
-                    False
-    in
-    List.filter (\{ body } -> List.any isGrowing (Meaning.uses body)) group
-        |> List.concatMap (\{ span } -> notYet span "definitions that use each other at types made of their own")
-
-
-hasVariableWithin : Type -> Bool
-hasVariableWithin type_ =
-    case Type.shape type_ of
-        Type.Variable _ ->
-            False
+arrows : Annotation -> Int
+arrows (Annotation _ form) =
+    case form of
+        Arrow _ to ->
+            1 + arrows to
 
         _ ->
-            not (Type.isClosed type_)
+            0

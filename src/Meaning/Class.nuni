@@ -1,0 +1,75 @@
+module Meaning.Class exposing (valueOf, methodOf, implementation, signature, signatureIn)
+
+{-| What a class says about its methods.
+
+    class Describe a where
+        describe : a -> String
+
+    instance Describe a => Describe (List a) where
+        describe list =
+            …
+
+For everybody, `describe` has the type `Describe a => a -> String`. In this instance it has to be `Describe a => List a -> String`, so what the instance says is an ordinary definition with that annotation. It gets a name that nobody can write. What the class says itself, for instances that do not, is the definition of
+`describe`.
+
+@docs valueOf, methodOf, implementation, signature, signatureIn
+
+-}
+
+import Dict
+import Global exposing (Global)
+import Meaning exposing (..)
+
+
+{-| A method as one of the names of its module.
+-}
+valueOf : Global -> String -> Global
+valueOf class method =
+    { class | name = method }
+
+
+{-| -}
+methodOf : Class -> String -> Maybe Method
+methodOf { methods } name =
+    List.find (\method -> method.name == name) methods
+
+
+{-| The name of what an instance says of a method. No name in a program has a point in it.
+-}
+implementation : Instance -> String -> Global
+implementation { home, class, type_ } method =
+    { home = home, name = String.join "." [ method, class.home.name, class.name, type_.home.name, type_.name ] }
+
+
+{-| The type of a method for all who use it. The variable of the class is the first one, so that the first type of a use says which instance it is.
+-}
+signature : Class -> Method -> Signature
+signature class method =
+    { variables = class.variable :: method.signature.variables
+    , context = { class = class.name, variable = class.variable, span = method.span } :: method.signature.context
+    , type_ = method.signature.type_
+    }
+
+
+{-| The type of a method in an instance. First come the variables of the instance, and then those of the method, which get other names if the instance has such a variable too.
+-}
+signatureIn : Instance -> Class -> Method -> Signature
+signatureIn { head, context } class method =
+    let
+        given =
+            variablesOf head
+
+        renamed name =
+            if List.member name given then
+                renamed (name ++ "'")
+
+            else
+                name
+
+        images =
+            Dict.fromList (( class.variable, head ) :: List.map (\name -> ( name, Annotation method.span (Variable (renamed name)) )) method.signature.variables)
+    in
+    { variables = given ++ List.map renamed method.signature.variables
+    , context = context ++ List.map (\constraint -> { constraint | variable = renamed constraint.variable }) method.signature.context
+    , type_ = replace images method.signature.type_
+    }

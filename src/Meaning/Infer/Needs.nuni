@@ -1,0 +1,206 @@
+module Meaning.Infer.Needs exposing (Given, given, Left, look, tellLeft, waitingFor, headOf, shortened)
+
+{-| Looks for the instances that a definition needs.
+
+`describe x` needs an instance of `Describe` for the type of `x`. What is known of that type says where it comes from:
+
+    Color           an instance that is declared, or none
+    List Color      the same, and what that instance needs itself: Describe Color
+    a               what is written above the definition, `Describe a =>`, or a class below it
+    unknown         nobody can say yet
+
+Which instance it is does not matter here, but only that there is one. There is never a second one, so `Term.Specialize` can find it again when all types are known. (Philip Wadler and Stephen Blott, _How to make ad-hoc polymorphism less ad hoc_, 1989, and Mark P. Jones, _Typing Haskell in Haskell_, 1999.)
+
+@docs Given, given, Left, look, tellLeft, waitingFor, headOf, shortened
+
+-}
+
+import Dict
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Meaning exposing (Predicate, variablesOf)
+import Meaning.Declared exposing (Declared)
+import Meaning.Type as Type
+import Meaning.Unknown exposing (Learning, Need, Type(..), describe, known, opened, tell)
+import Problem exposing (Kind(..))
+import Set exposing (Set)
+import State exposing (each, get, succeed)
+
+
+{-| What a definition can rely on, as its signature says so: the classes and the numbers of the variables.
+-}
+type alias Given =
+    Set ( Global, Int )
+
+
+{-| All that follows from this context. Who has `Ord a` has `Eq a` as well, as `Eq` is above `Ord`.
+-}
+given : Declared -> List (Predicate Type) -> Given
+given declared context =
+    let
+        add class n before =
+            if Set.member ( class, n ) before then
+                before
+
+            else
+                Dict.get class declared.classes
+                    |> Maybe.map .above
+                    |> Maybe.withDefault []
+                    |> List.foldl (\above -> add above.class n) (Set.insert ( class, n ) before)
+    in
+    List.foldl
+        (\{ class, type_ } ->
+            case type_ of
+                Shaped (Type.Variable n) ->
+                    add class n
+
+                _ ->
+                    identity
+        )
+        Set.empty
+        context
+
+
+{-| What is left of a need: it waits for a type that is not known yet, or there is no instance, or the signature does not say that there is one.
+-}
+type Left
+    = Waiting Need
+    | Without Need
+    | Unsaid Need
+
+
+{-| Follows a need through the instances, until nothing is left of it or nobody can go on.
+-}
+look : Given -> Need -> Learning (List Left)
+look relied need =
+    do
+        spine <- applied need.type_ []
+        { declared } <- get
+        case spine of
+            ( Unknown _, _ ) ->
+                do
+                    type_ <- known need.type_
+                    succeed [ Waiting { need | type_ = type_ } ]
+
+            ( Shaped (Type.Variable n), [] ) ->
+                succeed
+                    (if Set.member ( need.class, n ) relied then
+                        []
+
+                     else
+                        [ Unsaid need ]
+                    )
+
+            ( Shaped (Type.Constructor name), arguments ) ->
+                case Dict.get ( need.class, name ) declared.instances of
+                    Just { head, context } ->
+                        let
+                            images =
+                                Dict.fromList (List.map2 Tuple.pair (variablesOf head) arguments)
+
+                            next constraint =
+                                Dict.get constraint.variable images |> Maybe.map (\type_ -> look relied { need | class = constraint.class, type_ = type_ }) |> Maybe.withDefault (succeed [])
+                        in
+                        each next context |> State.map List.concat
+
+                    Nothing ->
+                        succeed [ Without need ]
+
+            ( Shaped Type.Mistaken, _ ) ->
+                succeed []
+
+            _ ->
+                succeed [ Without need ]
+
+
+{-| A type and what it is applied to: `Result String Int` is `Result` with `String` and `Int`.
+-}
+applied : Type -> List Type -> Learning ( Type, List Type )
+applied type_ arguments =
+    do
+        outside <- known type_
+        let
+            shape =
+                case outside of
+                    Settled found ->
+                        Shaped (opened found)
+
+                    _ ->
+                        outside
+        case shape of
+            Shaped (Type.Apply function argument) ->
+                applied function (argument :: arguments)
+
+            _ ->
+                succeed ( shape, arguments )
+
+
+{-| The message for what cannot be there. One that waits is no mistake yet.
+-}
+tellLeft : Left -> Learning ()
+tellLeft left =
+    case left of
+        Waiting _ ->
+            succeed ()
+
+        Without { span, class, type_ } ->
+            do
+                shown <- describe type_
+                tell NoInstance span ("This needs an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and there is none")
+
+        Unsaid { span, class, type_ } ->
+            do
+                shown <- describe type_
+                tell MissingContext span ("This works only if there is an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and the type annotation does not say so")
+
+
+{-| -}
+waitingFor : Left -> Maybe Need
+waitingFor left =
+    case left of
+        Waiting need ->
+            Just need
+
+        _ ->
+            Nothing
+
+
+{-| The unknown that a need waits for, and whether it is applied to something: `f` for `f Int`.
+-}
+headOf : Type -> Learning ( Int, Bool )
+headOf type_ =
+    do
+        ( head, arguments ) <- applied type_ []
+        case head of
+            Unknown i ->
+                succeed ( i, not (List.isEmpty arguments) )
+
+            _ ->
+                impossible "only what waits for an unknown is asked for it"
+
+
+{-| Each need once, and none that follows from another: `Ord a` says `Eq a` as well.
+-}
+shortened : List Need -> Learning (List Need)
+shortened needs =
+    do
+        { declared } <- get
+        about <- each (.type_ >> headOf >> State.map Tuple.first) needs
+        let
+            all =
+                List.map2 (\{ class } n -> ( class, n )) needs about
+
+            -- What follows from others, without the class itself.
+            implied ( class, n ) =
+                Set.remove ( class, n ) (given declared [ { class = class, type_ = Shaped (Type.Variable n) } ])
+
+            fromOthers =
+                List.foldl (\one -> Set.union (implied one)) Set.empty all
+
+            keep ( need, key ) ( seen, kept ) =
+                if Set.member key seen then
+                    ( seen, kept )
+
+                else
+                    ( Set.insert key seen, need :: kept )
+        succeed (List.foldl keep ( fromOthers, [] ) (List.map2 Tuple.pair needs all) |> Tuple.second |> List.reverse)

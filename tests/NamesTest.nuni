@@ -6,7 +6,7 @@ module NamesTest exposing (names)
 import Compile
 import Expect exposing (Expectation)
 import Global exposing (mainOf)
-import Meaning.Type as Type
+import Meaning exposing (schemeToString)
 import Problem
 import Project.Check exposing (Outcome(..))
 import Small
@@ -29,7 +29,7 @@ last files =
     in
     case List.reverse (Compile.check (Small.project (List.map whole files))).modules of
         ( _, Accepted { program } ) :: _ ->
-            Ok (List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_))
+            Ok (List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about))
 
         ( _, Rejected problems ) :: _ ->
             Err (List.map (.kind >> Problem.code) problems)

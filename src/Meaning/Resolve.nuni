@@ -15,15 +15,18 @@ Afterwards no name has to be looked up again. The definitions are in groups, in 
 
 -}
 
-import Dict
+import Dict exposing (Dict)
 import Global exposing (Global, Home, mainOf)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
-import Meaning.Interface exposing (Exposed, Interface)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Declared exposing (Declared)
+import Meaning.Resolve.Class as Class
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Expression as Expression
 import Meaning.Resolve.Import exposing (Imported, imported)
 import Meaning.Resolve.Naming exposing (Naming, once, tell)
+import Meaning.Resolve.Scope exposing (Scope)
 import Meaning.Resolve.Type as Type
 import Problem exposing (Kind(..), Problem)
 import Project.Modules exposing (Import)
@@ -32,17 +35,17 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| What the names of a module mean, what of it others can name, and what is wrong with its names, by the place in the file.
+{-| What the names of a module mean, what of it others can name, and what is wrong with its names, by the place in the file. The second argument is what the modules before it declare.
 -}
-resolve : Home -> List ( Import, Interface ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem }
-resolve home imports written =
+resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem }
+resolve home declared imports written =
     let
         ( ( program, exposed ), { problems } ) =
             State.run { next = 0, problems = [] }
                 (do
                     notYet written
                     brought <- imported imports
-                    ( found, own ) <- inModule home brought written.declarations
+                    ( found, own ) <- inModule home declared brought written.declarations
                     given <-
                         case written.header of
                             Just header ->
@@ -66,12 +69,6 @@ notYet { infixes, declarations } =
                 Syntax.DeclareAlias _ ->
                     tell NotYet span "I do not know `type alias` yet"
 
-                Syntax.DeclareClass _ ->
-                    tell NotYet span "I do not know classes yet"
-
-                Syntax.DeclareInstance _ ->
-                    tell NotYet span "I do not know instances yet"
-
                 Syntax.DeclareUnion { deriving } ->
                     case deriving of
                         Just found ->
@@ -91,11 +88,14 @@ notYet { infixes, declarations } =
 
 {-| The definitions with their meaning, and all that the module could expose.
 -}
-inModule : Home -> Imported -> List Syntax.Declaration -> State Naming ( Resolved, Exposed )
-inModule home brought declarations =
+inModule : Home -> Declared -> Imported -> List Syntax.Declaration -> State Naming ( Resolved, Exposed )
+inModule home declared brought declarations =
     let
         written =
             List.filterMap unionOf declarations
+
+        classes =
+            List.filterMap classOf declarations
 
         defined =
             List.filterMap definitionOf declarations
@@ -106,15 +106,21 @@ inModule home brought declarations =
         typeOf { name, parameters, constructors } =
             ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) constructors } )
 
+        knownClass { name, methods } =
+            ( name.text, { global = global name, methods = List.map (.annotation >> .name >> .text) methods } )
+
+        methodsOf { name, methods } =
+            List.map (\{ annotation } -> ( annotation.name.text, OfClass (global name) annotation.name.text )) methods
+
         known =
-            { own = Dict.fromList (List.map typeOf written), imported = brought }
+            { own = Dict.fromList (List.map typeOf written), classes = Dict.fromList (List.map knownClass classes), imported = brought }
 
         -- `List` is there without being defined, so it is not among what the module can expose.
         withBuiltIn =
             { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [] } known.own }
     in
     do
-        once DuplicateType "type" (List.map .name written)
+        once DuplicateType "type" (List.map .name written ++ List.map .name classes |> List.sortBy (\{ span } -> span.from))
         _ <-
             each
                 (\{ name } ->
@@ -126,21 +132,87 @@ inModule home brought declarations =
                 )
                 written
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
-        once NameClash "value" (List.map (.equation >> .name) defined)
+        once NameClash "value" (List.map (.equation >> .name) defined ++ List.concatMap (.methods >> List.map (.annotation >> .name)) classes)
         unions <- each (\one -> Type.union withBuiltIn (global one.name) one) written
+        foundClasses <- each (\one -> Class.class withBuiltIn (global one.name) one) classes
+        newClasses <- Class.withoutCycles foundClasses
         let
             own =
                 { types = known.own
+                , classes = known.classes
                 , constructors = Dict.fromList (List.concatMap constructorsOf unions)
-                , values = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined)
+                , values = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined ++ List.concatMap methodsOf classes)
                 , operators = Dict.empty
                 }
-        definitions <- each (\one -> Expression.definition withBuiltIn { own = own, imported = brought, locals = Dict.empty } (global one.equation.name) one) defined
+
+            scope =
+                { own = own, imported = brought, locals = Dict.empty }
+
+            allClasses =
+                Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newClasses)) declared.classes
+        definitions <-
+            each
+                (\one ->
+                    do
+                        about <- Type.annotated withBuiltIn one
+                        Expression.definition scope (global one.equation.name) about one.equation
+                )
+                defined
+        defaults <- each (\equation -> Expression.definition scope (global equation.name) Nothing equation) (List.concatMap (.methods >> List.filterMap .default) classes)
+        made <- instances withBuiltIn scope { home = home, classes = allClasses, there = Dict.map (\_ _ -> ()) declared.instances } (List.filterMap instanceOf declarations)
         let
             groups =
                 Graph.groups .name (needs identity) definitions
         cycles home definitions groups
-        succeed ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions), groups = List.map Graph.members groups }, own )
+        succeed
+            ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions)
+              , classes = newClasses
+              , instances = List.map .instance made
+              , groups = List.map Graph.members groups ++ List.map (\one -> [ one ]) (defaults ++ List.concatMap .definitions made)
+              }
+            , own
+            )
+
+
+{-| The instances one after the other, as each can be the second of its class and its type.
+-}
+instances : Type.Known -> Scope -> { home : Home, classes : Dict Global Class, there : Dict ( Global, Global ) () } -> List Syntax.Instance -> State Naming (List { instance : Instance, definitions : List (Definition Global Span Name (Maybe Signature)) })
+instances known scope context written =
+    case written of
+        [] ->
+            succeed []
+
+        first :: others ->
+            do
+                found <- Class.instance known scope context first
+                case found of
+                    Just one ->
+                        do
+                            rest <- instances known scope { context | there = Dict.insert ( one.instance.class, one.instance.type_ ) () context.there } others
+                            succeed (one :: rest)
+
+                    Nothing ->
+                        instances known scope context others
+
+
+classOf : Syntax.Declaration -> Maybe Syntax.Class
+classOf { form } =
+    case form of
+        Syntax.DeclareClass declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+instanceOf : Syntax.Declaration -> Maybe Syntax.Instance
+instanceOf { form } =
+    case form of
+        Syntax.DeclareInstance declared ->
+            Just declared
+
+        _ ->
+            Nothing
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union
