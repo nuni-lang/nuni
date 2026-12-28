@@ -140,16 +140,18 @@ built suite mode paths use =
                     ( whole, _ ) =
                         Compile.checkAfter earlier (Suite.runner suite shown project)
                 in
-                Command.Own.within (Path.join ".nuni" root) <|
-                    \own ->
-                        let
-                            program =
-                                Path.toString (Path.join suite.program own)
-                        in
-                        do
-                            Command.Build.make known mode (Just (Command.Build.objectsFor root suite.program)) (Suite.start suite project) whole program
-                            started <- Command.Environment.starting root program
-                            use started
+                do
+                    made <- Command.Build.compiled (Suite.start suite project) whole
+                    Command.Own.within (Path.join ".nuni" root) <|
+                        \own ->
+                            let
+                                program =
+                                    Path.toString (Path.join suite.program own)
+                            in
+                            do
+                                Command.Build.make known mode (Just (Command.Build.objectsFor root suite.program)) made program
+                                started <- Command.Environment.starting root program
+                                use started
 
             ( [], _, _ ) ->
                 Task.fail (String.join "\n" (List.map (\{ home, name } -> "`" ++ home.name ++ "` does not expose its " ++ suite.what ++ " `" ++ name ++ "`, so it would never run.") hidden))

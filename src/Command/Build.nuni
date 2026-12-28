@@ -1,4 +1,4 @@
-module Command.Build exposing (build, input, run, forProgram, make, objectsFor, translate)
+module Command.Build exposing (build, input, run, forProgram, compiled, make, objectsFor, translate)
 
 {-| Makes a program of a project, or of a file that is one by itself, and perhaps runs it.
 
@@ -10,7 +10,7 @@ module Command.Build exposing (build, input, run, forProgram, make, objectsFor, 
 
 A program without `--release` does the same, and is made in less time. `--checked` is for our own tests: such a program watches its memory.
 
-@docs build, input, run, forProgram, make, objectsFor, translate
+@docs build, input, run, forProgram, compiled, make, objectsFor, translate
 
 -}
 
@@ -139,13 +139,15 @@ built known mode { project, start, directory, isAlone } asked =
             Maybe.map Path.from asked |> Maybe.withDefault (Path.join start.home.name kept)
     in
     do
-        when (asked == Nothing) (File.makeDirectory kept |> Task.mapError File.errorToString)
         mayWrite out
+        -- Mistakes end us, and then nothing may be left of what was begun.
+        program <- compiled start (Compile.check project)
+        when (asked == Nothing) (File.makeDirectory kept |> Task.mapError File.errorToString)
         Command.Own.within (Path.parent out) <|
             \own ->
                 do
                     let new = Path.join "program" own
-                    make known mode (if isAlone then Nothing else Just (objectsFor directory start.home.name)) start (Compile.check project) (Path.toString new)
+                    make known mode (if isAlone then Nothing else Just (objectsFor directory start.home.name)) program (Path.toString new)
                     File.rename { from = new, to = out } |> Task.mapError File.errorToString
         Task.succeed out
 
@@ -189,12 +191,11 @@ mayWrite out =
                             Task.fail (Path.toString out ++ " is there already, and is no program")
 
 
-{-| Makes the program of a project that was checked, which begins with this definition. The objects of a large one are kept for the next time in the first directory, if there is one.
+{-| Makes a program that is compiled. The objects of a large one are kept for the next time in the first directory, if there is one.
 -}
-make : Places -> Mode -> Maybe Path -> Global -> Report -> String -> Task String ()
-make known mode keep start report out =
+make : Places -> Mode -> Maybe Path -> Block.Program Block.Counted -> String -> Task String ()
+make known mode keep program out =
     do
-        program <- compiled start report
         let
             parts =
                 C.partsOf program
@@ -233,6 +234,8 @@ write path text =
     File.write (Path.from path) text |> Task.mapError File.errorToString
 
 
+{-| The program that begins with this definition, or the end of ours with the mistakes in it.
+-}
 compiled : Global -> Report -> Task String (Block.Program Block.Counted)
 compiled start report =
     case Compile.compile start report of
