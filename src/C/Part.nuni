@@ -85,8 +85,8 @@ named program =
         alike =
             List.foldl (\{ outside } -> Dict.update outside (Maybe.withDefault 0 >> (+) 1 >> Just)) Dict.empty all
 
-        ( unique, others ) =
-            List.partition (\{ outside } -> Dict.get outside alike == Just 1) all
+        others =
+            List.filter (\{ outside } -> Dict.get outside alike /= Just 1) all
 
         outsides =
             List.map (\{ number, outside } -> ( number, outside )) all |> Dict.fromList
@@ -110,9 +110,8 @@ named program =
         wanted { number, outside } =
             ( number, Dict.get number hashed |> Maybe.withDefault outside )
 
-        -- Whoever is the only one of its kind comes first, so that no other can take its number.
         numbers =
-            State.run Dict.empty (each numbered (List.map wanted (unique ++ others))) |> Tuple.first |> Dict.fromList
+            State.run Dict.empty (each numbered (List.map wanted all)) |> Tuple.first |> Dict.fromList
 
         new name =
             { name | number = Dict.get name.number numbers |> Maybe.withDefault name.number }
