@@ -22,7 +22,7 @@ definitions left scope done =
 
     else
         do
-            i <- below 10
+            i <- below 11
             ( source, more ) <-
                 if i == 0 then
                     plainFunction scope
@@ -38,6 +38,9 @@ definitions left scope done =
 
                 else if i == 9 then
                     choosingFunction scope
+
+                else if i == 10 then
+                    changing scope
 
                 else if i < 4 then
                     overList scope
@@ -166,6 +169,50 @@ gathering scope =
         succeed
             ( define name [ ( items, Lists kind ), ( sum, gives ) ] gives (branches items [ ( "[]", sum ), ( first ++ " :: " ++ rest, next ) ])
             , [ { written = name, takes = [ Lists kind, gives ], gives = gives, old = [] } ]
+            )
+
+
+{-| A loop that changes some elements of a list by their places. It can be done in the list itself if nobody else has it, and must not if somebody does.
+-}
+changing : Scope -> Random ( String, List Callable )
+changing scope =
+    do
+        name <- fresh "change"
+        n <- fresh "n"
+        items <- fresh "list"
+        other <- fresh "kept"
+        x <- fresh "x"
+        kind <- plain 1
+        isKept <- often 40
+        let
+            inside =
+                { values = [ ( n, Whole ), ( x, kind ), ( x, kind ), ( items, Lists kind ) ] ++ scope.values, functions = [] }
+
+            place =
+                "(modBy (List.length " ++ items ++ ") " ++ n ++ ")"
+        value <- expression 2 inside kind
+        fresh_ <- expression 1 { inside | values = List.filter (\( one, _ ) -> one /= x) inside.values } kind
+        i <- below 3
+        let
+            changed =
+                if i == 0 then
+                    "List.set " ++ place ++ " " ++ parens fresh_ ++ " " ++ items
+
+                else if i == 1 then
+                    "List.update " ++ place ++ " (\\" ++ x ++ " -> " ++ flow value ++ ") " ++ items
+
+                else
+                    "List.push " ++ parens fresh_ ++ " (List.drop 1 " ++ items ++ ")"
+
+            next =
+                if isKept then
+                    letting other changed (name ++ " (" ++ n ++ " - 1) " ++ other ++ " ++ List.take 1 " ++ items)
+
+                else
+                    name ++ " (" ++ n ++ " - 1) " ++ parens changed
+        succeed
+            ( define name [ ( n, Whole ), ( items, Lists kind ) ] (Lists kind) (choice (n ++ " <= 0 || List.isEmpty " ++ items) items next)
+            , [ { written = name ++ " 4", takes = [ Lists kind ], gives = Lists kind, old = [] } ]
             )
 
 

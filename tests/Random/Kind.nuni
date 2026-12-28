@@ -138,7 +138,7 @@ isSized kind =
 any : Int -> Random Kind
 any depth =
     do
-        n <- below 14
+        n <- below 16
         one <- plain (depth - 1)
         if n == 0 then
             State.map (Function one) (plain (depth - 1))
@@ -150,6 +150,26 @@ any depth =
             do
                 other <- plain (depth - 1)
                 State.map (\last -> Function one (Function other last)) (plain (depth - 1))
+
+        else if n < 5 then
+            do
+                -- Functions within something else, where nobody knows which they are.
+                function <- State.map (Function one) (plain 0)
+                other <- plain 0
+                i <- below 4
+                succeed
+                    (if i == 0 then
+                        Lists function
+
+                     else if i == 1 then
+                        Perhaps function
+
+                     else if i == 2 then
+                        Box function
+
+                     else
+                        Pair other function
+                    )
 
         else
             plain depth

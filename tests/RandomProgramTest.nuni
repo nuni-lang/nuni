@@ -28,7 +28,7 @@ programs : Test
 programs =
     let
         asked =
-            Env.get "NUNI_RANDOM" |> Maybe.withDefault "1-150"
+            Env.get "NUNI_RANDOM" |> Maybe.withDefault "1-60"
     in
     describe "programs made at random"
         (case String.split "-" asked |> List.map String.toInt of

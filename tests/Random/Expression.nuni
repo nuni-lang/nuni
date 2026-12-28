@@ -83,7 +83,15 @@ general depth scope kind =
                 -- Whoever computes this at another time, twice or never is found out.
                 label <- fresh "says"
                 value <- smaller kind
-                succeed ("Debug.log \"" ++ label ++ "\" " ++ parens value)
+                succeed
+                    (case kind of
+                        -- A `Dict` is shown in an order that nobody has promised.
+                        Table _ ->
+                            value
+
+                        _ ->
+                            "Debug.log \"" ++ label ++ "\" " ++ parens value
+                    )
 
         else if i >= 20 then
             do
@@ -121,7 +129,7 @@ general depth scope kind =
 
         else if i < 7 then
             do
-                other <- plain 1
+                other <- any 1
                 case List.find (\one -> one.gives == kind) scope.functions of
                     Just _ ->
                         called depth scope kind
@@ -131,14 +139,14 @@ general depth scope kind =
 
         else if i < 11 then
             do
-                other <- plain 1
+                other <- any 1
                 choosing expression depth scope other kind
 
         else if i < 12 then
             do
                 a <- fresh "v"
                 b <- fresh "v"
-                one <- plain 1
+                one <- any 1
                 other <- plain 1
                 value <- smaller (Pair one other)
                 body <- within [ ( a, one ), ( b, other ) ] kind
@@ -155,7 +163,7 @@ general depth scope kind =
 
         else if i < 16 then
             do
-                other <- plain 1
+                other <- any 1
                 function <- smaller (Function other kind)
                 value <- smaller other
                 isPiped <- often 50
