@@ -10,7 +10,7 @@ import Dict
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, find, unknown)
 import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..), advised, problem)
@@ -62,7 +62,8 @@ pattern scope (Syntax.Pattern span form) =
         Syntax.Construct home name parts ->
             do
                 inner <- each (pattern scope) parts
-                case meaning scope.own.constructors scope.imported.constructors home name of
+                means <- find scope.own.constructors scope.imported.constructors home name
+                case means of
                     Means (Make constructed) ->
                         let
                             wanted =

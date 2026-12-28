@@ -1,6 +1,6 @@
 module Command.Check exposing (run, refuse, stop)
 
-{-| Tells what is wrong with a project, or with a file that is a program by itself.
+{-| Tells what is wrong with a project, or with a file that is a program by itself, and what it imports for nothing. The latter it can remove.
 
 @docs run, refuse, stop
 
@@ -10,6 +10,8 @@ import Command.Places exposing (places)
 import Command.Project
 import Compile
 import Console
+import File
+import Meaning.Resolve.Unused exposing (Edit, Unused, canGo, without)
 import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
@@ -19,17 +21,60 @@ import Task exposing (Task)
 
 
 {-| -}
-run : Path -> Task String ()
-run path =
+run : Bool -> Path -> Task String ()
+run mends path =
     do
         known <- places
-        report <- Command.Project.read known path |> Task.map Compile.check
-        case Compile.mistakes report of
-            [] ->
+        project <- Command.Project.read known path
+        let
+            report =
+                Compile.check project
+        case ( Compile.mistakes report, Compile.unused project report ) of
+            ( [], [] ) ->
                 Console.print "No mistakes."
 
-            wrong ->
+            ( [], idle ) ->
+                let
+                    ( gone, left ) =
+                        if mends then
+                            ( only canGo idle, only (\source edit -> not (canGo source edit)) idle )
+
+                        else
+                            ( [], idle )
+                in
+                do
+                    Task.forEach mend gone
+                    if List.isEmpty gone then
+                        Task.succeed ()
+
+                    else
+                        Console.print ("Removed what was not used of " ++ count (List.length (List.concatMap Tuple.second gone)) "import" ++ ".")
+                    Task.forEach Console.print (told (List.map (Tuple.mapSecond (List.map .problem)) left))
+                    Console.print
+                        (if mends || List.isEmpty (only canGo left) then
+                            "No mistakes."
+
+                         else
+                            "No mistakes. `check --fix` removes what is not used."
+                        )
+
+            ( wrong, _ ) ->
                 stop (told wrong ++ notChecked report ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ])
+
+
+{-| Those that this holds for, of each module that has one.
+-}
+only : (String -> Edit -> Bool) -> List ( Module, List Unused ) -> List ( Module, List Unused )
+only holds all =
+    List.map (\( module_, idle ) -> ( module_, List.filter (\one -> holds module_.file.source one.edit) idle )) all
+        |> List.filter (\( _, idle ) -> not (List.isEmpty idle))
+
+
+{-| Writes a file without what it does not use.
+-}
+mend : ( Module, List Unused ) -> Task String ()
+mend ( { path, file }, idle ) =
+    File.write (Path.from path) (without (List.map .edit idle) file.source) |> Task.mapError File.errorToString
 
 
 {-| Tells these mistakes and ends the program, which has failed.

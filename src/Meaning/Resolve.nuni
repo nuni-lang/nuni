@@ -27,9 +27,10 @@ import Meaning.Resolve.Class as Class
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Expression as Expression
 import Meaning.Resolve.Import exposing (Imported, imported)
-import Meaning.Resolve.Naming exposing (Naming, once, tell)
+import Meaning.Resolve.Naming exposing (Naming, once, start, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Meaning.Resolve.Type as Type
+import Meaning.Resolve.Unused exposing (Unused, unused)
 import Problem exposing (Kind(..), Problem)
 import Project
 import Project.Modules exposing (Import)
@@ -38,13 +39,13 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| What the names of a module mean, what of it others can name, and what is wrong with its names, by the place in the file. The second argument is what the modules before it declare.
+{-| What the names of a module mean, what of it others can name, what is wrong with its names, by the place in the file, and what it imports for nothing. The second argument is what the modules before it declare.
 -}
-resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem }
+resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem, unused : List Unused }
 resolve home declared imports written =
     let
-        ( ( program, exposed ), { problems } ) =
-            State.run { next = 0, problems = [] }
+        ( ( program, exposed ), { problems, used } ) =
+            State.run start
                 (do
                     ofLibraryOnly home written.infixes
                     brought <- imported imports
@@ -59,7 +60,7 @@ resolve home declared imports written =
                     succeed ( found, given )
                 )
     in
-    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from) }
+    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from), unused = unused used imports }
 
 
 {-| What only the library may have.

@@ -1,0 +1,194 @@
+module Meaning.Resolve.Unused exposing (Unused, Edit(..), unused, canGo, without)
+
+{-| Finds what a module imports and does not use, and takes it out of its text.
+
+This is no mistake: the program is right, and only says more than it needs. So it is told apart from the problems, and only of a module that has none, as a name that is written wrong is not used either.
+
+@docs Unused, Edit, unused, canGo, without
+
+-}
+
+import Dict
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Resolve.Exposing exposing (Whose(..), select)
+import Meaning.Resolve.Import exposing (qualifierOf)
+import Meaning.Resolve.Naming exposing (start)
+import Problem exposing (Kind(..), Problem, problem)
+import Project.Modules exposing (Import)
+import Set exposing (Set)
+import Source exposing (Span)
+import State
+import Syntax
+
+
+{-| What is not used of one `import`, and how the text gets rid of it.
+-}
+type alias Unused =
+    { problem : Problem, edit : Edit }
+
+
+{-| An import without a use goes with its line. Otherwise this text comes in the place of all that is behind the name of the module.
+-}
+type Edit
+    = WithoutImport Span
+    | WithNames Span String
+
+
+{-| `used` has all names that were written and mean something from an import, with what stands before the point, or nothing. The imports have what their modules expose.
+-}
+unused : Set ( String, String ) -> List ( Import, Exposed ) -> List Unused
+unused used imports =
+    let
+        isUsed qualifier exposed =
+            List.any (\name -> Set.member ( qualifier, name ) used) (namesOf exposed)
+
+        ofImport ( { written, isDefault } as use, exposed ) =
+            let
+                -- What an entry of the list brings was found before, and so were its mistakes.
+                bringsUsed entry =
+                    State.run start (select (OfImport written.name.text) exposed (Syntax.Only written.span [ entry ]))
+                        |> Tuple.first
+                        |> isUsed ""
+
+                ( needed, idle ) =
+                    case written.exposed of
+                        Just (Syntax.Only _ entries) ->
+                            List.partition bringsUsed entries
+
+                        _ ->
+                            ( [], [] )
+
+                needsAll =
+                    case written.exposed of
+                        Just (Syntax.Everything _) ->
+                            isUsed "" exposed
+
+                        _ ->
+                            False
+
+                after =
+                    { from = (Maybe.withDefault written.name written.alias).span.to, to = written.span.to }
+            in
+            if isDefault then
+                Nothing
+
+            else if not (needsAll || isUsed (qualifierOf use) exposed) && List.isEmpty needed then
+                Just
+                    { problem = problem NotUsed written.span ("Nothing here uses the import of `" ++ written.name.text ++ "`")
+                    , edit = WithoutImport written.span
+                    }
+
+            else
+                case idle of
+                    [] ->
+                        Nothing
+
+                    first :: _ ->
+                        Just
+                            { problem = problem NotUsed (nameOf first).span ("Nothing here uses " ++ String.join ", " (List.map (\entry -> "`" ++ textOf entry ++ "`") idle) ++ " of `" ++ written.name.text ++ "`")
+                            , edit =
+                                WithNames after
+                                    (if List.isEmpty needed then
+                                        ""
+
+                                     else
+                                        " exposing (" ++ String.join ", " (List.map textOf needed) ++ ")"
+                                    )
+                            }
+    in
+    List.filterMap ofImport imports
+
+
+namesOf : Exposed -> List String
+namesOf { types, classes, constructors, values, operators } =
+    Dict.keys types ++ Dict.keys classes ++ Dict.keys constructors ++ Dict.keys values ++ Dict.keys operators
+
+
+nameOf : Syntax.Exposed -> Syntax.Name
+nameOf entry =
+    case entry of
+        Syntax.ExposedValue name ->
+            name
+
+        Syntax.ExposedOperator name ->
+            name
+
+        Syntax.ExposedType name ->
+            name
+
+        Syntax.ExposedUnion name ->
+            name
+
+
+{-| As it is written in a list.
+-}
+textOf : Syntax.Exposed -> String
+textOf entry =
+    let
+        { text } =
+            nameOf entry
+    in
+    case entry of
+        Syntax.ExposedOperator _ ->
+            "(" ++ text ++ ")"
+
+        Syntax.ExposedUnion _ ->
+            text ++ "(..)"
+
+        _ ->
+            text
+
+
+{-| Whether this can go without a person. What has a comment in it cannot, as nobody else knows whether that is still needed.
+-}
+canGo : String -> Edit -> Bool
+canGo source edit =
+    let
+        { from, to } =
+            spanOf edit
+
+        old =
+            String.left to source |> String.dropLeft from
+    in
+    not (String.contains "--" old || String.contains "{-" old)
+
+
+spanOf : Edit -> Span
+spanOf edit =
+    case edit of
+        WithoutImport span ->
+            span
+
+        WithNames span _ ->
+            span
+
+
+{-| The text of a module without what it does not use.
+-}
+without : List Edit -> String -> String
+without edits source =
+    let
+        apply edit before =
+            let
+                { from, to } =
+                    spanOf edit
+
+                after =
+                    String.dropLeft to before
+
+                text =
+                    case edit of
+                        WithNames _ names ->
+                            names ++ after
+
+                        WithoutImport _ ->
+                            if String.startsWith "\n" after then
+                                String.dropLeft 1 after
+
+                            else
+                                after
+            in
+            String.left from before ++ text
+    in
+    -- From the last to the first, so that the places of the others stay right.
+    List.sortBy (spanOf >> .from) edits |> List.reverse |> List.foldl apply source

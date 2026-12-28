@@ -41,6 +41,8 @@ advised hint one =
 
 `NotYet` is for what is right in nuni, and what this compiler does not know so far. It goes when the compiler is complete.
 
+`NotUsed` is no mistake either, but advice.
+
 -}
 type Kind
     = Syntax
@@ -116,6 +118,7 @@ type Kind
     | BadMain
     | EndlessMain
     | NotYet
+    | NotUsed
 
 
 {-| The number by which the documentation explains a kind: `nuni explain 3001`.
@@ -351,6 +354,9 @@ describe kind =
 
         NotYet ->
             ( 0, "NOT YET" )
+
+        NotUsed ->
+            ( 3048, "NOT USED" )
 
 
 {-| For a terminal, with the line it is about:

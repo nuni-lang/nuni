@@ -44,7 +44,7 @@ It needs the runtime in C, which it looks for in a clone of `nuni` beside this d
 
 ```sh
 nuni build                                  # makes .nuni/Main with the nuni of today
-.nuni/Main check [PATH]                     # says what is wrong with a project, or with a file that is a program by itself
+.nuni/Main check [--fix] [PATH]                  # says what is wrong with a project, or with a file that is a program by itself
 .nuni/Main build [--release] PATH OUT       # makes a program
 .nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 ```

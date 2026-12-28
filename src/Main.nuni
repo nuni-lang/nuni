@@ -2,7 +2,7 @@ module Main exposing (main)
 
 {-| The program:
 
-    compiler check [PATH]           tells what is wrong with a project, or with a file that is a program by itself
+    compiler check [--fix] [PATH]   tells what is wrong with a project, or with a file that is a program by itself, and with `--fix` removes imports that are not used
     compiler build [MODE] PATH OUT  makes a program, with `--release` a fast one, and with `--checked` one that watches its memory, for our own tests
     compiler format …               lays out files: `Command.Format` has the rest
     compiler translate PATH OUT     only writes it in C, for our own tests
@@ -30,17 +30,16 @@ main : Task String ()
 main =
     case Env.arguments of
         [ "check" ] ->
-            do
-                found <- Command.Read.projectAround Env.workingDirectory
-                case found of
-                    Just directory ->
-                        Command.Check.run directory
+            checkHere False
 
-                    Nothing ->
-                        Task.fail "There is no project here. Which file?"
+        [ "check", "--fix" ] ->
+            checkHere True
+
+        [ "check", "--fix", path ] ->
+            Command.Check.run True (Path.from path)
 
         [ "check", path ] ->
-            Command.Check.run (Path.from path)
+            Command.Check.run False (Path.from path)
 
         [ "build", path, out ] ->
             Command.Build.run Development (Path.from path) out
@@ -75,6 +74,20 @@ main =
             Task.fail usage
 
 
+{-| The project that we are in.
+-}
+checkHere : Bool -> Task String ()
+checkHere mends =
+    do
+        found <- Command.Read.projectAround Env.workingDirectory
+        case found of
+            Just directory ->
+                Command.Check.run mends directory
+
+            Nothing ->
+                Task.fail "There is no project here. Which file?"
+
+
 usage : String
 usage =
-    "compiler check [PATH]\ncompiler build [--release] PATH OUT\ncompiler format [--check] [PATH…]"
+    "compiler check [--fix] [PATH]\ncompiler build [--release] PATH OUT\ncompiler format [--check] [PATH…]"

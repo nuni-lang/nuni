@@ -1,4 +1,4 @@
-"""Runs `compiler format` on files, and looks at what it prints, how it ends and what it changes.
+"""Runs `compiler format` and `compiler check --fix` on files, and looks at what they print, how they end and what they change.
 
     python3 tests/command.py COMPILER
 """
@@ -56,6 +56,16 @@ with tempfile.TemporaryDirectory() as directory:
         if (here / name).read_text() != text:
             failed += 1
             print(f"{name} is wrong")
+
+    # What is not used goes with its line. A comment stays, as only a person knows whether it is still needed.
+    file = here / "Fix.nuni"
+    head, rest = "module Main exposing (main)\n\n", "\n\nf : Dict Int Int -> B.Bytes\nf _ =\n    B.empty\n\n\nmain =\n    \"a\"\n"
+    file.write_text(head + "import Dict exposing (Dict, empty)\nimport Set\nimport Bytes as B exposing (Bytes)\nimport Char exposing\n    ( isDigit -- why\n    )" + rest)
+    for _ in range(2):
+        subprocess.run([COMPILER, "check", "--fix", file], capture_output=True)
+    if file.read_text() != head + "import Dict exposing (Dict)\nimport Bytes as B\nimport Char exposing\n    ( isDigit -- why\n    )" + rest:
+        failed += 1
+        print("check --fix:", file.read_text())
 
 print("the command is right" if not failed else f"{failed} are wrong")
 sys.exit(bool(failed))

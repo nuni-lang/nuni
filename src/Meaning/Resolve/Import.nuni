@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, ambiguous, unknown)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), find, ambiguous, unknown, qualifierOf)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, Meant, meaning, ambiguous, unknown
+@docs Imported, Names, imported, Meant, find, ambiguous, unknown, qualifierOf
 
 -}
 
@@ -29,7 +29,8 @@ import Problem exposing (Kind, advised, problem)
 import Project.Modules exposing (Import)
 import Similar exposing (didYouMean, similar)
 import Source exposing (Span)
-import State exposing (State, each, succeed)
+import Set
+import State exposing (State, change, each, succeed)
 import Syntax
 
 
@@ -64,6 +65,19 @@ type Meant a
     = Unknown
     | Means a
     | Ambiguous (List Home)
+
+
+{-| What this name means. If an import brings it, that is noted as a use of it.
+-}
+find : Dict String a -> Names a -> Maybe String -> String -> State Naming (Meant a)
+find own names qualifier name =
+    do
+        if qualifier == Nothing && Dict.member name own then
+            succeed ()
+
+        else
+            change (\naming -> { naming | used = Set.insert ( Maybe.withDefault "" qualifier, name ) naming.used })
+        succeed (meaning own names qualifier name)
 
 
 {-| What this name means, with `Json` for `Json.encode`. The first argument has what the module defines itself. That comes before all else, and has nothing before its name.
@@ -156,9 +170,6 @@ With `import Text as String`, the module says what `String` is, and then the lib
 imported : List ( Import, Exposed ) -> State Naming Imported
 imported imports =
     let
-        qualifierOf { written } =
-            Maybe.withDefault written.name written.alias |> .text
-
         taken =
             List.map Tuple.first imports |> List.filter (\use -> not use.isDefault) |> List.map qualifierOf
 
@@ -186,6 +197,13 @@ imported imports =
     do
         steps <- each bring imports
         succeed (List.foldl (\step before -> step before) { types = none, classes = none, constructors = none, values = none, operators = none } steps)
+
+
+{-| What stands before the point: the name of the module, or that which the `import` gives it.
+-}
+qualifierOf : Import -> String
+qualifierOf { written } =
+    (Maybe.withDefault written.name written.alias).text
 
 
 none : Names a

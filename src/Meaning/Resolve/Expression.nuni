@@ -16,7 +16,7 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, find, unknown)
 import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, report, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, enter)
@@ -396,38 +396,40 @@ variable scope span home name =
         found =
             case ( isConstructor, home, Dict.get name scope.locals ) of
                 ( True, _, _ ) ->
-                    meaning scope.own.constructors scope.imported.constructors home name
+                    find scope.own.constructors scope.imported.constructors home name
 
                 ( False, Just before, _ ) ->
                     if scope.isOfNuni && String.startsWith "Nuni.Kernel." before then
-                        Means (Kernel (String.dropLeft (String.length "Nuni.Kernel.") before ++ "." ++ name))
+                        succeed (Means (Kernel (String.dropLeft (String.length "Nuni.Kernel.") before ++ "." ++ name)))
 
                     else
-                        meaning scope.own.values scope.imported.values home name
+                        find scope.own.values scope.imported.values home name
 
                 ( False, Nothing, Just local_ ) ->
-                    Means (Here local_)
+                    succeed (Means (Here local_))
 
                 _ ->
-                    meaning scope.own.values scope.imported.values home name
+                    find scope.own.values scope.imported.values home name
     in
-    case found of
-        Means one ->
-            succeed (Use one)
+    do
+        means <- found
+        case means of
+            Means one ->
+                succeed (Use one)
 
-        Unknown ->
-            do
-                if isConstructor then
-                    unknown UnknownConstructor span "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
+            Unknown ->
+                do
+                    if isConstructor then
+                        unknown UnknownConstructor span "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
 
-                else
-                    unknown UnknownName span "a value" (Dict.keys scope.locals ++ Dict.keys scope.own.values) scope.imported.values home name
-                succeed Mistake
+                    else
+                        unknown UnknownName span "a value" (Dict.keys scope.locals ++ Dict.keys scope.own.values) scope.imported.values home name
+                    succeed Mistake
 
-        Ambiguous homes ->
-            do
-                tell AmbiguousName span (ambiguous home name homes)
-                succeed Mistake
+            Ambiguous homes ->
+                do
+                    tell AmbiguousName span (ambiguous home name homes)
+                    succeed Mistake
 
 
 
@@ -470,19 +472,21 @@ operators scope span first others =
 -}
 operator : Scope -> Syntax.Name -> State Naming (Maybe Operator)
 operator scope { span, text } =
-    case meaning Dict.empty scope.imported.operators Nothing text of
-        Means known ->
-            succeed (Just known)
+    do
+        means <- find Dict.empty scope.imported.operators Nothing text
+        case means of
+            Means known ->
+                succeed (Just known)
 
-        Ambiguous homes ->
-            do
-                tell AmbiguousName span (ambiguous Nothing text homes)
-                succeed Nothing
+            Ambiguous homes ->
+                do
+                    tell AmbiguousName span (ambiguous Nothing text homes)
+                    succeed Nothing
 
-        Unknown ->
-            do
-                unknown UnknownOperator span "an operator" [] scope.imported.operators Nothing text
-                succeed Nothing
+            Unknown ->
+                do
+                    unknown UnknownOperator span "an operator" [] scope.imported.operators Nothing text
+                    succeed Nothing
 
 
 {-| An operator between its operands. Its name is at this place.

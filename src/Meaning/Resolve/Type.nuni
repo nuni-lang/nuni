@@ -13,7 +13,7 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Exposed exposing (KnownClass, KnownType)
 import Meaning.Known exposing (tuple)
-import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, find, unknown)
 import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -286,7 +286,8 @@ inPlace known variables place (Syntax.Type span form) =
         Syntax.Named home name arguments ->
             do
                 found <- each (inPlace known variables Partial) arguments
-                case meaning known.own known.imported.types home name of
+                means <- find known.own known.imported.types home name
+                case means of
                     Means { isAlias, global, parameters } ->
                         if isAlias && parameters == List.length arguments then
                             make (Short global found)
@@ -429,19 +430,21 @@ variableIn (Syntax.Type _ form) =
 -}
 classNamed : Known -> Syntax.ClassName -> State Naming (Maybe KnownClass)
 classNamed known { span, home, text } =
-    case meaning known.classes known.imported.classes home text of
-        Means class ->
-            succeed (Just class)
+    do
+        means <- find known.classes known.imported.classes home text
+        case means of
+            Means class ->
+                succeed (Just class)
 
-        Unknown ->
-            do
-                unknown UnknownClass span "a class" (Dict.keys known.classes) known.imported.classes home text
-                succeed Nothing
+            Unknown ->
+                do
+                    unknown UnknownClass span "a class" (Dict.keys known.classes) known.imported.classes home text
+                    succeed Nothing
 
-        Ambiguous homes ->
-            do
-                tell AmbiguousName span (ambiguous home text homes)
-                succeed Nothing
+            Ambiguous homes ->
+                do
+                    tell AmbiguousName span (ambiguous home text homes)
+                    succeed Nothing
 
 
 {-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.

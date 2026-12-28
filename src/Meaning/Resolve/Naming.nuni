@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, tell, report, once, fresh, largeTuple
+    ( Naming, start, tell, report, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, tell, report, once, fresh, largeTuple
+@docs Naming, start, tell, report, once, fresh, largeTuple
 
 
 # Words for messages
@@ -20,15 +20,22 @@ module Meaning.Resolve.Naming exposing
 import Dict
 import Meaning exposing (Local)
 import Problem exposing (Kind(..), Problem, problem, advised)
+import Set exposing (Set)
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
 import Syntax
 
 
-{-| `next` is the number of the next name, and the last problem is the first of its list.
+{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the names that mean something from an import, each with what stands before the point, or nothing.
 -}
 type alias Naming =
-    { next : Int, problems : List Problem }
+    { next : Int, problems : List Problem, used : Set ( String, String ) }
+
+
+{-| -}
+start : Naming
+start =
+    { next = 0, problems = [], used = Set.empty }
 
 
 {-| -}

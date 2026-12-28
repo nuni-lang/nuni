@@ -1,4 +1,4 @@
-module Compile exposing (check, Report, Checked, mistakes, compile, stages, Stages)
+module Compile exposing (check, Report, Checked, mistakes, unused, compile, stages, Stages)
 
 {-| The whole compiler on one page.
 
@@ -57,6 +57,7 @@ import Meaning.Kind exposing (taking)
 import Meaning.Limits
 import Meaning.Main
 import Meaning.Resolve
+import Meaning.Resolve.Unused exposing (Unused)
 import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
@@ -77,10 +78,10 @@ type alias Report =
     { modules : List ( Module, Outcome Checked ), declared : Declared }
 
 
-{-| A module without mistakes: what others can name of it, and what it does.
+{-| A module without mistakes: what others can name of it, what it does, and what it imports for nothing.
 -}
 type alias Checked =
-    { exposed : Exposed, program : Typed }
+    { exposed : Exposed, program : Typed, unused : List Unused }
 
 
 {-| -}
@@ -119,7 +120,7 @@ one { home, file } imports =
                 without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems))
                 without (Meaning.Cover.check program)
                 without (Meaning.Main.check home program)
-                Ok { exposed = resolved.exposed, program = program }
+                Ok { exposed = resolved.exposed, program = program, unused = resolved.unused }
             , declared
             )
         )
@@ -151,6 +152,26 @@ mistakes { modules } =
                     Nothing
 
                 Blocked _ ->
+                    Nothing
+        )
+        modules
+
+
+{-| What the modules of the project itself import and do not use. What packages do is not the business of who uses them.
+-}
+unused : Project -> Report -> List ( Module, List Unused )
+unused { root } { modules } =
+    List.filterMap
+        (\( module_, outcome ) ->
+            case outcome of
+                Accepted found ->
+                    if module_.home.package == root.manifest.name && not (List.isEmpty found.unused) then
+                        Just ( module_, found.unused )
+
+                    else
+                        Nothing
+
+                _ ->
                     Nothing
         )
         modules

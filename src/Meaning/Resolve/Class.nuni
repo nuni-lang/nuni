@@ -12,7 +12,7 @@ import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Class exposing (implementation, methodOf)
 import Meaning.Resolve.Expression as Expression
-import Meaning.Resolve.Import exposing (Meant(..), meaning)
+import Meaning.Resolve.Import exposing (Meant(..), find)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Meaning.Resolve.Type exposing (Known, classNamed, context, longEnough, partial, signature)
@@ -190,27 +190,29 @@ headOf known ((Syntax.Type span form) as written) =
             headOf known inner
 
         Syntax.Named home name arguments ->
-            case ( meaning known.own known.imported.types home name, distinctVariables arguments ) of
-                ( Means { isAlias, global, parameters }, areDistinct ) ->
-                    if isAlias then
-                        wrong BadInstance "An instance is for a type, and this is an alias of one, so the type itself can have it"
+            do
+                means <- find known.own known.imported.types home name
+                case ( means, distinctVariables arguments ) of
+                    ( Means { isAlias, global, parameters }, areDistinct ) ->
+                        if isAlias then
+                            wrong BadInstance "An instance is for a type, and this is an alias of one, so the type itself can have it"
 
-                    else if not areDistinct then
-                        wrong BadInstance "An instance is for a type with a different variable for each of its parameters"
+                        else if not areDistinct then
+                            wrong BadInstance "An instance is for a type with a different variable for each of its parameters"
 
-                    else if List.length arguments > parameters then
-                        wrong NumberOfArguments ("`" ++ qualified home name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
+                        else if List.length arguments > parameters then
+                            wrong NumberOfArguments ("`" ++ qualified home name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
-                    else
+                        else
+                            do
+                                found <- partial known written
+                                succeed (Just { global = global, type_ = found })
+
+                    _ ->
                         do
-                            found <- partial known written
-                            succeed (Just { global = global, type_ = found })
-
-                _ ->
-                    do
-                        -- This tells that there is no such type.
-                        _ <- partial known written
-                        succeed Nothing
+                            -- This tells that there is no such type.
+                            _ <- partial known written
+                            succeed Nothing
 
         Syntax.BrokenType ->
             succeed Nothing
