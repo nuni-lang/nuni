@@ -3,7 +3,7 @@ module PackagesTest exposing (tags, packages)
 {-| The commands `add`, `remove`, `update` and `tree` with real files. The repositories are directories, so nothing here uses a network.
 -}
 
-import Command.Git exposing (versionsIn)
+import Command.Git exposing (reason, versionsIn)
 import Command.Own
 import Command.Packages exposing (add, remove, tree, update)
 import Command.Places exposing (Places, places)
@@ -35,6 +35,18 @@ tags =
             \_ ->
                 ( versions [ ( "a", "1.0.0" ), ( "a", "v1.0.0" ) ], versions [ ( "a", "1.0.0" ), ( "b", "v1.0.0" ) ] )
                     |> Expect.equal ( Ok [ ( "1.0.0", "a" ) ], Err " has two tags for 1.0.0, with a `v` and without" )
+        , test "why there are none" <|
+            \_ ->
+                List.map reason
+                    [ "fatal: could not read Username for 'https://github.com': terminal prompts disabled\n"
+                    , "warning: x\nfatal: repository '/a' does not exist\n"
+                    , "what else\n"
+                    ]
+                    |> Expect.equal
+                        [ "https://github.com has no such repository, or it is private and `git` does not know your name there"
+                        , "git: repository '/a' does not exist"
+                        , "git: what else"
+                        ]
         ]
 
 
