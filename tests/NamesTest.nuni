@@ -29,7 +29,7 @@ last files =
     in
     case List.reverse (Compile.check (Small.project (List.map whole files))).modules of
         ( _, Accepted { program } ) :: _ ->
-            Ok (List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about))
+            Ok (List.concat program.groups |> List.filter (\{ name } -> not (String.contains "." name.name)) |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about))
 
         ( _, Rejected problems ) :: _ ->
             Err (List.map (.kind >> Problem.code) problems)
@@ -83,7 +83,7 @@ names =
         , test "with another name for the module, and then not with its own" <|
             is (Err [ 3001 ]) [ a, ( "M", "import A as B\nx = B.size B.Two\ny = A.same 1" ) ]
         , test "what works for every type does so in each module" <|
-            is (Ok [ "y : Int", "x : String" ]) [ a, ( "M", "import A\ny = A.same 1\nx = A.same \"\"" ) ]
+            is (Ok [ "y : Num a => a", "x : String" ]) [ a, ( "M", "import A\ny = A.same 1\nx = A.same \"\"" ) ]
         , test "types of one name are two" <|
             is (Err [ 4001 ]) [ a, b, ( "M", "import A\nimport B\nx = A.size B.Three" ) ]
         , test "the same type by two ways is one" <|
@@ -100,13 +100,13 @@ names =
         , test "a header that says too much, and twice" <|
             is (Err [ 3006, 3007 ]) [ ( "M", "module M exposing (y, x, x)\nx = 1" ) ]
         , test "two modules have it, and nobody asks" <|
-            is (Ok [ "x : Int" ]) [ a, b, ( "M", "import A exposing (..)\nimport B exposing (..)\nx = 1" ) ]
+            is (Ok [ "x : Num a => a" ]) [ a, b, ( "M", "import A exposing (..)\nimport B exposing (..)\nx = 1" ) ]
         , test "two modules have it" <|
             is (Err [ 3013, 3013 ]) [ a, b, ( "M", "import A exposing (..)\nimport B exposing (..)\nx = size\ny : T\ny = Three" ) ]
         , test "the one that is asked for by its name" <|
             is (Ok [ "x : String" ]) [ a, b, ( "M", "import B exposing (size)\nimport A exposing (..)\nx = size" ) ]
         , test "and its own before all others" <|
-            is (Ok [ "size : Int", "x : Int" ]) [ a, b, ( "M", "import B exposing (size)\nsize = 1\nx = size" ) ]
+            is (Ok [ "size : Num a => a", "x : Num a => a" ]) [ a, b, ( "M", "import B exposing (size)\nsize = 1\nx = size" ) ]
         , test "a module that is imported twice is one" <|
             is (Ok [ "x : T -> Int" ]) [ a, ( "M", "import A exposing (..)\nimport A as Z exposing (size)\nimport A as Z\nx = Z.size" ) ]
         , test "two modules under one name" <|
@@ -140,5 +140,5 @@ names =
         , test "every capital letter begins a constructor" <|
             is (Ok [ "x : T" ]) [ ( "M", "type T = É\nx = É" ) ]
         , test "an operator by its name" <|
-            is (Ok [ "x : Int" ]) [ ( "M", "import Basics exposing ((+))\nx = 1 + 2" ) ]
+            is (Ok [ "x : Num a => a" ]) [ ( "M", "import Basics exposing ((+))\nx = 1 + 2" ) ]
         ]

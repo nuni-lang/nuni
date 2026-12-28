@@ -1,128 +1,257 @@
-module Meaning.Library exposing (exposedBy, unions, kinds)
+module Meaning.Library exposing (standIn, isLater)
 
-{-| What this compiler knows of the library, until it can read the library itself. Then this module goes.
+{-| A small part of the library, which this compiler can read already.
 
-@docs exposedBy, unions, kinds
+It is the text of a few modules, and each line of it is as in the library itself, or does the same in fewer words of the language. A project gets it in the place of the real one, and from there on it is read as any package is. Once the compiler knows enough to read a module of the library, its text goes from here, and at last this module does.
+
+@docs standIn, isLater
 
 -}
 
-import Dict exposing (Dict)
-import Global exposing (Global, Home)
-import Meaning exposing (..)
-import Meaning.Exposed as Exposed exposing (Exposed)
-import Meaning.Kind exposing (Kind(..), taking)
-import Meaning.Operator exposing (Effect(..), Operator)
-import Primitive exposing (Relation(..))
-import Project
-import Syntax.Operator exposing (strength)
+import Bytes
+import Dict
+import Project exposing (Project)
 
 
-{-| What others can know of a module of the library, if it is one.
+{-| The project with this library. Of the modules that are not here, there is only the name.
 -}
-exposedBy : Home -> Maybe Exposed
-exposedBy home =
-    if List.member home.package [ Project.core, Project.testing ] then
-        Just (exposed home)
-
-    else
-        Nothing
-
-
-{-| The types of the library that have constructors.
--}
-unions : Dict Global Union
-unions =
+standIn : Project -> Project
+standIn project =
     let
-        maybe =
-            { name = global "Maybe" "Maybe", parameters = [ "a" ], constructors = [ { name = "Just", fields = [ variable "a" ] }, { name = "Nothing", fields = [] } ] }
+        text source =
+            { source | content = Bytes.fromString (textOf source.name) }
 
-        result =
-            { name = global "Result" "Result"
-            , parameters = [ "x", "a" ]
-            , constructors = [ { name = "Ok", fields = [ variable "a" ] }, { name = "Err", fields = [ variable "x" ] } ]
-            }
+        replaced name package =
+            if name == Project.core || name == Project.testing then
+                { package | sources = List.map text package.sources }
+
+            else
+                package
     in
-    List.map (\union -> ( union.name, union )) [ (boolean True).union, maybe, result ] |> Dict.fromList
+    { project | packages = Dict.map replaced project.packages }
 
 
-{-| Which of its types take others.
+{-| Whether the real library brings this name to every module, and this one does not yet.
 -}
-kinds : Dict Global Kind
-kinds =
-    ( Global.list, taking 1 )
-        :: List.map (\union -> ( union.name, taking (List.length union.parameters) )) (Dict.values unions)
-        ++ List.map (\name -> ( name, Values )) [ Global.int, global "Basics" "Float", Global.string, global "Char" "Char" ]
-        |> Dict.fromList
+isLater : String -> Bool
+isLater name =
+    List.member name (String.words "/ ^ :: <| |> << >> toFloat round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
 
 
-{-| No type of the library has a place in a file yet.
--}
-variable : String -> Annotation
-variable name =
-    Annotation { from = 0, to = 0 } (Variable name)
+textOf : String -> String
+textOf name =
+    case name of
+        "Basics" ->
+            basics
+
+        "Maybe" ->
+            """module Maybe exposing (Maybe(..), withDefault)
+
+import Basics exposing (Ord)
+
+type Maybe a = Nothing | Just a deriving (Ord)
+
+withDefault : a -> Maybe a -> a
+withDefault default maybe =
+    case maybe of
+        Just value -> value
+        Nothing -> default
+"""
+
+        "Result" ->
+            """module Result exposing (Result(..), withDefault)
+
+type Result error value = Ok value | Err error
+
+withDefault : a -> Result x a -> a
+withDefault def result =
+    case result of
+        Ok a -> a
+        Err _ -> def
+"""
+
+        "String" ->
+            """module String exposing (String, fromInt, append)
+
+import Basics exposing (..)
+import Nuni.Kernel.Basics
+import Nuni.Kernel.String
+
+type String = String
+
+instance Eq String where
+    eq a b = Nuni.Kernel.Basics.eq a b
+
+instance Ord String where
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
+
+instance Append String where
+    append a b = Nuni.Kernel.String.append a b
+
+fromInt : Int -> String
+fromInt n = Nuni.Kernel.String.fromInt n
+
+append : String -> String -> String
+append a b = a ++ b
+"""
+
+        "Char" ->
+            """module Char exposing (Char)
+
+import Basics exposing (..)
+import Nuni.Kernel.Basics
+
+type Char = Char
+
+instance Eq Char where
+    eq a b = Nuni.Kernel.Basics.eq a b
+
+instance Ord Char where
+    compare a b = Nuni.Kernel.Basics.compare a b
+"""
+
+        "List" ->
+            """module List exposing (nothingYet)
+
+import Basics exposing (..)
+import Nuni.Kernel.Basics
+
+instance Eq a => Eq (List a) where
+    eq a b = Nuni.Kernel.Basics.eq a b
+
+instance Ord a => Ord (List a) where
+    compare a b = Nuni.Kernel.Basics.compare a b
+
+instance Append (List a) where
+    append a b = Nuni.Kernel.Basics.append a b
+
+nothingYet = ""
+"""
+
+        _ ->
+            "module " ++ name ++ " exposing (nothingYet)\n\n\nnothingYet = \"\"\n"
 
 
-global : String -> String -> Global
-global module_ name =
-    { home = { package = Project.core, name = module_ }, name = name }
+basics : String
+basics =
+    """module Basics exposing
+    ( Int, Float, (+), (-), (*), (//)
+    , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
+    , Eq, Ord(..), Num, Append
+    , Bool(..), not, (&&), (||), xor
+    , (++)
+    )
 
+import Nuni.Kernel.Basics
 
-exposed : Home -> Exposed
-exposed home =
-    let
-        nothing =
-            Exposed.nothing
+infix right 2 (||) = or
+infix right 3 (&&) = and
+infix non 4 (==) = eq
+infix non 4 (/=) = neq
+infix non 4 (<) = lt
+infix non 4 (>) = gt
+infix non 4 (<=) = le
+infix non 4 (>=) = ge
+infix right 5 (++) = append
+infix left 6 (+) = add
+infix left 6 (-) = sub
+infix left 7 (*) = mul
+infix left 7 (//) = idiv
 
-        own =
-            Dict.values unions |> List.filter (\union -> union.name.home == home)
+type Int = Int
 
-        withUnions before =
-            { before
-                | types = List.map (\union -> ( union.name.name, { global = union.name, parameters = List.length union.parameters, constructors = List.map .name union.constructors } )) own |> Dict.fromList |> Dict.union before.types
-                , constructors = List.concatMap constructorsOf own |> Dict.fromList
-            }
+type Float = Float
 
-        simple names =
-            { nothing | types = List.map (\name -> ( name, { global = { home = home, name = name }, parameters = 0, constructors = [] } )) names |> Dict.fromList }
-    in
-    withUnions <|
-        case home.name of
-            "Basics" ->
-                let
-                    types =
-                        simple [ "Int", "Float" ]
-                in
-                { types | operators = operators }
+class Num a where
+    fromInt : Int -> a
 
-            "String" ->
-                let
-                    text =
-                        simple [ "String" ]
-                in
-                { text | values = Dict.singleton "fromInt" (Primitive Primitive.TextOfInt) }
+    add : a -> a -> a
 
-            "Char" ->
-                simple [ "Char" ]
+    sub : a -> a -> a
 
-            _ ->
-                nothing
+    mul : a -> a -> a
 
+    neg : a -> a
+    neg x = sub (fromInt 0) x
 
-operators : Dict String Operator
-operators =
-    List.filterMap (\( text, effect ) -> strength text |> Maybe.map (\binds -> ( text, { strength = binds, effect = effect } )))
-        [ ( "||", Or )
-        , ( "&&", And )
-        , ( "==", Function (Compared Equal) )
-        , ( "/=", Function (Compared Unequal) )
-        , ( "<", Function (Compared Less) )
-        , ( "<=", Function (Compared AtMost) )
-        , ( ">", Function (Compared Greater) )
-        , ( ">=", Function (Compared AtLeast) )
-        , ( "++", Function (Primitive Primitive.Append) )
-        , ( "+", Function (Primitive Primitive.Add) )
-        , ( "-", Function (Primitive Primitive.Subtract) )
-        , ( "*", Function (Primitive Primitive.Multiply) )
-        , ( "//", Function (Primitive Primitive.Quotient) )
-        ]
-        |> Dict.fromList
+instance Num Int where
+    fromInt n = n
+    add a b = Nuni.Kernel.Basics.add a b
+    sub a b = Nuni.Kernel.Basics.sub a b
+    mul a b = Nuni.Kernel.Basics.mul a b
+    neg a = Nuni.Kernel.Basics.negate a
+
+instance Num Float where
+    fromInt n = Nuni.Kernel.Basics.toFloat n
+    add a b = Nuni.Kernel.Basics.add a b
+    sub a b = Nuni.Kernel.Basics.sub a b
+    mul a b = Nuni.Kernel.Basics.mul a b
+    neg a = Nuni.Kernel.Basics.negate a
+
+idiv : Int -> Int -> Int
+idiv a b = Nuni.Kernel.Basics.idiv a b
+
+class Eq a where
+    eq : a -> a -> Bool
+
+instance Eq Int where
+    eq a b = Nuni.Kernel.Basics.eq a b
+
+instance Eq Float where
+    eq a b = Nuni.Kernel.Basics.eq a b
+
+neq : Eq a => a -> a -> Bool
+neq a b = Nuni.Kernel.Basics.neq a b
+
+lt : Ord a => a -> a -> Bool
+lt a b = Nuni.Kernel.Basics.lt a b
+
+gt : Ord a => a -> a -> Bool
+gt a b = Nuni.Kernel.Basics.gt a b
+
+le : Ord a => a -> a -> Bool
+le a b = Nuni.Kernel.Basics.le a b
+
+ge : Ord a => a -> a -> Bool
+ge a b = Nuni.Kernel.Basics.ge a b
+
+min : Ord a => a -> a -> a
+min x y = if lt x y then x else y
+
+max : Ord a => a -> a -> a
+max x y = if gt x y then x else y
+
+class Eq a => Ord a where
+    compare : a -> a -> Order
+
+instance Ord Int where
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
+
+instance Ord Float where
+    compare a b = Nuni.Kernel.Basics.compare a b
+
+type Order = LT | EQ | GT
+
+type Bool = False | True deriving (Ord)
+
+not : Bool -> Bool
+not value = if value then False else True
+
+and : Bool -> Bool -> Bool
+and a b = if a then b else False
+
+or : Bool -> Bool -> Bool
+or a b = if a then True else b
+
+xor : Bool -> Bool -> Bool
+xor a b = if a then not b else b
+
+class Append a where
+    append : a -> a -> a
+"""

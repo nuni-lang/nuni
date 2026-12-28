@@ -21,6 +21,7 @@ import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Declared exposing (Declared)
+import Meaning.Operator exposing (Effect(..), Operator)
 import Meaning.Resolve.Class as Class
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Expression as Expression
@@ -29,6 +30,7 @@ import Meaning.Resolve.Naming exposing (Naming, once, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Meaning.Resolve.Type as Type
 import Problem exposing (Kind(..), Problem)
+import Project
 import Project.Modules exposing (Import)
 import Source exposing (Span)
 import State exposing (State, each, succeed)
@@ -43,9 +45,9 @@ resolve home declared imports written =
         ( ( program, exposed ), { problems } ) =
             State.run { next = 0, problems = [] }
                 (do
-                    notYet written
+                    notYet home written
                     brought <- imported imports
-                    ( found, own ) <- inModule home declared brought written.declarations
+                    ( found, own ) <- inModule home declared brought written
                     given <-
                         case written.header of
                             Just header ->
@@ -59,37 +61,38 @@ resolve home declared imports written =
     { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from) }
 
 
-{-| What a module may have that this compiler does not know.
+{-| What a module may have that this compiler does not know, and what only the library may have.
 -}
-notYet : Syntax.Module -> State Naming ()
-notYet { infixes, declarations } =
+notYet : Home -> Syntax.Module -> State Naming ()
+notYet home { infixes, declarations } =
     let
         other { span, form } =
             case form of
                 Syntax.DeclareAlias _ ->
                     tell NotYet span "I do not know `type alias` yet"
 
-                Syntax.DeclareUnion { deriving } ->
-                    case deriving of
-                        Just found ->
-                            tell NotYet found.span "I do not know `deriving` yet"
-
-                        Nothing ->
-                            succeed ()
-
                 _ ->
                     succeed ()
     in
     do
-        _ <- each (\{ span } -> tell Syntax span "Only the library says what an operator is") infixes
+        _ <-
+            each
+                (\{ span } ->
+                    if isOfNuni home then
+                        succeed ()
+
+                    else
+                        tell Syntax span "Only the library says what an operator is"
+                )
+                infixes
         _ <- each other declarations
         succeed ()
 
 
 {-| The definitions with their meaning, and all that the module could expose.
 -}
-inModule : Home -> Declared -> Imported -> List Syntax.Declaration -> State Naming ( Resolved, Exposed )
-inModule home declared brought declarations =
+inModule : Home -> Declared -> Imported -> Syntax.Module -> State Naming ( Resolved, Exposed )
+inModule home declared brought { imports, infixes, declarations } =
     let
         written =
             List.filterMap unionOf declarations
@@ -104,7 +107,7 @@ inModule home declared brought declarations =
             { home = home, name = text }
 
         typeOf { name, parameters, constructors } =
-            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) constructors } )
+            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) (constructorsIn home name constructors) } )
 
         knownClass { name, methods } =
             ( name.text, { global = global name, methods = List.map (.annotation >> .name >> .text) methods } )
@@ -133,20 +136,27 @@ inModule home declared brought declarations =
                 written
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
         once NameClash "value" (List.map (.equation >> .name) defined ++ List.concatMap (.methods >> List.map (.annotation >> .name)) classes)
-        unions <- each (\one -> Type.union withBuiltIn (global one.name) one) written
+        unions <- each (\one -> Type.union withBuiltIn (global one.name) { one | constructors = constructorsIn home one.name one.constructors }) written
         foundClasses <- each (\one -> Class.class withBuiltIn (global one.name) one) classes
         newClasses <- Class.withoutCycles foundClasses
         let
+            values =
+                Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined ++ List.concatMap methodsOf classes)
+
             own =
                 { types = known.own
                 , classes = known.classes
                 , constructors = Dict.fromList (List.concatMap constructorsOf unions)
-                , values = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined ++ List.concatMap methodsOf classes)
-                , operators = Dict.empty
+                , values = values
+                , operators = Dict.fromList (List.filterMap (operator values) infixes)
                 }
 
             scope =
-                { own = own, imported = brought, locals = Dict.empty }
+                { own = own
+                , imported = brought
+                , locals = Dict.empty
+                , kernels = List.map (.name >> .text) imports |> List.filter (\name -> isOfNuni home && String.startsWith "Nuni.Kernel." name)
+                }
 
             allClasses =
                 Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newClasses)) declared.classes
@@ -159,7 +169,7 @@ inModule home declared brought declarations =
                 )
                 defined
         defaults <- each (\equation -> Expression.definition scope (global equation.name) Nothing equation) (List.concatMap (.methods >> List.filterMap .default) classes)
-        made <- instances withBuiltIn scope { home = home, classes = allClasses, there = Dict.map (\_ _ -> ()) declared.instances } (List.filterMap instanceOf declarations)
+        made <- instances withBuiltIn scope { home = home, classes = allClasses, there = Dict.union (Dict.map (\_ _ -> ()) declared.instances) (Dict.fromList (List.concatMap (\one -> List.map (\{ class } -> ( ( class, one.name ), () )) one.derived) unions)) } (List.filterMap instanceOf declarations)
         let
             groups =
                 Graph.groups .name (needs identity) definitions
@@ -213,6 +223,41 @@ instanceOf { form } =
 
         _ ->
             Nothing
+
+
+{-| The library says `type Int = Int`, as every type has to have a constructor. But what an `Int` is only the runtime knows, and so it has none here.
+-}
+constructorsIn : Home -> Syntax.Name -> List Syntax.Constructor -> List Syntax.Constructor
+constructorsIn home { text } constructors =
+    if home.package == Project.core && List.map (.name >> .text) constructors == [ text ] then
+        []
+
+    else
+        constructors
+
+
+{-| `infix left 6 (+) = add`
+-}
+operator : Dict String Name -> Syntax.Infix -> Maybe ( String, Operator )
+operator values written =
+    let
+        effectOf name =
+            if name == Top Global.and then
+                And
+
+            else if name == Top Global.or then
+                Or
+
+            else
+                Function name
+    in
+    Dict.get written.function.text values
+        |> Maybe.map (\name -> ( written.operator.text, { strength = { precedence = written.precedence, side = written.side }, effect = effectOf name } ))
+
+
+isOfNuni : Home -> Bool
+isOfNuni { package } =
+    List.member package [ Project.core, Project.testing ]
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union

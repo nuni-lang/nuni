@@ -1,9 +1,9 @@
 module Meaning exposing
-    ( Program, Definition, Annotation(..), AnnotationForm(..), Union, Constructor, Constructed
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Union, Derived, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
-    , variablesOf, replace, boolean, constructorsOf
+    , variablesOf, replace, boolean, ordering, constructorsOf
     , walkDefinition, Steps, uses, needs
     )
 
@@ -18,7 +18,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Union, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Union, Derived, Constructor, Constructed
 
 
 # Classes
@@ -38,7 +38,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Constructors
 
-@docs boolean, constructorsOf
+@docs boolean, ordering, constructorsOf
 
 
 # Walking through a tree
@@ -50,7 +50,6 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Primitive, Relation)
 import Source exposing (Span)
 import State exposing (State, each, succeed)
 
@@ -133,10 +132,16 @@ replace images ((Annotation span form) as annotation) =
             annotation
 
 
-{-| A type with its constructors, in the order in which they are declared.
+{-| A type with its constructors, in the order in which they are declared. One that the runtime knows, such as `Int`, has none.
 -}
 type alias Union =
-    { name : Global, parameters : List String, constructors : List Constructor }
+    { name : Global, span : Span, parameters : List String, constructors : List Constructor, derived : List Derived }
+
+
+{-| A class after `deriving`.
+-}
+type alias Derived =
+    { class : Global, span : Span }
 
 
 {-| -}
@@ -199,15 +204,14 @@ type Form note use about
     | Mistake
 
 
-{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `Compared` is one of `==`, `<` and so on, which are for many types. Which function that is depends on the type it is used at.
+{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `Kernel` is something that the runtime does, `Basics.add` for `Nuni.Kernel.Basics.add`. Only the library names those, and they have whatever type it says.
 -}
 type Name
     = Here Local
     | Top Global
     | OfClass Global String
     | Make Constructed
-    | Primitive Primitive
-    | Compared Relation
+    | Kernel String
 
 
 {-| A name within a definition. The number is another for each in the definition, as two branches may use the same word for different things.
@@ -303,13 +307,27 @@ boolean value =
             { name = "True", fields = [] }
 
         union =
-            { name = Global.bool, parameters = [], constructors = [ no, yes ] }
+            { name = Global.bool, span = { from = 0, to = 0 }, parameters = [], constructors = [ no, yes ], derived = [] }
     in
     if value then
         { union = union, constructor = yes, tag = 1 }
 
     else
         { union = union, constructor = no, tag = 0 }
+
+
+{-| What `compare` gives: `LT` is 0, `EQ` is 1 and `GT` is 2.
+-}
+ordering : Int -> Constructed
+ordering tag =
+    let
+        constructors =
+            List.map (\name -> { name = name, fields = [] }) [ "LT", "EQ", "GT" ]
+    in
+    { union = { name = Global.order, span = { from = 0, to = 0 }, parameters = [], constructors = constructors, derived = [] }
+    , constructor = { name = List.get tag [ "LT", "EQ", "GT" ] |> Maybe.withDefault "GT", fields = [] }
+    , tag = tag
+    }
 
 
 {-| The constructors of a type by their names. They are numbered in the order they are written.

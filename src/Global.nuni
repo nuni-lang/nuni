@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, mainOf, bool, int, string, list)
+module Global exposing (Global, Home, mainOf, bool, int, order, char, string, list, num, eq, ord, and, or)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,7 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, string, list
+@docs bool, int, order, char, string, list, num, eq, ord, and, or
 
 -}
 
@@ -44,6 +44,50 @@ bool =
 int : Global
 int =
     core "Basics" "Int"
+
+
+{-| -}
+char : Global
+char =
+    core "Char" "Char"
+
+
+{-| -}
+order : Global
+order =
+    core "Basics" "Order"
+
+
+{-| The class of numbers. A whole number in a program is of any of its types.
+-}
+num : Global
+num =
+    core "Basics" "Num"
+
+
+{-| -}
+eq : Global
+eq =
+    core "Basics" "Eq"
+
+
+{-| -}
+ord : Global
+ord =
+    core "Basics" "Ord"
+
+
+{-| The function that `&&` is. As an operator, it leaves out the right operand if the left one decides, and so does `or`.
+-}
+and : Global
+and =
+    core "Basics" "and"
+
+
+{-| -}
+or : Global
+or =
+    core "Basics" "or"
 
 
 {-| -}

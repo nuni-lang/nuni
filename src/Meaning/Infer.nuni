@@ -131,7 +131,15 @@ expression scope expected (Expression span form) =
             succeed (Expression { span = span, type_ = expected } new)
     in
     case form of
-        --  1 : Int     "a" : String
+        --  1 : t, if  Num t
+        Literal (Whole n) ->
+            do
+                type_ <- unknown
+                Unknown.need { span = span, class = Global.num, type_ = type_ }
+                expect span expected type_
+                found (Literal (Whole n))
+
+        --  "a" : String
         Literal literal ->
             do
                 expect span expected (literalType literal)
@@ -183,7 +191,7 @@ expression scope expected (Expression span form) =
         --  let x = e in r : u
         Let definitions body ->
             do
-                ( defined, inside ) <- group mayBeGeneral (\local -> addLocal local.number) scope definitions
+                ( defined, inside ) <- group generalityOf (\local -> addLocal local.number) scope definitions
                 rest <- expression inside expected body
                 found (Let defined rest)
 
@@ -226,12 +234,6 @@ branch scope asked expected ( wanted, body ) =
 
 nameType : Scope -> Name -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
 nameType scope name =
-    let
-        relation =
-            do
-                a <- unknown
-                succeed { type_ = Unknown.function [ a, a ] (Unknown.applied Global.bool []), at = [ a ], context = [] }
-    in
     case name of
         Here { number } ->
             Dict.get number scope.locals |> Maybe.withDefault (one wrong) |> instantiate
@@ -247,11 +249,17 @@ nameType scope name =
                 { type_, arguments, fields } <- made union constructor
                 succeed { type_ = Unknown.function fields type_, at = arguments, context = [] }
 
-        Primitive primitive ->
-            succeed { type_ = Given.primitiveType primitive, at = [], context = [] }
+        -- Derived instances use this one, and no annotation says what it gives.
+        Kernel "Basics.tag" ->
+            do
+                type_ <- unknown
+                succeed { type_ = Unknown.function [ type_ ] (Unknown.applied Global.int []), at = [], context = [] }
 
-        Compared _ ->
-            relation
+        -- The library says at each use what type it has there.
+        Kernel _ ->
+            do
+                type_ <- unknown
+                succeed { type_ = type_, at = [], context = [] }
 
 
 {-| Learns that something has the type that is expected of it, or tells why it cannot.
@@ -351,8 +359,8 @@ Those without an annotation come first. While we look at them, each has one type
 each variable of the annotation is one type, which nobody there knows, also where the definition calls itself.
 
 -}
-group : (Untyped name -> Bool) -> (name -> Scheme -> Scope -> Scope) -> Scope -> List (Untyped name) -> Learning ( List (Open.Definition name), Scope )
-group canBeGeneral add scope definitions =
+group : (Untyped name -> Generality) -> (name -> Scheme -> Scope -> Scope) -> Scope -> List (Untyped name) -> Learning ( List (Open.Definition name), Scope )
+group generality add scope definitions =
     let
         annotated =
             List.filterMap (\member -> Maybe.map (Tuple.pair member) member.about) definitions
@@ -380,7 +388,7 @@ group canBeGeneral add scope definitions =
                         succeed ( expected, found )
                     )
                 )
-        { variables, context } <- general canBeGeneral unannotated types waiting
+        { variables, context } <- general generality unannotated types waiting
         let
             schemes =
                 List.map (\type_ -> { variables = variables, context = context, type_ = type_ }) types
@@ -405,31 +413,51 @@ against scheme scope member =
         succeed { found | about = scheme }
 
 
-{-| What a group of definitions leaves open, as variables with their context. If they cannot be general, nothing is.
+{-| How general a definition can be.
 
-A `let` without parameters has one value. If a type in it needs an instance, that value depends on which one it is, so it is of one type, that of the definition around it.
+A `let` without parameters is computed once. `n = Nothing` can be a `Maybe` of anything all the same, but in `n = 1` the value depends on which type of numbers it is, so there is one: that which the definition around it needs. And if computing it does something, it cannot be of several types at all, as that would be several values.
 
 -}
-general : (Untyped name -> Bool) -> List (Untyped name) -> List Type -> List Need -> Learning { variables : List Int, context : List (Predicate Type) }
-general canBeGeneral members types waiting =
+type Generality
+    = OfAllTypes
+    | WithoutContext
+    | OfOneType
+
+
+{-| What a group of definitions leaves open, as variables with their context. The group is as general as the least general of it.
+-}
+general : (Untyped name -> Generality) -> List (Untyped name) -> List Type -> List Need -> Learning { variables : List Int, context : List (Predicate Type) }
+general generality members types waiting =
     let
-        isGeneral =
-            List.all canBeGeneral members
+        all =
+            List.map generality members
+
+        toOutside =
+            do
+                _ <- each Unknown.need waiting
+                succeed []
     in
     do
         { level } <- get
-        open <- within types
-        if isGeneral then
+        if List.member OfOneType all then
             do
-                ofThese <- decide level open waiting
+                _ <- generalize False (types ++ List.map .type_ waiting)
+                context <- toOutside
+                succeed { variables = [], context = context }
+
+        else if List.member WithoutContext all then
+            do
+                _ <- generalize False (List.map .type_ waiting)
+                context <- toOutside
                 variables <- generalize True types
-                succeed { variables = variables, context = List.map (\{ class, type_ } -> { class = class, type_ = type_ }) ofThese }
+                succeed { variables = variables, context = context }
 
         else
             do
-                _ <- generalize False (types ++ List.map .type_ waiting)
-                _ <- each Unknown.need waiting
-                succeed { variables = [], context = [] }
+                open <- within types
+                ofThese <- decide level open waiting
+                variables <- generalize True types
+                succeed { variables = variables, context = List.map (\{ class, type_ } -> { class = class, type_ = type_ }) ofThese }
 
 
 {-| Does these steps, and gives back what they need and nobody can say yet. What is known not to be there is told.
@@ -451,11 +479,11 @@ needing relied steps =
 
   - If one speaks of an unknown from outside, it is for the definition around it to look again.
   - If it speaks of one in the type, it becomes part of the context.
-  - And if of none of these, nothing will ever say which instance is meant. That is told once for each unknown.
+  - And if of none of these, nothing will ever say which instance is meant. That is told once for each unknown. Only a number is then an `Int`.
 
 -}
 decide : Int -> List Int -> List Need -> Learning (List Need)
-decide level open waiting =
+decide level open all =
     let
         go told rest context =
             case rest of
@@ -488,7 +516,45 @@ decide level open waiting =
                                 tell AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here. A type annotation can")
                                 go (Set.insert head told) others context
     in
-    go Set.empty waiting []
+    do
+        waiting <- wholeNumbers level open all
+        go Set.empty waiting []
+
+
+{-| In `show 1` nothing says what type of number 1 is. Such an unknown is `Int`, if that has all instances it needs. In `Nothing == Nothing` it does not matter at all, and the specification says `()`, which we do not know yet. What is still needed after that comes back.
+-}
+wholeNumbers : Int -> List Int -> List Need -> Learning (List Need)
+wholeNumbers level open waiting =
+    do
+        { declared } <- get
+        heads <-
+            each
+                (\need ->
+                    do
+                        ( head, isApplied ) <- Needs.headOf need.type_
+                        deep <- levelOf head
+                        succeed ( head, not isApplied && deep > level && not (List.member head open) )
+                )
+                waiting
+        let
+            about =
+                List.map2 (\need ( head, isFree ) -> { need = need, head = head, isFree = isFree }) waiting heads
+
+            hasAll head =
+                List.all (\one -> one.head /= head || Dict.member ( one.need.class, Global.int ) declared.instances) about
+
+            allAre classes head =
+                List.all (\one -> one.head /= head || List.member one.need.class classes) about
+
+            numbers =
+                List.filter (\one -> one.isFree && (one.need.class == Global.num && hasAll one.head || allAre [ Global.eq, Global.ord ] one.head)) about
+        if List.isEmpty numbers then
+            succeed waiting
+
+        else
+            do
+                _ <- each (\one -> unify (Unknown.applied Global.int []) one.need.type_) numbers
+                each (Needs.look Set.empty) waiting |> State.map (List.concat >> List.filterMap Needs.waitingFor)
 
 
 --  p : a  gives  e : b
@@ -507,11 +573,18 @@ definition scope expected member =
         succeed { name = member.name, span = member.span, about = one expected, parameters = parameters, body = body }
 
 
-{-| A definition of a `let` without parameters is computed once. So if computing it does something, it cannot be of several types: that would be several values. In a module nothing can be done that others see, so there all may be general.
+{-| For a definition of a `let`. In a module nothing can be done that others see, so there all may be general.
 -}
-mayBeGeneral : Definition name note Name about -> Bool
-mayBeGeneral { parameters, body } =
-    not (List.isEmpty parameters) || callsNothing body
+generalityOf : Definition name note Name about -> Generality
+generalityOf { parameters, body } =
+    if not (List.isEmpty parameters) then
+        OfAllTypes
+
+    else if callsNothing body then
+        WithoutContext
+
+    else
+        OfOneType
 
 
 callsNothing : Expression note Name about -> Bool
@@ -539,7 +612,7 @@ callsNothing (Expression _ form) =
 topGroup : Scope -> List (Untyped Global) -> Learning ( List (Definition Global { span : Span, type_ : Type.Type } Used (Meaning.Scheme Type.Type)), Scope )
 topGroup scope definitions =
     do
-        ( found, after ) <- group (\_ -> True) (\name scheme before -> { before | tops = Dict.insert name scheme before.tops }) scope definitions
+        ( found, after ) <- group (\_ -> OfAllTypes) (\name scheme before -> { before | tops = Dict.insert name scheme before.tops }) scope definitions
         settled <- each (Open.settle (\name -> Dict.get name after.tops |> Maybe.map .variables |> Maybe.withDefault [])) found
         let
             tops =

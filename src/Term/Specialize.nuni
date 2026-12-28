@@ -19,7 +19,7 @@ What this relies on: names have their meaning and types fit, every `case` covers
 
 -}
 
-import Dict
+import Dict exposing (Dict)
 import Global exposing (Global)
 import Graph
 import Impossible exposing (impossible)
@@ -27,17 +27,19 @@ import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Primitive(..))
+import Primitive exposing (Primitive(..), Relation(..))
+import Problem exposing (Kind(..))
+import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
-import Term.Specialize.Copy exposing (Copy, Endless, Inside, Making, Meant(..), Node, chosen, concrete, demand, isInteger, layoutOf, made, named)
+import Term.Specialize.Copy exposing (Copy, Inside, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, stop)
 
 
-{-| The program with all copies, or the place where they never end. `declared` has the table its types are in, and the program begins with the definition of this name.
+{-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
 -}
-specialize : Declared -> Global -> Typed -> Result Endless Term.Program
+specialize : Declared -> Global -> Typed -> Result Wrong Term.Program
 specialize declared start { unions, groups } =
     let
         inside =
@@ -46,19 +48,20 @@ specialize declared start { unions, groups } =
             , types = Dict.empty
             , locals = Dict.empty
             , line = Dict.empty
+            , place = { home = start.home, span = { from = 0, to = 0 } }
             }
 
-        ( ( main, found ), { endless } ) =
-            State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, endless = Nothing }
+        ( ( main, found ), { wrong } ) =
+            State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, wrong = Nothing }
                 (do
                     name <- demand inside { from = 0, to = 0 } start []
                     copies <- translateWaiting inside []
                     succeed ( name, copies )
                 )
     in
-    case endless of
-        Just place ->
-            Err place
+    case wrong of
+        Just reason ->
+            Err reason
 
         Nothing ->
             Ok { functions = List.filterMap functionOf found, values = inOrder found, main = main }
@@ -71,13 +74,13 @@ type Made
     | Value Term.Value
 
 
-{-| Until no copy is waiting, or they never end. To translate one can put others on the list.
+{-| Until no copy is waiting, or something is wrong. To translate one can put others on the list.
 -}
 translateWaiting : Inside -> List Made -> State Making (List Made)
 translateWaiting outside done =
     do
-        { waiting, endless } <- get
-        case ( waiting, endless ) of
+        { waiting, wrong } <- get
+        case ( waiting, wrong ) of
             ( [], _ ) ->
                 succeed (List.reverse done)
 
@@ -139,10 +142,10 @@ inOrder found =
 
 
 translate : Inside -> Copy -> State Making Made
-translate outside { name, definition, at, line } =
+translate outside { name, definition, at, line, place } =
     let
         inside =
-            { outside | home = definition.name.home, types = Dict.fromList (List.map2 Tuple.pair definition.about.variables at), line = line }
+            { outside | home = definition.name.home, types = Dict.fromList (List.map2 Tuple.pair definition.about.variables at), line = line, place = place }
     in
     do
         result <- layoutOf inside definition.body
@@ -182,10 +185,17 @@ textOf (Pattern _ form) =
 
 
 expression : Inside -> Expression Node Used (Scheme Type) -> State Making Term
-expression inside ((Expression _ form) as whole) =
+expression inside ((Expression { type_ } form) as whole) =
     case form of
+        -- 1 of another type of numbers is `fromInt 1`.
         Literal (Whole n) ->
-            succeed (Term.Whole n)
+            do
+                held <- concrete inside type_
+                if Type.applied held == Just ( Global.int, [] ) then
+                    succeed (Term.Whole n)
+
+                else
+                    call inside whole (OfClass Global.num "fromInt") [ held ] [ Term.Whole n ] []
 
         Literal (Text text) ->
             succeed (Term.Text text)
@@ -263,8 +273,15 @@ call inside whole name at given arguments =
     let
         callCopy =
             do
-                ( found, held ) <- copyFor inside whole name at
-                succeed (Term.Call found held given)
+                types <- each (concrete inside) at
+                case chosen inside name types |> Maybe.andThen (Tuple.first >> isRuntime inside) of
+                    Just kernel ->
+                        runtime inside whole kernel given arguments
+
+                    Nothing ->
+                        do
+                            ( found, held ) <- copyFor inside whole name at
+                            succeed (Term.Call found held given)
     in
     case name of
         Top _ ->
@@ -282,28 +299,157 @@ call inside whole name at given arguments =
                     parts <- each (layoutOf inside) arguments
                     succeed (Term.Make { tag = tag, parts = parts } given)
 
-        Primitive primitive ->
-            succeed (Term.Primitive primitive given)
-
-        Compared relation ->
-            do
-                types <- each (concrete inside) at
-                let
-                    isText =
-                        List.map Type.shape types == [ Type.Constructor Global.string ]
-                succeed
-                    (Term.Primitive
-                        (if isText then
-                            CompareText relation
-
-                         else
-                            CompareInt relation
-                        )
-                        given
-                    )
+        Kernel kernel ->
+            runtime inside whole kernel given arguments
 
         Here _ ->
             impossible "`Meaning.Limits` refuses functions within a definition"
+
+
+{-| What the runtime does, if the definition does nothing but ask for it. So `1 + 2` is an addition, and not a call of `add` for `Int`, which then adds.
+
+    add a b = Nuni.Kernel.Basics.add a b
+
+-}
+isRuntime : Inside -> Global -> Maybe String
+isRuntime inside global =
+    let
+        numberOf (Expression _ form) =
+            case form of
+                Use { name } ->
+                    case name of
+                        Here { number } ->
+                            Just number
+
+                        _ ->
+                            Nothing
+
+                _ ->
+                    Nothing
+
+        parameterOf (Pattern _ form) =
+            case form of
+                Bind { number } ->
+                    Just number
+
+                _ ->
+                    Nothing
+    in
+    case Dict.get global inside.program.definitions of
+        Just { parameters, body } ->
+            case body of
+                Expression _ (Call (Expression _ (Use { name })) arguments) ->
+                    case name of
+                        Kernel kernel ->
+                            if List.all ((/=) Nothing) (List.map parameterOf parameters) && List.map parameterOf parameters == List.map numberOf arguments then
+                                Just kernel
+
+                            else
+                                Nothing
+
+                        _ ->
+                            Nothing
+
+                _ ->
+                    Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| What the runtime does under this name for the type of the first argument.
+
+It compares only whole numbers and texts. For other types, `/=`, `<` and the like ask what the instance says.
+
+-}
+runtime : Inside -> Expression Node Used (Scheme Type) -> String -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
+runtime inside ((Expression { span } _) as whole) kernel given arguments =
+    let
+        does primitive =
+            succeed (Term.Primitive primitive given)
+
+        -- The result of a method, compared with this number.
+        asked type_ class method relation number =
+            do
+                ( found, held ) <- copyFor inside whole (OfClass class method) [ type_ ]
+                succeed (Term.Primitive (CompareInt relation) [ Term.Call found held given, Term.Whole number ])
+    in
+    do
+        types <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
+        case ( kernel, given, List.head types |> Maybe.map (\type_ -> ( type_, Type.applied type_ |> Maybe.map Tuple.first )) ) of
+            ( "Basics.tag", [ value ], _ ) ->
+                succeed value
+
+            ( _, _, Just ( type_, name ) ) ->
+                case ( Dict.get kernel relations, name == Just Global.int, name == Just Global.string ) of
+                    ( Just { relation }, True, _ ) ->
+                        does (CompareInt relation)
+
+                    ( Just { relation }, _, True ) ->
+                        does (CompareText relation)
+
+                    ( Just { otherwise }, _, _ ) ->
+                        case otherwise of
+                            Just { class, method, is, number } ->
+                                asked type_ class method is number
+
+                            Nothing ->
+                                later inside span kernel
+
+                    ( Nothing, isInt, _ ) ->
+                        case Dict.get kernel primitives of
+                            Just primitive ->
+                                if isInt || primitive == Append then
+                                    does primitive
+
+                                else
+                                    later inside span kernel
+
+                            Nothing ->
+                                later inside span kernel
+
+            _ ->
+                later inside span kernel
+
+
+{-| The comparisons, and what they are for a type of the program: `a /= b` if `eq a b` is 0, which is `False`, and `a < b` if `compare a b` is 0, which is `LT`.
+-}
+relations : Dict String { relation : Relation, otherwise : Maybe { class : Global, method : String, is : Relation, number : Int } }
+relations =
+    let
+        byOrder relation is number =
+            { relation = relation, otherwise = Just { class = Global.ord, method = "compare", is = is, number = number } }
+    in
+    Dict.fromList
+        [ ( "Basics.eq", { relation = Equal, otherwise = Nothing } )
+        , ( "Basics.neq", { relation = Unequal, otherwise = Just { class = Global.eq, method = "eq", is = Equal, number = 0 } } )
+        , ( "Basics.lt", byOrder Less Equal 0 )
+        , ( "Basics.le", byOrder AtMost Unequal 2 )
+        , ( "Basics.gt", byOrder Greater Equal 2 )
+        , ( "Basics.ge", byOrder AtLeast Unequal 0 )
+        ]
+
+
+primitives : Dict String Primitive
+primitives =
+    Dict.fromList
+        [ ( "Basics.add", Add )
+        , ( "Basics.sub", Subtract )
+        , ( "Basics.mul", Multiply )
+        , ( "Basics.idiv", Quotient )
+        , ( "Basics.negate", Negate )
+        , ( "String.fromInt", TextOfInt )
+        , ( "String.append", Append )
+        ]
+
+
+{-| Only a program that needs it is refused, and not one whose library has it.
+-}
+later : Inside -> Span -> String -> State Making Term
+later inside span kernel =
+    do
+        stop (placeOf inside span) NotYet ("This needs `Nuni.Kernel." ++ kernel ++ "` for a type for which I do not know it yet")
+        succeed (Term.Whole 0)
 
 
 {-| The copy of what this name is at these types, and how the result of the expression is held.

@@ -1,4 +1,4 @@
-module ClassTest exposing (names, types, endless)
+module ClassTest exposing (names, types, derived, numbers, endless)
 
 {-| Type classes: what they are called, where instances are, and what a definition needs.
 -}
@@ -95,6 +95,34 @@ types =
             wrong [] "class Two f where\n  two : f a -> b -> a -> b\ntype P b a = P b a\ninstance Two (P b) where\n  two (P _ _) x _ = x"
         , test "a value in a `let` has one instance" <|
             wrong [ ( 4001, "T" ) ] "f x =\n  let\n    g = low x\n  in\n  g\nclass Low a where\n  low : a -> a\ninstance Low Int where\n  low n = n\nh = f 1 == T"
+        ]
+
+
+derived : Test
+derived =
+    describe "instances that nobody writes"
+        [ test "there is one of `Eq` for each type" <| wrong [] "f = C T N == N"
+        , test "if its parts have one" <| wrong [ ( 4007, "==" ) ] "type F = F (Int -> Int)\nf x y = F x == F y"
+        , test "and `Ord` only if it is asked for" <| wrong [ ( 4007, "<" ) ] "f = T < T"
+        , test "which needs the same of the parts" <| wrong [ ( 4007, "Ord" ) ] "type U = U T\n  deriving (Ord)"
+        , test "what a parameter needs" <| typesAre [ "f : Ord a => a -> b -> Bool" ] "type S a b = S a (P b)\n  deriving (Ord)\ntype P b = P Int\n  deriving (Ord)\ng : b -> P b\ng _ = P 1\nf x y = S x (g y) < S x (g y)"
+        , test "in types that need each other" <| typesAre [ "f : (Ord a, Ord b) => a -> b -> Bool" ] "type S a b = E a | S (S b a)\n  deriving (Ord)\nf x y = E x < S (E y)"
+        , test "nothing that depends on more than a parameter" <| wrong [ ( 4012, "Ord" ) ] "type W f = W (f Int)\n  deriving (Ord)"
+        , test "no other class" <| wrong [ ( 4012, "Show" ) ] "type U = U\n  deriving (Show)"
+        , test "none beside one that is written" <| wrong [ ( 3046, "Ord U" ) ] "type U = U\n  deriving (Ord)\ninstance Ord U where\n  compare _ _ = EQ"
+        ]
+
+
+numbers : Test
+numbers =
+    describe "whole numbers"
+        [ test "are of any type of numbers" <| typesAre [ "f : Num a => a -> a" ] "f x = x + 1"
+        , test "but in a `let` of one" <| typesAre [ "f : Int -> Int" ] "f x =\n  let\n    n = 1\n  in\n  n + x // 2"
+        , test "of `Int` if nobody says" <| wrong [] "instance Show Int where\n  show n = String.fromInt n\nf = show 1"
+        , test "unless that lacks what is needed" <| wrong [ ( 4009, "show" ) ] "f = show 1"
+        , test "the mistake is at what is no number" <| wrong [ ( 4001, "\"a\"" ) ] "f = 1 + \"a\""
+        , test "or at the number, if that comes later" <| wrong [ ( 4001, "1" ) ] "f : String\nf = 1"
+        , test "a variable is a number if its context says so" <| wrong [ ( 4008, "1" ) ] "f : a -> a\nf x = 1"
         ]
 
 

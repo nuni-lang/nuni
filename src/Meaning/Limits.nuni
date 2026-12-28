@@ -13,7 +13,6 @@ import Global exposing (Global)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Relation(..))
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 
@@ -22,10 +21,10 @@ type alias Node =
     { span : Span, type_ : Type }
 
 
-{-| How many parameters each definition has, and the types there are.
+{-| How many parameters each definition and each method has.
 -}
 type alias Known =
-    { parameters : Dict Global Int, methods : Dict Global Int, unions : Dict Global Union }
+    { parameters : Dict Global Int, methods : Dict Global Int }
 
 
 {-| What is not known in one module of this whole program.
@@ -37,7 +36,7 @@ check whole { groups } =
             List.concat groups
 
         known =
-            { unions = whole.unions, methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
+            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
     in
     List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
 
@@ -66,8 +65,8 @@ expression known (Expression { span, type_ } form) =
         ++
             (case form of
                 Call (Expression function (Use used)) arguments ->
-                    if takes known used.name == List.length arguments then
-                        comparison known function.span used ++ again arguments
+                    if isKernel used.name || takes known used.name == List.length arguments then
+                        again arguments
 
                     else
                         notYet span "calls with more or fewer arguments than the definition has parameters"
@@ -89,6 +88,18 @@ expression known (Expression { span, type_ } form) =
             )
 
 
+{-| The library knows what it calls.
+-}
+isKernel : Name -> Bool
+isKernel name =
+    case name of
+        Kernel _ ->
+            True
+
+        _ ->
+            False
+
+
 takes : Known -> Name -> Int
 takes known name =
     case name of
@@ -104,17 +115,8 @@ takes known name =
         Make { constructor } ->
             List.length constructor.fields
 
-        Primitive Primitive.Negate ->
-            1
-
-        Primitive Primitive.TextOfInt ->
-            1
-
-        Primitive _ ->
-            2
-
-        Compared _ ->
-            2
+        Kernel _ ->
+            0
 
 
 pattern : Pattern Node -> List Problem
@@ -139,29 +141,6 @@ isFunction type_ =
 
         _ ->
             False
-
-
-{-| `==` and its like are for numbers and texts, and `==` for types whose constructors have no parts too.
--}
-comparison : Known -> Span -> Used -> List Problem
-comparison known span { name, at } =
-    case ( name, List.map Type.applied at ) of
-        ( Compared relation, [ Just ( type_, _ ) ] ) ->
-            let
-                hasNoParts =
-                    Dict.get type_ known.unions |> Maybe.map (.constructors >> List.all (.fields >> List.isEmpty)) |> Maybe.withDefault False
-            in
-            if type_ == Global.int || type_ == Global.string || hasNoParts && (relation == Equal || relation == Unequal) then
-                []
-
-            else
-                notYet span ("comparisons of `" ++ type_.name ++ "`")
-
-        ( Compared _, _ ) ->
-            notYet span "comparisons of what can have any type"
-
-        _ ->
-            []
 
 
 {-| An instance is never for a type of functions, so a method takes as many arguments as its type has arrows.

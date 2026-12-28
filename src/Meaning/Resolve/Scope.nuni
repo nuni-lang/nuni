@@ -16,10 +16,10 @@ import Source exposing (Span)
 import State exposing (State, each, succeed)
 
 
-{-| `own` has all that the module defines, and `locals` what the definition names itself.
+{-| `own` has all that the module defines, and `locals` what the definition names itself. `kernels` are the parts of the runtime that a module of the library imports.
 -}
 type alias Scope =
-    { own : Exposed, imported : Imported, locals : Dict String Local }
+    { own : Exposed, imported : Imported, locals : Dict String Local, kernels : List String }
 
 
 {-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.

@@ -10,9 +10,10 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 -}
 
 import Dict
+import Global
 import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learning, Type(..), behind, bind, last, known, levelOf, lower, opened, within)
+import Meaning.Unknown exposing (Learning, Type(..), behind, bind, isNumber, last, known, levelOf, number, lower, opened, within)
 import State exposing (each, get, succeed)
 
 
@@ -193,14 +194,58 @@ learn i type_ =
     do
         level <- levelOf i
         unknowns <- within [ type_ ]
+        needsNumber <- isNumber i
+        isRight <-
+            if needsNumber then
+                canBeNumber type_
+
+            else
+                succeed True
         if List.member i unknowns then
             succeed Endless
+
+        else if not isRight then
+            succeed Differs
 
         else
             do
                 _ <- each (lower level) unknowns
                 bind i type_
                 succeed Fits
+
+
+{-| Whether this can be a type of numbers, which it is known to be from now on. Of a variable, the context above the definition says it, and who looks for instances tells if it does not.
+-}
+canBeNumber : Type -> Learning Bool
+canBeNumber type_ =
+    do
+        outside <- known type_
+        { declared } <- get
+        let
+            ofShape shape =
+                case shape of
+                    Apply function _ ->
+                        canBeNumber function
+
+                    Constructor name ->
+                        succeed (Dict.member ( Global.num, name ) declared.instances)
+
+                    Function _ _ ->
+                        succeed False
+
+                    _ ->
+                        succeed True
+        case outside of
+            Unknown i ->
+                do
+                    number i
+                    succeed True
+
+            Shaped shape ->
+                ofShape shape
+
+            Settled found ->
+                ofShape (opened found)
 
 
 {-| After a mistake, what was expected is wrong as well: whoever else has the same unknown would only tell a consequence. That holds for each unknown on the way to what is known. In `same True ""`, where `same : a -> a -> a`, the second parameter is `a`, and with it the result.

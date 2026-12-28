@@ -12,6 +12,7 @@ A text becomes a program in C by going from one language to the next. Each has a
     Syntax
       | Meaning.Resolve     finds out what each name means
       | Meaning.Infer.Kinds sees which types take others
+      | Meaning.Derive      writes the instances that nobody writes
       | Meaning.Infer       finds the type of everything
       | Meaning.Cover       sees that no `case` forgets a value
       | Meaning.Main        looks at `main`
@@ -47,10 +48,12 @@ import Global exposing (Global)
 import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Declared exposing (Declared, none)
+import Meaning.Derive
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Infer
 import Meaning.Infer.Kinds
-import Meaning.Library
+import Meaning.Library exposing (standIn)
+import Meaning.Kind exposing (taking)
 import Meaning.Limits
 import Meaning.Main
 import Meaning.Resolve
@@ -84,7 +87,7 @@ check : Project -> Report
 check project =
     let
         ( modules, declared ) =
-            State.run { none | kinds = Meaning.Library.kinds } (Project.Check.check one project)
+            State.run { none | kinds = Dict.singleton Global.list (taking 1) } (Project.Check.check one (standIn project))
     in
     { modules = modules, declared = declared }
 
@@ -98,28 +101,26 @@ one : Module -> List ( Import, Checked ) -> State Declared (Result (List Problem
 one { home, file } imports =
     State
         (\before ->
-            case Meaning.Library.exposedBy home of
-                Just exposed ->
-                    ( Ok { exposed = exposed, program = { unions = Dict.empty, classes = [], instances = [], groups = [] } }, before )
+            let
+                resolved =
+                    Meaning.Resolve.resolve home before (List.map (Tuple.mapSecond .exposed) imports) file.tree
 
-                Nothing ->
-                    let
-                        resolved =
-                            Meaning.Resolve.resolve home before (List.map (Tuple.mapSecond .exposed) imports) file.tree
+                kinds =
+                    Meaning.Infer.Kinds.check before resolved.program
 
-                        kinds =
-                            Meaning.Infer.Kinds.check before resolved.program
+                derived =
+                    Meaning.Derive.derive home kinds.declared kinds.program
 
-                        { program, declared, problems } =
-                            Meaning.Infer.infer kinds.declared kinds.program
-                    in
-                    ( do
-                        without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ problems))
-                        without (Meaning.Cover.check program)
-                        without (Meaning.Main.check home program)
-                        Ok { exposed = resolved.exposed, program = program }
-                    , declared
-                    )
+                { program, declared, problems } =
+                    Meaning.Infer.infer derived.declared derived.program
+            in
+            ( do
+                without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems))
+                without (Meaning.Cover.check program)
+                without (Meaning.Main.check home program)
+                Ok { exposed = resolved.exposed, program = program }
+            , declared
+            )
         )
 
 
@@ -190,7 +191,7 @@ stages start report =
 
         -- From here on it does not matter which module something is from.
         whole =
-            { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Meaning.Library.unions checked
+            { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Dict.empty checked
             , classes = List.concatMap (Tuple.second >> .classes) checked
             , instances = List.concatMap (Tuple.second >> .instances) checked
             , groups = List.concatMap (Tuple.second >> .groups) checked
@@ -213,8 +214,8 @@ stages start report =
                     Ok term ->
                         Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
 
-                    Err { home, span } ->
-                        Err (at home { kind = GrowingType, span = span, message = "This is used at a larger type each time, so there would be no end of types to compile it for" })
+                    Err { home, problem } ->
+                        Err (at home problem)
 
             else
                 Err noStart

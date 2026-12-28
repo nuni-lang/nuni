@@ -1,8 +1,8 @@
-module Meaning.Infer.Given exposing (literalType, primitiveType, made, promise, wrong)
+module Meaning.Infer.Given exposing (literalType, made, promise, wrong)
 
 {-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
 
-@docs literalType, primitiveType, made, promise, wrong
+@docs literalType, made, promise, wrong
 
 -}
 
@@ -12,7 +12,6 @@ import Meaning exposing (..)
 import Meaning.Scheme exposing (Scheme)
 import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Learning, Type(..), unknown)
-import Primitive exposing (Primitive)
 import State exposing (each, succeed)
 
 
@@ -20,7 +19,7 @@ import State exposing (each, succeed)
 -- THE LANGUAGE
 
 
-{-| The type of what is written out.
+{-| The type of what is written out in a pattern. There a whole number is an `Int`, and in an expression it can be of any type of numbers.
 -}
 literalType : Literal -> Type
 literalType literal =
@@ -30,40 +29,6 @@ literalType literal =
 
         Text _ ->
             Unknown.applied Global.string []
-
-
-{-| The type of what the language can do by itself.
--}
-primitiveType : Primitive -> Type
-primitiveType primitive =
-    let
-        int =
-            Unknown.applied Global.int []
-
-        text =
-            Unknown.applied Global.string []
-
-        bool =
-            Unknown.applied Global.bool []
-    in
-    case primitive of
-        Primitive.Negate ->
-            Unknown.function [ int ] int
-
-        Primitive.CompareInt _ ->
-            Unknown.function [ int, int ] bool
-
-        Primitive.CompareText _ ->
-            Unknown.function [ text, text ] bool
-
-        Primitive.Append ->
-            Unknown.function [ text, text ] text
-
-        Primitive.TextOfInt ->
-            Unknown.function [ int ] text
-
-        _ ->
-            Unknown.function [ int, int ] int
 
 
 

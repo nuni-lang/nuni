@@ -71,7 +71,7 @@ pattern scope (Syntax.Pattern span form) =
                     Unknown ->
                         do
                             -- What it is applied to is not wrong.
-                            tell (unknown UnknownConstructor scope.imported home) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                            tell (unknown UnknownConstructor scope.imported home name) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
                             make (Mistaken inner)
 
                     Ambiguous homes ->

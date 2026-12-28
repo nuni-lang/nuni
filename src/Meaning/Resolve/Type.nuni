@@ -31,7 +31,7 @@ An object of the runtime has a byte for the number of its constructor, and one f
 
 -}
 union : Known -> Global -> Syntax.Union -> State Naming Union
-union known global { name, parameters, constructors } =
+union known global { name, parameters, constructors, deriving } =
     let
         own =
             List.map .text parameters
@@ -54,7 +54,18 @@ union known global { name, parameters, constructors } =
             succeed ()
         once NameClash "parameter" parameters
         found <- each constructor constructors
-        succeed { name = global, parameters = own, constructors = found }
+        derived <- each (derivedClass known) (Maybe.map .classes deriving |> Maybe.withDefault [])
+        once SecondInstance "instance of" (Maybe.map .classes deriving |> Maybe.withDefault [] |> List.map (\{ span, text } -> { span = span, text = text }))
+        succeed { name = global, span = name.span, parameters = own, constructors = found, derived = List.concat derived }
+
+
+{-| One class of a `deriving`.
+-}
+derivedClass : Known -> Syntax.ClassName -> State Naming (List Derived)
+derivedClass known written =
+    do
+        found <- classNamed known written
+        succeed (Maybe.map (\class -> [ { class = class.global, span = written.span } ]) found |> Maybe.withDefault [])
 
 
 {-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
@@ -136,7 +147,7 @@ inPlace known variables place (Syntax.Type span form) =
                             mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
                     Unknown ->
-                        mistaken (unknown UnknownType known.imported home) span ("I cannot find a type `" ++ qualified home name ++ "`")
+                        mistaken (unknown UnknownType known.imported home name) span ("I cannot find a type `" ++ qualified home name ++ "`")
 
                     Ambiguous homes ->
                         mistaken AmbiguousName span (ambiguous home name homes)
@@ -267,7 +278,7 @@ classNamed known { span, home, text } =
 
         Unknown ->
             do
-                tell (unknown UnknownClass known.imported home) span ("I cannot find a class `" ++ qualified home text ++ "`")
+                tell (unknown UnknownClass known.imported home text) span ("I cannot find a class `" ++ qualified home text ++ "`")
                 succeed Nothing
 
         Ambiguous homes ->

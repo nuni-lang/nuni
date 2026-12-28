@@ -2,6 +2,7 @@ module MeaningTest exposing (levels, limits, operators, types)
 
 import Compile
 import Expect
+import Global exposing (Global)
 import Meaning exposing (schemeToString)
 import Meaning.Operator as Operator exposing (Tree(..))
 import Syntax exposing (Side(..))
@@ -69,11 +70,22 @@ typesOf source =
             Ok (List.concatMap typesIn report.modules |> List.filter (not << String.startsWith "main"))
 
 
+{-| The definitions of instances have a point in their names.
+-}
+isWritten : { r | name : Global } -> Bool
+isWritten { name } =
+    not (String.contains "." name.name)
+
+
 typesIn : ( Module, Outcome Compile.Checked ) -> List String
-typesIn ( _, outcome ) =
+typesIn ( { home }, outcome ) =
     case outcome of
         Accepted { program } ->
-            List.concat program.groups |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about)
+            if home.package /= "program" then
+                []
+
+            else
+                List.concat program.groups |> List.filter isWritten |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about)
 
         _ ->
             []
@@ -82,16 +94,16 @@ typesIn ( _, outcome ) =
 types : Test
 types =
     describe "types"
-        [ test "nobody has to write one" <| \_ -> typesOf "f x y = if x == 1 then y else y ++ \"a\"" |> Expect.equal (Ok [ "f : Int -> String -> String" ])
+        [ test "nobody has to write one" <| \_ -> typesOf "f x y = if x == 1 then y else y ++ \"a\"" |> Expect.equal (Ok [ "f : (Eq a, Num a) => a -> String -> String" ])
         , test "a definition is general after its group" <|
             \_ ->
                 typesOf "i x = x\nk = i 1\nm = i \"a\"\n"
-                    |> Expect.equal (Ok [ "i : a -> a", "k : Int", "m : String" ])
-        , test "a value from outside is not general within" <| \_ -> typesOf "f x =\n  let\n    y = x\n  in\n  y + 1" |> Expect.equal (Ok [ "f : Int -> Int" ])
+                    |> Expect.equal (Ok [ "i : a -> a", "k : Num a => a", "m : String" ])
+        , test "a value from outside is not general within" <| \_ -> typesOf "f x =\n  let\n    y = x\n  in\n  y + 1" |> Expect.equal (Ok [ "f : Num a => a -> a" ])
         , test "a value that calls nothing is" <|
             \_ ->
                 typesOf "type M a = N | J a\nf m n = case m of\n  J _ -> case n of\n    J _ -> 1\n    N -> 2\n  N -> 3\ng =\n  let\n    n = N\n  in\n  f (if True then n else J 1) (if True then n else J \"\")"
-                    |> Expect.equal (Ok [ "f : M a -> M b -> Int", "g : Int" ])
+                    |> Expect.equal (Ok [ "f : Num c => M a -> M b -> c", "g : Num b => b" ])
         , test "one that calls is not" <|
             \_ ->
                 typesOf "type M a = N | J a\ni x = x\ng =\n  let\n    n = i N\n  in\n  if n == J 1 then 1 else if n == J \"\" then 2 else 3"
@@ -102,7 +114,7 @@ types =
         , test "of itself" <| \_ -> typesOf "f x = x x" |> Expect.equal (Err [ InfiniteType ])
         , test "a type with a billion parts" <|
             \_ ->
-                typesOf ("type P a b = P a b\nx0 = 1\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)))
+                typesOf ("type P a b = P a b\nx0 = \"\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)))
                     |> Expect.ok
         , test "or with a billion places for one variable" <|
             \_ ->
@@ -111,7 +123,7 @@ types =
         , test "the same within a definition" <|
             \_ ->
                 typesOf ("type P a b = P a b\nf =\n  let\n    x0 = 1\n" ++ String.concat (List.map (\i -> "    x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)) ++ "  in\n  x0")
-                    |> Expect.equal (Ok [ "f : Int" ])
+                    |> Expect.equal (Ok [ "f : Num a => a" ])
         ]
 
 
@@ -141,8 +153,6 @@ limits =
             [ ( "a function as a value", "f x = x\ng y = y f" )
             , ( "a call with too few arguments", "f x y = x + y\ng = f 1" )
             , ( "a constructor as a function", "type T = T Int\nf = T" )
-            , ( "`==` of types with parts", "type T = T Int\nf = T 1 == T 2" )
-            , ( "`==` of any type", "f x y = x == y" )
             , ( "a value that needs itself through a function", "f n = if n == 0 then 0 else v\nv = f 0" )
             , ( "a function in a `let`", "f x =\n  let\n    g y = y\n  in\n  g x" )
             , ( "a list", "f = [ 1 ]" )
@@ -152,7 +162,6 @@ limits =
             , ( "an operator that comes later", "f = 1 |> 2 == 3 == 4" )
             , ( "an operator as a function", "f = (+) 1 2" )
             , ( "`as`", "type T = T Int\nf t =\n  case t of\n    T x as u -> x" )
-            , ( "`deriving`", "type T = T Int deriving (Eq)\nf = 1" )
             , ( "a pattern in a `let`", "type T = T Int\nf t =\n  let\n    (T x) = t\n  in\n  x" )
             ]
         )

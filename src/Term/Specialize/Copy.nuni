@@ -1,5 +1,5 @@
 module Term.Specialize.Copy exposing
-    ( Making, Known, Copy, Line, Endless, Node, demand, chosen
+    ( Making, Known, Copy, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
     , Inside, Meant(..), concrete, made, layout, layoutOf, isInteger, named
     )
 
@@ -8,7 +8,7 @@ module Term.Specialize.Copy exposing
 
 # The copies of a program
 
-@docs Making, Known, Copy, Line, Endless, Node, demand, chosen
+@docs Making, Known, Copy, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
 
 
 # The types in a copy
@@ -24,6 +24,8 @@ import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
+import Problem exposing (Kind(..), Problem)
+import Project
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
 import Term exposing (fresh)
@@ -31,11 +33,11 @@ import Term exposing (fresh)
 
 {-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, and `waiting` those that are not translated yet.
 
-`next` is the number of the next name within a function, and `endless` says where copies were found that never end.
+`next` is the number of the next name within a function, and `wrong` why there is no program.
 
 -}
 type alias Making =
-    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int, endless : Maybe Endless }
+    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int, wrong : Maybe Wrong }
 
 
 {-| The definitions that led to a copy, one using the next: how deep the types were that each had, and how often it had deeper ones than before.
@@ -44,16 +46,22 @@ type alias Line =
     Dict Global { depth : Int, grown : Int }
 
 
-{-| A use that needs another copy each time, in this module.
+{-| Somewhere in this module.
 -}
-type alias Endless =
+type alias Place =
     { home : Home, span : Span }
 
 
-{-| A definition with a type for each of its variables.
+{-| What stands in the way of a program that is right by itself.
+-}
+type alias Wrong =
+    { home : Home, problem : Problem }
+
+
+{-| A definition with a type for each of its variables. `place` is the use in the program that led to it. What the library uses is there because of a use outside of it, and only that one can be changed.
 -}
 type alias Copy =
-    { name : Term.Name, definition : Definition Global Node Used (Scheme Type), at : List Type, line : Line }
+    { name : Term.Name, definition : Definition Global Node Used (Scheme Type), at : List Type, line : Line, place : Place }
 
 
 {-| The program that we copy from.
@@ -97,6 +105,9 @@ demand inside span global at =
     in
     do
         { names } <- get
+        let
+            place =
+                placeOf inside span
         case ( Dict.get key names, Dict.get global inside.program.definitions ) of
             ( Just name, _ ) ->
                 succeed name
@@ -111,19 +122,34 @@ demand inside span global at =
                         (\making ->
                             { making
                                 | names = Dict.insert key name names
-                                , waiting = { name = name, definition = definition, at = at, line = Dict.insert global reached inside.line } :: making.waiting
-                                , endless =
-                                    if reached.grown > often then
-                                        Just { home = inside.home, span = span }
-
-                                    else
-                                        making.endless
+                                , waiting = { name = name, definition = definition, at = at, line = Dict.insert global reached inside.line, place = place } :: making.waiting
                             }
                         )
+                    if reached.grown > often then
+                        stop place GrowingType "This is used at a larger type each time, so there would be no end of types to compile it for"
+
+                    else
+                        succeed ()
                     succeed name
 
             ( Nothing, Nothing ) ->
                 impossible "each name of a module is defined"
+
+
+placeOf : Inside -> Span -> Place
+placeOf inside span =
+    if inside.home.package == Project.core then
+        inside.place
+
+    else
+        { home = inside.home, span = span }
+
+
+{-| There will be no program, for this reason.
+-}
+stop : Place -> Kind -> String -> State Making ()
+stop { home, span } kind message =
+    change (\making -> { making | wrong = Just { home = home, problem = { kind = kind, span = span, message = message } } })
 
 
 often : Int
@@ -159,10 +185,10 @@ chosen { program } name at =
 -- THE TYPES IN A COPY
 
 
-{-| What does not change within a function: its module, the types in the place of the variables, what the names stand for, and how we came here.
+{-| What does not change within a function: its module, the types in the place of the variables, what the names stand for, and how and from where we came here.
 -}
 type alias Inside =
-    { program : Known, home : Home, types : Dict Int Type, locals : Dict Int Meant, line : Line }
+    { program : Known, home : Home, types : Dict Int Type, locals : Dict Int Meant, line : Line, place : Place }
 
 
 {-| A general value of a `let` calls nothing. So it can be wherever its name is, at the types it has there.
@@ -238,7 +264,7 @@ layout inside type_ =
         succeed
             (case Type.applied found of
                 Just ( name, _ ) ->
-                    if name == Global.int || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
+                    if List.member name [ Global.int, Global.char ] || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
                         Integer
 
                     else
@@ -255,11 +281,11 @@ layoutOf inside (Expression { type_ } _) =
     layout inside type_
 
 
-{-| Whether no constructor of the type has parts.
+{-| Whether no constructor of the type has parts, so that its number says all. A type without constructors is one of the runtime.
 -}
 isInteger : Union -> Bool
 isInteger { constructors } =
-    List.all (.fields >> List.isEmpty) constructors
+    not (List.isEmpty constructors) && List.all (.fields >> List.isEmpty) constructors
 
 
 {-| A new name for a value of this type.

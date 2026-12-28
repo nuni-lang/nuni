@@ -2,7 +2,7 @@ module Meaning.Unknown exposing
     ( Type(..), function, applied
     , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
-    , known, last, behind, opened, bind, levelOf, lower, within
+    , known, last, behind, opened, bind, levelOf, isNumber, number, lower, within
     , settle, describe
     )
 
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, last, behind, opened, bind, levelOf, lower, within
+@docs known, last, behind, opened, bind, levelOf, isNumber, number, lower, within
 
 
 # What was found
@@ -114,7 +114,15 @@ tell kind span message =
 -}
 need : Need -> Learning ()
 need new =
-    change (\learned -> { learned | needs = new :: learned.needs })
+    do
+        change (\learned -> { learned | needs = new :: learned.needs })
+        type_ <- known new.type_
+        case ( new.class == Global.num, type_ ) of
+            ( True, Unknown i ) ->
+                number i
+
+            _ ->
+                succeed ()
 
 
 {-| A new unknown.
@@ -123,7 +131,7 @@ unknown : Learning Type
 unknown =
     do
         { cells, level } <- get
-        change (\learned -> { learned | cells = List.push (Open level) learned.cells })
+        change (\learned -> { learned | cells = List.push (Open { level = level, isNumber = False }) learned.cells })
         succeed (Unknown (List.length cells))
 
 
@@ -153,9 +161,12 @@ deeper inside =
 
 
 {-| What is known of an unknown. An `Open` one has its level, for which see `Meaning.Scheme`.
+
+Of some it is known already that they are a type of numbers. That is a need as any other, `Num a`, and it would be enough to look at it in the end. But then `1 + "a"` would be wrong at 1, as there is no `Num String`. With this the mistake is where the text is.
+
 -}
 type Cell
-    = Open Int
+    = Open { level : Int, isNumber : Bool }
     | Is Type
 
 
@@ -249,11 +260,36 @@ levelOf i =
     do
         cell <- cellOf i
         case cell of
-            Open level ->
+            Open { level } ->
                 succeed level
 
             Is _ ->
                 impossible "only open unknowns are asked for their level"
+
+
+{-| Whether an open unknown has to be a type of numbers.
+-}
+isNumber : Int -> Learning Bool
+isNumber i =
+    do
+        cell <- cellOf i
+        succeed
+            (case cell of
+                Open about ->
+                    about.isNumber
+
+                Is _ ->
+                    False
+            )
+
+
+{-| An open unknown has to be a type of numbers.
+-}
+number : Int -> Learning ()
+number i =
+    do
+        level <- levelOf i
+        set i (Open { level = level, isNumber = True })
 
 
 {-| An open unknown is known this far out too.
@@ -261,12 +297,17 @@ levelOf i =
 lower : Int -> Int -> Learning ()
 lower level i =
     do
-        found <- levelOf i
-        if found > level then
-            set i (Open level)
+        cell <- cellOf i
+        case cell of
+            Open about ->
+                if about.level > level then
+                    set i (Open { about | level = level })
 
-        else
-            succeed ()
+                else
+                    succeed ()
+
+            Is _ ->
+                impossible "only open unknowns have a level"
 
 
 {-| The open unknowns in these types, each once. The same unknown may be there a billion times, so where we have been is remembered.
@@ -345,13 +386,27 @@ settle type_ =
                         made Unasked
 
 
-{-| What is known of a type so far, for a message. Nothing is written down, as learning goes on: an unknown that is `_` in the message can still become something.
+{-| What is known of a type so far, for a message. Nothing is written down, as learning goes on: an unknown that is `_` in the message can still become something. A number that can be of any type is an `Int` to a person.
 -}
 describe : Type -> Learning String
 describe type_ =
     do
         learned <- get
+        outside <- known type_
+        isAny <-
+            case outside of
+                Unknown i ->
+                    isNumber i
+
+                _ ->
+                    succeed False
         let
             ( found, _ ) =
                 State.run learned (settle type_)
-        succeed (Type.toString found)
+        succeed
+            (if isAny then
+                "Int"
+
+             else
+                Type.toString found
+            )

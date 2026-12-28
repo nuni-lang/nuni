@@ -22,6 +22,7 @@ import Dict exposing (Dict)
 import Global exposing (Home)
 import Meaning exposing (Constructed, Name)
 import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
+import Meaning.Library as Library
 import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Naming exposing (Naming, qualified)
@@ -171,9 +172,9 @@ isOfLibrary { home } =
 
 {-| What a name is that nothing here is called: a mistake of this kind, or only `NotYet` if it is said to be of the library. That goes when the library is read.
 -}
-unknown : Kind -> Imported -> Maybe String -> Kind
-unknown kind { ofLibrary } qualifier =
-    if Maybe.map (\name -> List.member name ofLibrary) qualifier == Just True then
+unknown : Kind -> Imported -> Maybe String -> String -> Kind
+unknown kind { ofLibrary } qualifier name =
+    if Maybe.map (\module_ -> List.member module_ ofLibrary) qualifier |> Maybe.withDefault (Library.isLater name) then
         NotYet
 
     else

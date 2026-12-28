@@ -34,8 +34,9 @@ Of the first part, from the text to `Syntax`, it knows everything: it reads the 
 
 Of a whole project it knows which modules and packages there are, which one each `import` means, in which order they can be checked, and what cannot be checked because of another. `Project` and the modules in it do that.
 
-The later parts do not know, and say so: the library (but `Bool`, `Maybe`, `Result` and `String.fromInt`, which `Meaning.Library` says by hand), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
-types whose constructors have no parts. It has no optimizations.
+Type classes it knows as well: classes with others above them, instances, what a definition needs, `deriving`, and numbers of any type.
+
+Of the library it reads a small part, which is written in `Meaning.Library` in nuni: `Basics` without fractions, `Maybe`, `Result`, `String.fromInt`. The rest is not known yet, and it says so, nor are functions as values, `let` functions, lists, tuples, records, `type alias`, `Char`, `Float` and `do`. It has no optimizations.
 
 ## Using it
 
