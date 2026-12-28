@@ -227,10 +227,10 @@ expression scope expected (Expression span form) =
                     side isLeft called =
                         because (Operand { called = called, isLeft = isLeft }) (Unknown.applied Global.bool [])
                 { asks, first, later } <-
-                    if written source (spanOf no) == "&&" then
+                    if isWritten "&&" source (spanOf no) then
                         succeed { asks = side True (spanOf no), first = side False (spanOf no), later = expected }
 
-                    else if written source (spanOf yes) == "||" then
+                    else if isWritten "||" source (spanOf yes) then
                         succeed { asks = side True (spanOf yes), first = expected, later = side False (spanOf yes) }
 
                     else
@@ -472,6 +472,13 @@ reasonsOf whole function_ arguments =
 written : String -> Span -> String
 written source { from, to } =
     String.left to source |> String.dropLeft from
+
+
+{-| Whether it is this. The length says no to nearly all others, and to find a place in a long file takes longer.
+-}
+isWritten : String -> String -> Span -> Bool
+isWritten word source ({ from, to } as span) =
+    to - from == String.length word && written source span == word
 
 
 patternSpan : Pattern Span -> Span

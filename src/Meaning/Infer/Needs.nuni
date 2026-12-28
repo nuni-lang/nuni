@@ -192,23 +192,47 @@ applied type_ arguments =
                 succeed ( shape, arguments )
 
 
-{-| The message for what cannot be there. One that waits is no mistake yet.
+{-| The messages for what cannot be there. One that waits is no mistake yet.
+
+Nothing is told where something is wrong already, which are these `places`: in `size n`, the call and `size` begin at one. And what the annotation does not say is told once, as in `x + 1` both the `+` and the `1` need the same of it.
+
 -}
-tellLeft : Left -> Learning ()
-tellLeft left =
-    case left of
-        Waiting _ ->
-            succeed ()
+tellLeft : List Int -> List Left -> Learning ()
+tellLeft places all =
+    let
+        go unsaid rest =
+            case rest of
+                [] ->
+                    succeed ()
 
-        Without { span, class, type_ } ->
-            do
-                shown <- describe type_
-                tell NoInstance span ("This needs an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and there is none")
+                left :: others ->
+                    if List.member (needOf left).span.from places then
+                        go unsaid others
 
-        Unsaid { span, class, type_ } ->
-            do
-                shown <- describe type_
-                tell MissingContext span ("This works only if there is an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and the type annotation does not say so")
+                    else
+                        case left of
+                            Waiting _ ->
+                                go unsaid others
+
+                            Without { span, class, type_ } ->
+                                do
+                                    shown <- describe type_
+                                    tell NoInstance span ("This needs an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and there is none")
+                                    go unsaid others
+
+                            Unsaid { span, class, type_ } ->
+                                do
+                                    ( head, _ ) <- applied type_ []
+                                    if List.member ( class, head ) unsaid then
+                                        go unsaid others
+
+                                    else
+                                        do
+                                            shown <- describe type_
+                                            tell MissingContext span ("This works only if there is an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and the type annotation does not say so")
+                                            go (( class, head ) :: unsaid) others
+    in
+    go [] all
 
 
 {-| -}
@@ -295,10 +319,13 @@ needing relied steps =
         found <- get
         change (\learned -> { learned | needs = needs })
         left <- each (look relied) (List.reverse found.needs) |> State.map List.concat
-        _ <- each tellLeft left
+        let
+            new =
+                List.take (List.length found.problems - List.length problems) found.problems
+        tellLeft (List.map (.span >> .from) new) left
         succeed
             ( a
-            , if List.length found.problems > List.length problems then
+            , if not (List.isEmpty new) then
                 []
 
               else
@@ -384,7 +411,7 @@ withDefaults level open waiting =
             do
                 _ <- each (\( type_, is ) -> unify is type_) chosen
                 left <- each (look Set.empty) waiting |> State.map List.concat
-                _ <- each tellLeft left
+                tellLeft [] left
                 succeed (List.filterMap waitingFor left)
 
 

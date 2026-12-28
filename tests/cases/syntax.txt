@@ -990,3 +990,304 @@ infix left 5 (+) = 1
 # grammar.decl.infix: no `=`
 infix left 5 (+) add
 => 1001 1:18-1:21 Expected `=` and the name of a function
+
+# lex.comment.any-content: quotes and tags
+-- "a 'b {- c
+{- "a 'b -- c -}
+x = 1
+
+# lex.comment.nested: an end in a comment of one line does not count
+-- -} {-
+x = 1
+
+# lex.comment.nested: a comment of one line in one of several
+{- a
+-- {-
+-}
+x = 1
+=> 1004 1:1-5:1 This comment has no end: `-}` is missing
+
+# lex.comment.nested: a text in a comment does not hide its end
+{- "-}" -}
+x = 1
+=> 1005 1:7-1:11 This text has no end: `"` is missing
+
+# grammar.decl.doc: two of them
+module Main exposing (..)
+import Dict
+{-| a -}
+{-| b -}
+{-| c -}
+x = 1
+=> 1001 4:1-4:9 Expected the declaration that this comment describes, on a line of its own
+=> 1001 5:1-5:9 Expected the declaration that this comment describes, on a line of its own
+
+# grammar.module.doc: one for the module and one for the first declaration
+module Main exposing (..)
+{-| a -}
+{-| b -}
+x = 1
+
+# grammar.module.doc: before the header
+{-| a -}
+module Main exposing (..)
+x = 1
+=> 1001 2:1-2:7 The header has to be the first in a file
+
+# grammar.module.doc: after the header, before the imports
+module Main exposing (..)
+{-| a -}
+import Dict
+x = Dict.empty
+
+# grammar.decl.doc: before an import
+module Main exposing (..)
+import Dict
+{-| a -}
+import Set
+x = 1
+=> 1001 4:1-4:7 Imports come before all declarations and what describes them
+
+# grammar.type.application: a type with a variable that is applied needs parentheses
+type T f = T (Maybe f Int)
+=> 3016 1:15-1:26 `Maybe` has 1 parameter, and here are 2
+
+# grammar.type.application: with them
+type T f = T (Maybe (f Int))
+
+# layout.indent: a call goes on further to the right
+f x =
+    List.map
+     identity
+  x
+
+# layout.indent: an operator at the start of a line
+f x =
+    x
+        + 1
+    + 2
+
+# layout.indent: `then` and `else` at the first column
+f x = if x
+then 1
+else 2
+=> 1001 2:1-2:5 Expected `then`, or an operator
+=> 1001 3:1-3:5 Expected a declaration, such as `name = …`
+
+# layout.indent: `in` at the column of the definitions
+f =
+    let
+        a = 1
+        in a
+
+# layout.indent: `in` further left
+f =
+      let
+        a = 1
+   in a
+
+# layout.indent: `of` on a line of its own
+f x =
+    case x
+      of
+        _ -> 1
+
+# layout.indent: a value that ends a `case` in parentheses
+f x = (case x of
+        1 -> 2
+        _ -> 3) + 1
+
+# layout.indent: a list goes on below
+x =
+    [ 1
+    , 2
+    ]
+
+# layout.indent: a list ends at the first column
+x = [ 1
+]
+=> 1001 2:1-2:2 Expected `]`, or `,` and another element
+
+# layout.indent: a record ends at the column of the branches
+f x =
+    case x of
+        1 -> { a = 1
+        }
+        _ -> { a = 2 }
+=> 1001 4:9-4:10 Expected `}`, or `,` and another field
+
+# layout.let: a definition goes on at its own column
+f =
+    let
+        a =
+        1
+    in
+    a
+=> 1001 4:9-4:10 Expected an expression
+=> 1001 5:5-5:7 Expected `=` after this pattern
+
+# layout.let: a `let` in a `let`
+f =
+    let
+        a =
+            let
+                b = 1
+            in
+            b
+        c = 2
+    in
+    a + c
+
+# layout.case: all on one line
+f x = case x of _ -> 1
+
+# layout.case: a `case` in a branch, further to the right
+f x y =
+    case x of
+        1 -> case y of
+              2 -> 3
+              _ -> 4
+        _ -> 5
+
+# layout.case: a `case` in a branch at the same column
+f x y =
+    case x of
+        1 ->
+          case y of
+        2 -> 3
+        _ -> 4
+=> 1001 5:9-5:10 Expected a branch, such as `_ -> …`
+
+# layout.column.long: a line that is long
+x =                                                                                                                                                                                                                                                                                      1
+
+# layout.do: on the line of the word
+f x = do a <- x
+         Just a
+
+# layout.do: a line goes on further to the right
+f x =
+    do
+        a <- Maybe.map
+                identity
+                x
+        Just
+            a
+
+# layout.do: a `let` with `in` is an expression
+f x =
+    do
+        a <- x
+        let b = 1 in Just (a + b)
+
+# layout.do: a definition of a `let` at its column
+f x =
+    do
+        a <- x
+        let
+            b = 1
+            c = 2
+        Just (a + b + c)
+
+# layout.do: in parentheses
+f x = (do
+        a <- x
+        Just a) == Nothing
+
+# lex.name.qualified: a value of a value
+f r = r.a.b.c
+
+# lex.name.qualified: a small letter and then a capital one
+f a = a.B
+=> 1001 1:9-1:10 Expected the name of a field
+
+# lex.name.qualified: a type
+x : List.Foo
+x = 1
+=> 3008 1:5-1:13 I cannot find a type `List.Foo`
+
+# lex.name.qualified: a space before the dot
+f g r = g .x r
+
+# lex.name.reserved: a module's part in small letters
+x = Dict.foo.bar
+=> 3001 1:5-1:13 I cannot find a value `Dict.foo`
+
+# lex.number.form: a number and a field
+x = 1.a
+=> 1012 1:6-1:8 After the `.` of a number I need a digit
+
+# lex.number.form: a number and two dots
+x = 1..2
+=> 1012 1:6-1:7 After the `.` of a number I need a digit
+
+# lex.number.form: with `_` between digits
+x = 1_000
+=> 1012 1:5-1:10 This is no number, and a name cannot begin with a digit
+
+# lex.number.form: a large hexadecimal letter
+x = 0xABCDEF
+
+# lex.number.form: `0X`
+x = 0X1
+=> 1012 1:5-1:8 This is no number, and a name cannot begin with a digit
+
+# lex.string.form: quotes in quotes
+x = "say \"a\""
+y = """ends with a quote\""""
+
+# lex.string.form: a new line after a backslash
+x = "a\
+b"
+=> 1005 1:5-1:8 This text has no end: `"` is missing
+=> 1005 2:2-2:3 This text has no end: `"` is missing
+
+# lex.char.single: a new line
+x = '
+'
+=> 1005 1:5-1:6 This character has no end: `'` is missing
+=> 1005 2:1-2:2 This character has no end: `'` is missing
+
+# grammar.expr.operator: a comment after an operator
+f a b = a +{- c -}b
+
+# grammar.expr.operator: `--` right after an operator is a part of it
+f a b = a +-- b
+=> 3027 1:11-1:14 I cannot find an operator `+--`
+
+# grammar.expr.negation: twice
+f a = --a
+=> 1001 1:6-1:6 Expected an expression
+
+# grammar.expr.negation: twice with parentheses
+f a = -(-a)
+
+# grammar.expr.negation: a negative number as an argument
+f g = g -1 2
+
+# grammar.expr.negation: without blanks it is a difference
+f a = a-1
+
+# grammar.expr.lambda: a pattern as a parameter
+f = \( a, b ) { c } _ (x, y) -> a
+
+# grammar.expr.lambda: a constructor without parentheses
+f = \Just d -> d
+=> 3028 1:6-1:10 `Just` has 1 part, and here are 0
+
+# grammar.expr.record: by names
+f a b = { a, b, c = 1 }
+
+# grammar.expr.record: a change by names
+f r a = { r | a }
+
+# grammar.expr.record: empty with a space
+x = { }
+
+# grammar.expr.record: a qualified field
+f = { List.a = 1 }
+=> 1001 1:7-1:13 Expected the name of a field
+
+# grammar.expr.access: a space between
+f r = r .
+=> 1001 1:9-1:10 Expected an expression

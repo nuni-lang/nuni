@@ -1,4 +1,4 @@
-module DamageTest exposing (damage)
+module DamageTest exposing (damage, large)
 
 {-| Real files with damage at random places: cut off, or with words that are gone, twice, exchanged or put somewhere else.
 
@@ -12,25 +12,66 @@ import Bytes
 import Command.Places exposing (places)
 import Command.Project
 import Compile exposing (Report)
+import Duration
 import Env
 import Expect
 import File
 import Format
 import Global exposing (Home)
+import Instant
 import Path
 import Problem exposing (Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
+import Small
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
 import Syntax.Parse
 import Task
-import Test exposing (Test, describe)
+import Test exposing (Test, describe, test)
 
 
 damage : Test
 damage =
     describe "damaged files" (List.map holds [ "Basics", "List", "Dict", "Json.Decode", "Http.Server", "Task" ] ++ List.map isRead [ "src/Meaning/Infer.nuni", "src/Syntax/Parse/Expression.nuni", "src/Format.nuni", "src/Command/Server.nuni", "tests/cases/types.txt" ])
+
+
+{-| Programs that nobody writes but another program. Each takes less than a second, and far more than the eight that are allowed if the time grows with the square of its size.
+-}
+large : Test
+large =
+    describe "programs that are long or deep"
+        (List.map
+            (\( name, source ) ->
+                test name
+                    (\_ ->
+                        let
+                            start =
+                                Instant.now ()
+
+                            messages =
+                                Compile.mistakes (Compile.check (Small.alone source)) |> List.concatMap Tuple.second |> List.map .message
+
+                            isSlow =
+                                Duration.inSeconds (Instant.since start (Instant.now ())) > 8
+                        in
+                        Expect.equal ( [], False ) ( messages, isSlow )
+                    )
+            )
+            [ ( "parentheses", "x = " ++ String.repeat 20000 "(" ++ "\"a\"" ++ String.repeat 20000 ")" )
+            , ( "lists in lists", "x = " ++ String.repeat 20000 "[" ++ String.repeat 20000 "]" )
+            , ( "a long list", "x = [ " ++ String.join ", " (List.repeat 20000 "\"a\"") ++ " ]" )
+            , ( "a comment in a comment", String.repeat 20000 "{-" ++ String.repeat 20000 "-}" ++ "\nx = \"a\"" )
+            , ( "many definitions", String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = \"a\"\n") (List.range 1 20000)) )
+            , ( "one definition through many", "x0 = \"a\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 5000)) )
+            , ( "one type through many unknowns", "class Plus a where\n    plus : a -> a -> a\n    zero : a\nf = " ++ String.repeat 10000 "plus (" ++ "zero" ++ String.repeat 10000 ") zero" )
+            , ( "`if` after `if`", "f x = " ++ String.repeat 20000 "if x then \"a\" else " ++ "\"b\"" )
+            , ( "`let` in `let`", "f = " ++ String.concat (List.map (\i -> "let a" ++ String.fromInt i ++ " = \"a\" in ") (List.range 1 5000)) ++ "\"b\"" )
+            , ( "a `case` of many texts", "f x = case x of\n" ++ String.concat (List.map (\i -> "  \"" ++ String.fromInt i ++ "\" -> x\n") (List.range 1 5000)) ++ "  _ -> \"\"" )
+            , ( "a pattern with many parts that differ", "type B = Y | N\ntype T = T" ++ String.repeat 16 " B" ++ "\nf x = case x of\n" ++ String.concat (List.map (\i -> "  T" ++ String.repeat i " _" ++ " Y" ++ String.repeat (15 - i) " _" ++ " -> \"a\"\n") (List.range 0 15)) ++ "  T" ++ String.repeat 16 " N" ++ " -> \"b\"" )
+            , ( "a type that doubles each time", "f0 x = ( x, x )\n" ++ String.concat (List.map (\i -> "f" ++ String.fromInt i ++ " x = f" ++ String.fromInt (i - 1) ++ " ( x, x )\n") (List.range 1 40)) )
+            ]
+        )
 
 
 {-| How many damaged texts are made of each file.

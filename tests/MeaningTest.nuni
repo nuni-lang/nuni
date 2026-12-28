@@ -221,5 +221,6 @@ limits =
         (List.map (\( name, source ) -> test name <| \_ -> typesOf source |> Result.mapError (List.all ((==) NotYet)) |> Expect.equal (Err True))
             [ ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
             , ( "more parts than a byte can count", "type T = T" ++ String.repeat 256 " Int" ++ "\nf = 1" )
+            , ( "more fields than a byte can count", "f = { " ++ String.join ", " (List.map (\i -> "a" ++ String.fromInt i ++ " = 1") (List.range 0 255)) ++ " }" )
             ]
         )

@@ -279,3 +279,228 @@ g x =
         [] -> 1
 => 5002 2:5-3:20 This `case` has no branch for `Nothing`
 => 5002 5:5-6:16 This `case` has no branch for `_ :: _`
+
+# patterns.case: a number within a tuple
+f x =
+    case x of
+        ( 0, _ ) -> 1
+        ( _, 0 ) -> 2
+=> 5002 2:5-4:22 This `case` has no branch for `( _, _ )`
+
+# patterns.case: a number within a tuple, and the rest
+f x =
+    case x of
+        ( 0, _ ) -> 1
+        ( _, 0 ) -> 2
+        ( _, _ ) -> 3
+
+# patterns.case: a branch between numbers that is never reached
+f x =
+    case x of
+        ( 0, _ ) -> 1
+        ( _, 0 ) -> 2
+        ( 0, 0 ) -> 3
+        _ -> 4
+=> 5001 5:9-5:17 This branch is never reached, as those before it handle all that it matches
+
+# patterns.case: numbers in a constructor
+f x =
+    case x of
+        Just 1 -> 1
+        Just 2 -> 2
+        Nothing -> 3
+=> 5002 2:5-5:21 This `case` has no branch for `Just _`
+
+# patterns.case: a list that begins with something
+f x =
+    case x of
+        [] -> 0
+        1 :: _ -> 1
+        [ _ ] -> 2
+=> 5002 2:5-5:19 This `case` has no branch for `_ :: _ :: _`
+
+# patterns.case: a list of three
+f x =
+    case x of
+        _ :: _ :: _ -> 1
+        [ a, b, c ] -> 2
+        _ -> 3
+=> 5001 4:9-4:20 This branch is never reached, as those before it handle all that it matches
+
+# patterns.case: a list in a list
+f x =
+    case x of
+        [] -> 0
+        [] :: _ -> 1
+        (_ :: _) :: [] -> 2
+=> 5002 2:5-5:28 This `case` has no branch for `(_ :: _) :: _ :: _`
+
+# patterns.case: a record in a constructor takes all of them
+type T = T { a : Int } | U
+f x =
+    case x of
+        T { a } -> 1
+        U -> 2
+        T _ -> 3
+=> 5001 6:9-6:12 This branch is never reached, as those before it handle all that it matches
+
+# patterns.case: names after `as` within others
+f x =
+    case x of
+        ((Just a) as b, _) -> 1
+        (_, (Just c) as d) -> 2
+=> 5002 2:5-4:32 This `case` has no branch for `( Nothing, Nothing )`
+
+# patterns.case: a type without a value is still handled
+type Void = Void Void
+f : Result Void Int -> Int
+f x =
+    case x of
+        Ok n -> n
+=> 5002 4:5-5:18 This `case` has no branch for `Err _`
+
+# patterns.case: a `case` in a `case`
+f x y =
+    case x of
+        Just _ ->
+            case y of
+                Just _ -> 1
+        Nothing -> 2
+=> 5002 4:13-5:28 This `case` has no branch for `Nothing`
+
+# patterns.case: a `case` in the value of a `case`
+f x y =
+    case (case x of
+        Just a -> a) of
+        _ -> 1
+=> 5002 2:11-3:20 This `case` has no branch for `Nothing`
+
+# patterns.case: a `case` in a function in a list
+f = [ \x -> case x of
+        Just a -> a ]
+=> 5002 1:13-2:20 This `case` has no branch for `Nothing`
+
+# patterns.case: a `case` in a method
+class C a where
+    one : a -> Maybe Int -> Int
+instance C Int where
+    one _ m =
+        case m of
+            Just a -> a
+=> 5002 5:9-6:24 This `case` has no branch for `Nothing`
+
+# patterns.case: a `case` in a `do`
+f x =
+    do
+        a <- x
+        case a of
+            1 -> Just 1
+=> 5002 4:9-5:24 This `case` has no branch for `_`
+
+# patterns.case: a `case` in a field that is changed
+f r x = { r | a = case x of
+        True -> 1 }
+=> 5002 1:19-2:18 This `case` has no branch for `False`
+
+# patterns.case: a `case` in a condition
+f x =
+    if (case x of
+        True -> True) then 1 else 2
+=> 5002 2:9-3:21 This `case` has no branch for `False`
+
+# patterns.case: a `case` in a `let` with a pattern
+f x =
+    let
+        ( a, b ) =
+            case x of
+                True -> ( 1, 2 )
+    in
+    a
+=> 5002 4:13-5:33 This `case` has no branch for `False`
+
+# patterns.case: what is never reached is all that is told of it
+f x =
+    case x of
+        Just 1 -> 1
+        Just 1 -> 2
+=> 5001 4:9-4:15 This branch is never reached, as those before it handle all that it matches
+
+# patterns.case: a constructor with several parts
+type T = T Bool Bool Bool
+f x =
+    case x of
+        T True _ _ -> 1
+        T _ True _ -> 2
+        T _ _ True -> 3
+=> 5002 3:5-6:24 This `case` has no branch for `T False False False`
+
+# patterns.case: `Order`
+f a b =
+    case compare a b of
+        LT -> 1
+        GT -> 2
+=> 5002 2:5-4:16 This `case` has no branch for `EQ`
+
+# patterns.case: a tuple of three from a call
+f a b =
+    case ( compare a b, a == b, [ a ] ) of
+        ( LT, _, _ ) -> 1
+        ( _, True, _ ) -> 2
+        ( EQ, False, _ ) -> 3
+        ( GT, False, [] ) -> 4
+        ( GT, False, _ :: _ ) -> 5
+
+# patterns.argument: an empty record
+f {} = 1
+x = f {}
+
+# patterns.argument: a list with a name
+f ((a :: _) as b) = b
+=> 5003 1:4-1:17 This parameter does not match `[]`
+
+# patterns.argument: unit and `_`
+f () _ = 1
+
+# patterns.argument: `Err` of what cannot fail is still there
+f : Result () Int -> Int
+f (Ok a) = a
+=> 5003 2:4-2:8 This parameter does not match `Err _`
+
+# patterns.destructure: a constructor with one form in another
+type A = A Int
+type B = B A ( Int, A )
+f x =
+    let
+        (B (A n) ( m, A k )) = x
+    in
+    n + m + k
+
+# patterns.destructure: one of its parts has two forms
+type A = A Bool
+f x =
+    let
+        (A True) = x
+    in
+    1
+=> 5003 4:10-4:16 This pattern does not match `A False`
+
+# patterns.destructure: a number
+f x =
+    let
+        ( 1, y ) = x
+    in
+    y
+=> 5003 3:9-3:17 This pattern does not match `( _, _ )`
+
+# patterns.destructure: of a `do`
+f x =
+    do
+        ( a, [ b ] ) <- x
+        Just (a + b)
+=> 5003 3:9-3:21 This pattern does not match `( _, [] )`
+
+# patterns.destructure: of a `do` with a name for all
+f x =
+    do
+        (( a, b ) as c) <- x
+        Just (a + b)

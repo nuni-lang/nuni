@@ -202,22 +202,20 @@ type Sort
 -}
 known : Type -> Learning Type
 known type_ =
-    case type_ of
-        Unknown i ->
-            do
-                { cells } <- get
-                case List.get i cells of
-                    Just (Is other) ->
-                        known other
+    do
+        end <- last type_
+        case end of
+            Unknown i ->
+                behind i |> State.map (Maybe.withDefault end)
 
-                    _ ->
-                        succeed type_
-
-        _ ->
-            succeed type_
+            _ ->
+                succeed end
 
 
 {-| The last unknown on the way to what is known, or the type itself if it is none.
+
+In `1 + 1 + 1 …` the way gets longer with each number, and all who ask go it again. So whoever goes it leaves out every second step for those who come later, which is known as _path halving_ (Robert E. Tarjan and Jan van Leeuwen, _Worst-case analysis of set union algorithms_, 1984).
+
 -}
 last : Type -> Learning Type
 last type_ =
@@ -226,8 +224,17 @@ last type_ =
             do
                 next <- behind i
                 case next of
-                    Just ((Unknown _) as other) ->
-                        last other
+                    Just ((Unknown j) as other) ->
+                        do
+                            after <- behind j
+                            case after of
+                                Just ((Unknown _) as further) ->
+                                    do
+                                        bind i further
+                                        last further
+
+                                _ ->
+                                    succeed other
 
                     _ ->
                         succeed type_
