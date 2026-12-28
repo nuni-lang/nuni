@@ -259,6 +259,22 @@ The first release earns its place when someone can locate a costly copy in a rea
 report alone, make a change that preserves its results, and verify the gain without instrumentation.
 Record measurements in the [performance log](perf-log.md) and confusing cases in [friction](friction.md).
 
+## The other cost that nobody sees: work done again
+
+Added on 2026-12-27, after some 100 modules of the compiler in nuni. The copies above are one of two costs there that the text of a program does not show.
+The other is a call that runs far more often than its author thinks. Arguments are computed before the call, so this makes both steps, each time:
+
+```nuni
+State.map2 Pair (copy left) (copy right)
+```
+
+It is harmless alone. In the compiler, `copy` skipped what it had seen before, but only once it ran, and by then the work was made. So each level of a type doubled the
+work, and at 30 levels memory ran out ([friction](friction.md)). A report on list copies would have said nothing of it, and a CPU profile only that `copy` is slow.
+
+What would have found it is the number of calls: `copy` runs about a billion times for a type 30 levels deep. So the second report I would build is a
+**count of calls**: the functions called most often, from which line, and how many calls each of those makes on average. It needs the same site table and the same counters for each thread,
+and none of the questions about who holds a value. Its limits: a function that was inlined has no call to count and has to be named as such, and a large number is a question and not a mistake.
+
 ## After the first useful report
 
 | Next question | What would answer it |
@@ -282,5 +298,5 @@ especially valuable. A confident but incorrect suggestion would be worse than th
 2. Does the first public version need source expressions? I would require them for direct calls to the
    supported operations. A function-only report is enough to evaluate the prototype.
 3. Is a report on normal shutdown enough? I would begin there and measure the cost of supporting more.
-4. What should come second? I would let the first unexplained case in the compiler or a server decide
+4. What should come second? I would now say the count of calls above, as the compiler has met that case. After it, let the next unexplained case decide
    between allocation sites, retained memory and the reason a copy was needed.
