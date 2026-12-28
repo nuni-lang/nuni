@@ -38,23 +38,21 @@ withHoles program =
         better one =
             let
                 ( body, { next } ) =
-                    State.run { next = one.size } (inTerm Dict.empty one.body)
+                    State.run { next = one.size } (inTerm one.body)
             in
             { one | body = body, size = next }
     in
     { program | functions = List.map better program.functions }
 
 
-{-| `joins` has the code of the joins around a term.
--}
-inTerm : Dict Int Term -> Term -> Numbering {} Term
-inTerm joins term =
+inTerm : Term -> Numbering {} Term
+inTerm term =
     case term of
         Let local ((Primitive (At element) [ Get list, place ]) as value) body ->
             do
-                after <- inTerm joins body
+                after <- inTerm body
                 if isCounted element && isAtom place then
-                    State.map (Let local value) (hollow { list = list, place = place, element = element } joins after)
+                    State.map (Let local value) (hollow { list = list, place = place, element = element } after)
 
                 else
                     succeed (Let local value after)
@@ -71,24 +69,19 @@ inTerm joins term =
                         changed =
                             exchanged read (Get part) value
                     if mentions list changed then
-                        rebuild (inTerm joins) term
+                        rebuild inTerm term
 
                     else
                         do
                             hollow_ <- fresh list.text Slice
-                            after <- inTerm joins changed
+                            after <- inTerm changed
                             succeed (Let part read (Let hollow_ (Primitive (Put element) [ whole, place, hole element ]) (Primitive (Put element) [ Get hollow_, place, after ])))
 
             else
-                rebuild (inTerm joins) term
-
-        Join number parameters body rest ->
-            do
-                last <- inTerm joins body
-                State.map (Join number parameters last) (inTerm (Dict.insert number last joins) rest)
+                rebuild inTerm term
 
         _ ->
-            rebuild (inTerm joins) term
+            rebuild inTerm term
 
 
 isWithin : Term -> Term -> Bool
@@ -137,13 +130,9 @@ type Use
 
 {-| Makes the hole where it is right: here, or in some of the branches.
 -}
-hollow : Place -> Dict Int Term -> Term -> Numbering {} Term
-hollow place joins term =
-    let
-        deeper =
-            hollow place joins
-    in
-    case ( useOf place (Dict.map (\_ -> afterwards place) joins) term, term ) of
+hollow : Place -> Term -> Numbering {} Term
+hollow place term =
+    case ( useOf place Dict.empty term, term ) of
         ( Fills, _ ) ->
             do
                 new <- fresh place.list.text Slice
@@ -153,17 +142,17 @@ hollow place joins term =
             succeed term
 
         ( Other, Let local value body ) ->
-            State.map (Let local value) (deeper body)
+            State.map (Let local value) (hollow place body)
 
         ( Other, Switch asked cases others ) ->
             do
-                some <- eachNamed deeper cases
-                State.map (Switch asked some) (optional deeper others)
+                some <- eachNamed (hollow place) cases
+                State.map (Switch asked some) (optional (hollow place) others)
 
         ( Other, Join number parameters body rest ) ->
             do
-                last <- deeper body
-                State.map (Join number parameters last) (hollow place (Dict.insert number body joins) rest)
+                last <- hollow place body
+                State.map (Join number parameters last) (hollow place rest)
 
         _ ->
             succeed term
@@ -197,18 +186,7 @@ hole element =
             Make { tag = 0, parts = parts, held = element } (List.map hole parts)
 
 
-{-| What a join outside of the hole does. It would not see the list with the hole, so it may not need any.
--}
-afterwards : Place -> Term -> Use
-afterwards { list } term =
-    if mentions list term then
-        Other
-
-    else
-        None
-
-
-{-| `joins` has what each join does that the term can go to.
+{-| `joins` has what each join does that is within the term. One outside of it has the list as it was, by its old name, so it does nothing with the one that has the hole.
 -}
 useOf : Place -> Dict Int Use -> Term -> Use
 useOf place joins term =
@@ -241,7 +219,7 @@ useOf place joins term =
             useOf place (Dict.insert number (go body) joins) rest
 
         Go number arguments ->
-            List.foldl (\one before -> and (go one) before) None arguments |> and (Dict.get number joins |> Maybe.withDefault Other)
+            List.foldl (\one before -> and (go one) before) None arguments |> and (Dict.get number joins |> Maybe.withDefault None)
 
         _ ->
             foldWithin (\one before -> and (go one) before) None term

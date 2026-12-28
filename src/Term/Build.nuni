@@ -85,8 +85,8 @@ isOwn name term =
 together : Term -> Term
 together term =
     case term of
-        Let local ((Call _ _ _) as value) (Primitive (Cons element) [ (Get x) as given, Get rest ]) ->
-            if rest.number == local.number && x.number /= local.number then
+        Let local ((Call _ _ _) as value) (Primitive (Cons element) [ (Get _) as given, Get rest ]) ->
+            if rest.number == local.number then
                 Primitive (Cons element) [ given, value ]
 
             else
