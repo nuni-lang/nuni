@@ -1,4 +1,4 @@
-module BlockTest exposing (counting, reading, joining, folding, missingCounts, programs)
+module BlockTest exposing (counting, reading, joining, folding, computedOnce, missingCounts, programs)
 
 {-| What comes out of the later languages, for programs that are there to be read.
 -}
@@ -200,6 +200,56 @@ programs =
             )
             [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "endless", "flat", "floats", "functions", "general", "held", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
         )
+
+
+{-| A value that is general has a copy for each type that it is used at. A number of a type of the program is a call of its `fromInt`, which can do something that others see, and so the copies share it.
+-}
+computedOnce : Test
+computedOnce =
+    let
+        money =
+            String.join "\n"
+                [ "module Main exposing (main)"
+                , "type Money = Money Int"
+                , "instance Num Money where"
+                , "    fromInt n = Money (n * 100)"
+                , "    add a _ = a"
+                , "    sub a _ = a"
+                , "    mul a _ = a"
+                , "type Row a = Empty | Cons a (Row a)"
+                , "ints : Row Int -> Int"
+                , "ints _ = 1"
+                , "texts : Row String -> Int"
+                , "texts _ = 2"
+                , "cents : Money -> Int"
+                , "cents (Money n) = n"
+                , "second : ( a, b ) -> b"
+                , "second ( _, b ) = b"
+                , "main : String"
+                , "main ="
+                , "    let"
+                , ""
+                ]
+
+        numbersOf lines =
+            stagesOf (Small.alone (money ++ lines ++ "\n"))
+                |> Result.mapError (List.map .message >> String.join ", ")
+                |> Result.map
+                    (\{ term } ->
+                        List.concatMap (.body >> Term.names) term.functions
+                            ++ List.concatMap (.body >> Term.names) term.values
+                            |> List.filter (\name -> String.contains "fromInt" (Debug.toString name.copyOf) && String.contains "Money" (Debug.toString name.copyOf))
+                            |> List.length
+                    )
+    in
+    describe "a number in a general value is made once"
+        [ test "at two types" <|
+            \_ -> numbersOf "        price : ( Money, Row a )\n        price = ( 3, Empty )\n    in\n    String.fromInt (ints (second price) + texts (second price))" |> Expect.equal (Ok 1)
+        , test "with a name for each part" <|
+            \_ -> numbersOf "        ( price, row ) = ( 3, Empty )\n    in\n    String.fromInt (cents price + ints row + texts row)" |> Expect.equal (Ok 1)
+        , test "that nobody uses" <|
+            \_ -> numbersOf "        price : ( Money, Row a )\n        price = ( 3, Empty )\n    in\n    \"\"" |> Expect.equal (Ok 1)
+        ]
 
 
 {-| The check has to find what it is there for: without any one of the counts, something is wrong.

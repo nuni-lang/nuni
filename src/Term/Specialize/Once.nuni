@@ -1,0 +1,101 @@
+module Term.Specialize.Once exposing (once)
+
+{-| What in a general value of a `let` has to be computed once, whatever types the value is used at?
+
+    let
+        price : ( Money, List a )
+        price =
+            ( 3, [] )
+    in
+    …
+
+`price` may be general, as computing it calls nothing, and so it has a copy for each type that it is used at (`Term.Specialize.Expression`). But 3 is `fromInt 3` here, a function that somebody wrote for `Money`, and what that does would be done for each copy. So such numbers are computed before the copies, which then share them:
+
+    let
+        number =
+            fromInt 3
+
+        price =
+            ( number, [] )
+
+A number in a function belongs to the calls of that function, and stays there. So does one whose type has a variable of the value itself, as its type is another in each copy.
+
+@docs once
+
+-}
+
+import Dict
+import Global
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import State exposing (State, each, succeed)
+import Term exposing (Term, fresh)
+import Term.Specialize.Copy exposing (Inside, Making, Meant(..), Node, concrete)
+import Term.Specialize.Layout exposing (layoutOf)
+
+
+{-| An expression without these numbers, a place where the names for them are known, and what computes them first. The first argument says what an expression computes.
+-}
+once : (Expression Node Used (Scheme Type) -> State Making Term) -> Inside -> Expression Node Used (Scheme Type) -> State Making { inside : Inside, body : Expression Node Used (Scheme Type), first : Term -> Term }
+once compute inside whole =
+    do
+        ( body, found ) <- apart compute inside whole
+        succeed
+            { inside = { inside | locals = List.foldl (\{ name, local } -> Dict.insert name.number (Held local)) inside.locals found }
+            , body = body
+            , first = \rest -> List.foldr (\{ local, value } -> Term.Let local value) rest found
+            }
+
+
+type alias Found =
+    { name : Local, local : Term.Local, value : Term }
+
+
+{-| Looks where `Meaning.Infer` looks to find out that a value calls nothing.
+-}
+apart : (Expression Node Used (Scheme Type) -> State Making Term) -> Inside -> Expression Node Used (Scheme Type) -> State Making ( Expression Node Used (Scheme Type), List Found )
+apart compute inside ((Expression ({ type_ } as note) form) as whole) =
+    let
+        further =
+            apart compute inside
+
+        with make parts =
+            ( Expression note (make (List.map Tuple.first parts)), List.concatMap Tuple.second parts )
+    in
+    case form of
+        Literal (Whole _) ->
+            do
+                -- The variables of the value itself have no type here yet, so a type with one of them stays open.
+                is <- concrete inside type_
+                if isBuiltIn is || not (Type.isClosed is) then
+                    succeed ( whole, [] )
+
+                else
+                    do
+                        value <- compute whole
+                        held <- layoutOf inside whole
+                        local <- fresh "number" held
+                        let
+                            -- No name of the program has such a number, and neither has one that is made for an argument, which is a little below 0.
+                            name =
+                                { number = -1000000 - local.number, name = local.text }
+                        succeed ( Expression note (Use { name = Here name, at = [] }), [ { name = name, local = local, value = value } ] )
+
+        Call function arguments ->
+            each further arguments |> State.map (with (Call function))
+
+        ListOf elements ->
+            each further elements |> State.map (with ListOf)
+
+        Record fields ->
+            each (Tuple.second >> further) fields |> State.map (with (List.map2 Tuple.pair (List.map Tuple.first fields) >> Record))
+
+        _ ->
+            succeed ( whole, [] )
+
+
+{-| Making these from a whole number does nothing that anybody could see.
+-}
+isBuiltIn : Type -> Bool
+isBuiltIn type_ =
+    List.member (Type.applied type_) [ Just ( Global.int, [] ), Just ( Global.float, [] ) ]

@@ -25,6 +25,7 @@ import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, lift, made, needsOf, placeOf, stop)
 import Term.Specialize.Layout as Layout exposing (elementOf, fieldIn, isInteger, layoutOf, named, placeIn, recordOf, shapeOf)
+import Term.Specialize.Once exposing (once)
 import Term.Specialize.Pattern exposing (wish)
 import Term.Specialize.Runtime as Runtime exposing (arity)
 
@@ -91,7 +92,14 @@ expression inside ((Expression { span, type_ } form) as whole) =
             letIn inside definitions body
 
         Take about pattern value rest ->
-            expression inside (Expression { span = span, type_ = type_ } (taking about pattern value rest))
+            if List.isEmpty about.variables then
+                expression inside (Expression { span = span, type_ = type_ } (taking about pattern value rest))
+
+            else
+                -- Each name takes its part from a copy of the value.
+                do
+                    shared <- once (expression inside) inside value
+                    expression shared.inside (Expression { span = span, type_ = type_ } (taking about pattern shared.body rest)) |> State.map shared.first
 
         Chain { name, at } pattern step rest ->
             do
@@ -520,7 +528,7 @@ isOfProgram name =
 
 {-| The definitions of a `let` one after the other, and then its body.
 
-A general value is computed here once for each type that the rest uses it at, and those are known when the rest is translated. That is right for one that is used in some branch only, as it calls nothing (`Meaning.Infer`). One that nobody uses is computed too, with `_` for its open types: it can name a value of the module, and
+A general value is computed here once for each type that the rest uses it at, and those are known when the rest is translated. That is right for one that is used in some branch only, as it calls nothing (`Meaning.Infer`) once the numbers that need a function are computed (`Term.Specialize.Once`). One that nobody uses is computed too, with `_` for its open types: it can name a value of the module, and
 that has to be computed then.
 
 A function has a copy for each type too, and that is a function of the program. So nothing is left of it here.
@@ -552,7 +560,14 @@ letIn inside definitions result =
 
             else
                 do
-                    rest <- expression (with (General { owner = inside.owner, definition = definition, needs = needsOf inside body }) [ name ]) result
+                    shared <- once (expression inside) inside body
+                    let
+                        here =
+                            shared.inside
+
+                        copied =
+                            { definition | body = shared.body }
+                    rest <- expression { here | locals = Dict.insert name.number (General { owner = inside.owner, definition = copied, needs = needsOf here shared.body }) here.locals } result
                     { values } <- get
                     let
                         ( own, further ) =
@@ -561,11 +576,11 @@ letIn inside definitions result =
                     if List.isEmpty own then
                         do
                             nothing <- made Type.Unasked
-                            ( local, value ) <- computed { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables } definition
-                            succeed (Term.Let local value rest)
+                            ( local, value ) <- computed { here | types = List.foldl (\n -> Dict.insert n nothing) here.types about.variables } copied
+                            succeed (shared.first (Term.Let local value rest))
 
                     else
-                        succeed (withValues own rest)
+                        succeed (shared.first (withValues own rest))
 
         -- They need each other, so they are functions.
         _ ->
