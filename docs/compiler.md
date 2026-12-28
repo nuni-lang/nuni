@@ -161,7 +161,7 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. What comes next,
-in this order: lists, `Char` and fractions (aliases, tuples and records are there); functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
+in this order: lists and fractions (aliases, tuples, records and `Char` are there); functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
 
 For the classes it was decided:
 
@@ -180,7 +180,7 @@ For what comes next it is decided, after a review by Codex:
 - `Eq` of a record is `Eq` of each field and of the rest, which are ordinary needs. The instance is made for each concrete record, and compares fields by their own instances.
 - The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 281 are right, 127 use something it does not know yet, 14 differ on purpose and none is wrong.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 290 are right, 118 use something it does not know yet, 14 differ on purpose and none is wrong.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
