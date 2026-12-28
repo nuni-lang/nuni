@@ -49,7 +49,7 @@ z =
 <a id="layout.do"></a>
 **[layout.do]** In `do`, the first line's column becomes the indent, and every later line starts
 at exactly that column. `then`, `else`, `of`, `in`, `,`, `)`, `]` and `}` start no line: at that
-column they continue the line before them, as does the expression after such an `in`.
+column they continue the line before them, as does the expression after an `in`.
 
 <a id="layout.block"></a>
 **[layout.block]** The branches of `case e of`, the definitions of `let`, the lines of `do`
