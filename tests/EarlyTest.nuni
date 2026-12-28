@@ -79,4 +79,21 @@ inPlace =
             \_ -> "f : Int -> R -> T -> Int\nf n r t =\n  if n == 0 then r.a else\n  let new = { r | list = List.push n r.list } in\n  case t of\n    T _ a _ _ _ _ more -> f (n - a) new more\n    E -> f (n - 1) new t\nmain = String.fromInt (f 5 r0 (T [] 1 2 3 4 5 E))" |> (++) types |> right early
         , test "of the part of an object whose list is changed" <|
             \_ -> "type alias S = { list : List Int, t : T, a : Int, b : Int, c : Int, d : Int }\nf : Int -> S -> Int\nf n s =\n  if n == 0 then List.length s.list else\n  let new = List.push n s.list in\n  case s.t of\n    T _ a _ _ _ _ more -> f (n - a) { s | list = new, t = more }\n    E -> f (n - 1) { s | list = new }\nmain = String.fromInt (f 5 { list = [], t = T [] 1 2 3 4 5 E, a = 1, b = 2, c = 3, d = 4 })" |> (++) types |> right early
+        , test "of a list that was looked up before" <|
+            \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  case more of\n    x :: _ -> f (n - x) { r | list = new }\n    [] -> f (n - 1) { r | list = new, more = [ 1 ] }\nmain = String.fromInt (f 5 r0)" |> leaves 2
+        , test "if the question is asked in one of two branches" <|
+            \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  if n > 2 then\n    case more of\n      x :: _ -> f (n - x) { r | list = new }\n      [] -> f (n - 1) { r | list = new, more = [ 1 ] }\n  else f (n - 1) { r | list = new }\nmain = String.fromInt (f 5 r0)" |> leaves 2
+        , test "unless only the question is asked, and in any case" <|
+            \_ -> question "" |> leaves 0
+        , test "but not if it is asked in one of two branches" <|
+            \_ -> question "if n < 3 then f (n - 1) { r | list = new } else " |> leaves 1
+        , test "if the object is needed as a whole anyway" <|
+            \_ -> "f : Int -> R -> List Int -> Int\nf n r other =\n  if n < 0 then List.length other else\n  let new = List.push n r.list in\n  f (n - r.b) r new\nmain = String.fromInt (f 5 r0 [])" |> leaves 1
         ]
+
+
+{-| `f` asks whether a list is empty that it has looked up before the push.
+-}
+question : String -> String
+question before =
+    "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  " ++ before ++ "if List.isEmpty more then f (n - 1) { r | list = new } else f (n - 2) { r | list = new }\nmain = String.fromInt (f 5 r0)"
