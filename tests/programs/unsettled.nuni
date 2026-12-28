@@ -1,0 +1,12 @@
+module Main exposing (main)
+
+-- Values with types that nothing settles: a record that nobody made has the fields that are asked of it, and can still be shown.
+
+
+main : String
+main =
+    String.join "\n"
+        [ Debug.toString (Maybe.map (\record -> { record | x = record.x + 1 }) Nothing)
+        , Debug.toString (List.map (\record -> { record | name = record.name ++ "a", size = 1 }) [])
+        , Debug.toString (Result.map (\record -> { record | x = record.x + 1 }) (Err "no"))
+        ]

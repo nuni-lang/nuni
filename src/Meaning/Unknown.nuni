@@ -495,11 +495,18 @@ levelOfVariable n =
 
 {-| The type that was found, once all is known that will be.
 
-An unknown that is still open can be any type, as nothing depends on it: a program that looks whether `Nothing` is `Nothing` never asks of what. It becomes `Unasked`.
+An unknown that is still open can be any type, as nothing depends on it: a program that looks whether `Nothing` is `Nothing` never asks of what. It becomes `Unasked`, and a record has no further fields if nobody asked for them.
 
 -}
 settle : Type -> Learning Type.Type
-settle type_ =
+settle =
+    settleWith Type.withoutUnasked
+
+
+{-| `finish` is what is still done to the shape of a type that has none but settled parts.
+-}
+settleWith : (Shape Type.Type -> Shape Type.Type) -> Type -> Learning Type.Type
+settleWith finish type_ =
     let
         made : Shape Type.Type -> Learning Type.Type
         made shape =
@@ -507,7 +514,7 @@ settle type_ =
                 { types } <- get
                 let
                     ( found, after ) =
-                        State.run types (Type.make shape)
+                        State.run types (Type.make (finish shape))
                 change (\learned -> { learned | types = after })
                 succeed found
     in
@@ -517,7 +524,7 @@ settle type_ =
 
         Shaped shape ->
             do
-                outside <- Type.eachPart settle shape
+                outside <- Type.eachPart (settleWith finish) shape
                 made outside
 
         Unknown i ->
@@ -526,7 +533,7 @@ settle type_ =
                 case cell of
                     Is other ->
                         do
-                            found <- settle other
+                            found <- settleWith finish other
                             -- It is not walked through again.
                             bind i (Settled found)
                             succeed found
@@ -562,7 +569,8 @@ seen types =
                     (do
                         open <- within types
                         _ <- State.each asInt open
-                        State.each settle types
+                        -- What is not known yet is said: `{ _ | x : Int }`.
+                        State.each (settleWith identity) types
                     )
 
             nameOf n =
