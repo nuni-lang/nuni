@@ -44,6 +44,8 @@ given =
             \_ -> "f : Int -> String -> List String -> List String\nf n s list = if n == 0 then list else f (n - 1) s (List.push s list)\nmain = Debug.toString (f 4 (String.fromInt 3) [])" |> lends []
         , test "a list that is changed" <|
             \_ -> "f : Int -> List Int -> Int\nf n list = if n == 0 then List.length list else f (n - 1) (List.push n list)\nmain = String.fromInt (f 4 [ List.length [] ])" |> lends []
+        , test "a record whose list is changed, as nobody else may hold that" <|
+            \_ -> "type alias R = { list : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, g : Int, h : Int }\nf : Int -> R -> Int\nf n r = if n > r.a then f (n - 1) r else List.length (List.push n r.list)\nmain = String.fromInt (f 4 { list = [ 1 ], a = 1, b = 2, c = 3, d = 4, e = 5, g = 6, h = 7 })" |> lends []
         , test "a part that is kept" <|
             \_ -> "f : Int -> List String -> List String -> List String\nf n list found =\n  case list of\n    [] -> found\n    x :: rest -> f (n + 1) rest (List.push x found)\nmain = Debug.toString (f 1 [ \"a\", String.fromInt 3 ] [])" |> lends []
         , test "what a function that nobody knows gets, and that function" <|

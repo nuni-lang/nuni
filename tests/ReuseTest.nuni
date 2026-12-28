@@ -52,7 +52,7 @@ uses : Memory -> String -> Expectation
 uses expected body =
     let
         source =
-            "type T = Two Int T | Three Int Int T | Text String T | E\nf : Int -> T -> T\nf n t =\n  if n == 0 then t else\n" ++ body ++ "\nsize t =\n  case t of\n    Two a more -> a + size more\n    Three a b more -> a * b + size more\n    Text s more -> (if s == \"a\" then 1 else 2) + size more\n    E -> 0\ntwice t = String.fromInt (size t) ++ String.fromInt (size t * 2)\nmain = twice (f 5 (Two 1 (Three 2 3 (Text \"a\" E))))\n"
+            "type T = Two Int T | Three Int Int T | Text String T | E\nf : Int -> T -> T\nf n t =\n  if n == 0 then t else\n" ++ body ++ "\ngrow : Int -> T -> T\ngrow n t = if n == 0 then t else grow (n - 1) (Two n t)\nsize t =\n  case t of\n    Two a more -> a + size more\n    Three a b more -> a * b + size more\n    Text s more -> (if s == \"a\" then 1 else 2) + size more\n    E -> 0\ntwice t = String.fromInt (size t) ++ String.fromInt (size t * 2)\nmain = twice (f 5 (Two 1 (Three 2 3 (Text \"a\" E))))\n"
     in
     case optimized source of
         Err message ->
@@ -89,6 +89,10 @@ freed =
             \_ -> "  case t of\n    Two a more -> f (n - 1) (Three a n more)\n    _ -> t" |> uses { again = 0, freed = 1 }
         , test "if only one of the branches makes one" <|
             \_ -> "  case t of\n    Two a more -> if a > n then f (n - 1) (Two n more) else f (n - 1) more\n    _ -> t" |> uses { again = 1, freed = 1 }
+        , test "after the ways have met again, if not all of them have memory" <|
+            \_ -> "  let b =\n        case t of\n          Two a more -> a * 2 + size more\n          _ -> size (grow n t)\n  in f (n - 1) (Two b E)" |> uses { again = 0, freed = 1 }
+        , test "if the whole is given away before a part of it is used" <|
+            \_ -> "  case t of\n    Two a more ->\n      let k = size (grow 2 t)\n      in f (n - 1 + k * 0) more\n    _ -> t" |> uses { again = 0, freed = 0 }
         , test "if the object is still needed" <|
             \_ -> "  case t of\n    Two a more -> f (n - 1) (Two a t)\n    _ -> t" |> uses { again = 0, freed = 0 }
         ]
