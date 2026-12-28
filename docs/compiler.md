@@ -168,7 +168,7 @@ taking objects apart and using their memory again (`Block.Reuse`), reading what 
 Small records, tuples, `Maybe`, `Result` and other small choices are held as their bare parts (`Layout`).
 Against the Rust compiler, the programs of `bench/programs` take 0.7 to 1.25 times as long; before all this it was up to 73 times. The slowest are `Parse`, `Lookup` and `Words`. All programs of `tests` that need no server or terminal of their own are right.
 
-Of step 7 there are all commands of `nuni` but `help` in full, and building a large program in parts. What is different from the Rust compiler, on purpose:
+Of step 7 there are all commands of `nuni`, and building a large program in parts. What is different from the Rust compiler, on purpose:
 
 - `check --json` prints one object for each mistake. It takes the place of `--message-format`, whose `short` only our own tests used; the others get it when something needs it.
 - `--watch` waits until the system says that a file changed, and looks at nothing meanwhile.
@@ -177,7 +177,7 @@ Of step 7 there are all commands of `nuni` but `help` in full, and building a la
 **Packages are chosen by a pure function** (`Project.Needs`). What a package needs is only known when one has its files, and those may be far away. So the function answers with a place that somebody has to look at, `Command.Needs` looks there, fetches what is missing, and asks again. The tests give it a world of a few texts. `Project.Edit` changes one line of `nuni.toml` and leaves the rest as somebody wrote it; what comes out is read again, and if it does not say what it should, nothing is written.
 
 **A large program is several files of C** (`C.Part`), which are compiled side by side, and only those that say something new. This compiler is 30 MB of C with 12,000 functions. As one file, a development build of it did not end within two minutes.
-As 128 files it takes about 70 seconds the first time, and about 16 after a small change, of which 10 are for making the C. What was decided:
+As 128 files it takes about 70 seconds the first time, and about 16 after a small change, of which 10 were for making the C (7.4 since a joined function asks for no larger one than itself, `Term.Fuse`). What was decided:
 
 - A function is called by where it comes from, how its values are held and, if there are several such copies, what it does, and not by its place in the program. That is most of the gain: a new use of `List.filter` had all files compiled again when copies that are alike were counted, and now 5.
 - Only functions and values are shared between files. Texts, constants and types are in each file that needs them, with numbers of its own.
