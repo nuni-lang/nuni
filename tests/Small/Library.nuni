@@ -272,7 +272,10 @@ put : List a -> Int -> a -> List a
 put = Nuni.Kernel.List.put
 
 push : a -> List a -> List a
-push = Nuni.Kernel.List.push
+push a list = pushTo list a
+
+pushTo : List a -> a -> List a
+pushTo = Nuni.Kernel.List.push
 
 isEmpty : List a -> Bool
 isEmpty xs =

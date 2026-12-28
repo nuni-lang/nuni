@@ -18,6 +18,8 @@ The hole is a value that is no object, so nobody has to count it.
 
 From the hole on, on each way to the end, the first that anything does with the list has to be to put an element in this place, and after that nobody may need the old list. A way that does nothing with the list is not right: if somebody else holds it, it would be copied there for nothing. If that is not so after `part` is read, it can still be so in some branches further on, and then the hole is made there.
 
+`List.update i insert list` reads the element within what it puts there: `put i (insert (at i list)) list`. Then the element gets its name first, and the rest is the same.
+
 @docs withHoles, hole
 
 -}
@@ -26,7 +28,7 @@ import Dict exposing (Dict)
 import Layout exposing (Layout(..), isCounted)
 import Primitive exposing (Primitive(..))
 import State exposing (eachNamed, optional, succeed)
-import Term exposing (Local, Numbering, Program, Term(..), foldWithin, fresh, mentions, rebuild)
+import Term exposing (Local, Numbering, Program, Term(..), foldWithin, fresh, mapWithin, mentions, rebuild)
 
 
 {-| -}
@@ -57,6 +59,29 @@ inTerm joins term =
                 else
                     succeed (Let local value after)
 
+        Primitive (Put element) [ (Get list) as whole, place, value ] ->
+            let
+                read =
+                    Primitive (At element) [ whole, place ]
+            in
+            if isCounted element && isAtom place && isWithin read value then
+                do
+                    part <- fresh "" element
+                    let
+                        changed =
+                            exchanged read (Get part) value
+                    if mentions list changed then
+                        rebuild (inTerm joins) term
+
+                    else
+                        do
+                            hollow_ <- fresh list.text Slice
+                            after <- inTerm joins changed
+                            succeed (Let part read (Let hollow_ (Primitive (Put element) [ whole, place, hole element ]) (Primitive (Put element) [ Get hollow_, place, after ])))
+
+            else
+                rebuild (inTerm joins) term
+
         Join number parameters body rest ->
             do
                 last <- inTerm joins body
@@ -64,6 +89,22 @@ inTerm joins term =
 
         _ ->
             rebuild (inTerm joins) term
+
+
+isWithin : Term -> Term -> Bool
+isWithin wanted term =
+    term == wanted || foldWithin (\one found -> found || isWithin wanted one) False term
+
+
+{-| The term with another one wherever this one is.
+-}
+exchanged : Term -> Term -> Term -> Term
+exchanged old new term =
+    if term == old then
+        new
+
+    else
+        mapWithin (exchanged old new) term
 
 
 isAtom : Term -> Bool
