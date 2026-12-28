@@ -21,9 +21,10 @@ The rules of chapter 6 of the specification are above the code that follows them
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Types)
-import Meaning.Infer.Given as Given exposing (literalType, made)
+import Meaning.Infer.Given as Given exposing (literalType, made, wrong)
 import Meaning.Infer.Open as Open
 import Meaning.Scheme as Scheme exposing (Scheme, generalize, instantiate, one)
 import Meaning.Unify exposing (Match(..), poison, unify)
@@ -36,7 +37,7 @@ import State exposing (each, succeed)
 {-| The types of what has a name: for the names of the module, and for those within a definition, by their number.
 -}
 type alias Scope =
-    { tops : Dict String Scheme, locals : Dict Int Scheme }
+    { tops : Dict Global Scheme, locals : Dict Int Scheme }
 
 
 {-| A definition whose names have their meaning, and whose types are to be found.
@@ -112,7 +113,7 @@ expression scope expected (Expression span form) =
         --  if c then a else b : t
         If condition yes no ->
             do
-                asked <- expression scope (Applied "Bool" []) condition
+                asked <- expression scope (Unknown.applied Global.bool []) condition
                 whenTrue <- expression scope expected yes
                 whenFalse <- expression scope expected no
                 found (If asked whenTrue whenFalse)
@@ -156,14 +157,14 @@ nameType scope name =
         relation =
             do
                 a <- unknown
-                succeed { type_ = Unknown.function [ a, a ] (Applied "Bool" []), at = [ a ] }
+                succeed { type_ = Unknown.function [ a, a ] (Unknown.applied Global.bool []), at = [ a ] }
     in
     case name of
         Here { number } ->
-            Dict.get number scope.locals |> Maybe.withDefault (one Wrong) |> instantiate
+            Dict.get number scope.locals |> Maybe.withDefault (one wrong) |> instantiate
 
-        Top text ->
-            Dict.get text scope.tops |> Maybe.withDefault (one Wrong) |> instantiate
+        Top global ->
+            Dict.get global scope.tops |> Maybe.withDefault (one wrong) |> instantiate
 
         Make { union, constructor } ->
             do
@@ -217,7 +218,7 @@ pattern expected (Pattern span form) =
 
                 Mistaken parts ->
                     do
-                        inner <- each (pattern Wrong) parts
+                        inner <- each (pattern wrong) parts
                         succeed (Mistaken inner)
 
                 Match literal ->
@@ -364,7 +365,7 @@ callsNothing (Expression _ form) =
 
 {-| Outside of all definitions of the module nothing is left to learn, so here the types get their final form.
 -}
-topGroup : Scope -> List (Untyped String) -> Learning ( List (Definition String { span : Span, type_ : Type.Type } Used Meaning.Scheme), Scope )
+topGroup : Scope -> List (Untyped Global) -> Learning ( List (Definition Global { span : Span, type_ : Type.Type } Used Meaning.Scheme), Scope )
 topGroup scope definitions =
     do
         ( found, after ) <- group (\_ -> True) (\name scheme before -> { before | tops = Dict.insert name scheme before.tops }) scope definitions

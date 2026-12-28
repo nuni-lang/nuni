@@ -8,7 +8,7 @@ the rest, which every use pays for. Here there is a copy for each type instead, 
     pair a = Pair a a                   pair₀ : Int -> Pair Int
     pair 1, pair "a"                    pair₁ : String -> Pair String
 
-(Stephen Weeks, _Whole-program compilation in MLton_, 2006.) We begin with `main`. Whenever a definition is used at types it was not used at before, it gets a name and is put on a list, and that goes on until the list is empty. So what is
+(Stephen Weeks, _Whole-program compilation in MLton_, 2006.) We begin with the one that the program starts with, its `main`. Whenever a definition is used at types it was not used at before, it gets a name and is put on a list, and that goes on until the list is empty. So what is
 not used is not in the program.
 
 `Term.Specialize.Copy` keeps the list, and here is how one definition is translated.
@@ -20,6 +20,7 @@ What this relies on: names have their meaning and types fit, every `case` covers
 -}
 
 import Dict
+import Global exposing (Global)
 import Graph exposing (Group(..))
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
@@ -33,10 +34,10 @@ import Term.Specialize.Pattern exposing (bound, wish)
 import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, concrete, demand, isInteger, layoutOf, made, named)
 
 
-{-| The program with all copies. `types` is the table its types are in.
+{-| The program with all copies. `types` is the table its types are in, and the program begins with the definition of this name.
 -}
-specialize : Types -> Typed -> Term.Program
-specialize types { unions, groups } =
+specialize : Types -> Global -> Typed -> Term.Program
+specialize types start { unions, groups } =
     let
         program =
             { unions = unions, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
@@ -44,7 +45,7 @@ specialize types { unions, groups } =
         ( ( main, found ), _ ) =
             State.run { names = Dict.empty, waiting = [], types = types, next = 0 }
                 (do
-                    name <- demand program "main" []
+                    name <- demand program start []
                     copies <- translateWaiting program []
                     succeed ( name, copies )
                 )
@@ -233,9 +234,9 @@ use inside whole name at =
                 Nothing ->
                     impossible "a name within a definition is made before it is used"
 
-        Top text ->
+        Top global ->
             do
-                ( found, held ) <- copyFor inside whole text at
+                ( found, held ) <- copyFor inside whole global at
                 succeed (Term.Read found held)
 
         _ ->
@@ -247,9 +248,9 @@ use inside whole name at =
 call : Inside -> Expression Node Used Scheme -> Name -> List Type -> List Term -> List (Expression Node Used Scheme) -> State Making Term
 call inside whole name at given arguments =
     case name of
-        Top text ->
+        Top global ->
             do
-                ( found, held ) <- copyFor inside whole text at
+                ( found, held ) <- copyFor inside whole global at
                 succeed (Term.Call found held given)
 
         Make { union, tag } ->
@@ -269,7 +270,7 @@ call inside whole name at given arguments =
                 types <- each (concrete inside) at
                 let
                     isText =
-                        List.map Type.shape types == [ Type.Applied "String" [] ]
+                        List.map Type.shape types == [ Type.Constructor Global.string ]
                 succeed
                     (Term.Primitive
                         (if isText then
@@ -287,11 +288,11 @@ call inside whole name at given arguments =
 
 {-| The copy of a definition at these types, and how the result of the expression is held.
 -}
-copyFor : Inside -> Expression Node Used Scheme -> String -> List Type -> State Making ( Term.Name, Layout )
-copyFor inside whole text at =
+copyFor : Inside -> Expression Node Used Scheme -> Global -> List Type -> State Making ( Term.Name, Layout )
+copyFor inside whole global at =
     do
         types <- each (concrete inside) at
-        found <- demand inside.program text types
+        found <- demand inside.program global types
         held <- layoutOf inside whole
         succeed ( found, held )
 
@@ -309,7 +310,7 @@ letIn inside definitions result =
 
         ({ name, about, body } as definition) :: others ->
             do
-                nothing <- made (Type.Applied "_" [])
+                nothing <- made Type.Unasked
                 let
                     here =
                         { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables }

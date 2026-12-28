@@ -16,6 +16,7 @@ Afterwards no name has to be looked up again. The definitions are in groups, in 
 -}
 
 import Dict
+import Global exposing (Global, Home)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Resolve.Expression as Expression
@@ -29,14 +30,14 @@ import Syntax
 
 {-| What the names of a module mean, and what is wrong with them, by the place in the file.
 -}
-resolve : Syntax.Module -> ( Resolved, List Problem )
-resolve written =
+resolve : Home -> Syntax.Module -> ( Resolved, List Problem )
+resolve home written =
     let
         ( program, { problems } ) =
             State.run { next = 0, problems = [] }
                 (do
                     alone written
-                    inModule written.declarations
+                    inModule home written.declarations
                 )
     in
     ( program, List.reverse problems |> List.sortBy (\problem -> problem.span.from) )
@@ -97,8 +98,8 @@ alone { header, imports, infixes, declarations } =
         succeed ()
 
 
-inModule : List Syntax.Declaration -> State Naming Resolved
-inModule declarations =
+inModule : Home -> List Syntax.Declaration -> State Naming Resolved
+inModule home declarations =
     let
         written =
             List.filterMap unionOf declarations
@@ -106,27 +107,33 @@ inModule declarations =
         defined =
             List.filterMap definitionOf declarations
 
-        arities =
-            Dict.fromList (( "Int", 0 ) :: ( "String", 0 ) :: ( "Bool", 0 ) :: List.map (\{ name, parameters } -> ( name.text, List.length parameters )) written)
+        global { text } =
+            { home = home, name = text }
+
+        known =
+            Dict.fromList
+                (List.map (\one -> ( one.name, { global = one, parameters = 0 } )) [ Global.int, Global.string, Global.bool ]
+                    ++ List.map (\{ name, parameters } -> ( name.text, { global = global name, parameters = List.length parameters } )) written
+                )
     in
     do
         once NameClash "type" (List.map .name written)
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
         once NameClash "value" (List.map (.equation >> .name) defined)
-        unions <- each (Type.union arities) written
+        unions <- each (\one -> Type.union known (global one.name) one) written
         let
             all =
                 (boolean True).union :: unions
 
             scope =
                 { constructors = Dict.fromList (List.concatMap constructorsOf all)
-                , tops = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, equation.name.span )) defined)
+                , tops = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, global equation.name )) defined)
                 , locals = Dict.empty
                 }
-        definitions <- each (Expression.definition arities scope) defined
+        definitions <- each (\one -> Expression.definition known scope (global one.equation.name) one) defined
         groups <- each group (Graph.groups .name needs definitions)
         cycles definitions
-        succeed { unions = Dict.fromList (List.map (\known -> ( known.name, known )) all), groups = groups }
+        succeed { unions = Dict.fromList (List.map (\one -> ( one.name, one )) all), groups = groups }
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union
@@ -155,21 +162,21 @@ definitionOf { form } =
 
 {-| What of the module a definition names, in the order it is written.
 -}
-needs : Definition name note Name about -> List String
+needs : Definition name note Name about -> List Global
 needs { body } =
     uses body
         |> List.filterMap
             (\name ->
                 case name of
-                    Top text ->
-                        Just text
+                    Top global ->
+                        Just global
 
                     _ ->
                         Nothing
             )
 
 
-group : Group (Definition String Span Name about) -> State Naming (List (Definition String Span Name about))
+group : Group (Definition Global Span Name about) -> State Naming (List (Definition Global Span Name about))
 group found =
     case found of
         Single one ->
@@ -184,7 +191,7 @@ group found =
 If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. It takes a value that is computed when it is first read, which this compiler does not know.
 
 -}
-cycles : List (Definition String Span Name about) -> State Naming ()
+cycles : List (Definition Global Span Name about) -> State Naming ()
 cycles definitions =
     let
         isValue { parameters } =
@@ -196,7 +203,7 @@ cycles definitions =
                     case List.filter (\one -> isValue one && not (List.member one.name direct)) members of
                         first :: _ ->
                             do
-                                tell kind first.span ("`" ++ first.name ++ message)
+                                tell kind first.span ("`" ++ first.name.name ++ message)
                                 succeed (List.map .name members)
 
                         [] ->

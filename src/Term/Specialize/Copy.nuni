@@ -18,11 +18,12 @@ module Term.Specialize.Copy exposing
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type, Types)
 import Source exposing (Span)
-import State exposing (State, change, each, get, succeed)
+import State exposing (State, change, get, succeed)
 import Term exposing (fresh)
 
 
@@ -32,19 +33,19 @@ import Term exposing (fresh)
 
 -}
 type alias Making =
-    { names : Dict ( String, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int }
+    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int }
 
 
 {-| A definition with a type for each of its variables.
 -}
 type alias Copy =
-    { name : Term.Name, definition : Definition String Node Used Scheme, at : List Type }
+    { name : Term.Name, definition : Definition Global Node Used Scheme, at : List Type }
 
 
 {-| The program that we copy from.
 -}
 type alias Known =
-    { unions : Dict String Union, definitions : Dict String (Definition String Node Used Scheme) }
+    { unions : Dict Global Union, definitions : Dict Global (Definition Global Node Used Scheme) }
 
 
 {-| What is known of each expression.
@@ -55,22 +56,22 @@ type alias Node =
 
 {-| The name of a definition at these types. The first time, it is put on the list.
 -}
-demand : Known -> String -> List Type -> State Making Term.Name
-demand program text at =
+demand : Known -> Global -> List Type -> State Making Term.Name
+demand program global at =
     let
         key =
-            ( text, List.map Type.number at )
+            ( global, List.map Type.number at )
     in
     do
         { names } <- get
-        case ( Dict.get key names, Dict.get text program.definitions ) of
+        case ( Dict.get key names, Dict.get global program.definitions ) of
             ( Just name, _ ) ->
                 succeed name
 
             ( Nothing, found ) ->
                 let
                     name =
-                        { number = Dict.size names, text = text }
+                        { number = Dict.size names, text = global.name }
 
                     new =
                         Maybe.map (\definition -> [ { name = name, definition = definition, at = at } ]) found |> Maybe.withDefault []
@@ -109,18 +110,15 @@ concrete inside type_ =
             Type.Variable n ->
                 succeed (Dict.get n inside.types |> Maybe.withDefault type_)
 
-            Type.Applied name parts ->
+            shape ->
                 do
-                    found <- each (concrete inside) parts
-                    made (Type.Applied name found)
-
-            Type.Mistaken ->
-                succeed type_
+                    found <- Type.eachPart (concrete inside) shape
+                    made found
 
 
 {-| The type of this shape.
 -}
-made : Type.Shape -> State Making Type
+made : Type.Shape Type -> State Making Type
 made shape =
     do
         { types } <- get
@@ -138,18 +136,15 @@ layout inside type_ =
     do
         found <- concrete inside type_
         succeed
-            (case Type.shape found of
-                Type.Applied "Int" _ ->
-                    Integer
-
-                Type.Applied name _ ->
-                    if Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False then
+            (case Type.applied found of
+                Just ( name, _ ) ->
+                    if name == Global.int || (Dict.get name inside.program.unions |> Maybe.map isInteger |> Maybe.withDefault False) then
                         Integer
 
                     else
                         Reference
 
-                _ ->
+                Nothing ->
                     Reference
             )
 

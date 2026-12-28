@@ -1,5 +1,5 @@
 module Meaning.Unknown exposing
-    ( Type(..), function
+    ( Type(..), function, applied
     , Learning, Learned, start, tell
     , unknown, deeper, variables
     , known, opened, bind, levelOf, lower, within
@@ -15,7 +15,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # Types
 
-@docs Type, function
+@docs Type, function, applied
 
 
 # Learning
@@ -39,32 +39,38 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 -}
 
+import Global exposing (Global)
 import Impossible exposing (impossible)
-import Meaning.Type as Type exposing (Shape, Types)
+import Meaning.Type as Type exposing (Shape(..), Types)
 import Problem exposing (Kind, Problem)
 import Set exposing (Set)
 import Source exposing (Span)
-import State exposing (State, change, each, get, succeed)
+import State exposing (State, change, get, succeed)
 
 
-{-| A `Variable` stands for every type, and is only equal to itself. `Settled` is a type that is in the table of all types already, so it has no unknowns, but it can have variables. Two with the same number are equal. If neither has variables, two with different numbers are different, and nobody walks through them.
+{-| `Shaped` is a type whose outside is known. A `Variable` there stands for every type, and is only equal to itself. `Mistaken` is equal to every type, so that one mistake is told once.
 
-`Wrong` is what a mistake has. It is equal to every type, so that one mistake is told once.
+`Settled` is a type that is in the table of all types already, so it has no unknowns, but it can have variables. Two with the same number are equal. If neither has variables, two with different numbers are different, and nobody walks through them.
 
 -}
 type Type
     = Unknown Int
-    | Applied String (List Type)
-    | Variable Int
+    | Shaped (Shape Type)
     | Settled Type.Type
-    | Wrong
 
 
 {-| The type of a function with these parameters.
 -}
 function : List Type -> Type -> Type
 function parameters result =
-    List.foldr (\from to -> Applied "->" [ from, to ]) result parameters
+    List.foldr (\from to -> Shaped (Function from to)) result parameters
+
+
+{-| The type of this name with these arguments.
+-}
+applied : Global -> List Type -> Type
+applied name arguments =
+    List.foldl (\argument before -> Shaped (Apply before argument)) (Shaped (Constructor name)) arguments
 
 
 
@@ -160,17 +166,9 @@ known type_ =
 
 {-| A settled type with its outside to see.
 -}
-opened : Type.Type -> Type
+opened : Type.Type -> Shape Type
 opened type_ =
-    case Type.shape type_ of
-        Type.Applied name parts ->
-            Applied name (List.map Settled parts)
-
-        Type.Variable n ->
-            Variable n
-
-        Type.Mistaken ->
-            Wrong
+    State.run () (Type.eachPart (Settled >> succeed) (Type.shape type_)) |> Tuple.first
 
 
 set : Int -> Cell -> Learning ()
@@ -246,10 +244,10 @@ within types =
                                 _ ->
                                     ( Set.insert i seen, i :: open )
 
-                    Applied _ parts ->
-                        List.foldl visit ( seen, open ) parts
+                    Shaped shape ->
+                        List.foldl visit ( seen, open ) (Type.parts shape)
 
-                    _ ->
+                    Settled _ ->
                         ( seen, open )
         succeed (List.foldl visit ( Set.empty, [] ) types |> Tuple.second |> List.reverse)
 
@@ -260,36 +258,30 @@ within types =
 
 {-| The type that was found, once all is known that will be.
 
-An unknown that is still open can be any type, as nothing depends on it: in `Nothing == Nothing`, nobody asks of what. It becomes the type `_`.
+An unknown that is still open can be any type, as nothing depends on it: in `Nothing == Nothing`, nobody asks of what. It becomes `Unasked`.
 
 -}
 settle : Type -> Learning Type.Type
 settle type_ =
     let
-        shaped : Shape -> Learning Type.Type
-        shaped shape =
+        made : Shape Type.Type -> Learning Type.Type
+        made shape =
             do
                 { types } <- get
                 let
-                    ( made, after ) =
+                    ( found, after ) =
                         State.run types (Type.make shape)
                 change (\learned -> { learned | types = after })
-                succeed made
+                succeed found
     in
     case type_ of
         Settled found ->
             succeed found
 
-        Variable n ->
-            shaped (Type.Variable n)
-
-        Applied name parts ->
+        Shaped shape ->
             do
-                found <- each settle parts
-                shaped (Type.Applied name found)
-
-        Wrong ->
-            shaped Type.Mistaken
+                outside <- Type.eachPart settle shape
+                made outside
 
         Unknown i ->
             do
@@ -303,7 +295,7 @@ settle type_ =
                             succeed found
 
                     Open _ ->
-                        shaped (Type.Applied "_" [])
+                        made Unasked
 
 
 {-| What is known of a type so far, for a message. Nothing is written down, as learning goes on: an unknown that is `_` in the message can still become something.

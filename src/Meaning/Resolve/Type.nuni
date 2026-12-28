@@ -1,12 +1,13 @@
-module Meaning.Resolve.Type exposing (Arities, union, annotated)
+module Meaning.Resolve.Type exposing (Known, union, annotated)
 
 {-| The types that a module declares, and those it writes above its definitions.
 
-@docs Arities, union, annotated
+@docs Known, union, annotated
 
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
@@ -16,10 +17,10 @@ import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| How many parameters each type has.
+{-| The types there are by the names they have here, and how many parameters each takes.
 -}
-type alias Arities =
-    Dict String Int
+type alias Known =
+    Dict String { global : Global, parameters : Int }
 
 
 {-| A type that the module declares.
@@ -27,8 +28,8 @@ type alias Arities =
 An object of the runtime has a byte for the number of its constructor, and one for how many references it has.
 
 -}
-union : Arities -> Syntax.Union -> State Naming Union
-union known { name, parameters, constructors } =
+union : Known -> Global -> Syntax.Union -> State Naming Union
+union known global { name, parameters, constructors } =
     let
         own =
             List.map .text parameters
@@ -54,12 +55,12 @@ union known { name, parameters, constructors } =
             succeed ()
         once NameClash "parameter" parameters
         found <- each constructor constructors
-        succeed { name = name.text, parameters = own, constructors = found }
+        succeed { name = global, parameters = own, constructors = found }
 
 
 {-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
 -}
-annotation : Arities -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
+annotation : Known -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
 annotation known variables (Syntax.Type span form) =
     let
         again =
@@ -80,7 +81,7 @@ annotation known variables (Syntax.Type span form) =
                 found <- each again parts
                 case List.reverse found of
                     result :: before ->
-                        succeed (List.foldl (\from to -> Applied "->" [ from, to ]) result before)
+                        succeed (List.foldl Arrow result before)
 
                     [] ->
                         impossible "an arrow has two sides"
@@ -92,12 +93,12 @@ annotation known variables (Syntax.Type span form) =
             do
                 found <- each again arguments
                 case ( home, Dict.get name known ) of
-                    ( Nothing, Just count ) ->
-                        if count == List.length arguments then
-                            succeed (Applied name found)
+                    ( Nothing, Just { global, parameters } ) ->
+                        if parameters == List.length arguments then
+                            succeed (Named global found)
 
                         else
-                            mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural count "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
+                            mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
                     _ ->
                         mistaken UnknownType span ("I cannot find a type `" ++ qualified home name ++ "`")
@@ -127,7 +128,7 @@ mistaken kind span message =
 
 {-| The type above a definition, if there is one, and it has as many parameters as the definition.
 -}
-annotated : Arities -> Syntax.Definition -> State Naming (Maybe Annotation)
+annotated : Known -> Syntax.Definition -> State Naming (Maybe Annotation)
 annotated known written =
     let
         { name, parameters } =
@@ -160,7 +161,7 @@ annotated known written =
 allows : Int -> Annotation -> Bool
 allows count type_ =
     case type_ of
-        Applied "->" [ _, to ] ->
+        Arrow _ to ->
             count == 0 || allows (count - 1) to
 
         Unclear ->

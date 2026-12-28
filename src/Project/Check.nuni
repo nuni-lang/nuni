@@ -13,8 +13,9 @@ If `A` were checked nevertheless, what is wrong with `B` would be told once more
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Home)
 import Problem exposing (Kind(..), Problem)
-import Project.Modules exposing (Home, Import, Module)
+import Project.Modules exposing (Import, Module)
 import State exposing (State, succeed)
 
 

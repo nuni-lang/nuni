@@ -30,6 +30,7 @@ module Meaning.Resolve.Naming exposing
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Meaning exposing (..)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
@@ -88,7 +89,7 @@ fresh name =
 {-| What names mean at some place.
 -}
 type alias Scope =
-    { constructors : Dict String Constructed, tops : Dict String Span, locals : Dict String Local }
+    { constructors : Dict String Constructed, tops : Dict String Global, locals : Dict String Local }
 
 
 {-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.
@@ -148,7 +149,7 @@ boolean value =
             { name = "True", fields = [] }
 
         union =
-            { name = "Bool", parameters = [], constructors = [ no, yes ] }
+            { name = Global.bool, parameters = [], constructors = [ no, yes ] }
     in
     if value then
         { union = union, constructor = yes, tag = 1 }

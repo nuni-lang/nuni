@@ -10,11 +10,12 @@ Some of the language ends here, as it is only another way to write something: `a
 -}
 
 import Dict
+import Global exposing (Global)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Operator, Tree(..))
 import Meaning.Resolve.Naming exposing (Naming, Scope, boolean, bound, enter, fresh, plural, qualified, tell)
-import Meaning.Resolve.Type exposing (Arities, annotated)
+import Meaning.Resolve.Type exposing (Known, annotated)
 import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -35,18 +36,18 @@ type alias Named =
 
 {-| `f p = e`, where `e` can use what `p` names.
 -}
-definition : Arities -> Scope -> Syntax.Definition -> State Naming (Definition String Span Name (Maybe Annotation))
-definition arities scope written =
+definition : Known -> Scope -> Global -> Syntax.Definition -> State Naming (Definition Global Span Name (Maybe Annotation))
+definition known scope global written =
     let
         { name, parameters, body } =
             written.equation
     in
     do
-        about <- annotated arities written
+        about <- annotated known written
         taken <- each (pattern scope) parameters
         inside <- enter scope (List.concatMap bound taken)
         found <- expression inside body
-        succeed { name = name.text, span = name.span, about = about, parameters = taken, body = found }
+        succeed { name = global, span = name.span, about = about, parameters = taken, body = found }
 
 
 {-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order.
@@ -336,7 +337,7 @@ variable scope span home name =
     let
         nearest =
             [ Dict.get name scope.locals |> Maybe.map Here
-            , Dict.get name scope.tops |> Maybe.map (\_ -> Top name)
+            , Dict.get name scope.tops |> Maybe.map Top
             , Dict.get name scope.constructors |> Maybe.map Make
             ]
 

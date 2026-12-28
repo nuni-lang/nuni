@@ -1,14 +1,16 @@
-module Meaning.Infer.Given exposing (literalType, primitiveType, made, promise)
+module Meaning.Infer.Given exposing (literalType, primitiveType, made, promise, wrong)
 
 {-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
 
-@docs literalType, primitiveType, made, promise
+@docs literalType, primitiveType, made, promise, wrong
 
 -}
 
 import Dict exposing (Dict)
+import Global
 import Meaning exposing (..)
 import Meaning.Scheme exposing (Scheme)
+import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Learning, Type(..), unknown)
 import Primitive exposing (Primitive)
 import State exposing (each, succeed)
@@ -24,10 +26,10 @@ literalType : Literal -> Type
 literalType literal =
     case literal of
         Whole _ ->
-            Applied "Int" []
+            Unknown.applied Global.int []
 
         Text _ ->
-            Applied "String" []
+            Unknown.applied Global.string []
 
 
 {-| The type of what the language can do by itself.
@@ -36,13 +38,13 @@ primitiveType : Primitive -> Type
 primitiveType primitive =
     let
         int =
-            Applied "Int" []
+            Unknown.applied Global.int []
 
         text =
-            Applied "String" []
+            Unknown.applied Global.string []
 
         bool =
-            Applied "Bool" []
+            Unknown.applied Global.bool []
     in
     case primitive of
         Primitive.Negate ->
@@ -77,7 +79,7 @@ made union constructor =
         let
             images =
                 Dict.fromList (List.map2 Tuple.pair union.parameters arguments)
-        succeed { type_ = Applied union.name arguments, arguments = arguments, fields = List.map (written images) constructor.fields }
+        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = List.map (written images) constructor.fields }
 
 
 {-| The scheme that an annotation says.
@@ -90,20 +92,23 @@ promise annotation =
     in
     do
         numbers <- Unknown.variables (List.length names)
-        succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Variable n )) names numbers)) annotation }
+        succeed { variables = numbers, type_ = written (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) names numbers)) annotation }
 
 
 variablesOf : Annotation -> List String
 variablesOf annotation =
     case annotation of
-        Meaning.Variable name ->
+        Variable name ->
             [ name ]
 
         Unclear ->
             []
 
-        Meaning.Applied _ parts ->
+        Named _ parts ->
             List.concatMap variablesOf parts
+
+        Arrow from to ->
+            variablesOf from ++ variablesOf to
 
 
 appendNew : String -> List String -> List String
@@ -120,11 +125,21 @@ appendNew name known =
 written : Dict String Type -> Annotation -> Type
 written images annotation =
     case annotation of
-        Meaning.Variable name ->
-            Dict.get name images |> Maybe.withDefault Wrong
+        Variable name ->
+            Dict.get name images |> Maybe.withDefault wrong
 
         Unclear ->
-            Wrong
+            wrong
 
-        Meaning.Applied name parts ->
-            Unknown.Applied name (List.map (written images) parts)
+        Named name parts ->
+            Unknown.applied name (List.map (written images) parts)
+
+        Arrow from to ->
+            Unknown.function [ written images from ] (written images to)
+
+
+{-| The type of what has a mistake.
+-}
+wrong : Type
+wrong =
+    Shaped Type.Mistaken

@@ -36,6 +36,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Meaning.Type exposing (Type)
 import Primitive exposing (Primitive, Relation)
 import Source exposing (Span)
@@ -45,10 +46,10 @@ import State exposing (State, each, succeed)
 {-| The definitions are in groups: those of one need each other, and else only those of the groups before it.
 -}
 type alias Program note use about =
-    { unions : Dict String Union, groups : List (List (Definition String note use about)) }
+    { unions : Dict Global Union, groups : List (List (Definition Global note use about)) }
 
 
-{-| One of a module, where the name is a text, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
+{-| One of a module, where the name is a `Global`, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
 -}
 type alias Definition name note use about =
     { name : name, span : Span, about : about, parameters : List (Pattern note), body : Expression note use about }
@@ -58,14 +59,15 @@ type alias Definition name note use about =
 -}
 type Annotation
     = Variable String
-    | Applied String (List Annotation)
+    | Named Global (List Annotation)
+    | Arrow Annotation Annotation
     | Unclear
 
 
 {-| A type with its constructors, in the order in which they are declared.
 -}
 type alias Union =
-    { name : String, parameters : List String, constructors : List Constructor }
+    { name : Global, parameters : List String, constructors : List Constructor }
 
 
 {-| -}
@@ -102,7 +104,7 @@ type Form note use about
 -}
 type Name
     = Here Local
-    | Top String
+    | Top Global
     | Make Constructed
     | Primitive Primitive
     | Compared Relation

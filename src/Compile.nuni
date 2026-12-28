@@ -31,6 +31,7 @@ import Block
 import Block.Count
 import Block.Sequence
 import C
+import Global exposing (Global, Home)
 import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Infer
@@ -63,7 +64,7 @@ stages file =
         { program, types } <- check file
         let
             term =
-                Term.Specialize.specialize types program
+                Term.Specialize.specialize types start program
         Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
 
 
@@ -77,7 +78,7 @@ check : File -> Result (List Problem) { program : Typed, types : Types }
 check { tree, problems } =
     let
         ( resolved, names ) =
-            Meaning.Resolve.resolve tree
+            Meaning.Resolve.resolve home tree
 
         inferred =
             Meaning.Infer.infer resolved
@@ -100,11 +101,23 @@ without problems =
         Err problems
 
 
+{-| A file is a program by itself so far, whatever its name.
+-}
+home : Home
+home =
+    { package = "program", name = "Main" }
+
+
+start : Global
+start =
+    { home = home, name = "main" }
+
+
 {-| A program is started by its `main`, which is a text to print.
 -}
 mainProblem : Typed -> List Problem
 mainProblem { groups } =
-    case List.concat groups |> List.find (\{ name } -> name == "main") of
+    case List.concat groups |> List.find (\{ name } -> name == start) of
         Nothing ->
             [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `main`" } ]
 

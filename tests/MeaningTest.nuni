@@ -56,7 +56,7 @@ typesOf : String -> Result (List Kind) (List String)
 typesOf source =
     Compile.check (parse (source ++ "\nmain = \"\"\n"))
         |> Result.mapError (List.map .kind)
-        |> Result.map (\{ program } -> List.concat program.groups |> List.filter (\{ name } -> name /= "main") |> List.map (\{ name, about } -> name ++ " : " ++ Type.toString about.type_))
+        |> Result.map (\{ program } -> List.concat program.groups |> List.filter (\{ name } -> name.name /= "main") |> List.map (\{ name, about } -> name.name ++ " : " ++ Type.toString about.type_))
 
 
 types : Test

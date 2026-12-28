@@ -9,7 +9,7 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 
 -}
 
-import Meaning.Type as Type
+import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, within)
 import State exposing (each, succeed)
 
@@ -30,24 +30,18 @@ unify left right =
         a <- known left
         b <- known right
         case ( a, b ) of
-            ( Wrong, _ ) ->
-                succeed Fits
-
-            ( _, Wrong ) ->
-                succeed Fits
-
-            ( Unknown i, _ ) ->
-                if a == b then
+            ( Unknown i, Unknown j ) ->
+                if i == j then
                     succeed Fits
 
                 else
                     learn i b
 
+            ( Unknown i, _ ) ->
+                learn i b
+
             ( _, Unknown i ) ->
                 learn i a
-
-            ( Variable i, Variable j ) ->
-                succeed (fitsIf (i == j))
 
             ( Settled x, Settled y ) ->
                 if Type.number x == Type.number y then
@@ -57,39 +51,59 @@ unify left right =
                     succeed Differs
 
                 else
-                    unify (opened x) (opened y)
+                    unifyShapes (opened x) (opened y)
 
-            ( Settled x, _ ) ->
-                unify (opened x) b
+            ( Settled x, Shaped y ) ->
+                unifyShapes (opened x) y
 
-            ( _, Settled y ) ->
-                unify a (opened y)
+            ( Shaped x, Settled y ) ->
+                unifyShapes x (opened y)
 
-            ( Applied name parts, Applied other others ) ->
-                if name == other && List.length parts == List.length others then
-                    unifyAll parts others
-
-                else
-                    succeed Differs
-
-            _ ->
-                succeed Differs
+            ( Shaped x, Shaped y ) ->
+                unifyShapes x y
 
 
-unifyAll : List Type -> List Type -> Learning Match
-unifyAll left right =
+{-| Two shapes fit if they are of one kind and their parts fit. What has no parts has to be the same.
+-}
+unifyShapes : Shape Type -> Shape Type -> Learning Match
+unifyShapes left right =
     case ( left, right ) of
-        ( a :: others, b :: rest ) ->
-            do
-                match <- unify a b
-                if match == Fits then
-                    unifyAll others rest
+        ( Mistaken, _ ) ->
+            succeed Fits
 
-                else
-                    succeed match
+        ( _, Mistaken ) ->
+            succeed Fits
+
+        ( Apply function argument, Apply other given ) ->
+            both ( function, other ) ( argument, given )
+
+        ( Function from to, Function start end ) ->
+            both ( from, start ) ( to, end )
+
+        ( Constructor name, Constructor other ) ->
+            succeed (fitsIf (name == other))
+
+        ( Variable i, Variable j ) ->
+            succeed (fitsIf (i == j))
+
+        ( Unasked, Unasked ) ->
+            succeed Fits
 
         _ ->
-            succeed Fits
+            succeed Differs
+
+
+{-| The second two are only looked at if the first two fit, so that one mistake is told once.
+-}
+both : ( Type, Type ) -> ( Type, Type ) -> Learning Match
+both ( first, other ) ( second, another ) =
+    do
+        match <- unify first other
+        if match == Fits then
+            unify second another
+
+        else
+            succeed match
 
 
 fitsIf : Bool -> Match
@@ -127,7 +141,7 @@ poison : Type -> Learning ()
 poison type_ =
     case type_ of
         Unknown i ->
-            bind i Wrong
+            bind i (Shaped Mistaken)
 
         _ ->
             succeed ()

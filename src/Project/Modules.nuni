@@ -1,4 +1,4 @@
-module Project.Modules exposing (Module, Import, Home, inOrder)
+module Project.Modules exposing (Module, Import, inOrder)
 
 {-| Finds the module that each `import` means, and puts the modules in an order in which each comes after those it uses (chapter 4 of the specification).
 
@@ -10,23 +10,18 @@ So a module can be checked when all that it uses has been. Modules that need eac
 
 Only what is used is read: all of the project, and of the packages what somebody imports.
 
-@docs Module, Import, Home, inOrder
+@docs Module, Import, inOrder
 
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Home)
 import Graph exposing (Group(..))
 import Problem exposing (Kind(..), Problem)
 import Project exposing (Package, Project, Source)
 import State exposing (State, change, each, get, succeed)
 import Syntax
 import Syntax.Parse exposing (File)
-
-
-{-| Where a module is from. Two packages may have modules of the same name, so the name of the package belongs to it.
--}
-type alias Home =
-    { package : String, name : String }
 
 
 {-| `problems` are those of its syntax, or else of its imports.

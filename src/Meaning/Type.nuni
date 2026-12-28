@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, isClosed, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, parts, eachPart, Types, none, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -15,9 +15,14 @@ walks through a type can remember by its number where they have been.
 Only who makes types needs `Types`, the table of all there are. To read one is an ordinary `case`:
 
     case Type.shape type_ of
-        Applied "Maybe" [ inner ] -> …
+        Function from to -> …
 
-@docs Type, Shape, shape, number, isClosed
+@docs Type, Shape, shape, applied, number, isClosed
+
+
+# The parts of a shape
+
+@docs parts, eachPart
 
 
 # Making types
@@ -32,25 +37,36 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 -}
 
 import Dict exposing (Dict)
-import State exposing (State)
+import Global exposing (Global)
+import State exposing (State, succeed)
 
 
 {-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
 -}
 type Type
-    = Type Int Bool Shape
+    = Type Int Bool (Shape Type)
 
 
-{-| A type is a name with its arguments, or `Mistaken` if there is a mistake that was told. A function is `Applied "->" [ from, to ]`, for one parameter after the other. The number of a variable is unique within a definition of the module.
+{-| What a type is on its outside. What its parts are is left open, as they are known in several ways: here they are types, `Meaning.Unknown` has some that are still being found, and the table below knows them by their numbers.
+
+A type is applied to one other at a time: `Result String Int` is `Result String`, applied to `Int`. So a variable can stand for the first part of it, as `f` does in `f Int`, and nothing has to be said about that anywhere (Mark P. Jones, _A system of constructor classes_, 1993). A function is
+no such type, and a `Function` takes one parameter after the other.
+
+The number of a `Variable` is unique within a definition of the module. `Unasked` is what nobody ever asked for: in `Nothing == Nothing` it is a `Maybe` of what? Any type would do. `Mistaken` is where a mistake is that was told.
+
 -}
-type Shape
-    = Applied String (List Type)
+type Shape part
+    = Constructor Global
+    | Apply part part
+    | Function part part
     | Variable Int
+    | Unasked
     | Mistaken
+    deriving (Eq, Ord)
 
 
 {-| -}
-shape : Type -> Shape
+shape : Type -> Shape Type
 shape (Type _ _ outside) =
     outside
 
@@ -68,10 +84,76 @@ isClosed (Type _ closed _) =
     closed
 
 
-{-| All types there are so far. As the parts of a type are made before it, their numbers and its name say which it is.
+{-| A type that has a name, with all that it is applied to: `Result String Int` is `Result`, and `String` and `Int`.
+-}
+applied : Type -> Maybe ( Global, List Type )
+applied type_ =
+    let
+        go before outside =
+            case outside of
+                Constructor name ->
+                    Just ( name, before )
+
+                Apply function argument ->
+                    go (argument :: before) (shape function)
+
+                _ ->
+                    Nothing
+    in
+    go [] (shape type_)
+
+
+
+-- THE PARTS OF A SHAPE
+
+
+{-| From left to right.
+-}
+parts : Shape part -> List part
+parts outside =
+    case outside of
+        Apply function argument ->
+            [ function, argument ]
+
+        Function from to ->
+            [ from, to ]
+
+        _ ->
+            []
+
+
+{-| Does a step for each part, from left to right, and puts the results in their places.
+-}
+eachPart : (a -> State s b) -> Shape a -> State s (Shape b)
+eachPart step outside =
+    case outside of
+        Apply function argument ->
+            State.map2 Apply (step function) (step argument)
+
+        Function from to ->
+            State.map2 Function (step from) (step to)
+
+        Constructor name ->
+            succeed (Constructor name)
+
+        Variable n ->
+            succeed (Variable n)
+
+        Unasked ->
+            succeed Unasked
+
+        Mistaken ->
+            succeed Mistaken
+
+
+
+-- MAKING TYPES
+
+
+{-| All types there are so far. As the parts of a type are made before it, their numbers say which they are.
 -}
 type Types
-    = Types (Dict ( String, List Int ) Type)
+    = Types (Dict (Shape Int) Type)
 
 
 {-| -}
@@ -82,13 +164,13 @@ none =
 
 {-| The type of this shape.
 -}
-make : Shape -> State Types Type
+make : Shape Type -> State Types Type
 make outside =
     State.State
         (\(Types known) ->
             let
                 key =
-                    keyOf outside
+                    State.run () (eachPart (number >> succeed) outside) |> Tuple.first
             in
             case Dict.get key known of
                 Just type_ ->
@@ -103,29 +185,21 @@ make outside =
         )
 
 
-closes : Shape -> Bool
+closes : Shape Type -> Bool
 closes outside =
     case outside of
-        Applied _ arguments ->
-            List.all isClosed arguments
-
-        _ ->
+        Variable _ ->
             False
 
-
-{-| No type has the name of a variable, as names of types are never empty.
--}
-keyOf : Shape -> ( String, List Int )
-keyOf outside =
-    case outside of
-        Applied name arguments ->
-            ( name, List.map number arguments )
-
-        Variable n ->
-            ( "", [ n ] )
-
         Mistaken ->
-            ( "", [] )
+            False
+
+        _ ->
+            List.all isClosed (parts outside)
+
+
+
+-- FOR MESSAGES
 
 
 {-| As a person writes it. The variables are `a`, `b` and so on, and after `z` comes `a1`.
@@ -144,6 +218,9 @@ written depth type_ =
         Mistaken ->
             "_"
 
+        Unasked ->
+            "_"
+
         Variable n ->
             (Char.fromCode (Char.toCode 'a' + modBy 26 n) |> String.fromChar)
                 ++
@@ -154,7 +231,10 @@ written depth type_ =
                         String.fromInt (n // 26)
                     )
 
-        Applied "->" [ from, to ] ->
+        Constructor { name } ->
+            name
+
+        Function from to ->
             (if isFunction from then
                 inParentheses depth from
 
@@ -164,18 +244,20 @@ written depth type_ =
                 ++ " -> "
                 ++ written depth to
 
-        Applied name arguments ->
-            String.join " " (name :: List.map (argument depth) arguments)
+        Apply function argument ->
+            written depth function
+                ++ " "
+                ++
+                    (case shape argument of
+                        Apply _ _ ->
+                            inParentheses depth argument
 
+                        Function _ _ ->
+                            inParentheses depth argument
 
-argument : Int -> Type -> String
-argument depth type_ =
-    case shape type_ of
-        Applied _ (_ :: _) ->
-            inParentheses depth type_
-
-        _ ->
-            written depth type_
+                        _ ->
+                            written depth argument
+                    )
 
 
 inParentheses : Int -> Type -> String
@@ -190,7 +272,7 @@ inParentheses depth type_ =
 isFunction : Type -> Bool
 isFunction type_ =
     case shape type_ of
-        Applied "->" _ ->
+        Function _ _ ->
             True
 
         _ ->

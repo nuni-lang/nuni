@@ -25,7 +25,7 @@ If an unknown from further out becomes a type that has others in it, those are k
 -}
 
 import Dict exposing (Dict)
-import Meaning.Type as Type
+import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
 import State exposing (each, get, succeed)
 
@@ -62,7 +62,7 @@ generalize mayBeGeneral types =
                             |> List.filter (\( _, deep ) -> deep > level)
                             |> List.map Tuple.first
                 made <- variables (List.length general)
-                _ <- each (\( i, n ) -> bind i (Variable n)) (List.map2 Tuple.pair general made)
+                _ <- each (\( i, n ) -> bind i (Shaped (Variable n))) (List.map2 Tuple.pair general made)
                 succeed made
 
         else
@@ -87,23 +87,27 @@ instantiate scheme =
 
 replace : Dict Int Type -> Type -> Learning Type
 replace images type_ =
+    let
+        inside shape =
+            case shape of
+                Variable n ->
+                    succeed (Dict.get n images |> Maybe.withDefault (Shaped shape))
+
+                _ ->
+                    Type.eachPart (replace images) shape |> State.map Shaped
+    in
     do
         outside <- known type_
         case outside of
-            Variable n ->
-                succeed (Dict.get n images |> Maybe.withDefault outside)
+            Unknown _ ->
+                succeed outside
 
-            Applied name parts ->
-                do
-                    found <- each (replace images) parts
-                    succeed (Applied name found)
+            Shaped shape ->
+                inside shape
 
-            Settled inner ->
-                if Type.isClosed inner then
+            Settled found ->
+                if Type.isClosed found then
                     succeed outside
 
                 else
-                    replace images (opened inner)
-
-            _ ->
-                succeed outside
+                    inside (opened found)

@@ -1,0 +1,50 @@
+module Global exposing (Global, Home, bool, int, string)
+
+{-| The full names of what modules define.
+
+Two modules may both have a `size`, and two packages may both have a module `Html`. So what is defined at the top of a module is known by three names, `nuni/core`, `List` and `size`, and wherever a program uses it, in whatever words, it is known by the same three.
+
+@docs Global, Home
+
+
+# What the language itself speaks of
+
+A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
+
+@docs bool, int, string
+
+-}
+
+
+{-| -}
+type alias Global =
+    { home : Home, name : String }
+
+
+{-| Where a module is from.
+-}
+type alias Home =
+    { package : String, name : String }
+
+
+{-| -}
+bool : Global
+bool =
+    core "Basics" "Bool"
+
+
+{-| -}
+int : Global
+int =
+    core "Basics" "Int"
+
+
+{-| -}
+string : Global
+string =
+    core "String" "String"
+
+
+core : String -> String -> Global
+core module_ name =
+    { home = { package = "nuni/core", name = module_ }, name = name }

@@ -9,6 +9,7 @@ They may rely on what is checked here, and so do not speak of it. When one of th
 -}
 
 import Dict exposing (Dict)
+import Global exposing (Global)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Relation(..))
@@ -23,7 +24,7 @@ type alias Node =
 {-| How many parameters each definition has, and the types there are.
 -}
 type alias Known =
-    { parameters : Dict String Int, unions : Dict String Union }
+    { parameters : Dict Global Int, unions : Dict Global Union }
 
 
 {-| -}
@@ -93,8 +94,8 @@ takes known name =
         Here _ ->
             0
 
-        Top text ->
-            Dict.get text known.parameters |> Maybe.withDefault 0
+        Top global ->
+            Dict.get global known.parameters |> Maybe.withDefault 0
 
         Make { constructor } ->
             List.length constructor.fields
@@ -129,7 +130,7 @@ pattern (Pattern { span, type_ } form) =
 isFunction : Type -> Bool
 isFunction type_ =
     case Type.shape type_ of
-        Type.Applied "->" _ ->
+        Type.Function _ _ ->
             True
 
         _ ->
@@ -140,17 +141,17 @@ isFunction type_ =
 -}
 comparison : Known -> Span -> Used -> List Problem
 comparison known span { name, at } =
-    case ( name, List.map Type.shape at ) of
-        ( Compared relation, [ Type.Applied type_ _ ] ) ->
+    case ( name, List.map Type.applied at ) of
+        ( Compared relation, [ Just ( type_, _ ) ] ) ->
             let
                 hasNoParts =
                     Dict.get type_ known.unions |> Maybe.map (.constructors >> List.all (.fields >> List.isEmpty)) |> Maybe.withDefault False
             in
-            if type_ == "Int" || type_ == "String" || hasNoParts && (relation == Equal || relation == Unequal) then
+            if type_ == Global.int || type_ == Global.string || hasNoParts && (relation == Equal || relation == Unequal) then
                 []
 
             else
-                notYet span ("comparisons of `" ++ type_ ++ "`")
+                notYet span ("comparisons of `" ++ type_.name ++ "`")
 
         ( Compared _, _ ) ->
             notYet span "comparisons of what can have any type"
@@ -162,7 +163,7 @@ comparison known span { name, at } =
 {-| A definition with a type annotation can be used at another type in its own group. If that type has a part more each time, there would be a copy of the definition for each of endlessly many types. This can be so only if it is used at a type
 that has a variable somewhere within, and all of those are refused.
 -}
-grows : List (Definition String Node Used Scheme) -> List Problem
+grows : List (Definition Global Node Used Scheme) -> List Problem
 grows group =
     let
         members =
@@ -170,8 +171,8 @@ grows group =
 
         isGrowing { name, at } =
             case name of
-                Top text ->
-                    List.member text members && List.any hasVariableWithin at
+                Top global ->
+                    List.member global members && List.any hasVariableWithin at
 
                 _ ->
                     False
@@ -183,8 +184,8 @@ grows group =
 hasVariableWithin : Type -> Bool
 hasVariableWithin type_ =
     case Type.shape type_ of
-        Type.Applied _ _ ->
-            not (Type.isClosed type_)
+        Type.Variable _ ->
+            False
 
         _ ->
-            False
+            not (Type.isClosed type_)
