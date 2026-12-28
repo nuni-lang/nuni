@@ -5,8 +5,10 @@ module RewriteTest exposing (known, once, computed)
 
 import Expect exposing (Expectation)
 import Passes exposing (every, keeps, primitives, termsOf)
-import Primitive exposing (Primitive(..))
+import Layout exposing (Layout(..))
+import Primitive exposing (Numbers(..), Primitive(..))
 import Term exposing (Program, Term(..))
+import Term.Evaluate exposing (observe)
 import Term.Optimize exposing (optimize)
 import Term.Simplify exposing (simplify)
 import Test exposing (Test, describe, test)
@@ -62,17 +64,37 @@ known =
         ]
 
 
-{-| Three of the ways through `f` need the same small code, which goes on to the large code of `Just`. Copied to each of them, it would take that along.
+{-| Two of the ways through `f` need the same small code, which only goes on to a large one. Copied to each of them, it would take that along. No small program shows it, as the code has to have lost others that went there, so `f` gets this body here.
 -}
 once : Test
 once =
     test "code that goes on elsewhere is not copied" <|
         \_ ->
             let
-                source =
-                    "f : Int -> Int -> Int\nf a b =\n  if a > 100 then f (a - 1) b else\n  case (case ( a, b ) of\n      ( 1, 1 ) -> Nothing\n      ( 2, 2 ) -> Nothing\n      _ -> Just a) of\n    Nothing -> 0\n    Just n -> (n * 3 + b) // (n + 2) + n * n * n - b * 7 + n * b\nmain = String.fromInt (f 1 1 + f 2 2 + f 1 2 + f 2 1 + f 3 3)"
+                number n text =
+                    { number = n, text = text, layout = Integer }
+
+                large n =
+                    List.range 1 12 |> List.foldl (\i before -> Primitive Quotient [ Primitive (Add Ints) [ before, Whole i ], Get n ]) (Get n)
+
+                bodyWith parameter =
+                    Join 100 [ number 101 "n" ] (large (number 101 "n")) <|
+                        Join 102 [] (Go 100 [ parameter ]) <|
+                            Switch parameter [ ( 1, Go 102 [] ), ( 2, Whole 0 ) ] (Just (Go 102 []))
+
+                inFunction one =
+                    case ( one.name.copyOf.name, List.map Get one.parameters ) of
+                        ( "f", [ parameter ] ) ->
+                            -- It still calls itself, so it stays a function.
+                            { one | size = 103, body = Switch parameter [ ( 0, one.body ) ] (Just (bodyWith parameter)) }
+
+                        _ ->
+                            one
             in
-            Expect.all [ \_ -> same source, \_ -> termsOf source |> Result.map (simplify >> primitives ((==) Quotient)) |> Expect.equal (Ok 1) ] ()
+            termsOf "f : Int -> Int\nf a = if a > 100 then f (a - 1) else a\nmain = String.fromInt (f 3 + f 5)"
+                |> Result.map (\program -> { program | functions = List.map inFunction program.functions })
+                |> Result.map (\program -> ( simplify program |> primitives ((==) Quotient), observe (simplify program) == observe program ))
+                |> Expect.equal (Ok ( 12, True ))
 
 
 {-| Whatever is decided, each part is computed once, in its order.
