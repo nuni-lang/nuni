@@ -1,0 +1,84 @@
+module DecideTest exposing (first, questions)
+
+{-| `Term.Decide` makes questions of patterns. The first branch that fits has to win, and nothing is asked twice.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, means, termsOf)
+import Set
+import Term exposing (Term(..))
+import Term.Evaluate.Primitive exposing (Value(..))
+import Term.Optimize exposing (optimize)
+import Test exposing (Test, describe, test)
+
+
+types : String
+types =
+    "type T = A | B Int T | C T T | D String\n"
+
+
+{-| Which branch of `f`, by its number, each of these values comes to.
+-}
+goes : List Int -> String -> List String -> String -> Expectation
+goes expected type_ values branches =
+    let
+        source =
+            types ++ "f : " ++ type_ ++ " -> Int\nf value =\n  case value of\n" ++ String.concat (List.map (\line -> "    " ++ line ++ "\n") (String.lines branches)) ++ "main = " ++ String.join " ++ \" \" ++ " (List.map (\value -> "String.fromInt (f (" ++ value ++ "))") values) ++ "\n"
+    in
+    Expect.all
+        [ \_ -> keeps optimize source
+        , \_ -> means source |> Result.map .result |> Expect.equal (Ok (Ok (Characters (String.join " " (List.map String.fromInt expected)))))
+        ]
+        ()
+
+
+first : Test
+first =
+    describe "the first branch that fits"
+        [ test "though a later one fits better" <|
+            \_ -> "( _, 1 ) -> 1\n( 1, _ ) -> 2\n( _, 2 ) -> 3\n_ -> 4" |> goes [ 1, 2, 1, 3, 4 ] "( Int, Int )" [ "( 1, 1 )", "( 1, 2 )", "( 2, 1 )", "( 2, 2 )", "( 3, 3 )" ]
+        , test "of constructors in constructors" <|
+            \_ -> "C A _ -> 1\nC _ A -> 2\nC (B n _) (B m _) -> n * 10 + m\nB _ (B _ _) -> 4\n_ -> 5" |> goes [ 1, 2, 78, 4, 5, 5, 5 ] "T" [ "C A A", "C (B 1 A) A", "C (B 7 A) (B 8 A)", "B 1 (B 2 A)", "B 1 A", "A", "C (D \"a\") (B 1 A)" ]
+        , test "of texts" <|
+            \_ -> "D \"\" -> 1\nD \"ab\" -> 2\nD \"a\" -> 3\nD _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5 ] "T" [ "D \"\"", "D \"ab\"", "D \"a\"", "D \"abc\"", "A" ]
+        , test "of lists by their length" <|
+            \_ -> "[] -> 1\n[ _ ] -> 2\n[ 1, _ ] -> 3\n_ :: 2 :: _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5, 4, 5 ] "List Int" [ "[]", "[ 9 ]", "[ 1, 2 ]", "[ 3, 2 ]", "[ 3, 3 ]", "[ 1, 2, 3 ]", "[ 1, 1, 2 ]" ]
+        , test "of large numbers" <|
+            \_ -> "0 -> 1\n9223372036854775807 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4, 4 ] "Int" [ "0", "9223372036854775807", "1", "-1", "9223372036854775806" ]
+        , test "of characters" <|
+            \_ -> "'a' -> 1\n'ä' -> 2\n'\\n' -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Char" [ "'a'", "'ä'", "'\\n'", "'b'" ]
+        , test "with a name for the whole and its parts" <|
+            \_ -> "((C a b) as all) -> (if all == C b a then 1 else 2)\nB n rest -> (if rest == A then n else 9)\n_ -> 4" |> goes [ 1, 2, 7, 9, 4 ] "T" [ "C A A", "C A (D \"\")", "B 7 A", "B 7 (B 1 A)", "A" ]
+        ]
+
+
+{-| On no way through a function the same is asked twice.
+-}
+questions : Test
+questions =
+    let
+        repeats seen term =
+            case term of
+                Switch asked cases others ->
+                    let
+                        key =
+                            Debug.toString asked
+                    in
+                    Set.member key seen || List.any (repeats (Set.insert key seen)) (List.map Tuple.second cases ++ List.filterMap identity [ others ])
+
+                Let _ value body ->
+                    repeats seen value || repeats seen body
+
+                Join _ _ body rest ->
+                    repeats Set.empty body || repeats seen rest
+
+                _ ->
+                    False
+    in
+    test "nothing is asked twice" <|
+        \_ ->
+            types
+                ++ "f : T -> T -> Int\nf a b =\n  case ( a, b ) of\n    ( A, A ) -> 1\n    ( B 1 _, B 2 _ ) -> 2\n    ( C (B 1 A) _, _ ) -> 3\n    ( B 1 A, _ ) -> 4\n    ( _, C (B 2 A) A ) -> 5\n    ( C _ (D \"x\"), D \"x\" ) -> 6\n    ( _, A ) -> 7\n    _ -> 8\nmain = String.fromInt (f A A)\n"
+                |> termsOf
+                |> Result.map (.functions >> List.map .body >> List.any (repeats Set.empty))
+                |> Expect.equal (Ok False)

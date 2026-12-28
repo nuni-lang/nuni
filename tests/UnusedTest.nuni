@@ -1,0 +1,123 @@
+module UnusedTest exposing (leftOut, kept, copies)
+
+{-| `Term.Simplify` leaves out what nobody needs and nobody can see, and copies functions to where they are called, within limits.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (calls, every, keeps, primitives, termsOf)
+import Primitive exposing (Primitive(..))
+import Term exposing (Term(..))
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify, simplifyBut)
+import Test exposing (Test, describe, test)
+
+
+{-| `x` is computed like this in a function that does not use it. Is there still a name in it for that? Nobody may be able to tell.
+-}
+isComputed : Bool -> String -> Expectation
+isComputed expected value =
+    let
+        source =
+            "f : Int -> Int -> List Int -> Int\nf n m list =\n  if n == 0 then m else\n  let x = " ++ value ++ " in\n  f (n - 1) (m * 2) list\nquick a = a + 1\nloop : Int -> Int\nloop a = if a == 0 then 0 else loop (a - 1)\nmain = String.fromInt (f 3 1 [ 1, 2 ])\n"
+
+        isThere program =
+            List.any
+                (\term ->
+                    case term of
+                        Let _ _ _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                (List.concatMap (\one -> all one.body) (List.filter (\one -> one.name.copyOf.name == "f") program.functions))
+    in
+    Expect.all
+        [ \_ -> keeps simplify source
+        , \_ -> keeps optimize source
+        , \_ -> termsOf source |> Result.map (simplify >> isThere) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+all : Term -> List Term
+all term =
+    term :: List.concatMap all (Term.within term)
+
+
+leftOut : Test
+leftOut =
+    describe "a value that nobody uses is left out"
+        [ test "a sum" <|
+            \_ -> "n * m + 3" |> isComputed False
+        , test "a list" <|
+            \_ -> "[ n, m ]" |> isComputed False
+        , test "what a function computes that has an end" <|
+            \_ -> "quick n" |> isComputed False
+        , test "a function that would do something" <|
+            \_ -> "\\y -> Debug.log \"never\" (y + n)" |> isComputed False
+        , test "a division by a number that is not 0" <|
+            \_ -> "n // 2" |> isComputed False
+        , test "one that only another one uses" <|
+            \_ -> "(let y = n * 2 in y + m)" |> isComputed False
+        ]
+
+
+kept : Test
+kept =
+    describe "a value that nobody uses is computed all the same"
+        [ test "if it writes" <|
+            \_ -> "Debug.log \"n\" n" |> isComputed True
+        , test "if it writes in one of two branches" <|
+            \_ -> "if n > 1 then Debug.log \"n\" n else m" |> isComputed True
+        , test "if it divides by 0" <|
+            \_ -> "n // 0" |> isComputed True
+        , test "if it divides by what is not known" <|
+            \_ -> "m // (n - 1)" |> isComputed True
+        , test "if it divides a number by what is not known" <|
+            \_ -> "2 // (n - 1)" |> isComputed True
+        , test "if it is computed by a function that calls itself, which may have no end" <|
+            \_ -> "loop n" |> isComputed True
+        , test "if a function does it that a list has" <|
+            \_ -> "List.foldl (\\a b -> Debug.log \"a\" (a + b)) 0 list" |> isComputed True
+        , test "if it is a part of what is not used" <|
+            \_ -> "f n =\n  let x = ( n, Debug.log \"n\" n ) in 1\nmain = String.fromInt (f 2)" |> keeps simplify
+        ]
+
+
+{-| A function that calls the one before it twice, and so on: this many, one after the other.
+-}
+doubling : Int -> String
+doubling count =
+    "f0 : Int -> Int\nf0 n = if n > 1000 then n - 999 else n * 3 + 1\n"
+        ++ String.concat (List.map (\i -> "f" ++ String.fromInt i ++ " : Int -> Int\nf" ++ String.fromInt i ++ " n = f" ++ String.fromInt (i - 1) ++ " (f" ++ String.fromInt (i - 1) ++ " n + " ++ String.fromInt i ++ ")\n") (List.range 1 count))
+        ++ "main = String.fromInt (f"
+        ++ String.fromInt count
+        ++ " 1)\n"
+
+
+copies : Test
+copies =
+    describe "a function is copied to where it is called"
+        [ test "if it is small" <|
+            \_ -> "f a b = if a > b then a else b * 2\nmain = String.fromInt (f 1 2 + f 4 3 + f 5 6)" |> termsOf |> Result.map (simplify >> calls "f") |> Expect.equal (Ok 0)
+        , test "but not if it was asked to stay" <|
+            \_ -> "f a b = if a > b then a else b * 2\nmain = String.fromInt (f 1 2 + f 4 3 + f 5 6)" |> termsOf |> Result.map (simplifyBut (\{ copyOf } -> copyOf.name == "f") >> calls "f") |> Expect.equal (Ok 3)
+        , test "but not if it calls itself" <|
+            \_ -> "f a = if a > 100 then a else f (a * 2)\nmain = String.fromInt (f 1 + f 3)" |> termsOf |> Result.map (simplify >> calls "f") |> Expect.equal (Ok 3)
+        , test "but not until the program has no end" <|
+            \_ ->
+                doubling 12
+                    |> Expect.all
+                        [ keeps simplify
+                        , termsOf >> Result.map (simplify >> every >> List.length >> (\size -> size < 40000)) >> Expect.equal (Ok True)
+                        ]
+        , test "with a value that is used twice computed once" <|
+            \_ -> "f a = a * a + a\nmain = String.fromInt (f (Debug.log \"a\" 3))" |> keeps simplify
+        , test "with names that are there already" <|
+            \_ -> "f a b =\n  let c = a - b in c * 2\ng b a =\n  let d = f b a in f d (f a b)\nmain = String.fromInt (g (List.length [ 1 ]) 5 + f 1 (g 2 3))" |> keeps simplify
+        , test "and a division whose result is known is a number" <|
+            \_ -> "main = String.fromInt (7 // 2)" |> termsOf |> Result.map (simplify >> primitives ((==) Quotient)) |> Expect.equal (Ok 0)
+        , test "but a division by 0 stops when the program runs" <|
+            \_ -> "main = if Debug.log \"first\" True then String.fromInt (7 // 0) else \"\"" |> keeps simplify
+        ]

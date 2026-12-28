@@ -1,0 +1,54 @@
+module SequenceTest exposing (order)
+
+{-| `Block.Sequence` writes the steps in the order in which they are done.
+-}
+
+import Block exposing (Atom(..), Operation(..), Step(..))
+import Block.Sequence exposing (sequence)
+import Blocks exposing (functionsOf)
+import Expect exposing (Expectation)
+import Passes exposing (termsOf)
+import Primitive exposing (Primitive(..))
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+{-| The labels of all that `f` writes, block by block. A way that is not taken is among them, in the order of the program.
+-}
+writes : List String -> String -> Expectation
+writes expected body =
+    let
+        label (Set _ operation) =
+            case operation of
+                Primitive (Outside { name } _) ((Text text) :: _) ->
+                    if name == "Debug.log" then
+                        Just text
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+    in
+    "g : Int -> Int -> Int -> Int\ng a b c = if a == 0 then b else g (a - 1) c b\nlog : String -> Int -> Int\nlog = Debug.log\nf : Int -> Int\nf n =\n  if n == 0 then 0 else\n  " ++ body ++ "\nmain = String.fromInt (f 3)\n"
+        |> termsOf
+        |> Result.map (simplify >> sequence >> functionsOf "f" >> List.concatMap .blocks >> List.concatMap .steps >> List.filterMap label)
+        |> Expect.equal (Ok expected)
+
+
+order : Test
+order =
+    describe "from left to right"
+        [ test "the arguments of a function" <|
+            \_ -> "f (g (log \"a\" n) (log \"b\" n) (log \"c\" n) - 100 * n)" |> writes [ "a", "b", "c" ]
+        , test "the arguments of the next turn" <|
+            \_ -> "f (log \"a\" n - 1)" |> writes [ "a" ]
+        , test "the elements of a list" <|
+            \_ -> "f (List.length [ log \"a\" 1, log \"b\" 2 ] - 3)" |> writes [ "a", "b" ]
+        , test "with a choice between two arguments" <|
+            \_ -> "f (g (log \"a\" n) (if log \"asked\" n > 1 then log \"b\" n else log \"c\" n) (log \"d\" n) - 100 * n)" |> writes [ "a", "asked", "b", "c", "d" ]
+        , test "with a name within an argument" <|
+            \_ -> "f (g (log \"a\" n) (let x = log \"b\" n in x + log \"c\" x) (log \"d\" n) - 100 * n)" |> writes [ "a", "b", "c", "d" ]
+        , test "what is asked before what is done" <|
+            \_ -> "case Just (log \"a\" n) of\n    Just x -> if log \"b\" x > 1 then f (log \"c\" n - 1) else f (log \"d\" n - 1)\n    Nothing -> 0" |> writes [ "a", "b", "c", "d" ]
+        ]
