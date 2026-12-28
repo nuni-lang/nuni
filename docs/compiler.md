@@ -161,7 +161,7 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. What comes next,
-in this order: lists and fractions (aliases, tuples, records and `Char` are there); functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
+in this order: fractions (aliases, tuples, records, lists and `Char` are there); functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
 
 For the classes it was decided:
 
@@ -180,9 +180,12 @@ For what comes next it is decided, after a review by Codex:
 - `()`, pairs and triples are no shapes of their own. Each is an ordinary type with one constructor, whose name nobody can write (`Meaning.Known`). So kinds, inference, instances, patterns and the program made of them know nothing of tuples; only what reads and what writes for a person does.
 - A record is one more shape of a type: its fields in the order of their names, and a rest, if it has one, that is an ordinary part of the type. So a rest can be an unknown, a variable or another record, and nothing needs a second kind of variable. `Meaning.Type.make` puts a record into the one form it has, so that equal records have one number.
 - `Eq` of a record is `Eq` of each field and of the rest, which are ordinary needs. The instance is made for each concrete record, and compares fields by their own instances.
+- A list is three things to three parts. A pattern sees a type with the constructors `[]` and `::` (`Meaning.Known`), so nothing had to be added to find what a `case` forgets. A written list stays one row of elements, however long it is. And at the end it is one value of two words, a block and
+  a place in it (`Layout.Slice`), so the rest of a list is made without making anything.
+- To do with the optimizations: a long list of constants becomes a line of C for each element. With 20,000 of them the C compiler takes 10 seconds, and the Rust compiler, which has them made before the program starts, 1 second in all.
 - The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 290 are right, 118 use something it does not know yet, 14 differ on purpose and none is wrong.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 308 are right, 99 use something it does not know yet, 15 differ on purpose and none is wrong.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
