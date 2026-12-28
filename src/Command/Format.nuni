@@ -2,10 +2,10 @@ module Command.Format exposing (run, Answer, answer, laidOut)
 
 {-| The command that lays out files:
 
-    compiler format                 the files of the project
-    compiler format PATH…           these files, and those in these directories
-    compiler format --check …       tells which ones it would change
-    compiler format -               from the standard input to the standard output
+    nuni format                 the files of the project
+    nuni format PATH…           these files, and those in these directories
+    nuni format --check …       tells which ones it would change
+    nuni format -               from the standard input to the standard output
 
 The program ends with 1 if a file has a mistake in its syntax, or with `--check` if one would be changed, and with 2 if it was not asked for something it can do.
 

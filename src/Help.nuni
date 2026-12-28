@@ -2,10 +2,10 @@ module Help exposing (overview, everything, about, unknown)
 
 {-| What can somebody ask the compiler to do, and how?
 
-There is one list of the commands. A line of each makes the overview, and `compiler help` has all of it:
+There is one list of the commands. A line of each makes the overview, and `nuni help` has all of it:
 
-    compiler help           every command, projects, and what the program ends with
-    compiler help build     one of them
+    nuni help           every command, projects, and what the program ends with
+    nuni help build     one of them
 
 @docs overview, everything, about, unknown
 
@@ -55,12 +55,12 @@ commands =
     , { name = "test"
       , forms = [ "[--release] [--watch] [--filter TEXT] [PATH…]" ]
       , short = "runs the tests in `tests`"
-      , long = [ "With paths it is those in these files and directories, and with `--filter` those with this text in their names. `compiler doc Test` and `compiler doc Expect` say how to write one." ]
+      , long = [ "With paths it is those in these files and directories, and with `--filter` those with this text in their names. `nuni doc Test` and `nuni doc Expect` say how to write one." ]
       }
     , { name = "bench"
       , forms = [ "[--watch] [--filter TEXT] [PATH…]" ]
       , short = "measures what is in `benchmarks`"
-      , long = [ "They are always built as with `--release`. `compiler doc Benchmark` says how to write one." ]
+      , long = [ "They are always built as with `--release`. `nuni doc Benchmark` says how to write one." ]
       }
     , { name = "format"
       , forms = [ "[--check] [PATH…]", "[--check] -" ]
@@ -123,7 +123,7 @@ commands =
 others : List String
 others =
     [ "With `--watch`, the commands `check`, `run`, `build`, `test` and `bench` begin again each time a source changes."
-    , "`compiler --version` says which nuni this is."
+    , "`nuni --version` says which nuni this is."
     , "A command ends with 0 if all went well, and with 1 if there is a mistake, a test failed or it could not do what you asked for. `format` ends with 1 if a file has a mistake or `--check` finds one to change, and with 2 if it could not do what you asked for."
     ]
 
@@ -136,7 +136,7 @@ overview =
         line { name, short } =
             "    " ++ String.padRight 12 ' ' name ++ short ++ "\n"
     in
-    "compiler COMMAND …\n\n" ++ String.concat (List.map line commands)
+    "nuni COMMAND …\n\n" ++ String.concat (List.map line commands)
 
 
 {-| Every command with all that there is to say.
@@ -173,7 +173,7 @@ page : Command -> String
 page { name, forms, short, long } =
     let
         form one =
-            String.trimRight ("compiler " ++ name ++ " " ++ one) ++ "\n"
+            String.trimRight ("nuni " ++ name ++ " " ++ one) ++ "\n"
 
         summary =
             String.toUpper (String.left 1 short) ++ String.dropLeft 1 short ++ "."

@@ -11,7 +11,7 @@ A module has a comment, and so has each thing that it exposes. Together with the
         total : List Price -> Price
             What all of them cost together.
 
-`compiler doc` shows such a page, a list of all, or one thing with everything that is written about it.
+`nuni doc` shows such a page, a list of all, or one thing with everything that is written about it.
 
 @docs Page, page, contents, look, comment, listed
 

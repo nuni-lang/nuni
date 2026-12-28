@@ -1,4 +1,4 @@
-module Suite exposing (Suite, tests, benchmarks, Found, found, runner, start)
+module Suite exposing (Suite, tests, benchmarks, Found, found, only, runner, start)
 
 {-| Which tests does a project have, and what program runs them?
 
@@ -22,7 +22,7 @@ So nothing has to list them. They are looked for by their type, and this module 
 
 Benchmarks are the same with other names.
 
-@docs Suite, tests, benchmarks, Found, found, runner, start
+@docs Suite, tests, benchmarks, Found, found, only, runner, start
 
 -}
 
@@ -35,6 +35,7 @@ import Meaning.Type as Type
 import Project exposing (Project, Source)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
+import Set exposing (Set)
 
 
 {-| `what` a person calls one of them, `directory` is where their modules are, `type_` is their type, and `runner` the module of the library that runs them. `program` is what the module that is made here is called.
@@ -113,6 +114,31 @@ found suite isWanted { modules } =
             List.concatMap inModule modules |> List.partition Tuple.first
     in
     { shown = List.map Tuple.second shown, hidden = List.map Tuple.second hidden }
+
+
+{-| The project without the modules for tests that these do not need. So somebody can try one test while another is half written.
+-}
+only : (Module -> Bool) -> Report -> Project -> Project
+only isWanted { modules } ({ root } as project) =
+    let
+        ours =
+            List.map Tuple.first modules |> List.filter (\{ home } -> home.package == root.manifest.name)
+
+        imports =
+            List.map (\one -> ( one.home.name, List.map (.home >> .name) one.imports )) ours |> Dict.fromList
+
+        withNeeds : String -> Set String -> Set String
+        withNeeds name seen =
+            if Set.member name seen then
+                seen
+
+            else
+                List.foldl withNeeds (Set.insert name seen) (Dict.get name imports |> Maybe.withDefault [])
+
+        needed =
+            List.filter isWanted ours |> List.map (.home >> .name) |> List.foldl withNeeds Set.empty
+    in
+    { project | root = { root | sources = List.filter (\one -> not one.isForTests || Set.member one.name needed) root.sources } }
 
 
 {-| The project with the module that runs these, whose name `Suite` says.

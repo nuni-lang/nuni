@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, note, miss, start, tell, report, refuse, once, fresh, largeTuple
+    ( Naming, note, miss, definitionOf, start, tell, report, refuse, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, start, note, miss, tell, report, refuse, once, fresh, largeTuple
+@docs Naming, start, note, miss, definitionOf, tell, report, refuse, once, fresh, largeTuple
 
 
 # Words for messages
@@ -19,11 +19,11 @@ module Meaning.Resolve.Naming exposing
 
 import Dict
 import Meaning exposing (Local)
-import Meaning.Facts exposing (Missing, Occurrence, Role, Symbol)
-import Problem exposing (Kind(..), Problem, problem, advised)
+import Meaning.Facts exposing (Missing, Occurrence, Role(..), Symbol)
+import Problem exposing (Detail(..), Kind(..), Problem, problem, advised)
 import Set exposing (Set)
 import Source exposing (Span)
-import State exposing (State, change, get, succeed)
+import State exposing (State, change, get, optional, succeed)
 import Syntax
 
 
@@ -44,6 +44,13 @@ start =
 note : Role -> Span -> Symbol -> State Naming ()
 note role span symbol =
     change (\naming -> { naming | occurrences = { span = span, symbol = symbol, role = role } :: naming.occurrences })
+
+
+{-| Where this is made, as far as that was written down by now. It is a list so that a message can do without.
+-}
+definitionOf : Symbol -> State Naming (List Span)
+definitionOf symbol =
+    get |> State.map (.occurrences >> List.filter (\one -> one.role == Defines && one.symbol == symbol) >> List.map .span >> List.take 1)
 
 
 {-| Writes down what can be written in the place of a name that means nothing.
@@ -87,12 +94,11 @@ once kind what written =
 
                 name :: others ->
                     do
-                        if Dict.member name.text known then
-                            tell kind name.span ("There is another " ++ what ++ " `" ++ name.text ++ "`")
-
-                        else
-                            succeed ()
-                        go (Dict.insert name.text () known) others
+                        _ <-
+                            optional
+                                (\first -> report { kind = kind, span = name.span, message = "There is another " ++ what ++ " `" ++ name.text ++ "`", more = [ Points "This is the first one:" first ] })
+                                (Dict.get name.text known)
+                        go (Dict.insert name.text (Dict.get name.text known |> Maybe.withDefault name.span) known) others
     in
     go Dict.empty written
 

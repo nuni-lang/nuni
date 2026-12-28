@@ -4,10 +4,10 @@ module Main exposing (main)
 
 Some are only for ourselves:
 
-    compiler translate PATH OUT     writes a program in C and does not compile it
-    compiler verdicts PATH          what becomes of each module
-    compiler syntax FILE            the tree of a file
-    compiler become …               starts a program of a project, for `compiler test`
+    nuni translate PATH OUT     writes a program in C and does not compile it
+    nuni verdicts PATH          what becomes of each module
+    nuni syntax FILE            the tree of a file
+    nuni become …               starts a program of a project, for `nuni test`
 
 -}
 
@@ -150,4 +150,4 @@ inProject does arguments =
                 does known directory arguments |> Task.andThen Console.write
 
             Nothing ->
-                Task.fail "There is no project here. `compiler new DIRECTORY` makes one"
+                Task.fail "There is no project here. `nuni new DIRECTORY` makes one"

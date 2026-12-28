@@ -15,7 +15,7 @@ looking =
             test asked <| \_ -> look asked all |> Result.map (String.lines >> List.head >> Maybe.withDefault "") |> Expect.equal expected
     in
     describe "the page of a mistake"
-        [ test "without the marks of Markdown" <| \_ -> look "3002" all |> Expect.equal (Ok "SHADOWING (3002)\n\nOne name.\n\nx = [ 1, 2 ]")
+        [ test "without the marks of Markdown" <| \_ -> look "3002" all |> Expect.equal (Ok "SHADOWING (3002)\n\nOne name.\n\nThis is wrong:\n\n    x = [ 1, 2 ]")
         , test "in lines that fit" <| \_ -> look "9001" all |> Result.map (String.lines >> List.map String.length >> List.maximum) |> Expect.equal (Ok (Just 84))
         , begins "bad thing" (Ok "BAD THING (9001)")
         , begins "9100" (Ok "BAD THING (9001)")

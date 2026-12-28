@@ -1,6 +1,6 @@
 module HelpTest exposing (help)
 
-{-| What `compiler help` says, and that it knows every command.
+{-| What `nuni help` says, and that it knows every command.
 -}
 
 import Expect
@@ -15,9 +15,9 @@ help : Test
 help =
     describe "help"
         [ test "one command" <|
-            \_ -> Help.about "remove" |> Expect.equal (Ok "compiler remove NAME\n    Makes it depend on that no more.\n    The package is still there if another one needs it.\n")
+            \_ -> Help.about "remove" |> Expect.equal (Ok "nuni remove NAME\n    Makes it depend on that no more.\n    The package is still there if another one needs it.\n")
         , test "a command that is written in two ways" <|
-            \_ -> Help.about "update" |> Result.map (String.lines >> List.take 2) |> Expect.equal (Ok [ "compiler update [NAME]", "compiler update --lock" ])
+            \_ -> Help.about "update" |> Result.map (String.lines >> List.take 2) |> Expect.equal (Ok [ "nuni update [NAME]", "nuni update --lock" ])
         , test "no line is too long for a terminal" <|
             \_ -> String.lines Help.everything |> List.filter (\line -> String.length line > 100) |> Expect.equal []
         , test "a name that is nearly right" <|

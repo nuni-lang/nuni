@@ -16,13 +16,14 @@ type alias Problem =
     { kind : Kind, span : Span, message : String, more : List Detail }
 
 
-{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`. `Replaces` has what may have been meant instead of what stands at the place of the problem.
+{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`. `Replaces` has what may have been meant instead of what stands at the place of the problem. `Points` is another place that has to do with it, in the same source.
 -}
 type Detail
     = Says String
     | Shows String
     | Advises String
     | Replaces (List String)
+    | Points String Span
 
 
 {-| One of which there is no more to say.
@@ -390,6 +391,25 @@ toString { path, source } { kind, span, message, more } =
 
         head =
             "-- " ++ title kind ++ " "
+    in
+    [ String.padRight (80 - String.length place) '-' head ++ place
+    , ""
+    , wrapped (capital message ++ ":")
+    , ""
+    , marked source span
+    , ""
+    ]
+        ++ List.concatMap (\one -> [ one, "" ]) (details (Just source) more)
+        |> String.join "\n"
+
+
+{-| The line with this place, which is underlined. One of several lines is so to the end of the first.
+-}
+marked : String -> Span -> String
+marked source span =
+    let
+        { line, column } =
+            Source.position source span.from
 
         text =
             String.split "\n" source |> List.get (line - 1) |> Maybe.withDefault ""
@@ -397,27 +417,17 @@ toString { path, source } { kind, span, message, more } =
         margin =
             String.fromInt line ++ "| "
 
-        -- A problem of several lines is underlined to the end of the first one.
         width =
             min (span.to - span.from) (String.length text - column + 1) |> max 1
     in
-    [ String.padRight (80 - String.length place) '-' head ++ place
-    , ""
-    , wrapped (capital message ++ ":")
-    , ""
-    , margin ++ text
-    , String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
-    , ""
-    ]
-        ++ List.concatMap (\one -> [ one, "" ]) (details more)
-        |> String.join "\n"
+    margin ++ text ++ "\n" ++ String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
 
 
-{-| Without the line it is about, for an editor, which shows it there.
+{-| Without the lines of the source, for an editor, which shows them already.
 -}
 explained : Problem -> String
 explained { message, more } =
-    case details more of
+    case details Nothing more of
         [] ->
             capital message
 
@@ -425,8 +435,8 @@ explained { message, more } =
             String.join "\n\n" ((capital message ++ ":") :: found)
 
 
-details : List Detail -> List String
-details =
+details : Maybe String -> List Detail -> List String
+details shown =
     List.filterMap
         (\one ->
             case one of
@@ -441,6 +451,9 @@ details =
 
                 Replaces names ->
                     didYouMean names |> Maybe.map (\sentence -> wrapped ("Hint: " ++ sentence))
+
+                Points sentence span ->
+                    Maybe.map (\source -> wrapped sentence ++ "\n\n" ++ marked source span) shown
         )
 
 

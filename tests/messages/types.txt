@@ -61,6 +61,11 @@ There is a `n` here already:
 35| e n =
       ^
 
+This is the other one:
+
+91| n =
+    ^
+
 -- TYPE MISMATCH ---------------------------------------------- types.nuni:41:13
 
 This does not match the annotation of `e`:
@@ -101,6 +106,11 @@ There is a `n` here already:
 
 51|     List.map (\n -> n + 1) [ "a" ]
                    ^
+
+This is the other one:
+
+91| n =
+    ^
 
 -- TYPE MISMATCH ---------------------------------------------- types.nuni:51:30
 

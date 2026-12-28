@@ -1,0 +1,79 @@
+$ # Programs that are one file, and those that end badly.
+$ cat > hello.nuni <<'END'
+> module Main exposing (main)
+> 
+> import Console
+> import Env
+> import Process
+> import Task exposing (Task)
+> 
+> 
+> main : Task String ()
+> main =
+>     case Env.arguments of
+>         [ "code" ] ->
+>             Process.exit 7
+> 
+>         [ "fail" ] ->
+>             Task.fail "it is late"
+> 
+>         [ "todo" ] ->
+>             Debug.todo "later"
+> 
+>         names ->
+>             Console.print ("Hello " ++ String.join " and " names)
+> END
+$ nuni run hello.nuni Ada Grace
+Hello Ada and Grace
+$ nuni run hello.nuni code
+exit 7
+$ nuni run hello.nuni fail
+it is late
+exit 1
+$ nuni run hello.nuni todo
+nuni: trap todo: later
+  in Main.main
+exit 12
+$ nuni build hello.nuni -o hello; ./hello --release
+Built hello.
+Hello --release
+$ nuni format - < hello.nuni | cmp - hello.nuni
+$ nuni run --checked hello.nuni Ada
+Hello Ada
+$ # The compiler of C can be another one, and can fail.
+$ NUNI_CC=nobody nuni build hello.nuni
+nobody: there is no such program
+exit 1
+$ NUNI_CC=false nuni build hello.nuni
+`false` failed, and does not say why
+exit 1
+$ ls -A
+.nuni
+hello
+hello.nuni
+$ # A file that cannot be written.
+$ nuni build hello.nuni -o nowhere/hello
+Built nowhere/hello.
+$ printf 'module Main exposing (main)\nmain = "\377"\n' > odd.nuni; nuni check odd.nuni
+-- NOT UTF-8 ------------------------------------------------------ odd.nuni:2:9
+
+A program is a text in UTF-8, and this byte is none of it:
+
+2| main = "�"
+           ^
+
+1 mistake.
+exit 1
+$ : > empty.nuni; nuni run empty.nuni
+-- SYNTAX ERROR ------------------------------------------------- empty.nuni:1:1
+
+Expected a declaration, such as `name = …`:
+
+1| 
+   ^
+
+1 mistake.
+exit 1
+$ mkdir src; nuni run src
+There is no project in …/alone/src. Which file?
+exit 1

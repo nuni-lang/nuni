@@ -1,6 +1,6 @@
 module Command.Verdicts exposing (run)
 
-{-| `compiler verdicts PATH` checks a project, or a file that is a program by itself, and says what becomes of each module, for a program to read:
+{-| `nuni verdicts PATH` checks a project, or a file that is a program by itself, and says what becomes of each module, for a program to read:
 
     accept src/B.nuni
     reject src/A.nuni

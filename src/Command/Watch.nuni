@@ -1,6 +1,6 @@
 module Command.Watch exposing (watched, run, inputOf, following)
 
-{-| Does a command again each time that a source changes: `compiler test --watch`.
+{-| Does a command again each time that a source changes: `nuni test --watch`.
 
 The command is a program of its own, this one with the other arguments. If it still runs when something changes, as a server does, it is told to end first.
 

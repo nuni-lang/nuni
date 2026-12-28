@@ -2,9 +2,9 @@ module Command.Packages exposing (add, remove, update, tree)
 
 {-| Changes what a project depends on, in its `nuni.toml` and `nuni.lock`:
 
-    compiler add github.com/you/csv     Added you/csv 1.2.0. Its modules: Csv.
-    compiler update                     you/csv 1.2.0 -> 1.3.0
-    compiler remove you/csv             Removed you/csv.
+    nuni add github.com/you/csv     Added you/csv 1.2.0. Its modules: Csv.
+    nuni update                     you/csv 1.2.0 -> 1.3.0
+    nuni remove you/csv             Removed you/csv.
 
 Nothing is written before all packages have been found that the project needs then. Each of these gives back what is to be printed.
 

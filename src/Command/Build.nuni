@@ -2,11 +2,11 @@ module Command.Build exposing (build, input, run, forProgram, compiled, make, ob
 
 {-| Makes a program of a project, or of a file that is one by itself, and perhaps runs it.
 
-    compiler build                      makes `.nuni/Main`
-    compiler build -o shop --release    makes `shop`, which runs as fast as it can
+    nuni build                      makes `.nuni/Main`
+    nuni build -o shop --release    makes `shop`, which runs as fast as it can
 
-    compiler run -- Ada                 makes it and goes on as that program, with these arguments
-    compiler run hello.nuni Ada
+    nuni run -- Ada                 makes it and goes on as that program, with these arguments
+    nuni run hello.nuni Ada
 
 A program without `--release` does the same, and is made in less time. `--checked` is for our own tests: such a program watches its memory.
 

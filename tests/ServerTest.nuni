@@ -1,6 +1,6 @@
 module ServerTest exposing (server)
 
-{-| What an editor hears from `compiler lsp`, without an editor: the messages are a list, and so are the answers.
+{-| What an editor hears from `nuni lsp`, without an editor: the messages are a list, and so are the answers.
 
 What the answers are is tested in `EditorTest`. Here it is whether they arrive, with places as an editor counts them, and about the text that it has.
 

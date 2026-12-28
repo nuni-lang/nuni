@@ -6,7 +6,7 @@ module Project.Environment exposing (Problem, decode)
     DATABASE_URL=postgres://localhost/shop
     export GREETING="Hello,\nworld"
 
-It has variables for the programs that `compiler run` and `compiler test` start. Nobody else reads it, so a program that is built and put elsewhere has those of the place where it runs.
+It has variables for the programs that `nuni run` and `nuni test` start. Nobody else reads it, so a program that is built and put elsewhere has those of the place where it runs.
 
 A value in `'` is as it is written, and in one in `"` there can be `\n`, `\r`, `\t`, `\"`, `\\` and `\$`. Both can go over several lines. One without goes to the end of the line, or to a `#` after a space. Nothing in a value stands for another variable.
 

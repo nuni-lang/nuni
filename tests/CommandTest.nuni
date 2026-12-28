@@ -1,6 +1,6 @@
 module CommandTest exposing (formatting, fixing, answering, running, finding, naming)
 
-{-| What `compiler format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
+{-| What `nuni format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
 
 import Bytes

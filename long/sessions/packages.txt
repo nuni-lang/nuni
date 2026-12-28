@@ -1,0 +1,64 @@
+$ # A package of one's own in a repository, and a project that uses it.
+$ mkdir hello; cd hello; git init -q -b main
+$ printf '[project]\nname = "me/hello"\nnuni = "0.1.0-alpha.3"\nexposed = ["Hello"]\n' > nuni.toml
+$ mkdir src; printf 'module Hello exposing (to)\n\n{-| Greets.\n\n@docs to\n\n-}\n\n\n{-| Somebody.\n-}\nto : String -> String\nto name =\n    "Hello " ++ name\n' > src/Hello.nuni
+$ nuni check
+No mistakes.
+$ git add -A; git commit -qm one; git tag v1.0.0
+$ cd ..; nuni new shop > /dev/null; cd shop
+$ nuni add "file://$HOME/hello"
+nuni: fetching file://…/packages/hello
+Added me/hello 1.0.0. Its modules: Hello.
+$ cat nuni.lock
+# `nuni add`, `remove` and `update` write this file.
+
+[packages]
+"me/hello" = { git = "file://…/packages/hello", version = "1.0.0", rev = "…", sha256 = "ae3d80db01030653ccafc37a436f37180ba9014982b5fecaa234b284f156acc8" }
+$ printf 'module Main exposing (main)\n\nimport Hello\n\n\nmain : String\nmain =\n    Hello.to "Ada"\n' > src/Main.nuni
+$ nuni run
+Hello Ada
+$ nuni doc Hello.to
+-- Hello
+to : String -> String
+
+Somebody.
+$ nuni tree
+shop
+  me/hello 1.0.0
+$ # A newer one.
+$ cd ../hello; sed -i 's/"Hello "/"Good day "/' src/Hello.nuni; git commit -qam two; git tag v1.1.0; cd ../shop
+$ nuni run
+Hello Ada
+$ nuni update
+nuni: fetching me/hello from file://…/packages/hello
+me/hello 1.0.0 -> 1.1.0
+$ nuni run
+Good day Ada
+$ nuni update
+Everything is up to date.
+$ # From a directory, as long as one works on it.
+$ nuni remove me/hello; nuni check
+Removed me/hello.
+-- MODULE NOT FOUND ------------------------------------------ src/Main.nuni:3:8
+
+I cannot find a module `Hello`:
+
+3| import Hello
+          ^^^^^
+
+1 module not checked, for want of one of these.
+1 mistake.
+exit 1
+$ nuni add ../hello
+Added me/hello from ../hello. Its modules: Hello.
+$ nuni run
+Good day Ada
+$ nuni add ../lost
+`../lost` is no directory, and no address of a repository: https://…, ssh://…, git@host:… or file:///…
+exit 1
+$ nuni remove me/lost
+me/lost is no dependency of this project
+exit 1
+$ nuni add "file://$HOME/lost"
+git: '…/packages/lost' does not appear to be a git repository
+exit 1

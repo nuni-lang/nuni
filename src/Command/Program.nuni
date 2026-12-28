@@ -2,10 +2,10 @@ module Command.Program exposing (Program, find)
 
 {-| Which program does somebody mean?
 
-    compiler build                      `Main` of the project that we are in
-    compiler build ../shop              `Main` of the project there
-    compiler build src/Import.nuni      this module, with the rest of its project
-    compiler build hello.nuni           a file in no project, which is a program by itself
+    nuni build                      `Main` of the project that we are in
+    nuni build ../shop              `Main` of the project there
+    nuni build src/Import.nuni      this module, with the rest of its project
+    nuni build hello.nuni           a file in no project, which is a program by itself
 
 @docs Program, find
 

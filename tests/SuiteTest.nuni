@@ -54,6 +54,22 @@ finding =
             \_ -> find "two = [ Test ]\none : Int -> Test\none x = Test" |> Expect.equal ( [], [] )
         , test "one that would never run" <|
             \_ -> find "one = Test\ntwo = used\nused = Test\nlost = Test" |> Expect.equal ( [ "two", "one" ] |> List.reverse, [ "lost" ] )
+        , test "without the tests that they do not need" <|
+            \_ ->
+                let
+                    ({ root } as project) =
+                        with "import Shared exposing (help)\none = help\ntwo = Test"
+
+                    more name text =
+                        { name = name, path = name ++ ".nuni", isForTests = True, needsHeader = True, content = Bytes.fromString ("module " ++ name ++ " exposing (..)\nimport Test.Case exposing (Test(..))\n" ++ text) }
+
+                    whole =
+                        { project | root = { root | sources = root.sources ++ [ more "Shared" "help = Test", more "Broken" "three = lost" ] } }
+
+                    names wanted =
+                        Suite.only (\{ home } -> home.name == wanted) (Compile.check whole) whole |> .root |> .sources |> List.map .name
+                in
+                Expect.equal ( [ "Main", "ATest", "Shared" ], [ "Main", "Broken" ] ) ( names "ATest", names "Broken" )
         , test "the program that runs them is right" <|
             \_ ->
                 let

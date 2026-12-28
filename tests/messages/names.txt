@@ -60,6 +60,11 @@ There is another value `twice`:
 39| twice =
     ^^^^^
 
+This is the first one:
+
+35| twice =
+    ^^^^^
+
 -- LARGE TUPLE ------------------------------------------------- names.nuni:44:5
 
 A tuple has two or three parts:
@@ -75,6 +80,11 @@ There is a `paint` here already:
 
 47| shadow paint =
            ^^^^^
+
+This is the other one:
+
+17| paint colour =
+    ^^^^^
 
 -- UNKNOWN OPERATOR -------------------------------------------- names.nuni:48:7
 

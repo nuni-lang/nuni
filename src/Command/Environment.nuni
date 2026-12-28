@@ -1,6 +1,6 @@
 module Command.Environment exposing (become, starting)
 
-{-| Starts the programs of a project with the variables in its `.env` (`Project.Environment`). Those that are set already stay as they are, so that `PORT=80 compiler run` does what it says.
+{-| Starts the programs of a project with the variables in its `.env` (`Project.Environment`). Those that are set already stay as they are, so that `PORT=80 nuni run` does what it says.
 
 @docs become, starting
 

@@ -62,6 +62,7 @@ For an editor, the language server of nuni is the absolute path of `.nuni/Main` 
 nuni test                                       # each part by itself, and the cases of the specification
 nuni run long/src/Itself.nuni .nuni/Main        # it compiles itself, twice, and both have to be the same: more than a minute
 nuni run long/src/Library.nuni .nuni/Main       # the programs in `nuni/tests`, which use all of the library, and those in `tests/programs`, with checks for memory: some minutes
+nuni run long/src/Sessions.nuni .nuni/Main      # the commands, as somebody types them at a terminal: `long/sessions`
 
 # Against the compiler in Rust, and gone with it. What they compare is recorded in files, too:
 python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module

@@ -1,6 +1,6 @@
 module Command.Server exposing (run, serve)
 
-{-| `compiler lsp`: answers an editor for as long as it asks.
+{-| `nuni lsp`: answers an editor for as long as it asks.
 
 An editor starts the program in the background, tells it what is typed, and asks about it. What is typed is on no disk yet, so an open file has the text that the editor says (`Command.Project.readWith`).
 

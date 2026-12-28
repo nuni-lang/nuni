@@ -2,11 +2,11 @@ module Command.Suite exposing (test, bench, input)
 
 {-| The commands that run what a project says of itself:
 
-    compiler test                   the tests in `tests`
-    compiler test PATH…             those in these files and directories
-    compiler test --filter TEXT …   those with this text in their names
-    compiler test --release …       built as a program that is given to others
-    compiler bench …                the benchmarks in `benchmarks`, in the same way, but always `--release`
+    nuni test                   the tests in `tests`
+    nuni test PATH…             those in these files and directories
+    nuni test --filter TEXT …   those with this text in their names
+    nuni test --release …       built as a program that is given to others
+    nuni bench …                the benchmarks in `benchmarks`, in the same way, but always `--release`
 
 `Suite` finds them and says what program runs them. This builds that program, and listens to it.
 
@@ -121,16 +121,36 @@ built suite mode paths use =
     do
         root <- projectOf (List.head paths |> Maybe.withDefault Env.workingDirectory)
         known <- places
-        project <- Command.Project.read known root
+        all_ <- Command.Project.read known root
         let
-            ( report, earlier ) =
-                Compile.checkAfter Compile.nothingYet project
-
             all =
                 Path.join suite.directory root
 
+            isWanted =
+                isIn (if List.isEmpty paths then [ all ] else paths)
+
+            ( first, afterFirst ) =
+                Compile.checkAfter Compile.nothingYet all_
+
+            isRight =
+                List.isEmpty (Compile.mistakes first)
+
+            project =
+                if isRight then
+                    all_
+
+                else
+                    Suite.only isWanted first all_
+
+            ( report, earlier ) =
+                if isRight then
+                    ( first, afterFirst )
+
+                else
+                    Compile.checkAfter afterFirst project
+
             { shown, hidden } =
-                Suite.found suite (isIn (if List.isEmpty paths then [ all ] else paths)) report
+                Suite.found suite isWanted report
         case ( Compile.mistakes report, hidden, shown ) of
             ( [], [], [] ) ->
                 Task.fail ("There is no " ++ suite.what ++ " in " ++ String.join ", " (List.map (near >> Path.toString) (if List.isEmpty paths then [ all ] else paths)) ++ ".")

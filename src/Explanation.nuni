@@ -8,7 +8,7 @@ The documentation of nuni has a page for each, with an example and a way out:
 
     Here a name is given to something while …
 
-`compiler explain 3002` and `compiler explain shadowing` show it.
+`nuni explain 3002` and `nuni explain shadowing` show it.
 
 @docs Page, pages, look
 
@@ -59,10 +59,28 @@ look asked all =
     in
     case List.filter isIt all ++ List.filter names all of
         { code, title, text } :: _ ->
-            Ok (title ++ " (" ++ code ++ ")\n\n" ++ (String.lines text |> List.filter (\line -> not (String.startsWith "```" line)) |> List.map folded |> String.join "\n"))
+            Ok (title ++ " (" ++ code ++ ")\n\n" ++ shown text)
 
         [] ->
             Err ("No mistake is called `" ++ wanted ++ "`" ++ (didYouMean (similar wanted (List.map .title all)) |> Maybe.map ((++) ". ") |> Maybe.withDefault ""))
+
+
+{-| The text for a terminal. Of the two examples, the first has the mistake and the second does not.
+-}
+shown : String -> String
+shown text =
+    let
+        -- What is between two fences is every other part.
+        part i one =
+            if modBy 2 i == 0 then
+                String.lines (String.trim one) |> List.map folded |> String.join "\n"
+
+            else
+                (if i == 1 then "This is wrong:" else "This is right:")
+                    ++ "\n\n"
+                    ++ (String.lines one |> List.drop 1 |> List.map (\line -> if line == "" then "" else "    " ++ line) |> String.join "\n" |> String.trimRight)
+    in
+    String.split "```" text |> List.indexedMap part |> List.filter ((/=) "") |> String.join "\n\n"
 
 
 {-| Whether a text has this number, or two with `to` between that it lies between: `9002 to 9006`.

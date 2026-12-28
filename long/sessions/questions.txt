@@ -1,0 +1,81 @@
+$ # What somebody can look up.
+$ nuni doc List.map
+-- List
+map : (a -> b) -> List a -> List b
+
+Apply a function to every element of a list.
+
+    map sqrt [1,4,9] == [1,2,3]
+
+    map not [True,False,True] == [False,True,False]
+
+So `map func [ a, b, c ]` is the same as `[ func a, func b, func c ]`
+$ nuni doc List | head -n 5
+module List
+
+You can create a `List` with the `[1,2,3]` syntax, so lists are
+used all over the place. This module has a bunch of functions to help you work
+with them!
+$ nuni doc Lost
+Nothing here is called `Lost`. Did you mean `List`, `host` or `last`?
+exit 1
+$ nuni doc List.mpa
+Nothing here is called `List.mpa`. Did you mean `List.map`, `List.map2` or `List.map3`?
+exit 1
+$ nuni doc | head -n 5
+Archive           Many files in one: tar and ZIP.
+Basics            Tons of useful functions that get imported by default.
+Bitwise           Library for [bitwise operations](https://en.wikipedia.org/wiki/Bitwise_operation).
+Bytes             Raw bytes, as a file or a connection has them.
+Cell              A value that tasks share, on all cores of a server: a counter, a cache, the sessions of its users.
+$ nuni explain 3002
+SHADOWING (3002)
+
+Here a name is given to something while the same name already stands for something else.
+A name has one meaning in all places where it can be used, so that nobody has to look up
+which of two is meant. Choose another name for one of them.
+
+This is wrong:
+
+    name =
+        "Ada"
+
+    greet name =
+        "Hello, " ++ name
+
+This is right:
+
+    name =
+        "Ada"
+
+    greet someone =
+        "Hello, " ++ someone
+$ nuni explain shadowing | head -n 1
+SHADOWING (3002)
+$ nuni explain 1
+No mistake is called `1`
+exit 1
+$ nuni explain | head -n 3
+Which mistake? Its code or its title, such as `3002` or `shadowing`
+$ nuni help sell
+There is no command `sell`.
+
+nuni COMMAND …
+
+    new         makes a project to begin with
+    run         makes a program and goes on as it
+    build       makes a program
+    check       says what is wrong with a project
+    test        runs the tests in `tests`
+    bench       measures what is in `benchmarks`
+    format      lays out files in the one style
+    add         makes the project depend on a package
+    remove      makes it depend on that no more
+    update      takes later versions of packages
+    tree        shows which package needs which
+    doc         says what a module or a value is for
+    explain     says what a kind of mistake means
+    lsp         answers an editor
+    licenses    shows the licences of what a program can have in it
+    help        says all of this in full
+exit 1

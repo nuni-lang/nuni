@@ -1,6 +1,6 @@
 module Command.New exposing (run)
 
-{-| Makes a project to begin with: `compiler new shop`, or `compiler new .` in a directory that is there.
+{-| Makes a project to begin with: `nuni new shop`, or `nuni new .` in a directory that is there.
 
 @docs run
 
