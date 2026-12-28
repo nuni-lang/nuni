@@ -94,7 +94,7 @@ counting =
         , test "nobody counts for a list that is only gone through" <|
             \_ -> countsLent "f : Int -> List Int -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> f (n + x) rest\nmain = if f 0 [ 1 ] == 1 then \"\" else \"b\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
         , test "a record that changes stays where it is" <|
-            \_ -> countsLent "f : Int -> { a : Int, b : String } -> { a : Int, b : String }\nf n r = if n == 0 then r else f (n - 1) { r | a = r.a + n }\nmain = (f 9 { a = 1, b = \"x\" }).b" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".")) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
+            \_ -> countsLent "type R = R Int String R | None\nf : Int -> R -> R\nf n r =\n  if n == 0 then r\n  else\n    case r of\n      R a b more -> f (n - 1) (R (a + n) b more)\n      None -> r\nmain =\n  case f 9 (R 1 \"x\" None) of\n    R _ b _ -> b\n    None -> \"\"" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".")) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
         , test "what is given back is not lent" <|
             \_ -> countsLent "f : Int -> String -> String\nf n s = if n == 0 then s else f (n - 1) s\nmain = f 1 \"a\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
         ]
@@ -159,7 +159,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "again", "aliases", "builds", "chains", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "dead", "derived", "endless", "flat", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples" ]
         )
 
 

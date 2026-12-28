@@ -1,13 +1,14 @@
-module Term.Evaluate.Primitive exposing (Value(..), Stop(..), apply)
+module Term.Evaluate.Primitive exposing (Value(..), Stop(..), apply, partOf)
 
 {-| The values of `Term.Evaluate`, and what primitives make of them.
 
-@docs Value, Stop, apply
+@docs Value, Stop, apply, partOf
 
 -}
 
 import Bitwise
 import Bytes
+import Layout exposing (Projection(..))
 import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 import Term exposing (Function)
 
@@ -82,8 +83,8 @@ apply primitive given =
         ( Compare values relation, [ a, b ] ) ->
             ordered values a b |> Result.map (holds relation >> truth)
 
-        ( Append, [ Characters a, Characters b ] ) ->
-            Ok (Characters (a ++ b))
+        ( Append, _ ) ->
+            List.map characters given |> Result.sequence |> Result.map (String.concat >> Characters)
 
         ( MakeList _, _ ) ->
             Ok (Sequence given)
@@ -103,6 +104,16 @@ apply primitive given =
         ( Push _, [ Sequence list, value ] ) ->
             Ok (Sequence (List.push value list))
 
+        ( SortBy numbers path, [ Sequence list ] ) ->
+            let
+                keyed value =
+                    List.foldl (\projection -> Result.andThen (partOf projection)) (Ok value) path |> Result.map (\key -> ( key, value ))
+
+                order ( one, _ ) ( other, _ ) =
+                    ordered (Numbers numbers) one other |> Result.withDefault EQ
+            in
+            List.map keyed list |> Result.sequence |> Result.map (List.sortWith order >> List.map Tuple.second >> Sequence)
+
         ( Begin, [] ) ->
             Ok (Sequence [])
 
@@ -117,6 +128,16 @@ apply primitive given =
 
         _ ->
             Err (Broken "a primitive with other arguments")
+
+
+characters : Value -> Result Stop String
+characters value =
+    case value of
+        Characters text ->
+            Ok text
+
+        _ ->
+            Err (Broken "a text that is none")
 
 
 ordered : Compared -> Value -> Value -> Result Stop Order
@@ -578,3 +599,24 @@ ofOthers name given =
 
         _ ->
             unknown name
+
+
+{-| -}
+partOf : Projection -> Value -> Result Stop Value
+partOf projection whole =
+    case ( projection, whole ) of
+        ( Field { tag } i, Made other parts ) ->
+            if other == tag then
+                List.get i parts |> Result.fromMaybe (Broken "a part that is not there")
+
+            else
+                Err (Broken "a part of another constructor")
+
+        ( Head _, Sequence (one :: _) ) ->
+            Ok one
+
+        ( Tail, Sequence (_ :: rest) ) ->
+            Ok (Sequence rest)
+
+        _ ->
+            Err (Broken "a part of what has none")

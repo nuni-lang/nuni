@@ -14,7 +14,8 @@ import Meaning exposing (..)
 import Meaning.Type exposing (Type)
 import State exposing (State, each, succeed)
 import Term.Decide exposing (Question(..), Wish(..))
-import Term.Specialize.Copy exposing (Inside, Making, Node, elementOf, isInteger, layout, recordOf)
+import Term.Specialize.Copy exposing (Inside, Making, Node)
+import Term.Specialize.Layout exposing (elementOf, isInteger, layout, recordOf, shapeOf)
 
 
 {-| What a pattern wants of its value.
@@ -76,7 +77,7 @@ wish inside (Pattern note form) =
                 list inside note.type_ parts
 
             else
-                constructed inside union tag parts
+                constructed inside note.type_ union tag parts
 
 
 {-| `[]` has no parts, and `::` has two.
@@ -95,8 +96,8 @@ list inside type_ parts =
             succeed (Asks IsEmpty)
 
 
-constructed : Inside -> Union -> Int -> List (Pattern Node) -> State Making Wish
-constructed inside union tag parts =
+constructed : Inside -> Type -> Union -> Int -> List (Pattern Node) -> State Making Wish
+constructed inside whole union tag parts =
     let
         among =
             List.length union.constructors
@@ -108,4 +109,5 @@ constructed inside union tag parts =
         do
             layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
             inner <- each (wish inside) parts
-            succeed (Asks (IsMade { shape = { tag = tag, parts = layouts }, among = among } inner))
+            shape <- shapeOf inside whole tag layouts
+            succeed (Asks (IsMade { shape = shape, among = among } inner))

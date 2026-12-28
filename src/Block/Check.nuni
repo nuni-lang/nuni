@@ -29,7 +29,7 @@ It is for tests: the compiler does not run it for each program.
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
 import Block.Lend exposing (Lent, lentOf)
 import Dict exposing (Dict)
-import Layout exposing (isCounted)
+import Layout exposing (isCounted, isFlat)
 import Primitive
 import Set exposing (Set)
 import Term exposing (Local)
@@ -141,11 +141,14 @@ step lent counted books =
         Release local ->
             take (Held local) books
 
-        Open whole _ parts ->
+        Open whole shape parts ->
             do
                 after <- divide whole (List.map Tuple.second parts) books
                 if List.length (List.unique (List.map Tuple.first parts)) < List.length parts then
                     Err ("gives a part of " ++ called whole ++ " away twice")
+
+                else if isFlat shape then
+                    Ok after
 
                 else
                     Ok { after | memory = Set.insert whole.number after.memory }

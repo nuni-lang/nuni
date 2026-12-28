@@ -1,4 +1,4 @@
-module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, layoutOf)
+module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, layoutOf, freshNumber, freshName)
 
 {-| The last language: in which order it is done, and who holds which value.
 
@@ -16,7 +16,7 @@ This is _A-normal form_ (Cormac Flanagan and others, _The essence of compiling w
 There are two versions. The steps of the first are plain, and nobody cares about memory. In the second, which comes from `Block.Count`, each step is `Counted`: it is one of the plain ones, or it says that a value has one holder more or one fewer. No
 later part can take the one for the other.
 
-@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, layoutOf
+@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, layoutOf, freshNumber, freshName
 
 -}
 
@@ -172,3 +172,21 @@ layoutOf atom =
 
         Read _ layout ->
             layout
+
+
+{-| A number that no name and no block of the function has, and neither has one after it.
+-}
+freshNumber : Function Step -> Int
+freshNumber { blocks } =
+    let
+        numbersIn { number, parameters, steps } =
+            number :: List.map .number parameters ++ List.map (\(Set local _) -> local.number) steps
+    in
+    1 + List.foldl max 0 (List.concatMap numbersIn blocks)
+
+
+{-| The same for the names of the functions and values.
+-}
+freshName : Program step -> Int
+freshName { functions, values } =
+    1 + List.foldl max 0 (List.map (.name >> .number) functions ++ List.map (.name >> .number) values)

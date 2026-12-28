@@ -1,0 +1,21 @@
+Ann1@1/2:Bob
+Ann1!!@1/2:Ann1!,Ann1,Bob
+Ann1!@1/2:Ann1,Bob
+Ann1@1/2:Bob
+Ann1@9/9:Bob
+P1@2/2:Bob P2@3/2:Bob P3@4/2:Bob P4@5/2:Bob
+P4 P3 P2 P1
+P2@3/2:Bob
+10
+ab
+11.5/1c12 21.5/2c22
+boxed
+one
+Just (Pair 2 "b")
+True
+[{ friends = ["Bob"], name = "P1", place = { x = 2, y = 2 } },{ friends = ["Bob"], name = "P2", place = { x = 3, y = 2 } },{ friends = ["Bob"], name = "P3", place = { x = 4, y = 2 } },{ friends = ["Bob"], name = "P4", place = { x = 5, y = 2 } }]
+([{ x = 2, y = 2 },{ x = 3, y = 2 },{ x = 4, y = 2 },{ x = 5, y = 2 }],["P1","P2","P3","P4"])
+2
+0
+origin@0/0:
+origin!@0/0:origin

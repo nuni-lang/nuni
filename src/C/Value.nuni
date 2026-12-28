@@ -1,15 +1,15 @@
-module C.Value exposing (Texts, global, entranceName, variable, typeOf, reference, atom, integer, assign, object, fill, field, asWord, ofWord, ofWords)
+module C.Value exposing (Texts, global, entranceName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, entranceName, variable, typeOf, reference, atom, integer, assign, object, fill, field, asWord, ofWord, ofWords
+@docs Texts, global, entranceName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords
 
 -}
 
 import Block exposing (Atom(..), Operation(..), layoutOf)
 import Dict exposing (Dict)
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..), Projection(..), Shape, arranged)
+import Layout exposing (Layout(..), Projection(..), Shape, arranged, isFlat, placed, references, width)
 import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 import Term exposing (Local, Name)
 
@@ -68,17 +68,30 @@ typeOf layout =
         Slice ->
             "nuni_list"
 
+        _ ->
+            "nu_w" ++ String.fromInt (width layout)
 
-{-| What the runtime counts the holders of, in a value that is counted.
+
+{-| What the runtime counts the holders of, in a value.
 -}
-reference : Layout -> String -> String
-reference layout name =
+referencesOf : Layout -> String -> List String
+referencesOf layout name =
     case layout of
         Slice ->
-            name ++ ".block"
+            [ name ++ ".block" ]
+
+        Reference ->
+            [ name ]
 
         _ ->
-            name
+            List.range 0 (references layout - 1) |> List.map (inSeveral name)
+
+
+{-| A word of a value that is `Several`.
+-}
+inSeveral : String -> Int -> String
+inSeveral name place =
+    name ++ ".w[" ++ String.fromInt place ++ "]"
 
 
 {-| The words of a value that has a name, in the order that `Layout.arranged` has them.
@@ -98,20 +111,29 @@ wordsOf layout name =
         Slice ->
             [ name ++ ".block", "(nuni_w)" ++ name ++ ".at" ]
 
+        _ ->
+            List.range 0 (width layout - 1) |> List.map (inSeveral name)
+
 
 {-| The value that has these words.
 -}
 ofWords : Layout -> List String -> String
 ofWords layout words =
     case layout of
+        Integer ->
+            "(int64_t)" ++ String.concat words
+
         Floating ->
             "nuni_word_float(" ++ String.concat words ++ ")"
+
+        Reference ->
+            String.concat words
 
         Slice ->
             "(nuni_list){" ++ String.join ", (int64_t)" words ++ "}"
 
         _ ->
-            "(" ++ typeOf layout ++ ")" ++ String.concat words
+            "(" ++ typeOf layout ++ "){{" ++ String.join ", " words ++ "}}"
 
 
 
@@ -215,6 +237,18 @@ assign texts local operation =
         Primitive (MakeList _) [] ->
             is "NUNI_NO_LIST"
 
+        -- The runtime takes three texts, and a list of all others.
+        Primitive Append (first :: second :: third :: others) ->
+            let
+                append rest =
+                    is ("nuni_str_append_many(" ++ String.join ", " (List.map (atom texts) [ first, second, third ] ++ [ rest ]) ++ ")")
+            in
+            if List.isEmpty others then
+                append "NUNI_NO_LIST"
+
+            else
+                "{ nuni_list others;" :: list texts "others" Reference others "NUNI_NO_LIST" ++ append "others" ++ [ "}" ]
+
         Primitive (MakeList element) elements ->
             list texts name element elements "NUNI_NO_LIST"
 
@@ -233,13 +267,7 @@ assign texts local operation =
             [ "{ nuni_list from = nuni_list_seek(" ++ atom texts from ++ ", " ++ atom texts place ++ ");" ]
                 ++ is (ofWords element words)
                 -- It is looked up as a part is, but the result of a primitive belongs to who asked.
-                ++
-                    (if Layout.isCounted element then
-                        [ "nuni_dup(" ++ reference element name ++ ");" ]
-
-                     else
-                        []
-                    )
+                ++ List.map (\one -> "nuni_dup(" ++ one ++ ");") (referencesOf element name)
                 ++ [ "}" ]
 
         Primitive (Put element) [ into, place, one ] ->
@@ -251,13 +279,64 @@ assign texts local operation =
         Primitive (Extend element) [ into, one ] ->
             is (written "nuni_list_add" [ atom texts into ] element one)
 
-        Primitive (Outside { c, isWord } layout) arguments ->
+        Primitive (SortBy numbers path) [ elements ] ->
             let
+                name_ =
+                    case numbers of
+                        Ints ->
+                            "nuni_list_sort_int"
+
+                        Floats ->
+                            "nuni_list_sort_float"
+            in
+            is (name_ ++ "(" ++ atom texts elements ++ ", " ++ String.fromInt (wordBehind path) ++ ", 0)")
+
+        Primitive (PlaceIn shape i) [ whole ] ->
+            is ("(int64_t)&" ++ String.concat (List.get i (placed shape).places |> Maybe.withDefault [] |> List.map (field (atom texts whole))))
+
+        Primitive (TakeFirst element) [ from ] ->
+            is (ofWords element (List.concat (arranged [ element ]).places |> List.map (item (atom texts from) (width element) "0")))
+
+        Primitive Past [ from ] ->
+            is ("(nuni_list){" ++ atom texts from ++ ".block, " ++ atom texts from ++ ".at + 1}")
+
+        Primitive (Write element) [ into, place, one ] ->
+            let
+                wordOf =
+                    itemAt (atom texts into) (width element) (atom texts place)
+            in
+            is (atom texts into) ++ List.concat (List.map3 (fill texts wordOf) (arranged [ element ]).places [ element ] [ one ])
+
+        Primitive (Outside { c, takes, isWord } layout) arguments ->
+            let
+                -- The runtime knows no values that are flat, only the object of such a one.
+                isPacked held =
+                    case held of
+                        Several _ ->
+                            True
+
+                        OneOf _ ->
+                            True
+
+                        _ ->
+                            False
+
+                given one =
+                    if isPacked (layoutOf one) then
+                        if takes then
+                            asWord (layoutOf one) (atom texts one)
+
+                        else
+                            impossible ("the runtime looks at a value that is no object: " ++ c)
+
+                    else
+                        atom texts one
+
                 call =
-                    c ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")"
+                    c ++ "(" ++ String.join ", " (List.map given arguments) ++ ")"
             in
             is
-                (if isWord then
+                (if isWord || isPacked layout then
                     ofWord layout call
 
                  else
@@ -268,28 +347,36 @@ assign texts local operation =
             is (primitive one (List.map (atom texts) arguments))
 
         Tag one ->
-            is ("nuni_tag(" ++ atom texts one ++ ")")
+            is
+                (case layoutOf one of
+                    OneOf _ ->
+                        "(int64_t)" ++ inSeveral (atom texts one) (references (layoutOf one))
+
+                    _ ->
+                        "nuni_tag(" ++ atom texts one ++ ")"
+                )
 
         Part projection one ->
             is (part projection (atom texts one))
 
         -- A constructor without parts is no object, but a number that is no address: these are odd.
-        Make { tag } [] ->
-            is ("(nuni_w)" ++ String.fromInt (2 * tag + 1))
-
         Make shape parts ->
-            object texts name Nothing shape parts
+            if List.isEmpty parts && not (isFlat shape) then
+                is ("(nuni_w)" ++ String.fromInt (2 * shape.tag + 1))
+
+            else
+                object texts name Nothing shape parts
 
 
-{-| A value as the one word that a function gets or gives if nobody knows which function it is. Then a list is in an object of its own (`C.Closure`).
+{-| A value as the one word that a function gets or gives if nobody knows which function it is. Then one of several words is in an object of its own (`C.Pack`).
 -}
 asWord : Layout -> String -> String
 asWord layout name =
-    case layout of
-        Slice ->
-            "nu_boxed(" ++ name ++ ")"
+    case packing layout of
+        Just kind ->
+            "nu_pack" ++ kind ++ "(" ++ name ++ ")"
 
-        _ ->
+        Nothing ->
             wordsOf layout name |> String.concat
 
 
@@ -297,21 +384,63 @@ asWord layout name =
 -}
 ofWord : Layout -> String -> String
 ofWord layout word =
+    case packing layout of
+        Just kind ->
+            "nu_unpack" ++ kind ++ "(" ++ word ++ ")"
+
+        Nothing ->
+            ofWords layout [ word ]
+
+
+{-| What the functions are called by that make one word of such a value, if it has none itself: how many references and other words each constructor has.
+-}
+packing : Layout -> Maybe String
+packing layout =
+    let
+        kind parts =
+            let
+                { counted, width } =
+                    arranged parts
+            in
+            "_" ++ String.fromInt counted ++ "_" ++ String.fromInt (width - counted)
+    in
     case layout of
         Slice ->
-            "nu_unboxed(" ++ word ++ ")"
+            Just "_list"
+
+        Several parts ->
+            Just (kind parts)
+
+        OneOf constructors ->
+            Just ("_of" ++ String.concat (List.map kind constructors))
 
         _ ->
-            ofWords layout [ word ]
+            Nothing
+
+
+{-| Which word of a value the number is that this path leads to, where all is side by side.
+-}
+wordBehind : List Projection -> Int
+wordBehind path =
+    let
+        outside projection word =
+            case projection of
+                Field shape i ->
+                    List.get i (placed shape).places |> Maybe.andThen (List.get word) |> Maybe.withDefault 0
+
+                _ ->
+                    impossible "`Term.Sort` only goes into what is flat"
+    in
+    List.foldr outside 0 path
 
 
 part : Projection -> String -> String
 part projection whole =
     case projection of
         Field shape i ->
-            List.get i (arranged shape.parts).places
+            List.get i (placed shape).places
                 |> Maybe.withDefault []
-                |> List.map (field whole)
+                |> List.map (wordAt shape whole)
                 |> ofWords (Layout.given projection)
 
         Head element ->
@@ -332,11 +461,29 @@ field name place =
     "NUNI_F(" ++ name ++ ")[" ++ String.fromInt place ++ "]"
 
 
+{-| A word of a value of this shape, which may be an object.
+-}
+wordAt : Shape -> String -> Int -> String
+wordAt shape =
+    if isFlat shape then
+        inSeveral
+
+    else
+        field
+
+
 {-| A word of an element of a list, whose elements have so many each.
 -}
 item : String -> Int -> String -> Int -> String
-item name width i place =
-    "nuni_list_words(" ++ name ++ ".block, " ++ name ++ ".at + " ++ i ++ ", " ++ String.fromInt width ++ ")[" ++ String.fromInt place ++ "]"
+item name width i =
+    itemAt name width (name ++ ".at + " ++ i)
+
+
+{-| The same for the element that is at this position of the block.
+-}
+itemAt : String -> Int -> String -> Int -> String
+itemAt name width position place =
+    "nuni_list_words(" ++ name ++ ".block, " ++ position ++ ", " ++ String.fromInt width ++ ")[" ++ String.fromInt place ++ "]"
 
 
 primitive : Primitive -> List String -> String
@@ -344,6 +491,9 @@ primitive one arguments =
     let
         call name =
             name ++ "(" ++ String.join ", " arguments ++ ")"
+
+        apart name =
+            name ++ "(" ++ String.join ", " (List.concatMap (\list_ -> [ list_ ++ ".block", list_ ++ ".at" ]) arguments) ++ ")"
 
         by numbers ofInts ofFloats =
             case numbers of
@@ -409,6 +559,48 @@ primitive one arguments =
         Finish ->
             call "nuni_list_end"
 
+        SortBy _ _ ->
+            impossible "`assign` writes it"
+
+        PlaceIn _ _ ->
+            impossible "`assign` writes it"
+
+        -- As an expression in C, this is also what was written. Nobody asks for that.
+        Fill ->
+            case arguments of
+                [ place, value ] ->
+                    "(int64_t)(*(nuni_w *)" ++ place ++ " = " ++ value ++ ")"
+
+                _ ->
+                    impossible "it has two"
+
+        -- The runtime wants the two words of a list by themselves here.
+        IsAlone ->
+            apart "nuni_list_lend"
+
+        Position ->
+            String.concat arguments ++ ".at"
+
+        HasMore ->
+            apart "nuni_list_more"
+
+        Cut ->
+            case arguments of
+                [ list_, place, rest ] ->
+                    "nuni_list_cut(" ++ String.join ", " [ list_ ++ ".block", place, rest ] ++ ")"
+
+                _ ->
+                    impossible "it has three"
+
+        TakeFirst _ ->
+            impossible "`assign` writes it"
+
+        Past ->
+            impossible "`assign` writes it"
+
+        Write _ ->
+            impossible "`assign` writes it"
+
         Outside _ _ ->
             impossible "`assign` writes it"
 
@@ -461,21 +653,32 @@ object : Texts -> String -> Maybe String -> Shape -> List Atom -> List String
 object texts name memory shape parts =
     let
         { places, counted, width } =
-            arranged shape.parts
+            placed shape
 
         new =
             name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");"
 
         first =
-            case memory of
-                Just old ->
-                    "if (" ++ old ++ ") { " ++ name ++ " = " ++ old ++ "; nuni_reuse(" ++ String.join ", " (name :: List.map String.fromInt [ shape.tag, counted ]) ++ "); } else " ++ new
+            case ( shape.held, memory ) of
+                -- What this constructor has no use for has to be there all the same, as it is copied and counted with the others.
+                ( OneOf _, _ ) ->
+                    (inSeveral name counted ++ " = " ++ String.fromInt shape.tag ++ ";")
+                        ::
+                            (List.range 0 (width - 1)
+                                |> List.filter (\place -> place /= counted && not (List.member place (List.concat places)))
+                                |> List.map (\place -> inSeveral name place ++ " = NUNI_EMPTY;")
+                            )
 
-                Nothing ->
-                    new
+                ( Several _, _ ) ->
+                    []
+
+                ( _, Just old ) ->
+                    [ "if (" ++ old ++ ") { " ++ name ++ " = " ++ old ++ "; nuni_reuse(" ++ String.join ", " (name :: List.map String.fromInt [ shape.tag, counted ]) ++ "); } else " ++ new ]
+
+                ( _, Nothing ) ->
+                    [ new ]
     in
-    first
-        :: List.concat (List.map3 (fill texts (field name)) places shape.parts parts)
+    first ++ List.concat (List.map3 (fill texts (wordAt shape name)) places shape.parts parts)
 
 
 {-| A list with these elements before those of `rest`. The runtime makes room for all at once.

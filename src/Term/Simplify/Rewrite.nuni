@@ -430,10 +430,54 @@ partOf here projection value =
             Nothing
 
 
-{-| Arithmetic on numbers that are written there. What the runtime does is left to it, as the interpreter does some of that in another way.
+{-| Arithmetic on numbers that are written there, and texts put together at once. What the runtime does is left to it, as the interpreter does some of that in another way.
 -}
 computed : Primitive -> List Term -> Term
 computed primitive values =
+    if primitive == Append then
+        together values
+
+    else
+        calculated primitive values
+
+
+{-| `a ++ (b ++ c)` and `(a ++ b) ++ c` are `Append` of all three, so there is no text for two of them that is thrown away right after. Those that are written there beside each other are one, and an empty one is left out.
+-}
+together : List Term -> Term
+together values =
+    let
+        texts value =
+            case value of
+                Primitive Append more ->
+                    more
+
+                _ ->
+                    [ value ]
+
+        add value before =
+            case ( value, before ) of
+                ( Text "", _ ) ->
+                    before
+
+                ( Text second, (Text first) :: others ) ->
+                    Text (first ++ second) :: others
+
+                _ ->
+                    value :: before
+    in
+    case List.concatMap texts values |> List.foldl add [] |> List.reverse of
+        [] ->
+            Text ""
+
+        [ one ] ->
+            one
+
+        several ->
+            Primitive Append several
+
+
+calculated : Primitive -> List Term -> Term
+calculated primitive values =
     let
         numberOf value =
             case value of

@@ -8,15 +8,24 @@ A few of these the compiler knows by themselves, such as an addition, which is o
 
 -}
 
-import Layout exposing (Layout(..))
+import Layout exposing (Layout(..), Projection, Shape)
 import Runtime exposing (Function)
 
 
 {-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0. `Divide` is `/`, which never stops it. `Order` is what `compare` gives.
 
+`Append` puts two texts together, or more at once.
+
 Those for lists have to know how an element is held, but for `HasFirst`. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. `HasFirst` is 1 for a list with an element, and 0 for `[]`. `At` looks up the element at a place, which has to be there, and `Put` has another one there. `Push` adds one at the end.
 
 Three more are for a list that is made from its front (`Term.Build`). `Begin` is one without an element so far, `Extend` puts an element behind the last one, and `Finish` gives the list, going on with another one. Until then it is a `Reference` with one holder.
+
+`SortBy` puts the elements of a list in the order of a number in them, and says how to get to that (`Term.Sort`).
+
+`PlaceIn` is the address of a part of an object, and `Fill` writes a reference at such an address (`Block.Ahead`).
+
+The others are for a list that is written where another one was (`Block.Refill`). `IsAlone` is 1 if nobody else holds the list and it is all in one place, so that this can be done, and `Position` is where it begins there. `HasMore` asks such a list for an element, `TakeFirst` takes the first one out, and `Past` goes on to the next.
+`Write` has an element where one was taken out, by its position, and `Cut` ends the list at a position and goes on with another one.
 
 `Outside` is a function of the runtime, and how its result is held.
 
@@ -41,6 +50,16 @@ type Primitive
     | Begin
     | Extend Layout
     | Finish
+    | SortBy Numbers (List Projection)
+    | PlaceIn Shape Int
+    | Fill
+    | IsAlone
+    | Position
+    | HasMore
+    | TakeFirst Layout
+    | Past
+    | Write Layout
+    | Cut
     | Outside Function Layout
 
 
@@ -120,6 +139,36 @@ result primitive =
         Finish ->
             Slice
 
+        SortBy _ _ ->
+            Slice
+
+        PlaceIn _ _ ->
+            Integer
+
+        Fill ->
+            Integer
+
+        IsAlone ->
+            Integer
+
+        Position ->
+            Integer
+
+        HasMore ->
+            Integer
+
+        TakeFirst element ->
+            element
+
+        Past ->
+            Slice
+
+        Write _ ->
+            Slice
+
+        Cut ->
+            Slice
+
         Outside _ layout ->
             layout
 
@@ -166,6 +215,21 @@ takes primitive =
             True
 
         Finish ->
+            True
+
+        SortBy _ _ ->
+            True
+
+        Fill ->
+            True
+
+        Past ->
+            True
+
+        Write _ ->
+            True
+
+        Cut ->
             True
 
         Outside function _ ->

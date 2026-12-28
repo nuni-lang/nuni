@@ -1,4 +1,4 @@
-module Term.Simplify exposing (simplify, simplifyOnly)
+module Term.Simplify exposing (simplify, simplifyBut, simplifyOnly)
 
 {-| Makes a program do less, which does the same.
 
@@ -8,7 +8,7 @@ A program is written in small functions that say what they mean, and `Maybe.andT
 
 Each function comes after those that it calls, so what is copied is as simple as it can be.
 
-@docs simplify, simplifyOnly
+@docs simplify, simplifyBut, simplifyOnly
 
 -}
 
@@ -16,7 +16,7 @@ import Dict exposing (Dict)
 import Graph exposing (Group(..))
 import Set exposing (Set)
 import State
-import Term exposing (Function, Program, Start(..), Term(..), names, size)
+import Term exposing (Function, Name, Program, Start(..), Term(..), names, size)
 import Term.Simplify.Rewrite as Rewrite exposing (Copied, rewrite)
 import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
 
@@ -50,6 +50,17 @@ large =
 simplify : Program -> Program
 simplify =
     simplifyThose { isMeant = \_ -> True, isCopied = \_ -> True }
+
+
+{-| The same, but without copying these to where they are called.
+-}
+simplifyBut : (Name -> Bool) -> Program -> Program
+simplifyBut isKept program =
+    let
+        kept =
+            List.map .name program.functions |> List.filter isKept |> List.map .number |> Set.fromList
+    in
+    simplifyThose { isMeant = \_ -> True, isCopied = \number -> not (Set.member number kept) } program
 
 
 {-| The same for some of the functions and values, by their numbers. The others are as simple already as they can be.

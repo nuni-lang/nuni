@@ -22,7 +22,7 @@ This is what lets a list in an object grow where it is. Between the `Share` and 
 
 # Memory
 
-After an `Open` the name of the object stands for its memory, or for none if others still hold the object. The next object of the same size is made there (`Reuse`). Where the ways part, that can be on some of them only, and the others `Free` it.
+An object that is flat has no memory of its own, and nobody else holds it, so its parts always go on uncounted. After an `Open` of another one the name of the object stands for its memory, or for none if others still hold the object. The next object of the same size is made there (`Reuse`). Where the ways part, that can be on some of them only, and the others `Free` it.
 
 @docs reuse
 
@@ -31,7 +31,7 @@ After an `Open` the name of the object stands for its memory, or for none if oth
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
 import Block.Lend exposing (Lent, lentOf, usesOf)
 import Dict exposing (Dict)
-import Layout exposing (Projection(..), Shape, arranged, isCounted)
+import Layout exposing (Projection(..), Shape, arranged, isCounted, isFlat)
 import Set exposing (Set)
 import Term exposing (Local)
 
@@ -250,7 +250,11 @@ made : Counted -> Maybe Int
 made step =
     case step of
         Do (Set _ (Make shape (_ :: _))) ->
-            Just (widthOf shape)
+            if isFlat shape then
+                Nothing
+
+            else
+                Just (widthOf shape)
 
         _ ->
             Nothing
@@ -353,7 +357,10 @@ place after steps done held =
                 width =
                     widthOf shape
             in
-            if Set.member width after || List.member width (List.filterMap made rest) then
+            if isFlat shape then
+                place after rest (step :: done) held
+
+            else if Set.member width after || List.member width (List.filterMap made rest) then
                 place after rest (step :: done) (held ++ [ { local = whole, width = width } ])
 
             else if List.isEmpty parts then
@@ -362,8 +369,8 @@ place after steps done held =
             else
                 place after rest (Free whole :: step :: done) held
 
-        ((Do (Set local (Make shape ((_ :: _) as parts)))) as step) :: rest ->
-            case List.find (\{ width } -> width == widthOf shape) held of
+        ((Do (Set local (Make shape parts))) as step) :: rest ->
+            case List.find (\{ width } -> made step == Just width) held of
                 Just memory ->
                     place after rest (Reuse local memory.local shape parts :: done) (List.filter ((/=) memory) held)
 

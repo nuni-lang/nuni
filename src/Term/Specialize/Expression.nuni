@@ -23,7 +23,8 @@ import Source exposing (Span)
 import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
-import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, elementOf, isInteger, layoutOf, lift, made, named, needsOf, placeIn, placeOf, recordOf, stop)
+import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, lift, made, needsOf, placeOf, stop)
+import Term.Specialize.Layout exposing (elementOf, isInteger, layoutOf, named, placeIn, recordOf, shapeOf)
 import Term.Specialize.Pattern exposing (wish)
 import Term.Specialize.Runtime as Runtime exposing (arity)
 
@@ -285,7 +286,9 @@ construct inside whole name given =
                 succeed (Term.Whole tag)
 
             else
-                succeed (Term.Make { tag = tag, parts = List.map Term.layoutOf given } given)
+                do
+                    shape <- shapeOf inside (typeOf whole) tag (List.map Term.layoutOf given)
+                    succeed (Term.Make shape given)
 
         MakeRecord alias_ ->
             assembled inside (typeOf whole) (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)

@@ -1,0 +1,129 @@
+module Main exposing (main)
+
+{-| Lists that are made where another one was, and those that must not be: somebody else holds them, they are in several blocks, or the elements have another size.
+-}
+
+
+type alias Item =
+    { name : String, size : Int }
+
+
+shout : List String -> List String
+shout names =
+    List.map (\name -> name ++ "!") names
+
+
+bigger : List Item -> List Item
+bigger items =
+    List.map (\item -> { item | size = item.size + 1 }) items
+
+
+{-| Its elements are thrown away, and are released all the same.
+-}
+long : List Item -> List Item
+long items =
+    List.filter (\{ name } -> String.length name > 2) items
+
+
+{-| The elements are one word at first, and two then.
+-}
+measured : List String -> List Item
+measured names =
+    List.map (\name -> { name = name, size = String.length name }) names
+
+
+times : Int -> (a -> a) -> a -> a
+times n f x =
+    if n == 0 then
+        x
+
+    else
+        times (n - 1) f (f x)
+
+
+{-| It ends early, so what comes after is still in the list.
+-}
+until : String -> List String -> List String
+until end names =
+    case names of
+        name :: rest ->
+            if name == end then
+                []
+
+            else
+                (name ++ ".") :: until end rest
+
+        [] ->
+            []
+
+
+{-| One of two is written, by two ways that come together again.
+-}
+numbered : Int -> List String -> List String
+numbered n names =
+    case names of
+        [] ->
+            [ "end" ++ String.fromInt n ]
+
+        name :: rest ->
+            if modBy 2 n == 0 then
+                (if String.length name > 3 then name ++ String.fromInt n else "short") :: numbered (n + 1) rest
+
+            else
+                numbered (n + 1) rest
+
+
+{-| There are two places where it goes on with one more.
+-}
+two : List String -> List String
+two names =
+    case names of
+        [] ->
+            []
+
+        name :: rest ->
+            if name == "x1" then
+                "one" :: two rest
+
+            else if String.length name > 3 then
+                (name ++ "?") :: two rest
+
+            else
+                two rest
+
+
+some : Int -> List String
+some n =
+    List.map (\i -> String.repeat (modBy 5 i) "x" ++ String.fromInt i) (List.range 1 n)
+
+
+show : List Item -> String
+show items =
+    String.join " " (List.map (\{ name, size } -> name ++ String.fromInt size) items)
+
+
+main : String
+main =
+    let
+        kept =
+            some 6
+
+        parts =
+            [ "a", "b" ] ++ some 3 ++ [ "c" ]
+    in
+    String.join "\n"
+        [ String.join " " (times 3 shout (some 6))
+        , String.join " " (shout kept)
+        , String.join " " kept
+        , show (times 4 (bigger >> long) (measured (some 9)))
+        , show (long (bigger (measured kept)))
+        , String.join " " (until "xxx3" (some 6))
+        , String.join " " (numbered 0 (some 8))
+        , String.join " " (two (some 8))
+        , String.join " " (shout (List.drop 2 (some 6)))
+        , String.join " " (shout parts)
+        , String.join " " (shout ("first" :: kept))
+        , String.join " " (times 2 shout parts)
+        , String.fromInt (List.length (long (measured (some 1000))))
+        , String.fromInt (List.length (shout []))
+        ]

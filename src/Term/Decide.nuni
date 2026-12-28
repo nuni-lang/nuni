@@ -147,8 +147,13 @@ ask value question rows =
         IsNumber { among } ->
             switch (Get value) among
 
+        -- A value of a type with one constructor is always this one. Only its parts can be asked for something.
         IsMade { among } _ ->
-            switch (Tag (Get value)) (Just among)
+            if among == 1 then
+                State.map (Maybe.map Tuple.second) (answer question)
+
+            else
+                switch (Tag (Get value)) (Just among)
 
         IsEmpty ->
             askList

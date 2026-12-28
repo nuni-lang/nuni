@@ -2,11 +2,13 @@ module Term.Optimize exposing (optimize)
 
 {-| The optimizations of a program, in their order.
 
-`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls.
+`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Sort` looks at those that a list is sorted with. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls.
 
 `Term.Fuse` joins a function that makes a list with the one that takes it apart. That needs the copies: only there is it known what is done with each element.
 
 Then `Term.Whole` finds loops that count a list. What it puts in their place is small, so it can be copied to where it is called.
+
+`Term.Merge` makes one loop of functions that call each other. Before it, each can still be copied for itself.
 
 `Term.Hole` takes elements out of their list while they are changed. It comes late, as a hole would tell the others something wrong about the element.
 
@@ -22,7 +24,9 @@ import Term.Build exposing (inLoops)
 import Term.Copy exposing (forFunctions)
 import Term.Fuse as Fuse exposing (Fused, fuse)
 import Term.Hole exposing (withHoles)
-import Term.Simplify exposing (simplify, simplifyOnly)
+import Term.Merge exposing (merged)
+import Term.Simplify exposing (simplify, simplifyBut, simplifyOnly)
+import Term.Sort exposing (byNumbers, isSort)
 import Term.Whole exposing (wholeLists)
 
 
@@ -43,10 +47,11 @@ links =
 {-| -}
 optimize : Program -> Program
 optimize program =
-    List.foldl (\_ -> forFunctions >> simplify) (simplify program) (List.range 1 turns)
+    List.foldl (\_ -> forFunctions >> simplify) (simplifyBut isSort program |> byNumbers) (List.range 1 turns)
         |> withoutLists links Fuse.none
         |> wholeLists
         |> simplify
+        |> merged
         |> withHoles
         |> inLoops
 

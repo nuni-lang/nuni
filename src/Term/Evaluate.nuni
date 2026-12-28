@@ -12,9 +12,8 @@ give (John Reynolds, _Definitional interpreters for higher-order programming lan
 -}
 
 import Dict exposing (Dict)
-import Layout exposing (Projection(..))
 import Term exposing (Function, Program, Term(..))
-import Term.Evaluate.Primitive exposing (Stop(..), Value(..), apply)
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..), apply, partOf)
 
 
 {-| What is known of a value of the program: how it is computed, or what came out.
@@ -181,7 +180,7 @@ term scope whole =
         Part projection value ->
             do
                 found <- term scope value
-                from (part projection found)
+                from (partOf projection found)
 
         Let local value body ->
             do
@@ -245,26 +244,6 @@ supply scope called given =
 
         _ ->
             from (Err (Broken "a call of what is no function"))
-
-
-part : Projection -> Value -> Result Stop Value
-part projection whole =
-    case ( projection, whole ) of
-        ( Field { tag } i, Made other parts ) ->
-            if other == tag then
-                List.get i parts |> Result.fromMaybe (Broken "a part that is not there")
-
-            else
-                Err (Broken "a part of another constructor")
-
-        ( Head _, Sequence (first :: _) ) ->
-            Ok first
-
-        ( Tail, Sequence (_ :: rest) ) ->
-            Ok (Sequence rest)
-
-        _ ->
-            Err (Broken "a part of what has none")
 
 
 names : List Term.Local -> List Value -> Dict Int Value -> Dict Int Value

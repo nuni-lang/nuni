@@ -15,7 +15,7 @@ If a function takes over each reference it gets, this one has to share `rest` an
 At first every parameter is lent, and then we take back what cannot be, until all functions agree:
 
   - what is kept, as a function that returns its argument does, has to be its own;
-  - so has what is worth taking apart (`Block.Reuse`): a list whose elements are kept, or an object if one of the same size is made afterwards;
+  - so has what is worth taking apart (`Block.Reuse`): a list whose elements are kept, a flat value whose parts are, or an object if one of the same size is made afterwards;
   - so has what something changes a part of. A list can only grow where it is if nobody else holds it, and who lends it does;
   - a function that calls itself last leaves nothing behind that could release something afterwards. So what the next turn is lent must have been lent to this one;
   - who calls a function without knowing which one it is gives it all as its own.
@@ -32,7 +32,7 @@ At first every parameter is lent, and then we take back what cannot be, until al
 import Block exposing (Atom(..), End(..), Function, Operation(..), Program, Step(..))
 import Dict exposing (Dict)
 import Graph
-import Layout exposing (Projection(..), arranged, isCounted)
+import Layout exposing (Projection(..), arranged, isCounted, isFlat)
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import Term exposing (Local)
@@ -355,17 +355,21 @@ opened { kept } one =
         step (Set local operation) ( widths, found ) =
             case operation of
                 Make shape (_ :: _) ->
-                    ( Set.insert (arranged shape.parts).width widths, found )
+                    if isFlat shape then
+                        ( widths, found )
+
+                    else
+                        ( Set.insert (arranged shape.parts).width widths, found )
 
                 Part (Field shape _) (Held whole) ->
-                    if Set.member (arranged shape.parts).width widths then
+                    if goesOn local kept && isFlat shape || not (isFlat shape) && Set.member (arranged shape.parts).width widths then
                         ( widths, Set.insert whole.number found )
 
                     else
                         ( widths, found )
 
                 Part (Head _) (Held whole) ->
-                    if isCounted local.layout && Set.member local.number kept then
+                    if goesOn local kept then
                         ( widths, Set.insert whole.number found )
 
                     else
@@ -400,6 +404,13 @@ opened { kept } one =
             ( Dict.insert number widths known, more )
     in
     List.foldr block ( Dict.empty, Set.empty ) one.blocks |> Tuple.second
+
+
+{-| Whether somebody goes on to hold what is in this value.
+-}
+goesOn : Local -> Set Int -> Bool
+goesOn { number, layout } kept =
+    isCounted layout && Set.member number kept
 
 
 {-| The names that nobody counts, each with the name that has to be held as long as it is used. That is nothing if somebody else holds it all the time: what a function is lent, a value of the program, and their parts.

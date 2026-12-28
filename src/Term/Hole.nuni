@@ -1,4 +1,4 @@
-module Term.Hole exposing (withHoles)
+module Term.Hole exposing (withHoles, hole)
 
 {-| Takes an element out of its list while it is changed.
 
@@ -18,7 +18,7 @@ The hole is a value that is no object, so nobody has to count it.
 
 From the hole on, on each way to the end, the first that anything does with the list has to be to put an element in this place, and after that nobody may need the old list. A way that does nothing with the list is not right: if somebody else holds it, it would be copied there for nothing. If that is not so after `part` is read, it can still be so in some branches further on, and then the hole is made there.
 
-@docs withHoles
+@docs withHoles, hole
 
 -}
 
@@ -128,16 +128,32 @@ hollow place joins term =
             succeed term
 
 
-{-| A constructor without parts is a number and no object, and so is an empty list.
+{-| A constructor without parts is a number and no object, and an empty list is none either.
 -}
 hole : Layout -> Term
 hole element =
     case element of
+        Integer ->
+            Whole 0
+
+        Floating ->
+            Fraction 0
+
+        Reference ->
+            Make { tag = 0, parts = [], held = Reference } []
+
         Slice ->
             Primitive (MakeList Integer) []
 
-        _ ->
-            Make { tag = 0, parts = [] } []
+        Several parts ->
+            Make { tag = 0, parts = parts, held = element } (List.map hole parts)
+
+        OneOf constructors ->
+            let
+                parts =
+                    List.head constructors |> Maybe.withDefault []
+            in
+            Make { tag = 0, parts = parts, held = element } (List.map hole parts)
 
 
 {-| What a join outside of the hole does. It would not see the list with the hole, so it may not need any.

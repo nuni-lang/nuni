@@ -19,8 +19,8 @@ CASES = pathlib.Path(__file__).resolve().parent.parent.parent / "nuni/tests"
 # Where this compiler is right all the same.
 ON_PURPOSE = {"eval_order": "in which order values of a module are computed that do not need each other is not specified"}
 NEEDS_MORE = {"Client", "Tls", "TlsShared", "TcpShared", "Contended", "Silent", "Input", "Terminal", "Server", "ComputeServer", "Lanes", "Signal", "Cores", "Busy"}
-# These wait for an optimization. Until then they need a deep stack or very much time.
-WAITS = {"Circles", "ParallelLimits"}
+# This one says how much memory it had, and the checks of memory need more.
+UNCHECKED = {"ParallelLimits"}
 # Their file has what they say on the standard error.
 TELLS = {"ParallelLog", "ParallelTodo", "ParallelExit", "ParallelForever"}
 # What a program reads, and what it is given.
@@ -44,10 +44,10 @@ def case(file, directory):
     here = pathlib.Path(directory) / file.parent.name / file.stem
     (here / "files").mkdir(parents=True)
     out = str(here / file.stem)
-    done = subprocess.run([compiler, "build", "--checked", str(file), out], capture_output=True, text=True, timeout=300)
+    done = subprocess.run([compiler, "build", *([] if file.stem in UNCHECKED else ["--checked"]), str(file), out], capture_output=True, text=True, timeout=300)
     if done.returncode:
         return "not built: " + (done.stdout + done.stderr)[:600]
-    env = {**os.environ, "NUNI_TEST": "yes", "NUNI_MEMORY": "128M" if file.stem == "Chains" else "256M"}
+    env = {**os.environ, "NUNI_TEST": "yes", "NUNI_CORES": "4", "NUNI_MEMORY": "128M" if file.stem == "Chains" else "256M"}
     try:
         done = subprocess.run([out, *arguments(file.stem)], input=READS.get(file.stem, b""), capture_output=True, timeout=60, cwd=here, env=env)
     except subprocess.TimeoutExpired:
@@ -67,11 +67,11 @@ def case(file, directory):
 
 if __name__ == "__main__":
     files = [file for part in ("run", "core", "host") for file in sorted((CASES / part).glob("*.nuni")) if file.with_suffix(".out").exists()]
-    files = [file for file in files if (file.stem in sys.argv[2:] if sys.argv[2:] else file.stem not in ON_PURPOSE.keys() | NEEDS_MORE | WAITS)]
+    files = [file for file in files if (file.stem in sys.argv[2:] if sys.argv[2:] else file.stem not in ON_PURPOSE.keys() | NEEDS_MORE)]
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
         results = list(zip(files, pool.map(lambda file: case(file, directory), files)))
     wrong = [(file.stem, said) for file, said in results if said]
     for name, said in wrong:
         print(f"-- {name}\n{said}")
-    print(f"{len(results) - len(wrong)} of {len(results)} right" + ("" if sys.argv[2:] else f", and {len(WAITS)} wait for an optimization"))
+    print(f"{len(results) - len(wrong)} of {len(results)} right")
     sys.exit(bool(wrong))

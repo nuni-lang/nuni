@@ -1,0 +1,595 @@
+module Block.Refill exposing (refill)
+
+{-| Makes a list in the memory of the one that it is made of.
+
+`List.map f xs` walks `xs` and builds another list, in a loop with the list so far (`Term.Build`). After three elements of `xs` the new list has three as well, and after `List.filter` three at most. So if nobody else holds `xs`, there is always room for the new ones where the old ones were, and nothing is allocated:
+
+    xs     [ 1 2 3 4 ]
+             ^               take 1, write f 1
+    xs     [ a 2 3 4 ]
+               ^             take 2, write f 2
+    xs     [ a b 3 4 ]
+
+Whether somebody else holds the list is only known when the program runs. So there is a copy of the function that writes in place, and a small one that asks and goes on with the one or the other:
+
+    map done xs =                       again to xs =
+        if xs has a first                   if xs has more
+            map (done + f x) rest               again (to + 1) (write (f x) at to)
+        else done                           else xs up to to
+
+It is what a program in C would do, with the condition that a type system would have to ask for (Philip Wadler, _Linear types can change the world!_, 1990) looked at when it runs.
+
+
+# Which functions
+
+The function has to look at the list where it starts, and only there. If there is an element, all ways lead back to the start with the rest of the list, and with one element more at most. The new elements must have as many words as the old ones, and as many of them references. If there is none, the list so far is finished.
+
+This comes before `Block.Lend`. The copy takes the list, so its callers go on to give it away if they can.
+
+@docs refill
+
+-}
+
+import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, freshName, freshNumber)
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), Projection(..), references, width)
+import Primitive exposing (Numbers(..), Primitive(..))
+import Set exposing (Set)
+import Term exposing (Local, Name)
+
+
+{-| How a function walks its list. `done` and `list` are parameters, the list so far and the one that is walked, and `places` says which. `full` is the block for a list with an element, which is `first`, and `rest` comes after it.
+-}
+type alias Walk =
+    { done : Local, list : Local, places : { done : Int, list : Int }, start : Int, full : Int, first : Local, rest : Local }
+
+
+{-| -}
+refill : Program Step -> Program Step
+refill program =
+    let
+        next =
+            freshName program
+
+        named i one =
+            { copy = { number = next + 2 * i, copyOf = one.name.copyOf }, asks = { number = next + 2 * i + 1, copyOf = one.name.copyOf } }
+
+        walkers =
+            List.filterMap (\one -> walkOf one |> Maybe.map (Tuple.pair one)) program.functions
+                |> List.indexedMap (\i ( one, walk ) -> { function = one, walk = walk, names = named i one })
+
+        known =
+            List.map (\one -> ( one.function.name.number, one )) walkers |> Dict.fromList
+
+        changed blocks =
+            List.map (\block -> { block | steps = begins known block.steps }) blocks
+
+        functions =
+            List.map (\one -> { one | blocks = changed one.blocks }) program.functions
+
+        values =
+            List.map (\one -> { one | blocks = changed one.blocks }) program.values
+
+        called =
+            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.filterMap callIn |> Set.fromList
+
+        new { function, walk, names } =
+            if Set.member names.asks.number called then
+                [ inPlace names.copy walk function, asking names walk function ]
+
+            else
+                []
+    in
+    { program | functions = functions ++ List.concatMap new walkers, values = values }
+
+
+callIn : Step -> Maybe Int
+callIn (Set _ operation) =
+    case operation of
+        Call { number } _ ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+
+-- WHAT A FUNCTION DOES
+
+
+{-| How it walks a list that it could write in, if it does.
+-}
+walkOf : Function Step -> Maybe Walk
+walkOf { blocks } =
+    do
+        first <- List.head blocks
+        ( asked, full, empty ) <- waysOf first
+        list <- List.find (\one -> one.number == asked) first.parameters
+        let
+            steps =
+                List.concatMap .steps blocks
+        done <- List.filterMap (soFarIn first.parameters) steps |> List.head
+        one <- List.filterMap (partIn list isHead) steps |> only
+        rest <- List.filterMap (partIn list isTail) steps |> only
+        let
+            placeOf local =
+                List.indexedMap Tuple.pair first.parameters |> List.find (\( _, other ) -> other == local) |> Maybe.map Tuple.first |> Maybe.withDefault 0
+
+            walk =
+                { done = done, list = list, places = { done = placeOf done, list = placeOf list }, start = first.number, full = full, first = one, rest = rest }
+
+            byNumber =
+                List.map (\block -> ( block.number, block )) blocks |> Dict.fromList
+
+            within =
+                reached byNumber first.number [ full ] Set.empty
+
+            after =
+                reached byNumber first.number [ empty ] Set.empty
+
+            fits block =
+                if block.number == first.number then
+                    List.all (\step -> asksFirst list step || List.all (isOther walk Set.empty) (atomsIn step)) block.steps
+
+                else if Set.member block.number within then
+                    not (Set.member block.number after) && isTurn walk block
+
+                else
+                    isEnd walk block
+        if List.all fits blocks then
+            Just walk
+
+        else
+            Nothing
+
+
+{-| The number of the list that is asked for an element at the end of the first block, and where it goes on if there is one, and if there is none.
+-}
+waysOf : Block Step -> Maybe ( Int, Int, Int )
+waysOf { steps, end } =
+    case ( List.last steps, end ) of
+        ( Just (Set asked (Primitive HasFirst [ Held list ])), Branch (Held answer) cases others ) ->
+            let
+                way n =
+                    case List.find (\( number, _ ) -> number == n) cases of
+                        Just ( _, target ) ->
+                            Just target
+
+                        Nothing ->
+                            others
+            in
+            if answer == asked then
+                Maybe.map2 (\full empty -> ( list.number, full, empty )) (way 1) (way 0)
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+{-| The parameter that is a list so far.
+-}
+soFarIn : List Local -> Step -> Maybe Local
+soFarIn parameters (Set _ operation) =
+    let
+        found atom =
+            List.find (\one -> atom == Held one) parameters
+    in
+    case operation of
+        Primitive (Extend _) (list :: _) ->
+            found list
+
+        Primitive Finish (list :: _) ->
+            found list
+
+        _ ->
+            Nothing
+
+
+partIn : Local -> (Projection -> Bool) -> Step -> Maybe Local
+partIn list wanted (Set local operation) =
+    case operation of
+        Part projection (Held whole) ->
+            if whole == list && wanted projection then
+                Just local
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+isHead : Projection -> Bool
+isHead projection =
+    case projection of
+        Head _ ->
+            True
+
+        _ ->
+            False
+
+
+isTail : Projection -> Bool
+isTail projection =
+    projection == Tail
+
+
+only : List a -> Maybe a
+only list =
+    case list of
+        [ one ] ->
+            Just one
+
+        _ ->
+            Nothing
+
+
+{-| The blocks that these lead to, and they themselves, without going back to the start.
+-}
+reached : Dict Int (Block Step) -> Int -> List Int -> Set Int -> Set Int
+reached blocks start waiting seen =
+    case waiting of
+        [] ->
+            seen
+
+        number :: others ->
+            if number == start || Set.member number seen then
+                reached blocks start others seen
+
+            else
+                reached blocks start ((Dict.get number blocks |> Maybe.map (.end >> targetsOf) |> Maybe.withDefault []) ++ others) (Set.insert number seen)
+
+
+targetsOf : End -> List Int
+targetsOf end =
+    case end of
+        Return _ ->
+            []
+
+        Jump target _ ->
+            [ target ]
+
+        Branch _ cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ]
+
+
+atomsIn : Step -> List Atom
+atomsIn (Set _ operation) =
+    atomsOf operation
+
+
+asksFirst : Local -> Step -> Bool
+asksFirst list (Set _ operation) =
+    operation == Primitive HasFirst [ Held list ]
+
+
+{-| Whether this is something else than the two lists, what is left of the one, and these that the other became.
+-}
+isOther : Walk -> Set Int -> Atom -> Bool
+isOther { done, list, rest } grown atom =
+    case atom of
+        Held { number } ->
+            not (List.member number [ done.number, list.number, rest.number ] || Set.member number grown)
+
+        _ ->
+            True
+
+
+{-| Whether a block after the end of the list does nothing with the lists but to finish the new one.
+-}
+isEnd : Walk -> Block Step -> Bool
+isEnd walk { steps, end } =
+    let
+        fits step =
+            case step of
+                Set _ (Primitive Finish [ list, others ]) ->
+                    list == Held walk.done && isOther walk Set.empty others
+
+                _ ->
+                    List.all (isOther walk Set.empty) (atomsIn step)
+    in
+    List.all fits steps && List.all (isOther walk Set.empty) (atomsOfEnd end)
+
+
+{-| Whether a block for an element does nothing with the lists but to look at the element, to put another one at the end, and to go back to the start.
+
+The list that has grown has to be given on right there. If a block that comes after this one did it, we would have to know on which way it came there.
+
+-}
+isTurn : Walk -> Block Step -> Bool
+isTurn walk { steps, end } =
+    let
+        grown =
+            List.filterMap (grownIn walk) steps |> Set.fromList
+
+        fits step =
+            case step of
+                Set local (Part _ whole) ->
+                    List.member local [ walk.first, walk.rest ] || isOther walk grown whole
+
+                Set local (Primitive (Extend _) [ _, element ]) ->
+                    Set.member local.number grown && isOther walk grown element
+
+                _ ->
+                    List.all (isOther walk grown) (atomsIn step)
+
+        turns ( place, atom ) =
+            if place == walk.places.list then
+                atom == Held walk.rest
+
+            else if place == walk.places.done then
+                case ( atom, Set.toList grown ) of
+                    ( Held local, [ number ] ) ->
+                        local.number == number
+
+                    ( _, [] ) ->
+                        atom == Held walk.done
+
+                    _ ->
+                        False
+
+            else
+                isOther walk grown atom
+    in
+    List.all fits steps
+        &&
+            (case end of
+                Jump target atoms ->
+                    if target == walk.start then
+                        List.all turns (List.indexedMap Tuple.pair atoms)
+
+                    else
+                        Set.isEmpty grown && List.all (isOther walk grown) atoms
+
+                Branch atom _ _ ->
+                    Set.isEmpty grown && isOther walk grown atom
+
+                Return _ ->
+                    False
+            )
+
+
+{-| What the new list is after a step that puts an element at its end, if that is held as those of the old one are.
+-}
+grownIn : Walk -> Step -> Maybe Int
+grownIn { done, first } (Set local operation) =
+    case operation of
+        Primitive (Extend element) (list :: _) ->
+            if list == Held done && width element == width first.layout && references element == references first.layout then
+                Just local.number
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+
+-- THE NEW FUNCTIONS
+
+
+{-| The function that writes in place. In it the list so far is only the place where the next element goes.
+-}
+inPlace : Name -> Walk -> Function Step -> Function Step
+inPlace name { done, list, places, start, full, first, rest } function =
+    let
+        next =
+            freshNumber function
+
+        -- The list after an element was written in it. There is one in a block at most.
+        writtenIn { number } =
+            { rest | number = next + number }
+
+        to =
+            { done | layout = Integer }
+
+        -- Every element is taken out, also if nobody looks at it, as it has to be released then.
+        moved =
+            [ Set first (Primitive (TakeFirst first.layout) [ Held list ]), Set rest (Primitive Past [ Held list ]) ]
+
+        step written ((Set local operation) as same) =
+            case operation of
+                Primitive HasFirst [ one ] ->
+                    if one == Held list then
+                        [ Set local (Primitive HasMore [ one ]) ]
+
+                    else
+                        [ same ]
+
+                Part _ whole ->
+                    if whole == Held list then
+                        []
+
+                    else
+                        [ same ]
+
+                Primitive (Extend element) [ one, value ] ->
+                    if one == Held done then
+                        [ Set written (Primitive (Write element) [ Held rest, Held to, value ])
+                        , Set { local | layout = Integer } (Primitive (Add Ints) [ Held to, Whole 1 ])
+                        ]
+
+                    else
+                        [ same ]
+
+                Primitive Finish [ one, others ] ->
+                    if one == Held done then
+                        [ Set local (Primitive Cut [ Held list, Held to, others ]) ]
+
+                    else
+                        [ same ]
+
+                _ ->
+                    [ same ]
+
+        turn grown place atom =
+            if place == places.list then
+                Maybe.map Held grown |> Maybe.withDefault atom
+
+            else if place == places.done then
+                case atom of
+                    Held local ->
+                        Held { local | layout = Integer }
+
+                    _ ->
+                        atom
+
+            else
+                atom
+
+        block one =
+            let
+                written =
+                    writtenIn one
+
+                steps =
+                    List.concatMap (step written) one.steps
+
+                grown =
+                    if List.any (\(Set local _) -> local == written) steps then
+                        Just written
+
+                    else
+                        Nothing
+            in
+            { one
+                | parameters =
+                    if one.number == start then
+                        List.map
+                            (\local ->
+                                if local == done then
+                                    to
+
+                                else
+                                    local
+                            )
+                            one.parameters
+
+                    else
+                        one.parameters
+                , steps =
+                    if one.number == full then
+                        moved ++ steps
+
+                    else
+                        steps
+                , end =
+                    case one.end of
+                        Jump target atoms ->
+                            if target == start then
+                                Jump target (List.indexedMap (turn grown) atoms)
+
+                            else
+                                one.end
+
+                        _ ->
+                            one.end
+            }
+    in
+    { function | name = name, blocks = List.map block function.blocks }
+
+
+{-| The function that asks whether somebody else holds the list, and goes on with the copy or with the function as it was.
+-}
+asking : { copy : Name, asks : Name } -> Walk -> Function Step -> Function Step
+asking { copy, asks } { done, list, places, start } function =
+    let
+        parameters =
+            List.find (\one -> one.number == start) function.blocks |> Maybe.map .parameters |> Maybe.withDefault []
+
+        next =
+            freshNumber function
+
+        local i layout =
+            { number = next + i, text = "", layout = layout }
+
+        arguments first =
+            List.indexedMap
+                (\place one ->
+                    if place == places.done then
+                        first
+
+                    else
+                        Held one
+                )
+                parameters
+
+        ends number first operation called result =
+            { number = number
+            , parameters = []
+            , steps = [ Set first operation, Set result (Call called (arguments (Held first))) ]
+            , end = Return (Held result)
+            }
+    in
+    { function
+        | name = asks
+        , blocks =
+            [ { number = next
+              , parameters = List.filter (\one -> one /= done) parameters
+              , steps = [ Set (local 0 Integer) (Primitive IsAlone [ Held list ]) ]
+              , end = Branch (Held (local 0 Integer)) [ ( 1, next + 1 ) ] (Just (next + 2))
+              }
+            , ends (next + 1) (local 1 Integer) (Primitive Position [ Held list ]) copy (local 2 function.result)
+            , ends (next + 2) (local 3 done.layout) (Primitive Begin []) function.name (local 4 function.result)
+            ]
+    }
+
+
+{-| Where such a function is called with a list that has no element so far, the one that asks is called instead.
+-}
+begins : Dict Int { a | walk : Walk, names : { copy : Name, asks : Name } } -> List Step -> List Step
+begins known steps =
+    let
+        empty =
+            List.filterMap
+                (\(Set local operation) ->
+                    if operation == Primitive Begin [] then
+                        Just (Held local)
+
+                    else
+                        Nothing
+                )
+                steps
+
+        beginning (Set local operation) =
+            case operation of
+                Call { number } arguments ->
+                    case Dict.get number known of
+                        Just { walk, names } ->
+                            do
+                                list <- List.get walk.places.done arguments
+                                if List.member list empty then
+                                    Just ( list, Set local (Call names.asks (without walk.places.done arguments)) )
+
+                                else
+                                    Nothing
+
+                        Nothing ->
+                            Nothing
+
+                _ ->
+                    Nothing
+
+        used =
+            List.filterMap (beginning >> Maybe.map Tuple.first) steps
+
+        change ((Set local _) as step) =
+            if List.member (Held local) used then
+                Nothing
+
+            else
+                Just (beginning step |> Maybe.map Tuple.second |> Maybe.withDefault step)
+    in
+    if List.isEmpty empty then
+        steps
+
+    else
+        List.filterMap change steps
+
+
+without : Int -> List a -> List a
+without place list =
+    List.take place list ++ List.drop (place + 1) list

@@ -1,6 +1,30 @@
 module Main exposing (main)
 
--- A list that is too long to be made by calls within calls. The interpreter does not run this one, as it calls itself for each element.
+-- A list that is too long to be made by calls within calls, and a deep structure that is freed at once. The interpreter does not run this one, as it calls itself for each element.
+
+
+type Nat
+    = Zero
+    | After Nat
+
+
+build : Int -> Nat -> Nat
+build n nat =
+    if n == 0 then
+        nat
+
+    else
+        build (n - 1) (After nat)
+
+
+layers : Int -> Nat -> Int
+layers n nat =
+    case nat of
+        Zero ->
+            n
+
+        After rest ->
+            layers (n + 1) rest
 
 
 count : Int -> Int -> List Int
@@ -14,4 +38,4 @@ count from to =
 
 main : String
 main =
-    count 1 300000 |> List.map (\n -> n * 2) |> List.filter (\n -> modBy 3 n == 0) |> List.sum |> String.fromInt
+    String.fromInt (count 1 300000 |> List.map (\n -> n * 2) |> List.filter (\n -> modBy 3 n == 0) |> List.sum) ++ " " ++ String.fromInt (layers 0 (build 300000 Zero))

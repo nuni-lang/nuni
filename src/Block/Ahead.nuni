@@ -1,0 +1,190 @@
+module Block.Ahead exposing (ahead)
+
+{-| Makes an object before its last part is there, so that a function that calls itself for that part is a loop.
+
+    copy stack =
+        case stack of
+            Empty -> Empty
+            Push x rest -> Push x (copy rest)
+
+Here the call is not the last thing that is done: `Push` comes after it. With a million elements a million calls would wait for each other. So the object is made first, with nothing where the part belongs, and whoever makes the part gets the address of that place:
+
+    copy stack:                             copyTo place stack:
+        if stack is Empty: return Empty         if stack is Empty: write Empty at place, and return
+        top = Push x _                          next = Push x _
+        copyTo (the place in top) rest          write next at place
+        return top                              go on with copyTo (the place in next) rest
+
+Nobody can see an object that is not finished: until `copy` returns, only we know of it. (_Tail recursion modulo cons_: Daan Leijen and Anton Lorenzen, _Tail Recursion Modulo Context_, 2023.) A list is no object, and `Term.Build` does the same for lists in another way.
+
+This is done on blocks, as terms have no word for writing in something that is there.
+
+@docs ahead
+
+-}
+
+import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), freshName, freshNumber)
+import Layout exposing (Layout(..), Shape, isFlat)
+import Primitive exposing (Primitive(..))
+import Term exposing (Local, Name)
+
+
+{-| The end of a block that makes an object with what the function itself gives for one of its parts: what it is called with, the object, and the parts of that before and after this one.
+-}
+type alias Last =
+    { arguments : List Atom, object : Local, shape : Shape, before : List Atom, after : List Atom }
+
+
+{-| -}
+ahead : Program Step -> Program Step
+ahead program =
+    let
+        both one ( next, done ) =
+            if one.result == Reference && List.any (\block -> lastOf one.name block /= Nothing) one.blocks then
+                let
+                    writer =
+                        { number = next, copyOf = one.name.copyOf }
+                in
+                ( next + 1, writing writer one :: making writer one :: done )
+
+            else
+                ( next, one :: done )
+    in
+    { program | functions = List.foldl both ( freshName program, [] ) program.functions |> Tuple.second |> List.reverse }
+
+
+{-| The call has to come right before the object, as everything else between them would be done in another order.
+-}
+lastOf : Name -> Block Step -> Maybe Last
+lastOf { number } { steps, end } =
+    case ( List.drop (List.length steps - 2) steps, end ) of
+        ( [ Set part (Call called arguments), Set object (Make shape parts) ], Return result ) ->
+            case split (Held part) parts of
+                Just ( before, after ) ->
+                    if called.number == number && result == Held object && not (isFlat shape) && not (List.member (Held part) after) then
+                        Just { arguments = arguments, object = object, shape = shape, before = before, after = after }
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+{-| What is before the first of these in a list, and what is after it.
+-}
+split : Eq a => a -> List a -> Maybe ( List a, List a )
+split wanted list =
+    case list of
+        [] ->
+            Nothing
+
+        first :: rest ->
+            if first == wanted then
+                Just ( [], rest )
+
+            else
+                split wanted rest |> Maybe.map (Tuple.mapFirst ((::) first))
+
+
+{-| The function under its old name, which makes the first object.
+-}
+making : Name -> Function Step -> Function Step
+making writer one =
+    let
+        block same =
+            case lastOf one.name same of
+                Just found ->
+                    let
+                        next =
+                            numbersFor one same
+
+                        done =
+                            { number = next + 2, text = "", layout = Integer }
+                    in
+                    { same | steps = without 2 same.steps ++ started next found ++ [ Set done (Call writer (Held (placeAt next) :: found.arguments)) ] }
+
+                Nothing ->
+                    same
+    in
+    { one | blocks = List.map block one.blocks }
+
+
+{-| The function that writes its result to a place, the first of its parameters.
+-}
+writing : Name -> Function Step -> Function Step
+writing writer one =
+    let
+        start =
+            List.head one.blocks |> Maybe.map .number |> Maybe.withDefault -1
+
+        place =
+            { number = freshNumber one, text = "place", layout = Integer }
+
+        write next value =
+            Set { number = next + 2, text = "", layout = Integer } (Primitive Fill [ Held place, value ])
+
+        block same =
+            let
+                next =
+                    numbersFor one same
+
+                changed =
+                    case ( lastOf one.name same, same.end ) of
+                        ( Just found, _ ) ->
+                            { same | steps = without 2 same.steps ++ started next found ++ [ write next (Held found.object) ], end = Jump start (Held (placeAt next) :: found.arguments) }
+
+                        ( Nothing, Return result ) ->
+                            { same | steps = List.push (write next result) same.steps, end = Return (Whole 0) }
+
+                        ( Nothing, Jump target arguments ) ->
+                            if target == start then
+                                { same | end = Jump start (Held place :: arguments) }
+
+                            else
+                                same
+
+                        _ ->
+                            same
+            in
+            if same.number == start then
+                { changed | parameters = place :: changed.parameters }
+
+            else
+                changed
+    in
+    { one | name = writer, result = Integer, blocks = List.map block one.blocks }
+
+
+{-| Three numbers after this one are for the new names of this block. No other block has them, nor has a parameter.
+-}
+numbersFor : Function Step -> Block Step -> Int
+numbersFor one { number } =
+    freshNumber one + 1 + 3 * number
+
+
+{-| The object with nothing in the place of its last part, and the address of that.
+-}
+started : Int -> Last -> List Step
+started next { object, shape, before, after } =
+    let
+        nothing =
+            { number = next, text = "", layout = Reference }
+    in
+    [ Set nothing (Make { tag = 0, parts = [], held = Reference } [])
+    , Set object (Make shape (before ++ Held nothing :: after))
+    , Set (placeAt next) (Primitive (PlaceIn shape (List.length before)) [ Held object ])
+    ]
+
+
+placeAt : Int -> Local
+placeAt next =
+    { number = next + 1, text = "", layout = Integer }
+
+
+without : Int -> List a -> List a
+without n list =
+    List.take (List.length list - n) list

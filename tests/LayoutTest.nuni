@@ -12,6 +12,10 @@ words =
             \_ -> arranged [ Integer, Slice, Reference ] |> Expect.equal { places = [ [ 2 ], [ 0, 3 ], [ 1 ] ], counted = 2, width = 4 }
         , test "a list as an element" <|
             \_ -> arranged [ Slice ] |> Expect.equal { places = [ [ 0, 1 ] ], counted = 1, width = 2 }
+        , test "values side by side have their references first too" <|
+            \_ -> arranged [ Several [ Integer, Reference ], Reference ] |> Expect.equal { places = [ [ 0, 2 ], [ 1 ] ], counted = 2, width = 3 }
+        , test "one of several has its number after its references" <|
+            \_ -> placed { tag = 1, parts = [ Integer, Reference ], held = OneOf [ [], [ Integer, Reference ], [ Slice ] ] } |> Expect.equal { places = [ [ 2 ], [ 0 ] ], counted = 1, width = 3 }
         , test "nothing" <|
             \_ -> arranged [] |> Expect.equal { places = [], counted = 0, width = 0 }
         ]

@@ -1,0 +1,146 @@
+module Main exposing (main)
+
+{-| Objects whose last part comes from the function itself. The interpreter does not run this one, as it calls itself for each of them.
+-}
+
+
+type Stack
+    = Empty
+    | Push Int Stack
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+type Chain
+    = End String
+    | One String Chain
+    | Two Chain Int Int
+
+
+from : Int -> Stack
+from n =
+    if n == 0 then
+        Empty
+
+    else
+        Push n (from (n - 1))
+
+
+map : (Int -> Int) -> Stack -> Stack
+map f stack =
+    case stack of
+        Empty ->
+            Empty
+
+        Push n rest ->
+            Push (f n) (map f rest)
+
+
+{-| It passes some without making anything.
+-}
+filter : (Int -> Bool) -> Stack -> Stack
+filter isKept stack =
+    case stack of
+        Empty ->
+            Empty
+
+        Push n rest ->
+            if isKept n then
+                Push n (filter isKept rest)
+
+            else
+                filter isKept rest
+
+
+sum : Int -> Stack -> Int
+sum before stack =
+    case stack of
+        Empty ->
+            before
+
+        Push n rest ->
+            sum (before + n) rest
+
+
+insert : Int -> Tree -> Tree
+insert n tree =
+    case tree of
+        Leaf ->
+            Node Leaf n Leaf
+
+        Node left m right ->
+            if n < m then
+                Node (insert n left) m right
+
+            else
+                Node left m (insert n right)
+
+
+double : Tree -> Tree
+double tree =
+    case tree of
+        Leaf ->
+            Leaf
+
+        Node left n right ->
+            Node (double left) (2 * n) (double right)
+
+
+inOrder : Tree -> List Int -> List Int
+inOrder tree after =
+    case tree of
+        Leaf ->
+            after
+
+        Node left n right ->
+            inOrder left (n :: inOrder right after)
+
+
+chain : Int -> Chain
+chain n =
+    if n == 0 then
+        End ("end" ++ String.fromInt n)
+
+    else if modBy 2 n == 0 then
+        One (String.fromInt n) (chain (n - 1))
+
+    else
+        Two (chain (n - 1)) n (n * n)
+
+
+text : Chain -> String
+text links =
+    case links of
+        End word ->
+            word
+
+        One word rest ->
+            word ++ " " ++ text rest
+
+        Two rest a b ->
+            String.fromInt a ++ "," ++ String.fromInt b ++ " " ++ text rest
+
+
+main : String
+main =
+    let
+        kept =
+            from 5
+
+        tree =
+            List.foldl insert Leaf [ 5, 2, 8, 1, 9, 3 ]
+    in
+    String.join "\n"
+        [ String.fromInt (sum 0 (from 1000000))
+        , String.fromInt (sum 0 (map (\n -> n * 2) (from 1000000)))
+        , String.fromInt (sum 0 (filter (\n -> modBy 3 n == 0) (map ((+) 1) (from 1000000))))
+        , Debug.toString (map negate kept)
+        , Debug.toString kept
+        , Debug.toString (inOrder (double tree) [])
+        , Debug.toString (inOrder (insert 4 tree) [])
+        , Debug.toString (inOrder tree [])
+        , text (chain 6)
+        ]

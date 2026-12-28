@@ -1,4 +1,4 @@
-module C.Closure exposing (helpers, entrance)
+module C.Closure exposing (entrance)
 
 {-| How a function is called if nobody knows which one it is.
 
@@ -12,32 +12,15 @@ module C.Closure exposing (helpers, entrance)
 
 What the function has already is in the object `self`: what it captures, and perhaps some arguments. That is after the address of what the runtime has to know of it. Calls of a known function do not come here.
 
-A list has two words. As an argument or a result here it is in an object of its own, and nowhere else.
+A value of several words is in an object of its own there (`C.Pack`).
 
-@docs helpers, entrance
+@docs entrance
 
 -}
 
 import C.Function exposing (Function, parametersOf)
 import C.Value exposing (asWord, entranceName, field, global, ofWord, typeOf, variable)
 import Layout exposing (arranged, isCounted)
-
-
-{-| How a list gets into its object, and out of it.
--}
-helpers : List String
-helpers =
-    [ "static inline nuni_w nu_boxed(nuni_list xs) {"
-    , "    nuni_w box = nuni_con(0, 1, 2);"
-    , "    NUNI_F(box)[0] = xs.block; NUNI_F(box)[1] = (nuni_w)xs.at;"
-    , "    return box;"
-    , "}"
-    , "static inline nuni_list nu_unboxed(nuni_w box) {"
-    , "    nuni_list xs = {NUNI_F(box)[0], (int64_t)NUNI_F(box)[1]};"
-    , "    nuni_dup(xs.block); nuni_drop(box);"
-    , "    return xs;"
-    , "}"
-    ]
 
 
 {-| The second entrance of a function that holds so many values already, and what the runtime has to know of it. One that holds nothing is an object that is there from the start.
