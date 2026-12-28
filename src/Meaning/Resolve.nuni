@@ -173,7 +173,9 @@ inModule home declared brought { imports, infixes, declarations } =
                 }
 
             scope =
-                { own = own
+                { types = withBuiltIn
+                , variables = []
+                , own = own
                 , imported = brought
                 , locals = Dict.empty
                 , kernels = List.map (.name >> .text) imports |> List.filter (\name -> isOfNuni home && String.startsWith "Nuni.Kernel." name)
@@ -185,11 +187,13 @@ inModule home declared brought { imports, infixes, declarations } =
             each
                 (\one ->
                     do
-                        about <- Type.annotated withBuiltIn one
+                        about <- Type.annotated withBuiltIn [] one
                         Expression.definition scope (global one.equation.name) about one.equation
                 )
                 defined
-        defaults <- each (\equation -> Expression.definition scope (global equation.name) Nothing equation) (List.concatMap (.methods >> List.filterMap .default) classes)
+        defaults <-
+            each (\( variables, equation ) -> Expression.definition { scope | variables = variables } (global equation.name) Nothing equation)
+                (List.concat (List.map2 defaultsOf classes foundClasses))
         made <- instances withBuiltIn scope { home = home, classes = allClasses, there = Dict.union (Dict.map (\_ _ -> ()) declared.instances) (Dict.fromList (List.concatMap (\one -> List.map (\{ class } -> ( ( class, one.name ), () )) one.derived) unions)) } (List.filterMap instanceOf declarations)
         let
             groups =
@@ -204,6 +208,13 @@ inModule home declared brought { imports, infixes, declarations } =
               }
             , own
             )
+
+
+{-| What a class says of its own methods, each with the variables of its type.
+-}
+defaultsOf : Syntax.Class -> Class -> List ( List String, Syntax.Equation )
+defaultsOf written found =
+    List.map2 (\{ default } { signature } -> Maybe.map (Tuple.pair (found.variable :: signature.variables)) default) written.methods found.methods |> List.filterMap identity
 
 
 {-| Whether it is written as a record without a rest, so that an alias of it is a constructor.
@@ -358,6 +369,6 @@ cycles home definitions together =
                     succeed []
     in
     do
-        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name (needs identity) (List.filter isValue definitions))
+        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name (needsAtOnce identity) (List.filter isValue definitions))
         _ <- each (told (mainOf home :: List.concat direct) NotYet "` needs itself through a function, and I do not know that yet") together
         succeed ()

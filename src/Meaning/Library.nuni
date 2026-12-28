@@ -35,7 +35,7 @@ standIn project =
 -}
 isLater : String -> Bool
 isLater name =
-    List.member name (String.words "^ <| |> << >> round floor ceiling truncate Power Chain modBy remainderBy negate abs clamp sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite identity always Never never Encode Decode")
+    List.member name (String.words "^ round floor ceiling truncate Power Chain modBy remainderBy sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite Never never Encode Decode")
 
 
 textOf : String -> String
@@ -45,7 +45,7 @@ textOf name =
             basics
 
         "Maybe" ->
-            """module Maybe exposing (Maybe(..), withDefault)
+            """module Maybe exposing (Maybe(..), withDefault, map, andThen)
 
 import Basics exposing (Ord)
 
@@ -56,6 +56,18 @@ withDefault default maybe =
     case maybe of
         Just value -> value
         Nothing -> default
+
+map : (a -> b) -> Maybe a -> Maybe b
+map f maybe =
+    case maybe of
+        Just value -> Just (f value)
+        Nothing -> Nothing
+
+andThen : (a -> Maybe b) -> Maybe a -> Maybe b
+andThen callback maybeValue =
+    case maybeValue of
+        Just value -> callback value
+        Nothing -> Nothing
 """
 
         "Result" ->
@@ -120,9 +132,13 @@ instance Ord Char where
 """
 
         "List" ->
-            """module List exposing ((::))
+            """module List exposing
+    ( (::), map, map2, filter, filterMap, foldl, foldr, any, all, member
+    , length, reverse, sum, concat, concatMap, range, isEmpty, head
+    )
 
 import Basics exposing (..)
+import Maybe exposing (Maybe(..))
 import Nuni.Kernel.List
 
 infix right 5 (::) = cons
@@ -158,16 +174,88 @@ instance Ord a => Ord (List a) where
                             other -> other
 
 instance Append (List a) where
-    append a b = onto b (reverse a)
+    append a b = foldl cons b (reverse a)
+
+map : (a -> b) -> List a -> List b
+map f xs =
+    case xs of
+        [] -> []
+        x :: rest -> cons (f x) (map f rest)
+
+map2 : (a -> b -> result) -> List a -> List b -> List result
+map2 f listA listB =
+    case ( listA, listB ) of
+        ( a :: restA, b :: restB ) -> cons (f a b) (map2 f restA restB)
+        _ -> []
+
+filter : (a -> Bool) -> List a -> List a
+filter isGood list =
+    case list of
+        [] -> []
+        x :: xs -> if isGood x then cons x (filter isGood xs) else filter isGood xs
+
+filterMap : (a -> Maybe b) -> List a -> List b
+filterMap f xs =
+    case xs of
+        [] -> []
+        x :: rest ->
+            case f x of
+                Just y -> cons y (filterMap f rest)
+                Nothing -> filterMap f rest
+
+foldl : (a -> b -> b) -> b -> List a -> b
+foldl func acc list =
+    case list of
+        [] -> acc
+        x :: xs -> foldl func (func x acc) xs
+
+foldr : (a -> b -> b) -> b -> List a -> b
+foldr fn acc ls = foldl fn acc (reverse ls)
+
+any : (a -> Bool) -> List a -> Bool
+any isOkay list =
+    case list of
+        [] -> False
+        x :: xs -> if isOkay x then True else any isOkay xs
+
+all : (a -> Bool) -> List a -> Bool
+all isOkay list = not (any (not << isOkay) list)
+
+member : Eq a => a -> List a -> Bool
+member x xs = any (\\a -> a == x) xs
+
+length : List a -> Int
+length xs = foldl (\\_ i -> i + 1) 0 xs
 
 reverse : List a -> List a
-reverse list = onto [] list
+reverse list = foldl cons [] list
 
-onto : List a -> List a -> List a
-onto done list =
+sum : Num a => List a -> a
+sum numbers = foldl (+) 0 numbers
+
+concat : List (List a) -> List a
+concat lists = concatMap identity lists
+
+concatMap : (a -> List b) -> List a -> List b
+concatMap f list = foldr (\\x rest -> f x ++ rest) [] list
+
+range : Int -> Int -> List Int
+range lo hi = countDown lo hi []
+
+countDown : Int -> Int -> List Int -> List Int
+countDown lo hi done = if lo > hi then done else countDown lo (hi - 1) (cons hi done)
+
+isEmpty : List a -> Bool
+isEmpty xs =
+    case xs of
+        [] -> True
+        _ -> False
+
+head : List a -> Maybe a
+head list =
     case list of
-        [] -> done
-        first :: rest -> onto (cons first done) rest
+        x :: _ -> Just x
+        [] -> Nothing
 """
 
         _ ->
@@ -181,11 +269,14 @@ basics =
     , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
     , Eq, Ord(..), Num, Append
     , Bool(..), not, (&&), (||), xor
-    , (++)
+    , (++), negate, abs, clamp
+    , identity, always, (<|), (|>), (<<), (>>)
     )
 
 import Nuni.Kernel.Basics
 
+infix right 0 (<|) = apL
+infix left 0 (|>) = apR
 infix right 2 (||) = or
 infix right 3 (&&) = and
 infix non 4 (==) = eq
@@ -200,6 +291,8 @@ infix left 6 (-) = sub
 infix left 7 (*) = mul
 infix left 7 (/) = fdiv
 infix left 7 (//) = idiv
+infix left 9 (<<) = composeL
+infix right 9 (>>) = composeR
 
 type Int = Int
 
@@ -303,4 +396,34 @@ xor a b = if a then not b else b
 
 class Append a where
     append : a -> a -> a
+
+negate : Num a => a -> a
+negate n = neg n
+
+abs : (Num a, Ord a) => a -> a
+abs n = if lt n (fromInt 0) then neg n else n
+
+clamp : Ord a => a -> a -> a -> a
+clamp low high number =
+    if lt number low then low
+    else if gt number high then high
+    else number
+
+composeL : (b -> c) -> (a -> b) -> (a -> c)
+composeL g f x = g (f x)
+
+composeR : (a -> b) -> (b -> c) -> (a -> c)
+composeR f g x = g (f x)
+
+apR : a -> (a -> b) -> b
+apR x f = f x
+
+apL : (a -> b) -> a -> b
+apL f x = f x
+
+identity : a -> a
+identity x = x
+
+always : a -> b -> a
+always a _ = a
 """

@@ -1,157 +1,37 @@
 module Meaning.Limits exposing (check)
 
-{-| What is right in nuni, and what the later parts of this compiler do not know yet.
-
-They may rely on what is checked here, and so do not speak of it. When one of them learns something, its rule goes from this module, and in the end the module itself.
+{-| What the later languages cannot say yet. A program can be right and have it, so it is told as such.
 
 @docs check
 
 -}
 
-import Dict exposing (Dict)
-import Global exposing (Global)
 import Meaning exposing (..)
-import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 
 
+{-| What is not known in the definitions of a module.
+-}
+check : Typed -> List Problem
+check { groups } =
+    List.concat groups |> List.concatMap (.body >> expression)
+
+
+expression : Expression Node use about -> List Problem
+expression ((Expression { span, type_ } _) as whole) =
+    if isLarge type_ then
+        [ { kind = NotYet, span = span, message = "I do not know records with more than 255 fields yet" } ]
+
+    else
+        List.concatMap expression (within whole)
+
+
+{-| What is known of each expression.
+-}
 type alias Node =
     { span : Span, type_ : Type }
-
-
-{-| How many parameters each definition and each method has.
--}
-type alias Known =
-    { parameters : Dict Global Int, methods : Dict Global Int }
-
-
-{-| What is not known in one module of this whole program.
--}
-check : Dict Global Alias -> Typed -> Typed -> List Problem
-check aliases whole { groups } =
-    let
-        definitions =
-            List.concat groups
-
-        known =
-            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows aliases (view signature.type_) )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
-    in
-    List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
-
-
-notYet : Span -> String -> List Problem
-notYet span what =
-    [ { kind = NotYet, span = span, message = "I do not know " ++ what ++ " yet" } ]
-
-
-{-| No function is a value: each is called right where it is named, with all its arguments.
--}
-expression : Known -> Expression Node Used about -> List Problem
-expression known (Expression { span, type_ } form) =
-    let
-        again =
-            List.concatMap (expression known)
-
-        here =
-            if isFunction type_ then
-                notYet span "functions that are values"
-
-            else if isLarge type_ then
-                notYet span "records with more than 255 fields"
-
-            else
-                []
-    in
-    here
-        ++
-            (case form of
-                Call (Expression function (Use used)) arguments ->
-                    if isKernel used.name || takes known used.name == List.length arguments then
-                        again arguments
-
-                    else
-                        notYet span "calls with more or fewer arguments than the definition has parameters"
-
-                Call (Expression function _) _ ->
-                    notYet function.span "functions that are values"
-
-                If condition yes no ->
-                    again [ condition, yes, no ]
-
-                Choose value branches ->
-                    again [ value ] ++ List.concatMap (\( wanted, body ) -> pattern wanted ++ expression known body) branches
-
-                Let definitions body ->
-                    again (List.map .body definitions) ++ again [ body ]
-
-                Record fields ->
-                    again (List.map Tuple.second fields)
-
-                ListOf elements ->
-                    again elements
-
-                Access value _ ->
-                    again [ value ]
-
-                Update value fields ->
-                    again (value :: List.map Tuple.second fields)
-
-                _ ->
-                    []
-            )
-
-
-{-| The library knows what it calls.
--}
-isKernel : Name -> Bool
-isKernel name =
-    case name of
-        Kernel _ ->
-            True
-
-        _ ->
-            False
-
-
-takes : Known -> Name -> Int
-takes known name =
-    case name of
-        Here _ ->
-            0
-
-        Top global ->
-            Dict.get global known.parameters |> Maybe.withDefault 0
-
-        OfClass class method ->
-            Dict.get (Class.valueOf class method) known.methods |> Maybe.withDefault 0
-
-        Make { constructor } ->
-            List.length constructor.fields
-
-        MakeRecord alias_ ->
-            fieldsOf alias_ |> Maybe.map List.length |> Maybe.withDefault 0
-
-        Kernel _ ->
-            0
-
-
-pattern : Pattern Node -> List Problem
-pattern (Pattern { span, type_ } form) =
-    case form of
-        Construct _ parts ->
-            List.concatMap pattern parts
-
-        Fields fields ->
-            List.concatMap (Tuple.second >> pattern) fields
-
-        _ ->
-            if isFunction type_ then
-                notYet span "functions that are values"
-
-            else
-                []
 
 
 {-| An object of the runtime has a byte for the number of its parts.
@@ -164,25 +44,3 @@ isLarge type_ =
 
         _ ->
             False
-
-
-isFunction : Type -> Bool
-isFunction type_ =
-    case Type.shape type_ of
-        Type.Function _ _ ->
-            True
-
-        _ ->
-            False
-
-
-{-| An instance is never for a type of functions, so a method takes as many arguments as its type has arrows.
--}
-arrows : Dict Global Alias -> View -> Int
-arrows aliases type_ =
-    case outside aliases type_ of
-        View variables (Annotation _ (Arrow _ to)) ->
-            1 + arrows aliases (View variables to)
-
-        _ ->
-            0

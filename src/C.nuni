@@ -14,16 +14,18 @@ There is nothing left to decide here. A function is a function of C, a name is a
 What begins with `nuni_` is the runtime (`runtime/include/nuni.h` in the repository `nuni` says how a value is held there). The names of functions begin with `nu_`, a letter and a number, so that no two are the same, and none is a word of C. The runtime
 looks for the text after the `$` when it says where a program stopped.
 
-`C.Function` and `C.Value` write what is in the middle, and this module what is around it.
+`C.Function`, `C.Closure` and `C.Value` write what is in the middle, and this module what is around it.
 
 @docs print
 
 -}
 
-import Block exposing (Atom(..), Counted(..), Program, Step(..))
+import Block exposing (Atom(..), Counted(..), Operation(..), Program, Step(..))
+import C.Closure exposing (entrance, helpers)
 import C.Function exposing (function, head)
 import C.Value exposing (global, reference, typeOf)
 import Dict
+import Set
 import Layout exposing (Layout, isCounted)
 import Term exposing (Name)
 
@@ -39,7 +41,11 @@ print ({ functions, values, main } as program) =
             List.indexedMap (\i text -> ( text, i )) texts |> Dict.fromList
 
         makers =
-            List.map (\{ name, layout, blocks } -> { name = name, result = layout, blocks = blocks }) values
+            List.map (\{ name, layout, blocks } -> { name = name, captures = 0, result = layout, blocks = blocks }) values
+
+        -- The functions that are values somewhere.
+        closed =
+            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap (.steps >> List.filterMap closedIn) |> Set.fromList
 
         heads =
             List.map (\one -> head 'f' one ++ ";") functions ++ List.map (\one -> head 'm' one ++ ";") makers
@@ -49,6 +55,8 @@ print ({ functions, values, main } as program) =
         , List.indexedMap textConstant texts
         , List.map (\{ name, layout } -> "static " ++ typeOf layout ++ " " ++ global 'g' name ++ ";") values
         , heads
+        , helpers
+        , List.filter (\one -> Set.member one.name.number closed) functions |> List.concatMap entrance
         , List.concatMap (function numbers 'f') functions
         , List.concatMap (function numbers 'm') makers
         , [ "static void nuni_program(void) {" ]
@@ -56,6 +64,18 @@ print ({ functions, values, main } as program) =
         , [ "    nuni_print_line(" ++ global 'g' main ++ ");", "}", "" ]
         ]
         |> String.join "\n"
+
+
+{-| The number of the function that a step makes a value of.
+-}
+closedIn : Counted -> Maybe Int
+closedIn step =
+    case step of
+        Do (Set _ (Close { number } _)) ->
+            Just number
+
+        _ ->
+            Nothing
 
 
 {-| The runtime in the order it has to be in.

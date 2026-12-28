@@ -145,7 +145,7 @@ instance known scope { home, classes, there } written =
                     let
                         made =
                             { home = home, class = found.name, type_ = global, head = type_, span = written.head.span, context = given, methods = List.map (.name >> .text) methods }
-                    definitions <- each (\equation -> Expression.definition scope (implementation made equation.name.text) Nothing equation) methods
+                    definitions <- each (\equation -> Expression.definition { scope | variables = variablesOf type_ } (implementation made equation.name.text) Nothing equation) methods
                     succeed (Just { instance = made, definitions = definitions })
 
             _ ->

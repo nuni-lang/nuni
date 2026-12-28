@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
-    ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
-    , Inside, Meant(..), concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
+    ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, placeOf, stop
+    , Inside, Meant(..), Member, needsOf, concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
     )
 
 {-| Which copies there are, and how the values in one of them are held.
@@ -8,12 +8,12 @@ module Term.Specialize.Copy exposing
 
 # The copies of a program
 
-@docs Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
+@docs Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, placeOf, stop
 
 
 # The types in a copy
 
-@docs Inside, Meant, concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
+@docs Inside, Meant, Member, needsOf, concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
 
 -}
 
@@ -26,18 +26,25 @@ import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
 import Problem exposing (Kind(..), Problem)
 import Project
+import Set
 import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
 import Term exposing (fresh)
 
 
-{-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, and `waiting` those that are not translated yet.
+{-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, `count` is how many names there are, and `waiting` are the copies that are not translated yet.
 
 `next` is the number of the next name within a function, `values` are the copies of general values in it that have no place yet, and `wrong` why there is no program.
 
 -}
 type alias Making =
-    { names : Dict ( Global, List Int ) Term.Name, waiting : List Copy, types : Types, next : Int, values : List Copied, wrong : Maybe Wrong }
+    { names : Dict Key Term.Name, count : Int, waiting : List Copy, types : Types, next : Int, values : List Copied, wrong : Maybe Wrong }
+
+
+{-| A definition and the numbers of its types. One of a `let` has the number of the copy that it is written in, and its own number there. For one of a module both are -1.
+-}
+type alias Key =
+    ( Global, ( Int, Int ), List Int )
 
 
 {-| The definitions that led to a copy, one using the next: how deep the types were that each had, and how often it had deeper ones than before.
@@ -64,10 +71,10 @@ type alias Wrong =
     { home : Home, problem : Problem }
 
 
-{-| A definition with a type for each of its variables. `place` is the use in the program that led to it. What the library uses is there because of a use outside of it, and only that one can be changed.
+{-| What is to be translated: the parameters and the body of a definition or of a lambda. `inside` has what its types and names are. `captures` are the names from around it that it needs, by their numbers there.
 -}
 type alias Copy =
-    { name : Term.Name, definition : Definition Global Node Used (Scheme Type), at : List Type, line : Line, place : Place }
+    { name : Term.Name, inside : Inside, captures : List ( Int, Term.Local ), parameters : List (Pattern Node), body : Expression Node Used (Scheme Type) }
 
 
 {-| The program that we copy from.
@@ -89,14 +96,40 @@ list is translated first, which follows one line to its end and does not begin m
 
 -}
 demand : Inside -> Span -> Definition Global Node Used (Scheme Type) -> List Type -> State Making Term.Name
-demand inside span definition at =
+demand inside span { name, about, parameters, body } at =
+    copyOf inside span ( name, ( -1, -1 ), List.map Type.number at ) at <|
+        \new ->
+            { name = new.owner
+            , inside = { new | types = Dict.fromList (List.map2 Tuple.pair about.variables at), locals = Dict.empty }
+            , captures = []
+            , parameters = parameters
+            , body = body
+            }
+
+
+{-| The same for a function of a `let`. It knows the types and the functions of the place where it is written, and whoever uses it is within that place, and knows them too.
+-}
+demandLocal : Inside -> Span -> Member -> List Type -> State Making Term.Name
+demandLocal inside span { owner, definition, needs } at =
     let
         global =
-            definition.name
+            { home = owner.copyOf.home, name = definition.name.name }
+    in
+    copyOf inside span ( global, ( owner.number, definition.name.number ), List.map Type.number at ) at <|
+        \new ->
+            { name = new.owner
+            , inside = { new | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair definition.about.variables at) }
+            , captures = held inside needs
+            , parameters = definition.parameters
+            , body = definition.body
+            }
 
-        key =
-            ( global, List.map Type.number at )
 
+{-| Finds the copy with this key, or puts a new one on the list, which is made for the place that it will be in.
+-}
+copyOf : Inside -> Span -> Key -> List Type -> (Inside -> Copy) -> State Making Term.Name
+copyOf inside span (( global, _, _ ) as key) at make =
+    let
         deep =
             List.map Type.depth at |> List.maximum |> Maybe.withDefault 0
 
@@ -111,29 +144,20 @@ demand inside span definition at =
 
                 Nothing ->
                     { depth = deep, grown = 0 }
+
+        place =
+            placeOf inside span
     in
     do
-        { names } <- get
-        let
-            place =
-                placeOf inside span
-        case Dict.get key names of
+        known <- State.map (\{ names } -> Dict.get key names) get
+        case known of
             Just name ->
                 succeed name
 
             Nothing ->
-                let
-                    name =
-                        { number = Dict.size names, copyOf = global }
-                in
                 do
-                    change
-                        (\making ->
-                            { making
-                                | names = Dict.insert key name names
-                                , waiting = { name = name, definition = definition, at = at, line = Dict.insert global reached inside.line, place = place } :: making.waiting
-                            }
-                        )
+                    name <- newName global
+                    change (\making -> { making | names = Dict.insert key name making.names, waiting = make { inside | owner = name, line = Dict.insert global reached inside.line, place = place } :: making.waiting })
                     if reached.grown > often then
                         stop place GrowingType "This is used at a larger type each time, so there would be no end of types to compile it for"
 
@@ -142,15 +166,47 @@ demand inside span definition at =
                     succeed name
 
 
+newName : Global -> State Making Term.Name
+newName global =
+    do
+        { count } <- get
+        change (\making -> { making | count = count + 1 })
+        succeed { number = count, copyOf = global }
+
+
+{-| Makes a function of the program out of one without a name. What it needs of the place where it is written it gets as its first parameters, so it can stand anywhere. This is _lambda lifting_ (Thomas Johnsson, _Lambda lifting: transforming programs to recursive equations_, 1985). The result has the function with what it captures.
+-}
+lift : Inside -> List (Pattern Node) -> Expression Node Used (Scheme Type) -> State Making Term.Term
+lift inside parameters body =
+    let
+        captures =
+            held inside (needsOf inside body)
+    in
+    do
+        name <- newName inside.owner.copyOf
+        change (\making -> { making | waiting = { name = name, inside = { inside | owner = name }, captures = captures, parameters = parameters, body = body } :: making.waiting })
+        if List.length captures > 255 then
+            stop (placeOf inside (spanOf body)) NotYet "I do not know functions that need more than 255 names from around them yet"
+
+        else
+            succeed ()
+        succeed (Term.Close name (List.map (Tuple.second >> Term.Get) captures))
+
+
+spanOf : Expression Node use about -> Span
+spanOf (Expression { span } _) =
+    span
+
+
 {-| Where a person can do something about this use: here, or where the program asked for the part of the library that we are in.
 -}
 placeOf : Inside -> Span -> Place
 placeOf inside span =
-    if inside.home.package == Project.core then
+    if inside.owner.copyOf.home.package == Project.core then
         inside.place
 
     else
-        { home = inside.home, span = span }
+        { home = inside.owner.copyOf.home, span = span }
 
 
 {-| There will be no program, for this reason.
@@ -199,17 +255,67 @@ chosen { program } name at =
 -- THE TYPES IN A COPY
 
 
-{-| What does not change within a function: its module, the types in the place of the variables, what the names stand for, and how and from where we came here.
+{-| What does not change within a function: its name, the types in the place of the variables, what the names stand for, and how and from where we came here.
 -}
 type alias Inside =
-    { program : Known, home : Home, types : Dict Int Type, locals : Dict Int Meant, line : Line, place : Place }
+    { program : Known, owner : Term.Name, types : Dict Int Type, locals : Dict Int Meant, line : Line, place : Place }
 
 
-{-| A general value of a `let` has a copy for each of the types it is used at, as a definition of the module does.
+{-| What a name within a definition is: something that is held, or a definition of a `let` that has a copy for each of the types it is used at, as one of a module does.
 -}
 type Meant
     = Held Term.Local
-    | General (Definition Local Node Used (Scheme Type))
+    | General Member
+    | Function Member
+
+
+{-| A definition of a `let`, the copy that it is written in, and which of the names that are held there it needs, itself or through others.
+-}
+type alias Member =
+    { owner : Term.Name, definition : Definition Local Node Used (Scheme Type), needs : List Int }
+
+
+{-| The names from around an expression that it needs, of those that are held. Its own names are not known here yet, and are not among them.
+-}
+needsOf : Inside -> Expression Node Used (Scheme Type) -> List Int
+needsOf { locals } body =
+    let
+        behind { name } =
+            case name of
+                Here { number } ->
+                    case Dict.get number locals of
+                        Just (Held _) ->
+                            [ number ]
+
+                        Just (General { needs }) ->
+                            needs
+
+                        Just (Function { needs }) ->
+                            needs
+
+                        Nothing ->
+                            []
+
+                _ ->
+                    []
+    in
+    List.concatMap behind (uses body) |> Set.fromList |> Set.toList |> List.sort
+
+
+{-| What these names are held by here.
+-}
+held : Inside -> List Int -> List ( Int, Term.Local )
+held { locals } numbers =
+    List.filterMap
+        (\number ->
+            case Dict.get number locals of
+                Just (Held local) ->
+                    Just ( number, local )
+
+                _ ->
+                    Nothing
+        )
+        numbers
 
 
 {-| A type of the definition with what its variables are in this copy.
@@ -344,7 +450,7 @@ recordOf inside type_ =
         succeed
             { names = names
             , shape = { tag = 0, parts = layouts }
-            , places = List.map2 Tuple.pair names (List.indexedMap (\i held -> { index = i, layout = held }) layouts) |> Dict.fromList
+            , places = List.map2 Tuple.pair names (List.indexedMap (\i layout_ -> { index = i, layout = layout_ }) layouts) |> Dict.fromList
             }
 
 
@@ -378,5 +484,5 @@ isInteger { constructors } =
 named : Inside -> String -> Type -> State Making Term.Local
 named inside text type_ =
     do
-        held <- layout inside type_
-        fresh text held
+        is <- layout inside type_
+        fresh text is

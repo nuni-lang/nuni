@@ -200,7 +200,7 @@ stages start report =
             }
 
         limits =
-            List.map (Tuple.mapSecond (Meaning.Limits.check report.declared.aliases whole)) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
+            List.map (Tuple.mapSecond Meaning.Limits.check) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
 
         -- The module can have been left out because of another.
         noStart =

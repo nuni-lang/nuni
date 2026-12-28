@@ -47,10 +47,10 @@ type alias Program =
     { functions : List Function, values : List Value, main : Name }
 
 
-{-| `size` is how many numbers it has for its names and joins: they begin with 0.
+{-| `size` is how many numbers it has for its names and joins: they begin with 0. `captures` are what a function needs of the place where it is written, and get their values before the parameters do.
 -}
 type alias Function =
-    { name : Name, size : Int, parameters : List Local, result : Layout, body : Term }
+    { name : Name, size : Int, captures : List Local, parameters : List Local, result : Layout, body : Term }
 
 
 {-| A definition without parameters, which is computed once, before the program starts.
@@ -80,6 +80,8 @@ and others, _Compiling without continuations_, 2017.)
 
 `Switch` goes on with the term of this number, or with the one for all others if there is none. Where that is missing too, the numbers are all there can be.
 
+A function as a value is a `Close`: it holds what the function captures, and `Apply` gives it arguments. If those are too few, that is a function again that waits for the others, and if they are too many, the result is one that takes the rest. `Call` is for a function that is known, with a value for each capture and each parameter.
+
 `Read` is for a value of the whole program. `Make` is for a `Reference`: a constructor that is an `Integer` is a `Whole`. `Part` is only for a value that has this part.
 
 -}
@@ -90,6 +92,8 @@ type Term
     | Get Local
     | Read Name Layout
     | Call Name Layout (List Term)
+    | Close Name (List Term)
+    | Apply Term Layout (List Term)
     | Primitive Primitive (List Term)
     | Make Shape (List Term)
     | Tag Term
@@ -110,6 +114,9 @@ names term =
                 Call name _ _ ->
                     [ name ]
 
+                Close name _ ->
+                    [ name ]
+
                 Read name _ ->
                     [ name ]
 
@@ -126,6 +133,12 @@ within term =
     case term of
         Call _ _ arguments ->
             arguments
+
+        Close _ captured ->
+            captured
+
+        Apply function _ arguments ->
+            function :: arguments
 
         Primitive _ arguments ->
             arguments
@@ -201,6 +214,12 @@ layoutOf term =
             layout
 
         Call _ layout _ ->
+            layout
+
+        Close _ _ ->
+            Reference
+
+        Apply _ layout _ ->
             layout
 
         Primitive primitive _ ->

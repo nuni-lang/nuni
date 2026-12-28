@@ -1,0 +1,611 @@
+module Term.Specialize.Expression exposing (expression, choose, meant, withValues)
+
+{-| What an expression computes, in a copy whose types are all known.
+
+What this relies on: names have their meaning and types fit, every `case` covers its values, and `Meaning.Limits` has refused what cannot be translated yet. Where that has to be so, `impossible` stands.
+
+No function is within another afterwards. One that needs something of the place where it is written gets that as its first parameters (`lift`), and whoever has it as a value holds that together with it. A function that is known and has all its arguments is called at once, and any other by way of its value.
+
+@docs expression, choose, meant, withValues
+
+-}
+
+import Dict
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Layout exposing (Layout(..), Projection(..))
+import Meaning exposing (..)
+import Meaning.Comparison as Comparison exposing (Comparison)
+import Meaning.Type as Type exposing (Type)
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..))
+import Problem exposing (Kind(..))
+import Set
+import Source exposing (Span)
+import State exposing (State, change, each, eachNamed, get, succeed)
+import Term exposing (Term, fresh, freshNumber)
+import Term.Decide as Decide exposing (Row)
+import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, elementOf, isInteger, layoutOf, lift, made, named, needsOf, placeIn, placeOf, recordOf, stop)
+import Term.Specialize.Pattern exposing (bound, wish)
+import Term.Specialize.Record exposing (compareRecords)
+import Term.Specialize.Runtime as Runtime exposing (asksOnly)
+
+
+expression : Inside -> Expression Node Used (Scheme Type) -> State Making Term
+expression inside ((Expression { span, type_ } form) as whole) =
+    case form of
+        -- 1 of another type of numbers is `fromInt 1`.
+        Literal (Whole n) ->
+            do
+                held <- concrete inside type_
+                if Type.applied held == Just ( Global.int, [] ) then
+                    succeed (Term.Whole n)
+
+                else
+                    do
+                        int <- made (Type.Constructor Global.int)
+                        ofProgram inside whole (OfClass Global.num "fromInt") [ held ] [ Term.Whole n ] [ Expression { span = span, type_ = int } form ]
+
+        Literal (Fraction x) ->
+            succeed (Term.Fraction x)
+
+        Literal (Text text) ->
+            succeed (Term.Text text)
+
+        Literal (Character c) ->
+            succeed (Term.Whole (Char.toCode c))
+
+        Use used ->
+            use inside whole used
+
+        Call ((Expression _ (Use used)) as function) arguments ->
+            do
+                given <- each (expression inside) arguments
+                call inside whole function used given arguments
+
+        Call function arguments ->
+            do
+                called <- expression inside function
+                given <- each (expression inside) arguments
+                held <- layoutOf inside whole
+                succeed (Term.Apply called held given)
+
+        Lambda parameters body ->
+            lift inside parameters body
+
+        -- `True` is 1.
+        If condition yes no ->
+            do
+                asked <- expression inside condition
+                whenTrue <- expression inside yes
+                whenFalse <- expression inside no
+                succeed (Term.Switch asked [ ( 1, whenTrue ) ] (Just whenFalse))
+
+        Choose value branches ->
+            do
+                looked <- expression inside value
+                held <- layoutOf inside value
+                asked <- fresh "case" held
+                body <- choose inside (List.map (\( pattern, branch ) -> ( [ ( asked, pattern ) ], branch )) branches)
+                succeed (Term.Let asked looked body)
+
+        Let definitions body ->
+            letIn inside definitions body
+
+        Record fields ->
+            do
+                given <- eachNamed (expression inside) fields
+                assembled inside type_ (List.map (Tuple.mapSecond Computed) given)
+
+        ListOf elements ->
+            do
+                given <- each (expression inside) elements
+                element <- elementOf inside type_
+                succeed (Term.Primitive (MakeList element) given)
+
+        Access value field ->
+            do
+                record <- recordOf inside (typeOf value)
+                looked <- expression inside value
+                succeed (Term.Part (Field record.shape (placeIn record field.name).index) looked)
+
+        -- What is not new is taken from the old one.
+        Update value fields ->
+            do
+                { names, shape } <- recordOf inside type_
+                held <- layoutOf inside value
+                looked <- expression inside value
+                old <- fresh "old" held
+                given <- eachNamed (expression inside) fields
+                let
+                    kept =
+                        List.indexedMap (\i name -> ( name, Kept (Term.Part (Field shape i) (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
+                new <- assembled inside type_ (List.map (Tuple.mapSecond Computed) given ++ kept)
+                succeed (Term.Let old looked new)
+
+        Accessor name ->
+            asFunction inside whole 1 <|
+                \result arguments ->
+                    case arguments of
+                        [ record ] ->
+                            Expression result (Access record { name = name, span = span })
+
+                        _ ->
+                            impossible "it has one parameter"
+
+        Mistake ->
+            impossible "a program with a mistake is not translated"
+
+
+{-| A part of a new record. One that is `Computed` can do something, and one that is `Kept` is only looked up.
+-}
+type Part
+    = Computed Term
+    | Kept Term
+
+
+{-| A record of these parts, which are in any order. They are computed as they come here, and only then put in the order of their names.
+-}
+assembled : Inside -> Type -> List ( String, Part ) -> State Making Term
+assembled inside type_ fields =
+    let
+        hold record ( name, field ) =
+            case field of
+                Computed term ->
+                    do
+                        local <- fresh name (placeIn record name).layout
+                        succeed { name = name, value = Term.Get local, before = Just ( local, term ) }
+
+                Kept term ->
+                    succeed { name = name, value = term, before = Nothing }
+    in
+    do
+        record <- recordOf inside type_
+        if List.isEmpty record.names then
+            succeed (Term.Whole 0)
+
+        else
+            do
+                held <- each (hold record) fields
+                let
+                    parts =
+                        List.sortBy .name held |> List.map .value
+                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Term.Make record.shape parts) (List.filterMap .before held))
+
+
+typeOf : Expression Node use about -> Type
+typeOf (Expression { type_ } _) =
+    type_
+
+
+
+-- NAMES AND CALLS
+
+
+{-| A name that stands by itself. If it is a function, it is one as a value.
+-}
+use : Inside -> Expression Node Used (Scheme Type) -> Used -> State Making Term
+use inside ((Expression note _) as whole) { name, at } =
+    let
+        -- A function of the program that does what a call of this does.
+        called count =
+            asFunction inside whole count (\result arguments -> Expression result (Call whole arguments))
+    in
+    case name of
+        Here { number } ->
+            case Dict.get number inside.locals of
+                Just (Held local) ->
+                    succeed (Term.Get local)
+
+                Just (General member) ->
+                    general inside member at
+
+                Just (Function member) ->
+                    ofLet inside whole member at []
+
+                Nothing ->
+                    impossible "a name within a definition is made before it is used"
+
+        Make { constructor } ->
+            if List.isEmpty constructor.fields then
+                construct inside whole name []
+
+            else
+                called (List.length constructor.fields)
+
+        MakeRecord alias_ ->
+            case fieldsOf alias_ of
+                Just ((_ :: _) as fields) ->
+                    called (List.length fields)
+
+                _ ->
+                    construct inside whole name []
+
+        Kernel kernel ->
+            do
+                type_ <- concrete inside note.type_
+                if arrows type_ == 0 then
+                    runtime inside whole kernel [] []
+
+                else
+                    called (arrows type_)
+
+        _ ->
+            ofProgram inside whole name at [] []
+
+
+{-| A call of a name. `arguments` are those of the program, for their types, and `given` what became of them.
+-}
+call : Inside -> Expression Node Used (Scheme Type) -> Expression Node Used (Scheme Type) -> Used -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
+call inside whole function { name, at } given arguments =
+    let
+        isAll count =
+            count == List.length given
+
+        -- With other than all arguments, it is a value first.
+        unless isRight answer =
+            if isRight then
+                answer ()
+
+            else
+                do
+                    value <- expression inside function
+                    held <- layoutOf inside whole
+                    succeed (Term.Apply value held given)
+    in
+    case name of
+        Here { number } ->
+            case Dict.get number inside.locals of
+                Just (Function member) ->
+                    ofLet inside whole member at given
+
+                _ ->
+                    unless False (\_ -> impossible "it is a value")
+
+        Make { constructor } ->
+            unless (isAll (List.length constructor.fields)) (\_ -> construct inside whole name given)
+
+        MakeRecord alias_ ->
+            unless (isAll (fieldsOf alias_ |> Maybe.map List.length |> Maybe.withDefault 0)) (\_ -> construct inside whole name given)
+
+        Kernel kernel ->
+            do
+                type_ <- concrete inside (typeOf function)
+                unless (isAll (arrows type_)) (\_ -> runtime inside whole kernel given arguments)
+
+        _ ->
+            ofProgram inside whole name at given arguments
+
+
+{-| How many arguments a function of the runtime takes, which is what its type says.
+-}
+arrows : Type -> Int
+arrows type_ =
+    case Type.shape type_ of
+        Type.Function _ to ->
+            1 + arrows to
+
+        _ ->
+            0
+
+
+{-| A constructor with all its parts.
+-}
+construct : Inside -> Expression Node Used (Scheme Type) -> Name -> List Term -> State Making Term
+construct inside whole name given =
+    case name of
+        Make { union, constructor, tag } ->
+            if isInteger union then
+                succeed (Term.Whole tag)
+
+            else
+                succeed (Term.Make { tag = tag, parts = List.map Term.layoutOf given } given)
+
+        MakeRecord alias_ ->
+            assembled inside (typeOf whole) (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)
+
+        _ ->
+            impossible "it is a constructor"
+
+
+{-| A definition of a module or a method, with these arguments.
+-}
+ofProgram : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
+ofProgram inside ((Expression { span } _) as whole) name at given arguments =
+    do
+        { definition, types } <- meant inside name at
+        case ( asksOnly definition, List.length definition.parameters == List.length given ) of
+            ( Just kernel, True ) ->
+                runtime inside whole kernel given arguments
+
+            _ ->
+                do
+                    held <- layoutOf inside whole
+                    reach inside span definition types held given
+
+
+{-| The copy of a definition with these arguments. `held` is how the result is held.
+-}
+reach : Inside -> Span -> Definition Global Node Used (Scheme Type) -> List Type -> Layout -> List Term -> State Making Term
+reach inside span definition types held given =
+    do
+        found <- demand inside span definition types
+        succeed
+            (case ( definition.parameters, given ) of
+                ( [], [] ) ->
+                    Term.Read found held
+
+                ( [], _ ) ->
+                    Term.Apply (Term.Read found Reference) held given
+
+                _ ->
+                    supplied found (List.length definition.parameters) [] held given
+            )
+
+
+{-| A function of a `let` with these arguments.
+-}
+ofLet : Inside -> Expression Node Used (Scheme Type) -> Member -> List Type -> List Term -> State Making Term
+ofLet inside ((Expression { span } _) as whole) member at given =
+    do
+        types <- each (concrete inside) at
+        found <- demandLocal inside span member types
+        held <- layoutOf inside whole
+        let
+            captured number =
+                case Dict.get number inside.locals of
+                    Just (Held local) ->
+                        Term.Get local
+
+                    _ ->
+                        impossible "who can use a function has what it captures"
+        succeed (supplied found (List.length member.definition.parameters) (List.map captured member.needs) held given)
+
+
+{-| A function that takes so many arguments, with what it captures and these arguments. Only if they are all it takes is this a call at once.
+-}
+supplied : Term.Name -> Int -> List Term -> Layout -> List Term -> Term
+supplied name count captured held given =
+    if List.isEmpty given then
+        Term.Close name captured
+
+    else if List.length given == count then
+        Term.Call name held (captured ++ given)
+
+    else
+        Term.Apply (Term.Close name captured) held given
+
+
+{-| Something that can only be called, as a function that takes so many arguments and calls it: `Just` is `\a -> Just a`. `make` gets the note of the result and the arguments.
+-}
+asFunction : Inside -> Expression Node Used (Scheme Type) -> Int -> (Node -> List (Expression Node Used (Scheme Type)) -> Expression Node Used (Scheme Type)) -> State Making Term
+asFunction inside (Expression { span, type_ } _) count make =
+    let
+        split left rest =
+            case ( left, Type.shape rest ) of
+                ( 0, _ ) ->
+                    ( [], rest )
+
+                ( _, Type.Function from to ) ->
+                    let
+                        ( others, result ) =
+                            split (left - 1) to
+                    in
+                    ( from :: others, result )
+
+                _ ->
+                    impossible "it takes as many arguments as its type says"
+    in
+    do
+        found <- concrete inside type_
+        let
+            ( types, result ) =
+                split count found
+
+            -- No name of the program has such a number.
+            locals =
+                List.indexedMap (\i is -> ( { number = -1 - i, name = "a" }, { span = span, type_ = is } )) types
+        lift inside
+            (List.map (\( local, note ) -> Pattern note (Bind local)) locals)
+            (make { span = span, type_ = result } (List.map (\( local, note ) -> Expression note (Use { name = Here local, at = [] })) locals))
+
+
+{-| A general value of a `let` at these types.
+-}
+general : Inside -> Member -> List Type -> State Making Term
+general inside { definition } at =
+    do
+        types <- each (concrete inside) at
+        { values } <- get
+        let
+            number =
+                definition.name.number
+
+            key =
+                List.map Type.number types
+        case List.find (\one -> one.of_ == number && one.at == key) values of
+            Just { local } ->
+                succeed (Term.Get local)
+
+            Nothing ->
+                do
+                    let
+                        here =
+                            { inside | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair definition.about.variables types) }
+                    value <- expression here definition.body
+                    held <- layoutOf here definition.body
+                    local <- fresh definition.name.name held
+                    change (\making -> { making | values = { of_ = number, at = key, local = local, value = value } :: making.values })
+                    succeed (Term.Get local)
+
+
+runtime : Inside -> Expression Node Used (Scheme Type) -> String -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
+runtime inside ((Expression { span } _) as whole) kernel given arguments =
+    do
+        ofArguments <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
+        held <- each (layoutOf inside) (List.take 1 arguments)
+        case ( Runtime.answer kernel (List.head ofArguments |> Maybe.andThen Type.applied |> Maybe.map Tuple.first) (List.head held), given ) of
+            ( Runtime.Does primitive, _ ) ->
+                succeed (Term.Primitive primitive given)
+
+            ( Runtime.Unchanged, value :: _ ) ->
+                succeed value
+
+            ( Runtime.Asks { class, method, is, number }, _ ) ->
+                do
+                    { definition, types } <- meant inside (OfClass class method) (List.take 1 ofArguments)
+                    asked <- reach inside span definition types Integer given
+                    succeed (Term.Primitive (Compare (Numbers Ints) is) [ asked, Term.Whole number ])
+
+            _ ->
+                do
+                    -- Only a program that needs it is refused, and not one whose library has it.
+                    stop (placeOf inside span) NotYet ("This needs `Nuni.Kernel." ++ kernel ++ "` for a type for which I do not know it yet")
+                    succeed (Term.Whole 0)
+
+
+{-| The definition that a name is at these types, and the types for its variables.
+-}
+meant : Inside -> Name -> List Type -> State Making { definition : Definition Global Node Used (Scheme Type), types : List Type }
+meant inside name at =
+    do
+        types <- each (concrete inside) at
+        case ( chosen inside name types, comparisonOf name, types ) of
+            ( Just found, _, _ ) ->
+                succeed found
+
+            ( Nothing, Just comparison, [ record ] ) ->
+                do
+                    definition <- compareRecords comparison record
+                    succeed { definition = definition, types = types }
+
+            _ ->
+                impossible "`Meaning.Infer` has seen that there is an instance"
+
+
+{-| Which of the two comparisons a method is, if it is one.
+-}
+comparisonOf : Name -> Maybe Comparison
+comparisonOf name =
+    case name of
+        OfClass class method ->
+            Comparison.ofClass class |> Maybe.andThen (\one -> if Comparison.methodOf one == method then Just one else Nothing)
+
+        _ ->
+            Nothing
+
+
+
+-- LET
+
+
+{-| The definitions of a `let` one after the other, and then its body.
+
+A general value is computed here once for each type that the rest uses it at, and those are known when the rest is translated. That is right for one that is used in some branch only, as it calls nothing (`Meaning.Infer`). One that nobody uses is computed too, with `_` for its open types: it can name a value of the module, and
+that has to be computed then.
+
+A function has a copy for each type too, and that is a function of the program. So nothing is left of it here.
+
+-}
+letIn : Inside -> List (Definition Local Node Used (Scheme Type)) -> Expression Node Used (Scheme Type) -> State Making Term
+letIn inside definitions result =
+    let
+        with meant_ names =
+            { inside | locals = List.foldl (\name -> Dict.insert name.number meant_) inside.locals names }
+
+        computed here { name, body } =
+            do
+                value <- expression here body
+                held <- layoutOf here body
+                local <- fresh name.name held
+                succeed ( local, value )
+    in
+    case definitions of
+        [ ({ name, about, parameters, body } as definition) ] ->
+            if not (List.isEmpty parameters) then
+                expression (withFunctions inside definitions) result
+
+            else if List.isEmpty about.variables then
+                do
+                    ( local, value ) <- computed inside definition
+                    rest <- expression (with (Held local) [ name ]) result
+                    succeed (Term.Let local value rest)
+
+            else
+                do
+                    rest <- expression (with (General { owner = inside.owner, definition = definition, needs = needsOf inside body }) [ name ]) result
+                    { values } <- get
+                    let
+                        ( own, further ) =
+                            List.partition (\one -> one.of_ == name.number) values
+                    change (\making -> { making | values = further })
+                    if List.isEmpty own then
+                        do
+                            nothing <- made Type.Unasked
+                            ( local, value ) <- computed { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables } definition
+                            succeed (Term.Let local value rest)
+
+                    else
+                        succeed (withValues own rest)
+
+        -- They need each other, so they are functions.
+        _ ->
+            expression (withFunctions inside definitions) result
+
+
+{-| Knows these functions of a `let`, which can need each other. Each captures what all of them need, and so any can call any other.
+-}
+withFunctions : Inside -> List (Definition Local Node Used (Scheme Type)) -> Inside
+withFunctions inside definitions =
+    let
+        needs =
+            List.concatMap (.body >> needsOf inside) definitions |> Set.fromList |> Set.toList |> List.sort
+
+        add definition =
+            Dict.insert definition.name.number (Function { owner = inside.owner, definition = definition, needs = needs })
+    in
+    { inside | locals = List.foldl add inside.locals definitions }
+
+
+{-| Computes these values first. The last one that was found comes first in the list, and can need those after it.
+-}
+withValues : List Copied -> Term -> Term
+withValues values term =
+    List.foldl (\one -> Term.Let one.local one.value) term values
+
+
+
+-- PATTERNS
+
+
+{-| The first of these branches whose patterns all match. Each branch is a `Join`, whose parameters are the names in its patterns.
+-}
+choose : Inside -> List ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making Term
+choose inside branches =
+    do
+        prepared <- each (prepare inside) branches
+        tree <- Decide.decide (List.map .row prepared)
+        case tree of
+            Just questions ->
+                succeed (List.foldl (\one rest -> Term.Join one.row.branch one.parameters one.body rest) questions prepared)
+
+            Nothing ->
+                impossible "a `case` has a branch"
+
+
+{-| A branch as a row, its parameters, and its body.
+-}
+prepare : Inside -> ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making { row : Row, parameters : List Term.Local, body : Term }
+prepare inside ( wanted, body ) =
+    let
+        names =
+            List.concatMap (Tuple.second >> bound) wanted
+    in
+    do
+        branch <- freshNumber
+        wishes <- each (\( value, pattern ) -> wish inside pattern |> State.map (Tuple.pair value)) wanted
+        parameters <- each (\( local, type_ ) -> named inside local.name type_) names
+        let
+            locals =
+                List.foldl (\( ( local, _ ), parameter ) -> Dict.insert local.number (Held parameter)) inside.locals (List.map2 Tuple.pair names parameters)
+        term <- expression { inside | locals = locals } body
+        succeed { row = Decide.row branch (List.map (\( local, _ ) -> local.number) names) wishes, parameters = parameters, body = term }

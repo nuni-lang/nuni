@@ -15,17 +15,18 @@ import Impossible exposing (impossible)
 import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Row as Row
-import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, Part, behind, bind, known, last, levelOf, lower, opened, partOf, restrict, row, sortOf, unknown, within)
+import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, Part, behind, bind, known, last, levelOf, lower, opened, partOf, restrict, row, sortOf, unknown, leaves, levelOfVariable)
 import Set
 import State exposing (change, each, get, succeed)
 
 
-{-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end.
+{-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end. `Escapes` is for a variable that would be known outside of the definition whose annotation has it: in `f y = let g : a -> a; g x = y in …`, the type of `y` cannot be `a`.
 -}
 type Match
     = Fits
     | Differs
     | Endless
+    | Escapes
 
 
 {-| Learns what has to be so for the two to be the same type.
@@ -358,7 +359,8 @@ learn : Int -> Type -> Learning Match
 learn i type_ =
     do
         level <- levelOf i
-        unknowns <- within [ type_ ]
+        { unknowns, variables } <- leaves [ type_ ]
+        levels <- each levelOfVariable variables
         sort <- sortOf i
         isRight <- canBe sort type_
         if List.member i unknowns then
@@ -366,6 +368,9 @@ learn i type_ =
 
         else if not isRight then
             succeed Differs
+
+        else if List.any (\deep -> deep > level) levels then
+            succeed Escapes
 
         else
             do

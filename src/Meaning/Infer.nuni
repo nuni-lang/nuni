@@ -39,10 +39,10 @@ import Set
 import State exposing (each, eachNamed, get, succeed)
 
 
-{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `given` is what the definitions around say of their variables. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
+{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `variables` are those that the annotations around have, and `given` is what these say of them. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
 -}
 type alias Scope =
-    { tops : Dict Global Scheme, methods : Dict Global Scheme, locals : Dict Int Scheme, given : Given }
+    { tops : Dict Global Scheme, methods : Dict Global Scheme, locals : Dict Int Scheme, given : Given, variables : Dict String Type }
 
 
 {-| A definition whose names have their meaning, and whose types are to be found.
@@ -73,7 +73,7 @@ infer before { unions, aliases, classes, instances, groups } =
             Dict.union (Dict.fromList methods) (Dict.map (\_ scheme -> openScheme scheme) before.schemes)
 
         all =
-            List.foldl next { scope = { tops = tops, methods = tops, locals = Dict.empty, given = Set.empty }, types = start.types, problems = [], groups = [] } groups
+            List.foldl next { scope = { tops = tops, methods = tops, locals = Dict.empty, given = Set.empty, variables = Dict.empty }, types = start.types, problems = [], groups = [] } groups
 
         ( ofMethods, checked ) =
             State.run (Unknown.start { before | types = all.types } all.problems)
@@ -99,7 +99,7 @@ methodSchemes classes =
         |> each
             (\( class, method ) ->
                 do
-                    scheme <- Given.promise (Class.signature class method)
+                    { scheme } <- Given.promise Dict.empty (Class.signature class method)
                     -- Each group has unknowns of its own, so there can be none in what all of them see.
                     type_ <- Unknown.settle scheme.type_
                     succeed ( Class.valueOf class.name method.name, { scheme | type_ = Settled type_ } )
@@ -112,12 +112,12 @@ instanceAbove : Instance -> Learning ()
 instanceAbove { class, head, span, context } =
     do
         { declared } <- get
-        promised <- Given.promise { variables = variablesOf head, context = context, type_ = head }
+        { scheme } <- Given.promise Dict.empty { variables = variablesOf head, context = context, type_ = head }
         _ <-
             each
                 (\above ->
                     do
-                        left <- Needs.look (Needs.given declared promised.context) { span = span, class = above.class, type_ = promised.type_ }
+                        left <- Needs.look (Needs.given declared scheme.context) { span = span, class = above.class, type_ = scheme.type_ }
                         if List.isEmpty left then
                             succeed ()
 
@@ -166,11 +166,11 @@ expression scope expected (Expression span form) =
         --  f : a -> b    x : a
         -- ─────────────────────
         --  f x : b
-        Call function arguments ->
+        Call called_ arguments ->
             do
                 whole <- unknown
-                called <- expression scope whole function
-                ( given, result ) <- apply scope (spanOf function) whole arguments
+                called <- expression scope whole called_
+                ( given, result ) <- apply scope (spanOf called_) whole arguments
                 expect span expected result
                 found (Call called given)
 
@@ -223,6 +223,14 @@ expression scope expected (Expression span form) =
                 values <- each (expression scope element) elements
                 found (ListOf values)
 
+        --  p : a  gives  e : b
+        -- ─────────────────────
+        --  \p -> e : a -> b
+        Lambda parameters body ->
+            do
+                ( taken, result ) <- function scope span expected parameters body
+                found (Lambda taken result)
+
         --  .x : { r | x : t } -> t
         Accessor field ->
             do
@@ -273,16 +281,16 @@ having fields =
 {-| Takes the arguments one at a time, as a function does: this one has the type of the next parameter, and what is left is a function for the others. The result is what is left at the end.
 -}
 apply : Scope -> Span -> Type -> List (Expression Span Name (Maybe Signature)) -> Learning ( List Open.Expression, Type )
-apply scope span function arguments =
+apply scope span type_ arguments =
     case arguments of
         [] ->
-            succeed ( [], function )
+            succeed ( [], type_ )
 
         first :: others ->
             do
                 parameter <- unknown
                 rest <- unknown
-                expect span (Unknown.function [ parameter ] rest) function
+                expect span (Unknown.function [ parameter ] rest) type_
                 given <- expression scope parameter first
                 ( after, result ) <- apply scope span rest others
                 succeed ( given :: after, result )
@@ -351,6 +359,20 @@ expect span expected type_ =
                     wanted <- describe expected
                     is <- describe type_
                     tell TypeMismatch span ("This is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
+                    poison expected
+
+            Escapes ->
+                do
+                    wanted <- describe expected
+                    is <- describe type_
+                    let
+                        variable =
+                            if is == "_" then
+                                wanted
+
+                            else
+                                is
+                    tell TypeMismatch span ("The type of this is known outside of the definition too, so it cannot be `" ++ variable ++ "`, which the annotation says is any type")
                     poison expected
 
             Endless ->
@@ -453,15 +475,42 @@ itself.
 group : Place name -> Scope -> List (Untyped name) -> Learning ( List (Open.Definition name), Scope )
 group place scope definitions =
     do
-        promised <-
-            each (\( member, signature ) -> Given.promise signature |> State.map (\scheme -> { member = member, scheme = scheme }))
-                (List.filterMap (\member -> Maybe.map (Tuple.pair member) member.about) definitions)
+        promised <- each (\( member, signature ) -> promise place scope member signature) (List.filterMap (\member -> Maybe.map (Tuple.pair member) member.about) definitions)
         let
             withPromised =
                 List.foldl (\{ member, scheme } -> place.add member.name scheme) scope promised
         ( found, after ) <- inOrder place withPromised (place.groups (List.filter (\member -> member.about == Nothing) definitions))
-        checked <- each (\{ member, scheme } -> against scheme (place.add member.name (one scheme.type_) after) member) promised
+        checked <- each (\{ member, scheme, named } -> against scheme (place.add member.name (one scheme.type_) { after | variables = named }) member) promised
         succeed ( found ++ checked, after )
+
+
+{-| What an annotation says of its definition, and what its variables are there. A value of a `let` is computed once, so its annotation cannot say more than what would be found without it.
+-}
+promise : Place name -> Scope -> Untyped name -> Signature -> Learning { member : Untyped name, scheme : Scheme, named : Dict String Type }
+promise place scope member signature =
+    let
+        (Annotation span _) =
+            signature.type_
+
+        isMore =
+            case place.generality member of
+                OfAllTypes ->
+                    False
+
+                WithoutContext ->
+                    not (List.isEmpty signature.context)
+
+                OfOneType ->
+                    not (List.isEmpty signature.variables)
+    in
+    do
+        { scheme, named } <- Given.promise scope.variables signature
+        if isMore then
+            tell AmbiguousType span ("This is computed once, so it has one type, and this says that it has any. It could be a function")
+
+        else
+            succeed ()
+        succeed { member = member, scheme = scheme, named = named }
 
 
 {-| These groups one after the other, as each can use those before it.
@@ -563,27 +612,41 @@ general generality members types waiting =
                 succeed { variables = variables, context = List.map (\{ class, type_ } -> { class = class, type_ = type_ }) ofThese }
 
 
---  p : a  gives  e : b
--- ─────────────────────
---  \p -> e : a -> b
-
-
 definition : Scope -> Type -> Untyped name -> Learning (Open.Definition name)
-definition scope expected member =
+definition scope expected { name, span, parameters, body } =
     do
-        types <- each (\_ -> unknown) member.parameters
+        ( taken, result ) <- function scope span expected parameters body
+        succeed { name = name, span = span, about = one expected, parameters = taken, body = result }
+
+
+{-| Parameters and what is made of them, which have this type together. If there are none, it is the type of the body.
+-}
+function : Scope -> Span -> Type -> List (Pattern Span) -> Expression Span Name (Maybe Signature) -> Learning ( List Open.Pattern, Open.Expression )
+function scope span expected parameters body =
+    do
+        types <- each (\_ -> unknown) parameters
         result <- unknown
-        expect member.span expected (Unknown.function types result)
-        parameters <- each (\( type_, parameter ) -> pattern type_ parameter) (List.map2 Tuple.pair types member.parameters)
-        body <- expression (addBound parameters scope) result member.body
-        succeed { name = member.name, span = member.span, about = one expected, parameters = parameters, body = body }
+        expect span expected (Unknown.function types result)
+        taken <- each (\( type_, parameter ) -> pattern type_ parameter) (List.map2 Tuple.pair types parameters)
+        found <- expression (addBound taken scope) result body
+        succeed ( taken, found )
 
 
-{-| `Meaning.Resolve` has put those of a `let` in order already.
+{-| `Meaning.Resolve` has put those of a `let` in order already. But some may need each other only through one that has an annotation, as in a module.
 -}
 ofLet : Place Local
 ofLet =
-    { generality = generalityOf, add = \local -> addLocal local.number, groups = List.singleton }
+    { generality = generalityOf, add = \local -> addLocal local.number, groups = Graph.groups (.name >> .number) (.body >> uses >> List.filterMap numberOf) >> List.map Graph.members }
+
+
+numberOf : Name -> Maybe Int
+numberOf name =
+    case name of
+        Here { number } ->
+            Just number
+
+        _ ->
+            Nothing
 
 
 ofModule : Place Global
@@ -630,6 +693,9 @@ callsNothing (Expression _ form) =
             List.all callsNothing elements
 
         Accessor _ ->
+            True
+
+        Lambda _ _ ->
             True
 
         _ ->

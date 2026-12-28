@@ -332,10 +332,10 @@ wordAt { from } word =
     { from = from, to = from + String.length word }
 
 
-{-| The type above a definition, if there is one, and it has as many parameters as the definition.
+{-| The type above a definition, if there is one, and it has as many parameters as the definition. These variables are those of annotations around it.
 -}
-annotated : Known -> Syntax.Definition -> State Naming (Maybe Signature)
-annotated known written =
+annotated : Known -> List String -> Syntax.Definition -> State Naming (Maybe Signature)
+annotated known around written =
     case written.annotation of
         Nothing ->
             succeed Nothing
@@ -346,7 +346,7 @@ annotated known written =
                 isLongEnough <- longEnough known written.equation found
                 succeed
                     (if isLongEnough then
-                        Just found
+                        Just { found | variables = List.filter (\name -> not (List.member name around)) found.variables }
 
                      else
                         Nothing

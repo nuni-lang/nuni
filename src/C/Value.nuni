@@ -1,12 +1,12 @@
-module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, assign)
+module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, assign, fill, field, asWord, ofWord, ofWords)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, variable, typeOf, reference, atom, integer, assign
+@docs Texts, global, variable, typeOf, reference, atom, integer, assign, fill, field, asWord, ofWord, ofWords
 
 -}
 
-import Block exposing (Atom(..), Operation(..))
+import Block exposing (Atom(..), Operation(..), layoutOf)
 import Dict exposing (Dict)
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..), Projection(..), Shape, arranged)
@@ -24,7 +24,7 @@ type alias Texts =
     Dict String Int
 
 
-{-| `f` is for functions, `g` for the values of the program, and `m` for the functions that make those.
+{-| `f` is for functions, `g` for the values of the program, and `m` for the functions that make those. `C.Closure` has more.
 -}
 global : Char -> Name -> String
 global kind { number, copyOf } =
@@ -159,9 +159,12 @@ fraction x =
 
 {-| The lines that do an operation and give its result this name.
 -}
-assign : Texts -> String -> Operation -> List String
-assign texts name operation =
+assign : Texts -> Local -> Operation -> List String
+assign texts local operation =
     let
+        name =
+            variable local
+
         is value =
             [ name ++ " = " ++ value ++ ";" ]
     in
@@ -171,6 +174,25 @@ assign texts name operation =
 
         Call function arguments ->
             is (global 'f' function ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")")
+
+        -- A function that captures nothing is there from the start.
+        Close function [] ->
+            is ("(nuni_w)&" ++ global 'c' function)
+
+        Close function captured ->
+            let
+                { places, counted, width } =
+                    arranged (List.map layoutOf captured)
+            in
+            (name ++ " = nuni_closure(&" ++ global 'i' function ++ ", " ++ String.fromInt counted ++ ", " ++ String.fromInt width ++ ");")
+                :: List.concat (List.map2 (\at one -> fill texts (\place -> field name (place + 1)) at (layoutOf one) one) places captured)
+
+        Apply function arguments ->
+            let
+                given =
+                    List.map (\one -> asWord (layoutOf one) (atom texts one)) arguments
+            in
+            [ "{ nuni_w args[] = { " ++ String.join ", " given ++ " }; " ++ name ++ " = " ++ ofWord local.layout ("nuni_apply(" ++ String.join ", " [ atom texts function, String.fromInt (List.length given), "args" ] ++ ")") ++ "; }" ]
 
         Primitive (MakeList _) [] ->
             is "NUNI_NO_LIST"
@@ -196,6 +218,30 @@ assign texts name operation =
 
         Make shape parts ->
             object texts name shape parts
+
+
+{-| A value as the one word that a function gets or gives if nobody knows which function it is. Then a list is in an object of its own (`C.Closure`).
+-}
+asWord : Layout -> String -> String
+asWord layout name =
+    case layout of
+        Slice ->
+            "nu_boxed(" ++ name ++ ")"
+
+        _ ->
+            wordsOf layout name |> String.concat
+
+
+{-| The value that such a word is.
+-}
+ofWord : Layout -> String -> String
+ofWord layout word =
+    case layout of
+        Slice ->
+            "nu_unboxed(" ++ word ++ ")"
+
+        _ ->
+            ofWords layout [ word ]
 
 
 part : Projection -> String -> String

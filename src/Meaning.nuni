@@ -4,7 +4,7 @@ module Meaning exposing
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
     , variablesOf, replace, constructorsOf
-    , walkDefinition, Steps, uses, needs
+    , walkDefinition, Steps, within, uses, needs, needsAtOnce
     )
 
 {-| The second language: what a program means.
@@ -43,7 +43,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Walking through a tree
 
-@docs walkDefinition, Steps, uses, needs
+@docs walkDefinition, Steps, within, uses, needs, needsAtOnce
 
 -}
 
@@ -236,6 +236,8 @@ type alias Constructed =
 
 
 {-| The type of a definition as it is written, and what has to be so for the types in the place of its variables: `Describe a => a -> String`.
+
+In a `let`, a variable of an annotation further out is that same variable, and is not among these.
 -}
 type alias Signature =
     { variables : List String, context : List Constraint, type_ : Annotation }
@@ -270,7 +272,7 @@ type Expression note use about
     = Expression note (Form note use about)
 
 
-{-| The fields of a `Record` are in the order in which they are written, as they are computed in that order. `Accessor` is `.name`, and `Update` is `{ point | x = 1 }`.
+{-| The fields of a `Record` are in the order in which they are written, as they are computed in that order. `Lambda` is `\x y -> x`, `Accessor` is `.name`, and `Update` is `{ point | x = 1 }`.
 
 `Let` has one group of definitions, and the next group is a `Let` within it.
 
@@ -285,6 +287,7 @@ type Form note use about
     | Let (List (Definition Local note use about)) (Expression note use about)
     | Record (List ( String, Expression note use about ))
     | ListOf (List (Expression note use about))
+    | Lambda (List (Pattern note)) (Expression note use about)
     | Accessor String
     | Access (Expression note use about) Field
     | Update (Expression note use about) (List ( String, Expression note use about ))
@@ -460,6 +463,12 @@ walk steps (Expression a form) =
                 ListOf elements ->
                     each again elements |> State.map ListOf
 
+                Lambda parameters body ->
+                    do
+                        newParameters <- each (walkPattern steps.note) parameters
+                        newBody <- again body
+                        succeed (Lambda newParameters newBody)
+
                 Accessor field ->
                     succeed (Accessor field)
 
@@ -502,21 +511,79 @@ uses body =
     State.run [] (walk { note = succeed, use = \use -> State.change ((::) use), about = succeed } body) |> Tuple.second |> List.reverse
 
 
+{-| The expressions that this one is made of, in the order they are written.
+-}
+within : Expression note use about -> List (Expression note use about)
+within (Expression _ form) =
+    case form of
+        Call function arguments ->
+            function :: arguments
+
+        If condition yes no ->
+            [ condition, yes, no ]
+
+        Choose value branches ->
+            value :: List.map Tuple.second branches
+
+        Let definitions body ->
+            List.map .body definitions ++ [ body ]
+
+        Record fields ->
+            List.map Tuple.second fields
+
+        ListOf elements ->
+            elements
+
+        Lambda _ body ->
+            [ body ]
+
+        Access value _ ->
+            [ value ]
+
+        Update value fields ->
+            value :: List.map Tuple.second fields
+
+        _ ->
+            []
+
+
 {-| The definitions of modules that this one names, in the order it is written.
 -}
 needs : (use -> Name) -> Definition name note use about -> List Global
 needs nameOf { body } =
-    uses body
-        |> List.map nameOf
-        |> List.filterMap
-            (\name ->
-                case name of
-                    Top global ->
-                        Just global
+    uses body |> List.filterMap (nameOf >> ofModule)
 
-                    _ ->
-                        Nothing
-            )
+
+{-| Those that this one needs as soon as it is computed. What a function in it names is needed only when somebody calls that.
+-}
+needsAtOnce : (use -> Name) -> Definition name note use about -> List Global
+needsAtOnce nameOf { body } =
+    let
+        again ((Expression _ form) as whole) =
+            case form of
+                Use one ->
+                    [ nameOf one ]
+
+                Lambda _ _ ->
+                    []
+
+                Let definitions result ->
+                    List.concatMap again (List.map .body (List.filter (.parameters >> List.isEmpty) definitions) ++ [ result ])
+
+                _ ->
+                    List.concatMap again (within whole)
+    in
+    again body |> List.filterMap ofModule
+
+
+ofModule : Name -> Maybe Global
+ofModule name =
+    case name of
+        Top global ->
+            Just global
+
+        _ ->
+            Nothing
 
 
 {-| -}

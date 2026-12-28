@@ -39,7 +39,7 @@ import Term exposing (Local)
 -}
 count : Program Step -> Program Counted
 count { functions, values, main } =
-    { functions = List.map (\{ name, result, blocks } -> { name = name, result = result, blocks = counted blocks }) functions
+    { functions = List.map (\one -> { name = one.name, captures = one.captures, result = one.result, blocks = counted one.blocks }) functions
     , values = List.map (\{ name, layout, blocks } -> { name = name, layout = layout, blocks = counted blocks }) values
     , main = main
     }

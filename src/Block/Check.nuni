@@ -123,6 +123,12 @@ step counted books =
                 Call _ arguments ->
                     all take arguments books |> Result.map (hold local)
 
+                Close _ captured ->
+                    all take captured books |> Result.map (hold local)
+
+                Apply called_ arguments ->
+                    all take (called_ :: arguments) books |> Result.map (hold local)
+
                 Make _ parts ->
                     all take parts books |> Result.map (hold local)
 

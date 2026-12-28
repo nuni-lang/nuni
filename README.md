@@ -28,7 +28,7 @@ Each arrow is a function: here is the input, and here is the output. Only `Main`
 
 A thin slice through everything: from a file to a program that runs.
 
-It knows programs of many modules, also from packages, with all that `import` and `exposing` can say. In them it knows functions, numbers, texts, characters, types with constructors and aliases, tuples, records, lists, `if`, `case`, `let` for values, operators, type annotations, and definitions that work for every type.
+It knows programs of many modules, also from packages, with all that `import` and `exposing` can say. In them it knows functions, also as values, without a name and within others, numbers, texts, characters, types with constructors and aliases, tuples, records, lists, `if`, `case`, `let`, operators, type annotations, and definitions that work for every type.
 
 Of the first part, from the text to `Syntax`, it knows everything: it reads the whole language, and lays out any file.
 
@@ -36,7 +36,7 @@ Of a whole project it knows which modules and packages there are, which one each
 
 Type classes it knows as well: classes with others above them, instances, what a definition needs, `deriving`, and numbers of any type.
 
-Of the library it reads a small part, which is written in `Meaning.Library` in nuni: a part of `Basics`, `Maybe`, `Result`, and `String.fromInt` and `fromFloat`. The rest is not known yet, and it says so, nor are functions as values, `let` functions and `do`. It has no optimizations.
+Of the library it reads a small part, which is written in `Meaning.Library` in nuni: a part of `Basics`, `List`, `Maybe`, `Result`, and `String.fromInt` and `fromFloat`. The rest is not known yet, and it says so, nor are `as`, patterns in a `let` and `do`. It has no optimizations.
 
 ## Using it
 

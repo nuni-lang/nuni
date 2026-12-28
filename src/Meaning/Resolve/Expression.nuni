@@ -10,16 +10,17 @@ Some of the language ends here, as it is only another way to write something: `a
 -}
 
 import Dict
-import Global exposing (Global)
+import Global
 import Graph exposing (Group(..))
 import Impossible exposing (impossible)
 import Meaning exposing (..)
-import Meaning.Operator as Operator exposing (Operator, Tree(..))
+import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
 import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, once, qualified, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, bound, enter)
+import Meaning.Resolve.Type exposing (annotated)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
 import State exposing (State, each, eachNamed, succeed)
@@ -37,18 +38,27 @@ type alias Named =
 -- DEFINITIONS
 
 
-{-| `f p = e`, where `e` can use what `p` names.
+{-| `f p = e`, where `e` can use what `p` names, and its annotations the variables of that of `f`.
 -}
-definition : Scope -> Global -> Maybe Signature -> Syntax.Equation -> State Naming (Definition Global Span Name (Maybe Signature))
-definition scope global about { name, parameters, body } =
+definition : Scope -> name -> Maybe Signature -> Syntax.Equation -> State Naming (Definition name Span Name (Maybe Signature))
+definition scope new about { name, parameters, body } =
+    do
+        ( taken, found ) <- function { scope | variables = (Maybe.map .variables about |> Maybe.withDefault []) ++ scope.variables } parameters body
+        succeed { name = new, span = name.span, about = about, parameters = taken, body = found }
+
+
+{-| Parameters, and what is made of them.
+-}
+function : Scope -> List Syntax.Pattern -> Syntax.Expression -> State Naming ( List (Pattern Span), Named )
+function scope parameters body =
     do
         taken <- each (pattern scope) parameters
         inside <- enter scope (List.concatMap bound taken)
         found <- expression inside body
-        succeed { name = global, span = name.span, about = about, parameters = taken, body = found }
+        succeed ( taken, found )
 
 
-{-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order.
+{-| The definitions of a `let` are computed in the order they are written, but one that another needs comes right before it. So they become one `Let` in another, in that order. Functions that need each other are one `Let` together, but no value can need itself.
 -}
 local : Scope -> Span -> List Syntax.Definition -> Syntax.Expression -> State Naming Named
 local scope span definitions body =
@@ -58,39 +68,37 @@ local scope span definitions body =
                 made <- fresh equation.name.text
                 succeed ( equation.name.span, made )
 
-        value inside ( ( place, made ), written ) =
+        one inside ( ( _, made ), written ) =
             do
-                found <-
-                    if List.isEmpty written.equation.parameters && written.annotation == Nothing then
-                        expression inside written.equation.body
+                about <- annotated scope.types scope.variables written
+                definition inside made about written.equation
 
-                    else
-                        do
-                            tell NotYet place "I do not know functions and types in a `let` yet"
-                            succeed (Expression place Mistake)
-                succeed { name = made, span = place, about = Nothing, parameters = [], body = found }
+        cyclic members =
+            case List.filter (.parameters >> List.isEmpty) members of
+                value :: _ ->
+                    tell CyclicValue value.span ("`" ++ value.name.name ++ "` needs itself before it can be computed")
 
-        wrap found inner =
-            case found of
                 [] ->
-                    succeed inner
+                    succeed ()
 
-                (Single one) :: rest ->
-                    do
-                        after <- wrap rest inner
-                        succeed (Expression span (Let [ one ] after))
+        check group =
+            case group of
+                Cycle members ->
+                    cyclic members
 
-                (Cycle several) :: rest ->
-                    do
-                        _ <- each (\one -> tell CyclicValue one.span ("`" ++ one.name.name ++ "` needs itself before it can be computed")) (List.take 1 several)
-                        wrap rest inner
+                Single _ ->
+                    succeed ()
     in
     do
         made <- each new definitions
         inside <- enter scope made
-        values <- each (value inside) (List.map2 Tuple.pair made definitions)
+        found <- each (one inside) (List.map2 Tuple.pair made definitions)
         inner <- expression inside body
-        wrap (Graph.groups (\one -> one.name.number) locals values) inner
+        let
+            groups =
+                Graph.groups (.name >> .number) locals found
+        _ <- each check groups
+        succeed (List.foldr (\group rest -> Expression span (Let (Graph.members group) rest)) inner groups)
 
 
 defined : Syntax.Binding -> Maybe Syntax.Definition
@@ -165,9 +173,22 @@ expression scope (Syntax.Expression span form) =
                 meaning <- variable scope span home name
                 make meaning
 
-        Syntax.Call function arguments ->
+        -- `(&&) a b` leaves out `b` as `a && b` does. Given to a function, `(&&)` is one like any other.
+        Syntax.Call (Syntax.Expression place (Syntax.OperatorName text)) [ first, second ] ->
             do
-                called <- again function
+                known <- operator scope { span = place, text = text }
+                left <- again first
+                right <- again second
+                case known of
+                    Just { effect } ->
+                        make (apply effect place left right)
+
+                    Nothing ->
+                        make Mistake
+
+        Syntax.Call called_ arguments ->
+            do
+                called <- again called_
                 given <- each again arguments
                 case ( called, given ) of
                     -- `.x point` is `point.x`.
@@ -228,8 +249,10 @@ expression scope (Syntax.Expression span form) =
         Syntax.Character c ->
             make (Literal (Character c))
 
-        Syntax.OperatorName _ ->
-            notYet "operators as functions"
+        Syntax.OperatorName text ->
+            do
+                known <- operator scope { span = span, text = text }
+                make (Maybe.map (.effect >> functionOf >> Use) known |> Maybe.withDefault Mistake)
 
         Syntax.Accessor { text } ->
             make (Accessor text)
@@ -242,8 +265,10 @@ expression scope (Syntax.Expression span form) =
         Syntax.Do _ _ ->
             notYet "`do`"
 
-        Syntax.Lambda _ _ ->
-            notYet "functions without a name"
+        Syntax.Lambda parameters body ->
+            do
+                ( taken, found ) <- function scope parameters body
+                make (Lambda taken found)
 
         Syntax.Unit ->
             together []
@@ -361,23 +386,8 @@ operators scope span first others =
         find ( name, operand ) =
             do
                 found <- expression scope operand
-                case meaning Dict.empty scope.imported.operators Nothing name.text of
-                    Means operator ->
-                        succeed (Just ( ( name, operator ), found ))
-
-                    Ambiguous homes ->
-                        do
-                            tell AmbiguousName name.span (ambiguous Nothing name.text homes)
-                            succeed Nothing
-
-                    Unknown ->
-                        do
-                            if unknown UnknownOperator scope.imported Nothing name.text == NotYet then
-                                tell NotYet name.span ("I do not know the operator `" ++ name.text ++ "` yet")
-
-                            else
-                                tell UnknownOperator name.span ("There is no operator `" ++ name.text ++ "`")
-                            succeed Nothing
+                known <- operator scope name
+                succeed (Maybe.map (\one -> ( ( name, one ), found )) known)
     in
     do
         start <- expression scope first
@@ -400,6 +410,63 @@ operators scope span first others =
                     succeed (combined (Operator.tree (Tuple.second >> .strength) start row))
 
 
+{-| What an operator means.
+-}
+operator : Scope -> Syntax.Name -> State Naming (Maybe Operator)
+operator scope { span, text } =
+    case meaning Dict.empty scope.imported.operators Nothing text of
+        Means known ->
+            succeed (Just known)
+
+        Ambiguous homes ->
+            do
+                tell AmbiguousName span (ambiguous Nothing text homes)
+                succeed Nothing
+
+        Unknown ->
+            do
+                if unknown UnknownOperator scope.imported Nothing text == NotYet then
+                    tell NotYet span ("I do not know the operator `" ++ text ++ "` yet")
+
+                else
+                    tell UnknownOperator span ("There is no operator `" ++ text ++ "`")
+                succeed Nothing
+
+
+{-| An operator between its operands. Its name is at this place.
+-}
+apply : Effect -> Span -> Named -> Named -> Form Span Name (Maybe Signature)
+apply effect place left right =
+    let
+        use meaning_ =
+            Expression place (Use meaning_)
+    in
+    case effect of
+        Operator.And ->
+            If left right (use (Make (boolean False)))
+
+        Operator.Or ->
+            If left (use (Make (boolean True))) right
+
+        Operator.Function _ ->
+            Call (use (functionOf effect)) [ left, right ]
+
+
+{-| An operator as a function, which gets both operands computed.
+-}
+functionOf : Effect -> Name
+functionOf effect =
+    case effect of
+        Operator.Function name ->
+            name
+
+        Operator.And ->
+            Top Global.and
+
+        Operator.Or ->
+            Top Global.or
+
+
 combined : Tree ( Syntax.Name, Operator ) Named -> Named
 combined tree =
     case tree of
@@ -413,24 +480,8 @@ combined tree =
 
                 right =
                     combined second
-
-                span =
-                    Source.around (spanOf left) (spanOf right)
-
-                use meaning =
-                    Expression name.span (Use meaning)
             in
-            Expression span
-                (case effect of
-                    Operator.Function function ->
-                        Call (use function) [ left, right ]
-
-                    Operator.And ->
-                        If left right (use (Make (boolean False)))
-
-                    Operator.Or ->
-                        If left (use (Make (boolean True))) right
-                )
+            Expression (Source.around (spanOf left) (spanOf right)) (apply effect name.span left right)
 
 
 spanOf : Expression Span use about -> Span

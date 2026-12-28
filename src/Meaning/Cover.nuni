@@ -39,34 +39,23 @@ parameter ((Pattern { span } _) as pattern) =
 
 
 expression : Expression { note | span : Span } use about -> List Problem
-expression (Expression { span } form) =
-    case form of
-        Call function arguments ->
-            List.concatMap expression (function :: arguments)
+expression ((Expression { span } form) as whole) =
+    let
+        own =
+            case form of
+                Choose _ branches ->
+                    choice span (List.map Tuple.first branches)
 
-        If condition yes no ->
-            List.concatMap expression [ condition, yes, no ]
+                Let definitions _ ->
+                    List.concatMap .parameters definitions |> List.filterMap parameter
 
-        Choose value branches ->
-            choice span (List.map Tuple.first branches) ++ expression value ++ List.concatMap (Tuple.second >> expression) branches
+                Lambda parameters _ ->
+                    List.filterMap parameter parameters
 
-        Let definitions body ->
-            List.concatMap (.body >> expression) definitions ++ expression body
-
-        Record fields ->
-            List.concatMap (Tuple.second >> expression) fields
-
-        ListOf elements ->
-            List.concatMap expression elements
-
-        Access value _ ->
-            expression value
-
-        Update value fields ->
-            List.concatMap expression (value :: List.map Tuple.second fields)
-
-        _ ->
-            []
+                _ ->
+                    []
+    in
+    own ++ List.concatMap expression (within whole)
 
 
 {-| A branch that is never reached is told first, as it often is what is wrong with the others.

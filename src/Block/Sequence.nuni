@@ -45,7 +45,7 @@ type alias Here =
 -}
 sequence : Term.Program -> Program Step
 sequence { functions, values, main } =
-    { functions = List.map (\{ name, size, parameters, result, body } -> { name = name, result = result, blocks = blocks name size parameters body }) functions
+    { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, captures = List.length captures, result = result, blocks = blocks name size (captures ++ parameters) body }) functions
     , values = List.map (\{ name, size, layout, body } -> { name = name, layout = layout, blocks = blocks name size [] body }) values
     , main = main
     }
@@ -225,6 +225,14 @@ into here local term =
 
         ( _, Term.Call name _ arguments ) ->
             with arguments (Call name)
+
+        ( _, Term.Close name captured ) ->
+            with captured (Close name)
+
+        ( _, Term.Apply function _ arguments ) ->
+            do
+                called <- atom here function
+                with arguments (Apply called)
 
         ( _, Term.Primitive primitive arguments ) ->
             with arguments (Primitive primitive)

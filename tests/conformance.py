@@ -16,7 +16,7 @@ from pathlib import Path
 
 COMPILER = str(Path(sys.argv[1]).resolve())
 CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance"
-RIGHT = {"grammar": 40, "imports": 11, "layout": 8, "lex": 50, "main": 8, "names": 83, "patterns": 22, "types": 99}
+RIGHT = {"grammar": 47, "imports": 11, "layout": 9, "lex": 50, "main": 9, "names": 89, "patterns": 23, "types": 120}
 
 # Why this compiler is right all the same: `nuni/docs/compiler.md`, "What step 3 does differently".
 END = "what is missing is told where the text before it ends, and not at the start of what comes next"
@@ -25,10 +25,12 @@ ON_PURPOSE = {
     "grammar/doc-comment-dangling.nuni": END,
     "grammar/header-only-imports.nuni": END,
     "grammar/expr-paren-negation-cr.nuni": "a carriage return alone counts as nothing",
+    "grammar/expr-paren-operator-cr-close.nuni": "a carriage return alone counts as nothing",
     "grammar/expr-prefix-negation-cr.nuni": "a carriage return alone counts as nothing",
     "grammar/nesting-limit.nuni": "there is no limit",
     "grammar/header-exposes-dot-dot-operator.nuni": "the operator is underlined without its parentheses",
     "grammar/deriving.nuni": "it is only about syntax, and derives classes of its own",
+    "types/let-once-annotated.nuni": "the type that says too much is underlined, and not the name before it",
     "types/pattern-ctor-class.nuni": "the part of the pattern that is wrong is underlined, and not all of it",
     "types/import-ctor-pattern-mismatch": "the part of the pattern that is wrong is underlined, and not all of it",
     "types/pattern-list-mismatch.nuni": "the part of the pattern that is wrong is underlined, and not all of it",

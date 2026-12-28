@@ -32,6 +32,6 @@ jumps =
             in
             C.Function.function Dict.empty
                 'f'
-                { name = name, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
+                { name = name, captures = 0, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
                 |> List.filter (String.contains "goto")
                 |> Expect.equal [ "    { int64_t n1 = v2$b; int64_t n2 = v1$a; v1$a = n1; v2$b = n2; goto b3; }" ]

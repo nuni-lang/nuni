@@ -1,0 +1,95 @@
+module C.Closure exposing (helpers, entrance)
+
+{-| How a function is called if nobody knows which one it is.
+
+`List.map f xs` calls `f`, whatever that is. So such a call is the same for all functions: each argument is one word, and so is the result. A function that is used as a value has a second entrance for that, which takes the values out of the words and calls the function itself:
+
+    static nuni_w nu_e5$add(nuni_w self, const nuni_w *args) {
+        int64_t v0$n = (int64_t)NUNI_F(self)[1];
+        nuni_take_captures(self);
+        return (nuni_w)nu_f5$add(v0$n, (int64_t)args[0]);
+    }
+
+What the function captures is in the object `self`, after the address of what the runtime has to know of it. Calls of a known function do not come here.
+
+A list has two words. As an argument or a result here it is in an object of its own, and nowhere else.
+
+@docs helpers, entrance
+
+-}
+
+import C.Function exposing (Function, parametersOf)
+import C.Value exposing (asWord, field, global, ofWord, typeOf, variable)
+import Layout exposing (arranged, isCounted)
+
+
+{-| How a list gets into its object, and out of it.
+-}
+helpers : List String
+helpers =
+    [ "static inline nuni_w nu_boxed(nuni_list xs) {"
+    , "    nuni_w box = nuni_con(0, 1, 2);"
+    , "    NUNI_F(box)[0] = xs.block; NUNI_F(box)[1] = (nuni_w)xs.at;"
+    , "    return box;"
+    , "}"
+    , "static inline nuni_list nu_unboxed(nuni_w box) {"
+    , "    nuni_list xs = {NUNI_F(box)[0], (int64_t)NUNI_F(box)[1]};"
+    , "    nuni_dup(xs.block); nuni_drop(box);"
+    , "    return xs;"
+    , "}"
+    ]
+
+
+{-| The second entrance of a function, and what the runtime has to know of it. One that captures nothing is an object that is there from the start.
+-}
+entrance : Function -> List String
+entrance one =
+    let
+        captured =
+            List.take one.captures (parametersOf one)
+
+        arguments =
+            List.drop one.captures (parametersOf one)
+
+        { places, width } =
+            arranged (List.map .layout captured)
+
+        load local at =
+            "    " ++ typeOf local.layout ++ " " ++ variable local ++ " = " ++ C.Value.ofWords local.layout (List.map (\place -> field "self" (place + 1)) at) ++ ";"
+
+        given =
+            List.map variable captured ++ List.indexedMap (\i local -> ofWord local.layout ("args[" ++ String.fromInt i ++ "]")) arguments
+
+        pointers =
+            List.map
+                (\{ layout } ->
+                    if isCounted layout then
+                        "1"
+
+                    else
+                        "0"
+                )
+                arguments
+
+        name kind =
+            global kind one.name
+    in
+    List.concat
+        [ [ "static nuni_w " ++ name 'e' ++ "(nuni_w self, const nuni_w *args) {" ]
+        , List.map2 load captured places
+        , [ if List.isEmpty captured then
+                "    (void)self;"
+
+            else
+                "    nuni_take_captures(self);"
+          , "    return " ++ asWord one.result (name 'f' ++ "(" ++ String.join ", " given ++ ")") ++ ";"
+          , "}"
+          , "static const uint8_t " ++ name 'p' ++ "[] = { " ++ String.join ", " pointers ++ " };"
+          , "static const nuni_info " ++ name 'i' ++ " = { " ++ String.join ", " [ name 'e', String.fromInt (List.length arguments), String.fromInt width, name 'p' ] ++ " };"
+          ]
+        , if List.isEmpty captured then
+            [ "static const nuni_static_closure " ++ name 'c' ++ " = { NUNI_STATIC_HDR(NUNI_CLOSURE, 0, 0), &" ++ name 'i' ++ " };" ]
+
+          else
+            []
+        ]

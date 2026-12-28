@@ -1,0 +1,167 @@
+module Main exposing (main)
+
+-- Functions as values: named ones, ones without a name, constructors, operators and accessors, with too few arguments and with too many.
+
+
+type Shape
+    = Circle Float
+    | Box Float Float
+    | Empty
+
+
+type alias Person =
+    { name : String, age : Int }
+
+
+type Named a
+    = Named String (a -> a)
+
+
+twice : (a -> a) -> a -> a
+twice f x =
+    f (f x)
+
+
+double : Int -> Int
+double n =
+    n * 2
+
+
+half : Float -> Float
+half x =
+    x / 2
+
+
+add3 : Int -> Int -> Int -> Int
+add3 a b c =
+    a * 100 + b * 10 + c
+
+
+adder : Int -> (Int -> Int)
+adder n =
+    \m -> n + m
+
+
+chosen : Bool -> Int -> Int
+chosen yes =
+    if yes then
+        double
+
+    else
+        \n -> n - 1
+
+
+sum : List Int -> Int
+sum =
+    List.foldl (+) 0
+
+
+area : Shape -> Float
+area shape =
+    case shape of
+        Circle r ->
+            r * r * 3
+
+        Box a b ->
+            a * b
+
+        Empty ->
+            0
+
+
+mixed : String -> Float -> List Int -> Int -> String
+mixed text x xs n =
+    text ++ String.fromFloat x ++ ints xs ++ String.fromInt n
+
+
+run : Named a -> a -> a
+run (Named _ f) x =
+    f (f x)
+
+
+first : List (Int -> Int) -> Int -> Int
+first fs n =
+    case fs of
+        f :: _ ->
+            f n
+
+        [] ->
+            0
+
+
+flip : (a -> b -> c) -> b -> a -> c
+flip f b a =
+    f a b
+
+
+join : List String -> String
+join =
+    List.foldl (\one all -> all ++ one ++ ";") ""
+
+
+show : (a -> String) -> List a -> String
+show one xs =
+    "[" ++ List.foldr (\x rest -> one x ++ " " ++ rest) "" xs ++ "]"
+
+
+ints : List Int -> String
+ints =
+    show String.fromInt
+
+
+floats : List Float -> String
+floats =
+    show String.fromFloat
+
+
+bool : Bool -> String
+bool yes =
+    if yes then
+        "T"
+
+    else
+        "F"
+
+
+main : String
+main =
+    let
+        partial =
+            mixed "p" 1.5 [ 1, 2 ]
+
+        text =
+            "captured"
+
+        list =
+            [ 7, 8 ]
+    in
+    join
+        [ String.fromInt (twice double 3)
+        , String.fromFloat (twice half 3)
+        , twice (\s -> s ++ s) "ab"
+        , ints (twice (\xs -> 0 :: xs) [ 1 ])
+        , ints (List.map double [ 1, 2, 3 ])
+        , ints (List.map (add3 1 2) [ 1, 2, 3 ])
+        , ints (List.map (\f -> f 3) (List.map add3 [ 1, 2 ] |> List.map (\f -> f 2)))
+        , String.fromInt (adder 1 2)
+        , String.fromInt (chosen True 5)
+        , String.fromInt (chosen False 5)
+        , String.fromInt (sum [ 1, 2, 3 ])
+        , floats (List.map area (List.map Circle [ 1, 2 ]))
+        , floats (List.map area (List.map (Box 3) [ 1, 2 ]))
+        , ints (List.map .age (List.map (Person "a") [ 4, 5 ]))
+        , join (List.map .name [ Person "x" 1, { name = "y", age = 2 } ])
+        , partial 3
+        , partial 4
+        , String.fromInt (run (Named "n" double) 5)
+        , String.fromInt (first [ double, adder 1 ] 9)
+        , ints (List.map (flip (-) 1) [ 1, 2 ])
+        , join (List.map (\n -> text ++ ints (n :: list)) [ 1, 2 ])
+        , ints (List.foldl (::) [] [ 1, 2, 3 ])
+        , bool (List.foldl (&&) True [ True, False ])
+        , bool ((||) False True)
+        , String.fromInt ((-) 5 3)
+        , show bool (List.map (\x -> x == 2) [ 1, 2 ])
+        , show bool (List.map ((==) [ 1 ]) [ [ 1 ], [ 2 ] ])
+        , show floats (List.map (\xs -> xs ++ xs) [ [ 1.5 ], [] ])
+        ]

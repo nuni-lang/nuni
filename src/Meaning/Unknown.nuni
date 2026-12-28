@@ -2,7 +2,7 @@ module Meaning.Unknown exposing
     ( Type(..), function, applied, record
     , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
-    , known, last, Part, partOf, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
+    , known, last, Part, partOf, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within, leaves, levelOfVariable
     , settle, describe
     )
 
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, last, Part, partOf, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
+@docs known, last, Part, partOf, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within, leaves, levelOfVariable
 
 
 # What was found
@@ -92,10 +92,10 @@ type alias Learning a =
     State Learned a
 
 
-{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. `agreed` are the pairs of types that `Meaning.Unify` has compared already in one go. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
+{-| `cells` has what is known of each unknown, at the place of its number. `variables` has how many definitions deep each variable stands for all types, and `level` how many definitions deep we are. `agreed` are the pairs of types that `Meaning.Unify` has compared already in one go. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
 -}
 type alias Learned =
-    { cells : List Cell, level : Int, variables : Int, declared : Declared, types : Types, agreed : Set ( Part, Part ), needs : List Need, problems : List Problem }
+    { cells : List Cell, level : Int, variables : List Int, declared : Declared, types : Types, agreed : Set ( Part, Part ), needs : List Need, problems : List Problem }
 
 
 {-| What is used here needs an instance of the class for this type. While the type is unknown, nobody can say whether there is one.
@@ -108,7 +108,7 @@ type alias Need =
 -}
 start : Declared -> List Problem -> Learned
 start declared problems =
-    { cells = [], level = 0, variables = 0, declared = declared, types = declared.types, agreed = Set.empty, needs = [], problems = problems }
+    { cells = [], level = 0, variables = [], declared = declared, types = declared.types, agreed = Set.empty, needs = [], problems = problems }
 
 
 {-| Notes a problem, and goes on.
@@ -146,14 +146,14 @@ unknown =
         succeed (Unknown number)
 
 
-{-| This many new variables, by their numbers.
+{-| This many new variables, by their numbers. They stand for all types within the next definition, and nobody outside of it knows them.
 -}
 variables : Int -> Learning (List Int)
 variables count =
     do
-        before <- get
-        change (\learned -> { learned | variables = learned.variables + count })
-        succeed (List.range before.variables (before.variables + count - 1))
+        before <- State.map (.variables >> List.length) get
+        change (\learned -> { learned | variables = learned.variables ++ List.repeat count (learned.level + 1) })
+        succeed (List.range before (before + count - 1))
 
 
 {-| What is learned within a definition.
@@ -422,34 +422,57 @@ lower level i =
                 impossible "only open unknowns have a level"
 
 
-{-| The open unknowns in these types, each once. The same unknown may be there a billion times, so where we have been is remembered.
+{-| The open unknowns in these types, each once.
 -}
 within : List Type -> Learning (List Int)
 within types =
+    leaves types |> State.map .unknowns
+
+
+{-| What is at the ends of these types: the open unknowns, each once, and the variables, some perhaps more often. The same unknown may be there a billion times, so where we have been is remembered.
+
+The variables of types that are settled are not among them. They stand for all types wherever they are, as the definitions that have them are done.
+
+-}
+leaves : List Type -> Learning { unknowns : List Int, variables : List Int }
+leaves types =
     do
         { cells } <- get
         let
-            visit : Type -> ( Set Int, List Int ) -> ( Set Int, List Int )
-            visit part ( seen, open ) =
+            visit : Type -> { seen : Set Int, unknowns : List Int, variables : List Int } -> { seen : Set Int, unknowns : List Int, variables : List Int }
+            visit part found =
                 case part of
                     Unknown i ->
-                        if Set.member i seen then
-                            ( seen, open )
+                        if Set.member i found.seen then
+                            found
 
                         else
                             case List.get i cells of
                                 Just (Is other) ->
-                                    visit other ( Set.insert i seen, open )
+                                    visit other { found | seen = Set.insert i found.seen }
 
                                 _ ->
-                                    ( Set.insert i seen, i :: open )
+                                    { found | seen = Set.insert i found.seen, unknowns = i :: found.unknowns }
+
+                    Shaped (Variable n) ->
+                        { found | variables = n :: found.variables }
 
                     Shaped shape ->
-                        List.foldl visit ( seen, open ) (Type.parts shape)
+                        List.foldl visit found (Type.parts shape)
 
                     Settled _ ->
-                        ( seen, open )
-        succeed (List.foldl visit ( Set.empty, [] ) types |> Tuple.second |> List.reverse)
+                        found
+
+            all =
+                List.foldl visit { seen = Set.empty, unknowns = [], variables = [] } types
+        succeed { unknowns = List.reverse all.unknowns, variables = all.variables }
+
+
+{-| How many definitions deep a variable is known. Nobody further out can have a type with it.
+-}
+levelOfVariable : Int -> Learning Int
+levelOfVariable n =
+    get |> State.map (.variables >> List.get n >> Maybe.withDefault 0)
 
 
 

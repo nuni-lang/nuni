@@ -65,20 +65,23 @@ madeRecord alias_ =
         succeed { type_ = Unknown.record fields Nothing, arguments = arguments, fields = List.map Tuple.second fields }
 
 
-{-| The scheme that a signature says.
+{-| The scheme that a signature says, and what each variable is within its definition. Those further out are known already.
 -}
-promise : Signature -> Learning Scheme
-promise { variables, context, type_ } =
+promise : Dict String Type -> Signature -> Learning { scheme : Scheme, named : Dict String Type }
+promise around { variables, context, type_ } =
     do
         numbers <- Unknown.variables (List.length variables)
         let
             images =
-                Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)
+                Dict.union (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)) around
         found <- written images type_
         succeed
-            { variables = numbers
-            , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
-            , type_ = found
+            { scheme =
+                { variables = numbers
+                , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
+                , type_ = found
+                }
+            , named = images
             }
 
 

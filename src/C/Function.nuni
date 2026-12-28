@@ -1,8 +1,8 @@
-module C.Function exposing (Function, function, head)
+module C.Function exposing (Function, parametersOf, function, head)
 
 {-| Functions as C has them: blocks with a label, and a `goto` from one to the next.
 
-@docs Function, function, head
+@docs Function, parametersOf, function, head
 
 -}
 
@@ -16,9 +16,11 @@ import Term exposing (Local, Name)
 {-| Its parameters are those of the first block.
 -}
 type alias Function =
-    { name : Name, result : Layout, blocks : List (Block Counted) }
+    { name : Name, captures : Int, result : Layout, blocks : List (Block Counted) }
 
 
+{-| The captures, and then the parameters.
+-}
 parametersOf : Function -> List Local
 parametersOf { blocks } =
     List.head blocks |> Maybe.map .parameters |> Maybe.withDefault []
@@ -88,7 +90,7 @@ counted texts step =
             [ "nuni_drop(" ++ reference local.layout (variable local) ++ ");" ]
 
         Do (Set local operation) ->
-            assign texts (variable local) operation
+            assign texts local operation
 
 
 {-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.

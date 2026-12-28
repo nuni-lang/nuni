@@ -10,16 +10,17 @@ They are found as types are, and by the same means: a type that takes others is 
 
 import Dict exposing (Dict)
 import Global exposing (Global)
+import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Declared as Declared exposing (Declared)
 import Meaning.Kind exposing (Kind(..))
 import Meaning.Type as Type
 import Meaning.Unify exposing (Match(..), poison, unify)
-import Meaning.Unknown as Unknown exposing (Learning, Type(..), bind, describe, tell, unknown, within)
+import Meaning.Unknown as Unknown exposing (Learned, Learning, Type(..), bind, describe, tell, unknown, within)
 import Problem exposing (Problem)
 import Source exposing (Span)
-import State exposing (each, get, succeed)
+import State exposing (State, change, each, get, succeed)
 
 
 {-| What was declared before, with the types, classes and instances of this module, and what is wrong with the types it writes.
@@ -216,26 +217,62 @@ type alias Annotated =
 
 annotated : Dict Global Type -> Dict Global Signature -> Annotated -> Learning Annotated
 annotated kinds ofMethods definition =
-    case ( definition.about, Dict.get definition.name ofMethods ) of
-        ( Just written, _ ) ->
-            do
-                found <- signature kinds Dict.empty written
-                succeed { definition | about = Just found }
+    let
+        written =
+            if definition.about == Nothing then
+                Dict.get definition.name ofMethods
 
-        ( Nothing, found ) ->
-            succeed { definition | about = found }
+            else
+                definition.about
+    in
+    do
+        learned <- get
+        let
+            ( found, after ) =
+                State.run { learned = learned, variables = Dict.empty } (walkDefinition { note = succeed, use = succeed, about = said kinds } { definition | about = written })
+        change (\_ -> after.learned)
+        succeed found
+
+
+{-| What is known on the way through a definition: the kinds of the variables that annotations have so far. If the same name is there again as a new variable, that is in another branch of the tree, or `Meaning.Resolve` would have said that it is the one from further out.
+-}
+type alias Way =
+    { learned : Learned, variables : Dict String Type }
+
+
+said : Dict Global Type -> Maybe Signature -> State Way (Maybe Signature)
+said kinds about =
+    case about of
+        Nothing ->
+            succeed Nothing
+
+        Just written ->
+            do
+                { learned, variables } <- get
+                let
+                    ( ( found, more ), after ) =
+                        State.run learned (signatureWith kinds variables written)
+                change (\_ -> { learned = after, variables = more })
+                succeed (Just found)
 
 
 {-| A type of values with its context. Some of its variables can have a kind already.
 -}
 signature : Dict Global Type -> Dict String Type -> Signature -> Learning Signature
 signature kinds known written =
+    signatureWith kinds known written |> State.map Tuple.first
+
+
+{-| The same, with the kinds of all these variables.
+-}
+signatureWith : Dict Global Type -> Dict String Type -> Signature -> Learning ( Signature, Dict String Type )
+signatureWith kinds known written =
     do
         before <- mistakes
         taken <- each (\_ -> unknown) written.variables
         let
             variables =
-                Dict.union known (Dict.fromList (List.map2 Tuple.pair written.variables taken))
+                Dict.union (Dict.fromList (List.map2 Tuple.pair written.variables taken)) known
 
             (Annotation span _) =
                 written.type_
@@ -243,11 +280,12 @@ signature kinds known written =
         _ <- each (constraint kinds variables) written.context
         after <- mistakes
         succeed
-            (if after == before then
+            ( if after == before then
                 { written | type_ = type_ }
 
-             else
+              else
                 { written | type_ = Annotation span Unclear, context = [] }
+            , variables
             )
 
 
@@ -417,6 +455,9 @@ expect span needed kind =
                     is <- describe kind
                     tell Problem.KindMismatch span ("The kind of this type is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
                     poison needed
+
+            Escapes ->
+                impossible "no variable stands for a kind"
 
             Endless ->
                 do

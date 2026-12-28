@@ -1,4 +1,4 @@
-module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd)
+module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, layoutOf)
 
 {-| The last language: in which order it is done, and who holds which value.
 
@@ -16,11 +16,11 @@ This is _A-normal form_ (Cormac Flanagan and others, _The essence of compiling w
 There are two versions. The steps of the first are plain, and nobody cares about memory. In the second, which comes from `Block.Count`, each step is `Counted`: it is one of the plain ones, or it says that a value has one holder more or one fewer. No
 later part can take the one for the other.
 
-@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd
+@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, layoutOf
 
 -}
 
-import Layout exposing (Layout, Projection, Shape)
+import Layout exposing (Layout(..), Projection, Shape)
 import Primitive exposing (Primitive)
 import Term exposing (Local, Name)
 
@@ -30,13 +30,13 @@ type alias Program step =
     { functions : List (Function step), values : List (Value step), main : Name }
 
 
-{-| The first block is where it starts, and has the parameters of the function. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
+{-| The first block is where it starts, and has the parameters of the function, of which so many at the start are captures. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
 
 A block sees what was named on every way to it.
 
 -}
 type alias Function step =
-    { name : Name, result : Layout, blocks : List (Block step) }
+    { name : Name, captures : Int, result : Layout, blocks : List (Block step) }
 
 
 {-| How a value of the whole program is computed.
@@ -71,11 +71,13 @@ type End
     | Branch Atom (List ( Int, Int )) (Maybe Int)
 
 
-{-| Who holds what: `Copy`, `Call`, `Make` and `Jump` take over the references they get, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
+{-| Who holds what: `Copy`, `Call`, `Close`, `Apply`, `Make` and `Jump` take over the references they get, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
 -}
 type Operation
     = Copy Atom
     | Call Name (List Atom)
+    | Close Name (List Atom)
+    | Apply Atom (List Atom)
     | Primitive Primitive (List Atom)
     | Make Shape (List Atom)
     | Tag Atom
@@ -103,6 +105,12 @@ atomsOf operation =
         Call _ arguments ->
             arguments
 
+        Close _ captured ->
+            captured
+
+        Apply function arguments ->
+            function :: arguments
+
         Primitive _ arguments ->
             arguments
 
@@ -128,3 +136,24 @@ atomsOfEnd end =
 
         Branch value _ _ ->
             [ value ]
+
+
+{-| How an atom is held.
+-}
+layoutOf : Atom -> Layout
+layoutOf atom =
+    case atom of
+        Held { layout } ->
+            layout
+
+        Whole _ ->
+            Integer
+
+        Fraction _ ->
+            Floating
+
+        Text _ ->
+            Reference
+
+        Read _ layout ->
+            layout

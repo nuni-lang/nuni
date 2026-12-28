@@ -15,7 +15,7 @@ import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..
 import Term exposing (Function, Program, Term(..))
 
 
-{-| A constructor has its tag and its parts.
+{-| A constructor has its tag and its parts, and a function the values that it has already: first its captures, then some arguments.
 -}
 type Value
     = Integer Int
@@ -23,6 +23,7 @@ type Value
     | Characters String
     | Made Int (List Value)
     | Sequence (List Value)
+    | Closure Function (List Value)
 
 
 {-| Why a program can end without a result. `Broken` is a term that no program becomes, so then the compiler has a mistake.
@@ -94,9 +95,21 @@ term scope whole =
 
         Call { number } _ arguments ->
             do
-                { parameters, body } <- find "function" number scope.functions
+                function <- find "function" number scope.functions
                 given <- all (term scope) arguments
-                term { scope | locals = names parameters given Dict.empty, joins = Dict.empty } body
+                enter scope function given
+
+        Close { number } captured ->
+            do
+                function <- find "function" number scope.functions
+                given <- all (term scope) captured
+                Ok (Closure function given)
+
+        Apply function _ arguments ->
+            do
+                found <- term scope function
+                given <- all (term scope) arguments
+                supply scope found given
 
         Primitive primitive arguments ->
             do
@@ -146,6 +159,43 @@ term scope whole =
                 join <- find "join" number scope.joins
                 given <- all (term scope) arguments
                 join given
+
+
+{-| The result of a function for all its values.
+-}
+enter : Scope -> Function -> List Value -> Result Stop Value
+enter scope { captures, parameters, body } given =
+    term { scope | locals = names (captures ++ parameters) given Dict.empty, joins = Dict.empty } body
+
+
+{-| Gives a function some values more. Its body waits until it has all.
+-}
+supply : Scope -> Value -> List Value -> Result Stop Value
+supply scope called given =
+    case called of
+        Closure function before ->
+            let
+                wanted =
+                    List.length function.captures + List.length function.parameters
+
+                values =
+                    before ++ given
+            in
+            if List.length values < wanted then
+                Ok (Closure function values)
+
+            else
+                do
+                    result <- enter scope function (List.take wanted values)
+                    case List.drop wanted values of
+                        [] ->
+                            Ok result
+
+                        rest ->
+                            supply scope result rest
+
+        _ ->
+            Err (Broken "a call of what is no function")
 
 
 part : Projection -> Value -> Result Stop Value

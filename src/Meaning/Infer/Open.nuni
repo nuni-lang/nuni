@@ -8,6 +8,7 @@ While `Meaning.Infer` goes through a group of definitions, the notes in its tree
 
 -}
 
+import Dict exposing (Dict)
 import Global exposing (Global)
 import Meaning exposing (Name(..), Used)
 import Meaning.Scheme exposing (Scheme)
@@ -46,12 +47,15 @@ type alias Use =
 
 {-| The definition with the types that were found. `variablesOf` gives the variables of a definition of the module.
 
-Within its group, a definition is used before it is general, so such a use has no types yet. It is a use at the variables of the group.
+Within its group, a definition is used before it is general, so such a use has no types yet. It is a use at the variables of the group, in a `let` too.
 
 -}
 settle : (Global -> List Int) -> Definition name -> Learning (Meaning.Definition name { span : Span, type_ : Type.Type } Used (Meaning.Scheme Type.Type))
-settle variablesOf =
+settle variablesOf definition =
     let
+        ofLocals =
+            variablesOfLocals definition.body
+
         note { span, type_ } =
             do
                 found <- Unknown.settle type_
@@ -65,12 +69,34 @@ settle variablesOf =
                             ( [], Top global ) ->
                                 List.map (Type.Variable >> Shaped) (variablesOf global)
 
+                            ( [], Here { number } ) ->
+                                List.map (Type.Variable >> Shaped) (Dict.get number ofLocals |> Maybe.withDefault [])
+
                             _ ->
                                 at
                         )
                 succeed { name = name, at = found }
     in
-    Meaning.walkDefinition { note = note, use = use, about = settledScheme }
+    Meaning.walkDefinition { note = note, use = use, about = settledScheme } definition
+
+
+{-| The variables of the definitions of all `let`s in an expression, by the numbers of their names.
+-}
+variablesOfLocals : Expression -> Dict Int (List Int)
+variablesOfLocals body =
+    let
+        add ((Meaning.Expression _ form) as whole) before =
+            List.foldl add
+                (case form of
+                    Meaning.Let definitions _ ->
+                        List.foldl (\{ name, about } -> Dict.insert name.number about.variables) before definitions
+
+                    _ ->
+                        before
+                )
+                (Meaning.within whole)
+    in
+    add body Dict.empty
 
 
 {-| The scheme with the types that were found.
