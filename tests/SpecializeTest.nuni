@@ -1,0 +1,41 @@
+module SpecializeTest exposing (order)
+
+{-| `Term.Specialize` puts the values of a program in the order in which they are computed.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (means)
+import Test exposing (Test, describe, test)
+
+
+{-| What a program writes, line by line.
+-}
+writes : List String -> String -> Expectation
+writes expected source =
+    means source |> Result.map .written |> Expect.equal (Ok expected)
+
+
+{-| `eval.top` in the specification: a value is computed before `main`, after those that it names, wherever it does.
+-}
+order : Test
+order =
+    describe "a value of the program is computed after those that it names"
+        [ test "in what it computes" <|
+            \_ -> "main = Debug.log \"main\" (String.fromInt b)\nb = Debug.log \"b\" (a + 1)\na = Debug.log \"a\" 1" |> writes [ "a: 1", "b: 2", "main: \"2\"" ]
+        , test "in a branch that is not taken" <|
+            \_ -> "main = if True then Debug.log \"main\" \"yes\" else String.fromInt a\na = Debug.log \"a\" 1" |> writes [ "a: 1", "main: \"yes\"" ]
+        , test "in a function that it calls" <|
+            \_ -> "main = Debug.log \"main\" (f 1)\nf n = String.fromInt (n + a)\na = Debug.log \"a\" 1" |> writes [ "a: 1", "main: \"2\"" ]
+        , test "in a function that nobody calls" <|
+            \_ -> "a = Debug.log \"a\" 1\nmain =\n  let f x = a + x in\n  Debug.log \"main\" \"yes\"" |> writes [ "a: 1", "main: \"yes\"" ]
+        , test "in a function that only such a function calls" <|
+            \_ -> "a = Debug.log \"a\" 1\nmain =\n  let\n    f x = a + x\n    g x = f (x + 1)\n  in\n  Debug.log \"main\" \"yes\"" |> writes [ "a: 1", "main: \"yes\"" ]
+        , test "in a function that nobody calls and that is within another one" <|
+            \_ -> "a = Debug.log \"a\" 1\nmain = Debug.log \"main\" (h 1)\nh n =\n  let f x = a + x in\n  String.fromInt n" |> writes [ "a: 1", "main: \"1\"" ]
+        , test "in one that is for a type that nobody knows" <|
+            \_ -> "a = Debug.log \"a\" \"x\"\nmain =\n  let f x = Debug.toString x ++ a in\n  Debug.log \"main\" \"yes\"" |> writes [ "a: \"x\"", "main: \"yes\"" ]
+        , test "also if that is another value than main" <|
+            \_ -> "main = Debug.log \"main\" (String.fromInt (b + a))\nb =\n  let f x = a + x in\n  Debug.log \"b\" 2\na = Debug.log \"a\" 1" |> writes [ "a: 1", "b: 2", "main: \"3\"" ]
+        , test "but not if main does not need it" <|
+            \_ -> "a = Debug.log \"a\" 1\nb = a + 1\nmain = Debug.log \"main\" \"yes\"" |> writes [ "main: \"yes\"" ]
+        ]

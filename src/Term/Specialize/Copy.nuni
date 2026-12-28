@@ -33,11 +33,11 @@ import Term
 
 {-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, `reached` has the functions of a `let` that are used, each with the number of the copy it is written in, `count` is how many names there are, and `waiting` are the copies that are not translated yet.
 
-`layouts` has how the values of each type are held, by the number of the type. `next` is the number of the next name within a function, `values` are the copies of general values in it that have no place yet, and `wrong` why there is no program.
+`named` has for a copy the others that only a function in it names that nobody uses: they are needed all the same, though no term says so. `layouts` has how the values of each type are held, by the number of the type. `next` is the number of the next name within a function, `values` are the copies of general values in it that have no place yet, and `wrong` why there is no program.
 
 -}
 type alias Making =
-    { names : Dict Key Term.Name, reached : Set ( Int, Int ), count : Int, waiting : List Copy, types : Types, layouts : Dict Int Layout, next : Int, values : List Copied, wrong : Maybe Wrong }
+    { names : Dict Key Term.Name, reached : Set ( Int, Int ), count : Int, waiting : List Copy, named : Dict Int (List Int), types : Types, layouts : Dict Int Layout, next : Int, values : List Copied, wrong : Maybe Wrong }
 
 
 {-| A definition and the numbers of its types. One of a `let` has the number of the copy that it is written in, and its own number there. For one of a module both are -1.

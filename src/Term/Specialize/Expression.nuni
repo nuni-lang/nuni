@@ -598,23 +598,24 @@ functionsIn inside definitions result =
     do
         term <- expression with result
         making <- get
-        _ <-
+        others <-
             each
                 (\definition ->
                     if isUsed definition making then
-                        succeed ()
+                        succeed []
 
                     else
                         do
                             at <- openTypes inside definition.about
                             case ( at, Dict.get definition.name.number with.locals ) of
                                 ( Just types, Just (Function member) ) ->
-                                    State.map (\_ -> ()) (demandLocal with definition.span member types)
+                                    State.map List.singleton (demandLocal with definition.span member types)
 
                                 _ ->
-                                    State.map (\_ -> ()) (each (\one -> demand inside one.span one []) (named_ definition))
+                                    each (\one -> demand inside one.span one []) (named_ definition)
                 )
                 definitions
+        change (\now -> { now | named = Dict.update inside.owner.number (Maybe.withDefault [] >> (++) (List.concatMap (List.map .number) others) >> Just) now.named })
         succeed term
 
 
