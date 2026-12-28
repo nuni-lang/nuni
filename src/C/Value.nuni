@@ -167,6 +167,14 @@ assign texts local operation =
 
         is value =
             [ name ++ " = " ++ value ++ ";" ]
+
+        -- The runtime copies the words of an element from where we put them.
+        written function before element one =
+            let
+                { counted, width } =
+                    arranged [ element ]
+            in
+            function ++ "(" ++ String.join ", " (before ++ [ "(const nuni_w[]){" ++ String.join ", " (wordsOf element (atom texts one)) ++ "}", String.fromInt width, String.fromInt counted ]) ++ ")"
     in
     case operation of
         Copy one ->
@@ -205,6 +213,46 @@ assign texts local operation =
 
         Primitive (Cons element) [ first, rest ] ->
             list texts name element [ first ] (atom texts rest)
+
+        Primitive (At element) [ from, place ] ->
+            let
+                { places, width } =
+                    arranged [ element ]
+
+                words =
+                    List.concat places |> List.map (item "from" width "0")
+            in
+            -- A long list is in several blocks, and the runtime finds the one that has this place.
+            [ "{ nuni_list from = nuni_list_seek(" ++ atom texts from ++ ", " ++ atom texts place ++ ");" ]
+                ++ is (ofWords element words)
+                -- It is looked up as a part is, but the result of a primitive belongs to who asked.
+                ++
+                    (if Layout.isCounted element then
+                        [ "nuni_dup(" ++ reference element name ++ ");" ]
+
+                     else
+                        []
+                    )
+                ++ [ "}" ]
+
+        Primitive (Put element) [ into, place, one ] ->
+            is (written "nuni_list_set" [ atom texts into, atom texts place ] element one)
+
+        Primitive (Push element) [ into, one ] ->
+            is (written "nuni_list_push" [ atom texts into ] element one)
+
+        Primitive (Outside { c, isWord } layout) arguments ->
+            let
+                call =
+                    c ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")"
+            in
+            is
+                (if isWord then
+                    ofWord layout call
+
+                 else
+                    call
+                )
 
         Primitive one arguments ->
             is (primitive one (List.map (atom texts) arguments))
@@ -261,7 +309,7 @@ part projection whole =
                 { places, width } =
                     arranged [ element ]
             in
-            List.concat places |> List.map (item whole width 0) |> ofWords element
+            List.concat places |> List.map (item whole width "0") |> ofWords element
 
         Tail ->
             "nuni_list_rest(" ++ whole ++ ")"
@@ -276,9 +324,9 @@ field name place =
 
 {-| A word of an element of a list, whose elements have so many each.
 -}
-item : String -> Int -> Int -> Int -> String
+item : String -> Int -> String -> Int -> String
 item name width i place =
-    "nuni_list_words(" ++ name ++ ".block, " ++ name ++ ".at + " ++ String.fromInt i ++ ", " ++ String.fromInt width ++ ")[" ++ String.fromInt place ++ "]"
+    "nuni_list_words(" ++ name ++ ".block, " ++ name ++ ".at + " ++ i ++ ", " ++ String.fromInt width ++ ")[" ++ String.fromInt place ++ "]"
 
 
 primitive : Primitive -> List String -> String
@@ -318,14 +366,11 @@ primitive one arguments =
         Divide ->
             call "nuni_float_div"
 
-        FloatOfInt ->
-            call "nuni_to_float"
+        Power numbers ->
+            by numbers "nuni_pow" "nuni_float_pow"
 
         Append ->
             call "nuni_str_append"
-
-        TextOf numbers ->
-            by numbers "nuni_from_int" "nuni_from_float"
 
         HasFirst ->
             "!" ++ call "nuni_list_empty"
@@ -335,6 +380,25 @@ primitive one arguments =
 
         Cons _ ->
             impossible "`assign` writes it"
+
+        At _ ->
+            impossible "`assign` writes it"
+
+        Put _ ->
+            impossible "`assign` writes it"
+
+        Push _ ->
+            impossible "`assign` writes it"
+
+        Outside _ _ ->
+            impossible "`assign` writes it"
+
+        -- What it gives are the numbers of `LT`, `EQ` and `GT`.
+        Order (Numbers numbers) ->
+            by numbers "nuni_int_compare" "nuni_float_compare"
+
+        Order Texts ->
+            call "nuni_str_compare"
 
         Compare (Numbers Ints) relation ->
             "nuni_bool(" ++ String.join (" " ++ sign relation ++ " ") arguments ++ ")"
@@ -393,7 +457,7 @@ list texts name element elements rest =
             arranged [ element ]
     in
     (name ++ " = nuni_list_front(" ++ String.join ", " (rest :: List.map String.fromInt [ List.length elements, width, counted ]) ++ ");")
-        :: List.concat (List.indexedMap (\i one -> fill texts (item name width i) (List.concat places) element one) elements)
+        :: List.concat (List.indexedMap (\i one -> fill texts (item name width (String.fromInt i)) (List.concat places) element one) elements)
 
 
 {-| Writes the words of a value to these places.

@@ -12,8 +12,8 @@ from pathlib import Path
 COMPUTES = {
     "Bitwise", "Bytes", "Char", "Dict", "List", "Maybe", "Result", "Set", "String", "Tuple", "Toml", "Toml.Value",
 }
-# It stops the program, for what cannot be.
-MAY_STOP = {"Impossible": {"Debug"}}
+# One stops the program, for what cannot be. The other says what `Debug.toString` does with a text, for the tests.
+MAY_DEBUG = {"Impossible": {"Debug"}, "Term.Evaluate.Primitive": {"Debug"}}
 
 SOURCES = Path(__file__).resolve().parent.parent / "src"
 
@@ -35,9 +35,10 @@ def imports(text):
 modules = {".".join(path.relative_to(SOURCES).with_suffix("").parts): path.read_text() for path in SOURCES.rglob("*.nuni")}
 wrong = []
 for module, text in sorted(modules.items()):
-    allowed = COMPUTES | {other for other in modules if not is_edge(other)} | MAY_STOP.get(module, set())
-    # What the language itself imports needs no `import`.
-    imported = set(imports(text)) | ({"Debug"} if re.search(r"\bDebug\.", text) else set())
+    allowed = COMPUTES | {other for other in modules if not is_edge(other)} | MAY_DEBUG.get(module, set())
+    # What the language itself imports needs no `import`. In a text or in a comment it is only spoken of.
+    code = re.sub(r'(?s:\{-.*?-\})|"(?:\\.|[^"\\\n])*"|--.*', "", text)
+    imported = set(imports(text)) | ({"Debug"} if re.search(r"\bDebug\.", code) else set())
     if not is_edge(module):
         wrong += [f"{module} imports {other}" for other in sorted(imported - allowed)]
 

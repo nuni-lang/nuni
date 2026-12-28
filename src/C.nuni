@@ -1,4 +1,4 @@
-module C exposing (print)
+module C exposing (print, partsOf)
 
 {-| Writes a program as C.
 
@@ -16,7 +16,7 @@ looks for the text after the `$` when it says where a program stopped.
 
 `C.Function`, `C.Closure` and `C.Value` write what is in the middle, and this module what is around it.
 
-@docs print
+@docs print, partsOf
 
 -}
 
@@ -26,7 +26,9 @@ import C.Function exposing (function, head)
 import C.Value exposing (global, reference, typeOf)
 import Dict
 import Set
-import Layout exposing (Layout, isCounted)
+import Layout exposing (Layout(..), isCounted)
+import Primitive exposing (Primitive(..))
+import Runtime exposing (Part(..))
 import Term exposing (Name, Start(..))
 
 
@@ -40,6 +42,10 @@ print ({ functions, values, main } as program) =
 
             else
                 global 'g' name
+
+        -- The first step of a task is a number that nobody reads (`Meaning.Main`). It was made as any value is, and the runtime does the rest.
+        isTask =
+            List.any (\one -> one.name.number == main.number && one.layout == Integer) values
 
         texts =
             textsOf program
@@ -61,7 +67,7 @@ print ({ functions, values, main } as program) =
             List.partition (\one -> one.start == OnRead) values
     in
     List.concat
-        [ List.map include runtime
+        [ runtime (partsOf program)
         , List.indexedMap textConstant texts
         , List.map (\{ name, layout } -> "static " ++ typeOf layout ++ " " ++ global 'g' name ++ ";") inOrder
         , heads
@@ -71,8 +77,20 @@ print ({ functions, values, main } as program) =
         , List.concatMap (function numbers 'f') functions
         , List.concatMap (function numbers 'm') makers
         , [ "static void nuni_program(void) {" ]
+        , if isTask then
+            [ "    nuni_host_init();" ]
+
+          else
+            []
         , List.map start values
-        , [ "    nuni_print_line(" ++ read main ++ ");", "}", "" ]
+        , [ if isTask then
+                "    nuni_host_run();"
+
+            else
+                "    nuni_print_line(" ++ read main ++ ");"
+          , "}"
+          , ""
+          ]
         ]
         |> String.join "\n"
 
@@ -89,11 +107,78 @@ closedIn step =
             Nothing
 
 
-{-| The runtime in the order it has to be in.
+{-| The parts of the runtime that a program uses. `Compute` works with the same threads as `Team`.
 -}
-runtime : List String
-runtime =
-    [ "include/nuni.h", "src/trap.c", "src/where.c", "src/memory.c", "src/alloc.c", "src/rc.c", "src/list.c", "src/double.c", "src/runtime.c", "src/host.c", "src/text.c", "src/transfer.c", "src/process.c", "src/json.c", "src/copy.c", "src/cells.c", "src/cores.c", "src/streams.c" ]
+partsOf : Program Counted -> List Part
+partsOf { functions, values } =
+    let
+        partIn step =
+            case step of
+                Do (Set _ (Primitive (Outside { part } _) _)) ->
+                    [ part ]
+
+                _ ->
+                    []
+
+        found =
+            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.concatMap partIn |> List.unique
+    in
+    if List.member Compute found && not (List.member Team found) then
+        Team :: found
+
+    else
+        found
+
+
+{-| The text that turns a part on in the rest of the runtime, and the file that it is in. What is in no file of its own has only the first.
+-}
+partOf : Part -> { sign : Maybe String, file : Maybe String }
+partOf part =
+    let
+        is sign file =
+            { sign = Just ("NUNI_" ++ sign), file = Just ("src/" ++ file ++ ".c") }
+    in
+    case part of
+        Always ->
+            { sign = Nothing, file = Nothing }
+
+        Team ->
+            is "TEAM" "parallel"
+
+        Compute ->
+            is "COMPUTE" "compute"
+
+        Udp ->
+            is "UDP" "udp"
+
+        Sqlite ->
+            is "SQLITE" "sqlite"
+
+        Crypto ->
+            is "CRYPTO" "crypto"
+
+        Tls ->
+            is "TLS" "tls"
+
+        Deflate ->
+            is "DEFLATE" "compress"
+
+        Zstd ->
+            is "ZSTD" "compress"
+
+
+{-| The runtime in the order it has to be in. The parts that not every program has come last.
+-}
+runtime : List Part -> List String
+runtime parts =
+    let
+        always =
+            [ "include/nuni.h", "src/trap.c", "src/where.c", "src/memory.c", "src/alloc.c", "src/rc.c", "src/list.c", "src/double.c", "src/runtime.c", "src/host.c", "src/text.c", "src/transfer.c", "src/process.c", "src/json.c", "src/copy.c", "src/cells.c", "src/cores.c", "src/streams.c" ]
+
+        found =
+            List.sort parts |> List.map partOf
+    in
+    List.map (\sign -> "#define " ++ sign) (List.filterMap .sign found) ++ List.map include (always ++ List.unique (List.filterMap .file found))
 
 
 include : String -> String

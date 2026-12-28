@@ -26,7 +26,7 @@ Each arrow is a function: here is the input, and here is the output. Only `Main`
 
 ## What it knows so far
 
-A thin slice through everything: from a file to a program that runs.
+The whole language and its library: from a project to a program that runs. It can also compile itself.
 
 It knows programs of many modules, also from packages, with all that `import` and `exposing` can say. In them it knows functions, also as values, without a name and within others, numbers, texts, characters, types with constructors and aliases, tuples, records, lists, `if`, `case`, `let`, `do`, operators, type annotations, and definitions that work for every type.
 
@@ -36,7 +36,7 @@ Of a whole project it knows which modules and packages there are, which one each
 
 Type classes it knows as well: classes with others above them, instances, what a definition needs, `deriving`, and numbers of any type.
 
-Of the library it reads a small part, which is written in `Meaning.Library` in nuni: a part of `Basics`, `List`, `Maybe`, `Result`, and `String.fromInt` and `fromFloat`. The rest is not known yet, and it says so. It has no optimizations.
+The library is that of `nuni`, read as any other module is. What it asks of the runtime in C is listed in `Runtime`, a line for each function. Programs that need SQLite, cryptography or compression are translated, but not linked yet, as those libraries in C are not built here. It has no optimizations, so programs are slower than those of the compiler in Rust.
 
 ## Using it
 
@@ -57,6 +57,8 @@ python3 tests/pure.py                       # only `Main` and `Command` touch an
 python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
 python3 tests/conformance.py .nuni/Main all # the cases of the specification: how many are right, not known yet, and wrong
+python3 tests/library.py .nuni/Main         # the programs in `nuni/tests/run`, which use the library, with checks for memory
+python3 tests/itself.py .nuni/Main          # it compiles itself, twice, and both have to be the same: more than a minute
 
 # Against the compiler in Rust:
 python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module

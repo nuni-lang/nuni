@@ -1,4 +1,4 @@
-module Meaning.Derive exposing (derive, records)
+module Meaning.Derive exposing (derive, forProgram)
 
 {-| Instances that nobody writes.
 
@@ -18,11 +18,11 @@ Values of a type are equal if they have the same constructor and equal parts, an
 
 `Meaning.Derive.Compare` and `Meaning.Derive.Codec` say what is there. Tuples have an instance of each of these classes too, which is in the module of the class.
 
-A record has no name, and there are as many kinds of them as there are in a program. So once the whole program is known, each set of fields gets its instances, as if it were a type with a parameter for each field:
+A record has no name, and there are as many kinds of them as there are in a program. So once the whole program is known (`forProgram`), each set of fields gets its instances, as if it were a type with a parameter for each field:
 
     instance (Ord x, Ord y) => Ord { x : x, y : y } where …
 
-@docs derive, records
+@docs derive, forProgram
 
 -}
 
@@ -35,6 +35,8 @@ import Meaning.Infer.Given as Given
 import Meaning.Infer.Needs as Needs
 import Meaning.Derive.Codec as Codec
 import Meaning.Derive.Compare as Compare
+import Meaning.Derive.Hash as Hash
+import Meaning.Derive.Show as Show
 import Meaning.Derive.Shape as Shape exposing (Shape)
 import Meaning.Known as Known
 import Meaning.Structural as Structural exposing (Structural(..))
@@ -43,7 +45,7 @@ import Meaning.Unknown as Unknown exposing (Type(..))
 import Problem exposing (Kind(..), Problem)
 import Set exposing (Set)
 import Source exposing (Span)
-import State exposing (each, succeed)
+import State exposing (State, each, succeed)
 
 
 {-| The module with its derived instances, which are declared now, and what cannot be derived.
@@ -83,6 +85,21 @@ derive home declared program =
         definitions =
             List.concatMap (definitionsOf declared all) instances
 
+        -- The library says that two lists are compared by the runtime, but that leaves it to us.
+        ofLists =
+            List.filter (\one -> home == Global.list.home && one.type_ == Global.list) program.instances
+
+        rewritten =
+            List.concatMap (\one -> definitionsFor declared one (Shape.ofUnion Known.list)) ofLists |> List.map (\one -> ( one.name, one )) |> Dict.fromList
+
+        written definition =
+            case definition.body of
+                Expression _ (Use (Kernel _)) ->
+                    Dict.get definition.name rewritten |> Maybe.withDefault definition
+
+                _ ->
+                    definition
+
         missing =
             List.filterMap
                 (\( key, span ) ->
@@ -90,8 +107,8 @@ derive home declared program =
                 )
                 possible
     in
-    { declared = complete
-    , program = { program | instances = program.instances ++ instances, groups = program.groups ++ List.map (\one -> [ one ]) definitions }
+    { declared = { complete | byParts = List.foldl (\one -> Set.insert ( one.class, one.type_ )) complete.byParts (instances ++ ofLists) }
+    , program = { program | instances = program.instances ++ instances, groups = List.map (List.map written) program.groups ++ List.map (\one -> [ one ]) definitions }
     , problems = missing ++ List.map (\( ( class, _ ), span ) -> { kind = BadDeriving, span = span, message = "`" ++ class.name ++ "` cannot be derived. An `instance` can say what it is for this type" }) impossible
     }
 
@@ -283,16 +300,19 @@ definitionsFor declared instance shape =
 
 
 
--- RECORDS
+-- THE WHOLE PROGRAM
 
 
-{-| The instances for all records of a program.
+{-| What is written once the whole program is known, which has these types: the instances for all records, and for every type how a value is found in a dictionary and how `Debug` shows it. What the program does not use is dropped by `Term.Specialize`.
 -}
-records : Declared -> { declared : Declared, program : Resolved }
-records declared =
+forProgram : List Union -> Declared -> { declared : Declared, program : Resolved }
+forProgram unions declared =
     let
-        shapes =
+        ofRecords =
             List.map Shape.ofRecord (Type.records declared.types)
+
+        shapes =
+            ofRecords ++ List.map Shape.ofUnion (Known.list :: Known.tuples ++ List.filter (.constructors >> List.isEmpty >> not) unions)
 
         classes =
             List.map Structural.classOf [ Equality, Ordering, Encoding, Decoding ] |> List.filter (\class -> Dict.member class declared.classes)
@@ -301,14 +321,41 @@ records declared =
             List.map (\class -> ( shape, instanceOf class.home class (Set.fromList (List.map (Tuple.pair class) shape.parameters)) shape )) classes
 
         all =
-            List.concatMap made shapes
+            List.concatMap made ofRecords
 
         instances =
             List.map Tuple.second all
 
         with =
-            { declared | instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) instances)) declared.instances }
+            { declared
+                | instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) instances)) declared.instances
+                , byParts = List.foldl (\one -> Set.insert ( one.class, one.type_ )) declared.byParts instances
+            }
+
+        definitions =
+            List.concatMap (\( shape, instance ) -> definitionsFor with instance shape) all
+                ++ List.map (\shape -> function shape (Global.hash shape.name) [ Global.int ] Global.int (Hash.hash shape)) shapes
+                ++ List.map (\shape -> function shape (Global.show shape.name) [ Global.bool ] Global.string (Show.show shape)) shapes
     in
     { declared = with
-    , program = { unions = Dict.empty, aliases = [], classes = [], instances = instances, groups = List.concatMap (\( shape, instance ) -> definitionsFor with instance shape |> List.map List.singleton) all }
+    , program = { unions = Dict.empty, aliases = [], classes = [], instances = instances, groups = List.map List.singleton definitions }
+    }
+
+
+{-| A function for the values of this shape, which it takes after values of the types `before`.
+-}
+function : Shape -> Global -> List Global -> Global -> State Int ( List (Pattern Span), Expression Span Name (Maybe Signature) ) -> Definition Global Span Name (Maybe Signature)
+function { span, parameters, type_ } name before gives written =
+    let
+        ( ( taken, body ), _ ) =
+            State.run 0 written
+
+        at =
+            Annotation span
+    in
+    { name = name
+    , span = span
+    , about = Just { variables = parameters, context = [], type_ = List.foldr (\from to -> at (Arrow from to)) (at (Named gives)) (List.map (Named >> at) before ++ [ type_ ]) }
+    , parameters = taken
+    , body = body
     }

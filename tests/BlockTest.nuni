@@ -5,20 +5,24 @@ module BlockTest exposing (counting, missingCounts, programs)
 
 import Block exposing (Counted(..))
 import Block.Check as Check
+import Command.Places exposing (Places)
+import Command.Project
 import Compile
 import Expect exposing (Expectation)
 import File
 import Path
 import Problem exposing (Problem)
+import Project exposing (Project)
 import Task
-import Term.Evaluate as Evaluate exposing (Value(..))
+import Term.Evaluate as Evaluate
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..))
 import Small
 import Test exposing (Test, describe, test)
 
 
-stagesOf : String -> Result (List Problem) Compile.Stages
-stagesOf source =
-    Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone source)) |> Result.mapError (List.concatMap Tuple.second)
+stagesOf : Project -> Result (List Problem) Compile.Stages
+stagesOf project =
+    Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check project) |> Result.mapError (List.concatMap Tuple.second)
 
 
 {-| The counting of the first function of a program, block by block: `+x` for a `Share`, `-x` for a `Release`, and `.` for a step.
@@ -44,7 +48,7 @@ counts source =
                 Release local ->
                     "-" ++ name local
     in
-    stagesOf source
+    stagesOf (Small.alone source)
         |> Result.mapError (List.map .message >> String.join ", ")
         |> Result.map (\{ block } -> List.head block.functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
 
@@ -65,9 +69,9 @@ counting =
 
 {-| What a program prints, which is in a file beside it. The interpreter has to find the same, and the count of references has to be right.
 -}
-isRight : String -> String -> Expectation
-isRight expected source =
-    case stagesOf source of
+isRight : String -> Project -> Expectation
+isRight expected project =
+    case stagesOf project of
         Err problems ->
             Expect.fail (String.join "\n" (List.map .message problems))
 
@@ -79,7 +83,7 @@ isRight expected source =
                 ()
 
 
-printed : Result Evaluate.Stop Value -> String
+printed : Result Stop Value -> String
 printed result =
     case result of
         Ok (Characters text) ->
@@ -89,14 +93,21 @@ printed result =
             "This is no text"
 
         -- It ends before it prints anything.
-        Err Evaluate.DivisionByZero ->
+        Err DivisionByZero ->
             ""
 
-        Err Evaluate.Endless ->
+        Err Endless ->
             ""
 
-        Err (Evaluate.Broken message) ->
+        Err (Broken message) ->
             message
+
+
+{-| Where all is, seen from the directory of this project.
+-}
+places : Places
+places =
+    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", fetched = Path.from "" }
 
 
 programs : Test
@@ -106,9 +117,9 @@ programs =
             (\name ->
                 Test.task name
                     (do
-                        source <- File.read (Path.from ("tests/programs/" ++ name ++ ".nuni"))
-                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".txt"))
-                        Task.succeed (isRight expected source)
+                        project <- Command.Project.read places (Path.from ("tests/programs/" ++ name ++ ".nuni"))
+                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".txt")) |> Task.mapError File.errorToString
+                        Task.succeed (isRight expected project)
                     )
             )
             [ "aliases", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
@@ -123,7 +134,7 @@ missingCounts =
         (File.read (Path.from "tests/programs/owners.nuni")
             |> Task.map
                 (\source ->
-                    case stagesOf source of
+                    case stagesOf (Small.alone source) of
                         Err _ ->
                             Expect.fail "it has mistakes"
 

@@ -1,0 +1,567 @@
+module Term.Evaluate.Primitive exposing (Value(..), Stop(..), apply)
+
+{-| The values of `Term.Evaluate`, and what primitives make of them.
+
+@docs Value, Stop, apply
+
+-}
+
+import Bitwise
+import Bytes
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
+import Term exposing (Function)
+
+
+{-| A constructor has its tag and its parts, and a function the values that it has already: first its captures, then some arguments.
+-}
+type Value
+    = Integer Int
+    | Floating Float
+    | Characters String
+    | Made Int (List Value)
+    | Sequence (List Value)
+    | Closure Function (List Value)
+
+
+{-| Why a program can end without a result. `Endless` is a value that has to be there to be computed. `Broken` is a term that no program becomes, so then the compiler has a mistake.
+-}
+type Stop
+    = DivisionByZero
+    | Endless
+    | Broken String
+
+
+{-| -}
+apply : Primitive -> List Value -> Result Stop Value
+apply primitive given =
+    case ( primitive, given ) of
+        ( Add Ints, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a + b))
+
+        ( Add Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a + b))
+
+        ( Subtract Ints, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a - b))
+
+        ( Subtract Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a - b))
+
+        ( Multiply Ints, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a * b))
+
+        ( Multiply Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a * b))
+
+        ( Negate Ints, [ Integer a ] ) ->
+            Ok (Integer (negate a))
+
+        ( Negate Floats, [ Floating a ] ) ->
+            Ok (Floating (negate a))
+
+        ( Quotient, [ Integer a, Integer b ] ) ->
+            if b == 0 then
+                Err DivisionByZero
+
+            else
+                Ok (Integer (a // b))
+
+        ( Divide, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a / b))
+
+        ( Power Ints, [ Integer a, Integer b ] ) ->
+            Ok (Integer (a ^ b))
+
+        ( Power Floats, [ Floating a, Floating b ] ) ->
+            Ok (Floating (a ^ b))
+
+        ( Order values, [ a, b ] ) ->
+            ordered values a b |> Result.map place
+
+        ( Compare values relation, [ a, b ] ) ->
+            ordered values a b |> Result.map (holds relation >> truth)
+
+        ( Append, [ Characters a, Characters b ] ) ->
+            Ok (Characters (a ++ b))
+
+        ( MakeList _, _ ) ->
+            Ok (Sequence given)
+
+        ( Cons _, [ value, Sequence rest ] ) ->
+            Ok (Sequence (value :: rest))
+
+        ( HasFirst, [ Sequence list ] ) ->
+            Ok (truth (not (List.isEmpty list)))
+
+        ( At _, [ Sequence list, Integer i ] ) ->
+            List.get i list |> Result.fromMaybe (Broken "an element that is not there")
+
+        ( Put _, [ Sequence list, Integer i, value ] ) ->
+            Ok (Sequence (List.set i value list))
+
+        ( Push _, [ Sequence list, value ] ) ->
+            Ok (Sequence (List.push value list))
+
+        ( Outside { name } _, _ ) ->
+            ofRuntime name given
+
+        _ ->
+            Err (Broken "a primitive with other arguments")
+
+
+ordered : Compared -> Value -> Value -> Result Stop Order
+ordered values one other =
+    case ( values, one, other ) of
+        ( Numbers Ints, Integer a, Integer b ) ->
+            Ok (compare a b)
+
+        ( Numbers Floats, Floating a, Floating b ) ->
+            Ok (compare a b)
+
+        ( Texts, Characters a, Characters b ) ->
+            Ok (compare a b)
+
+        _ ->
+            Err (Broken "a comparison of other values")
+
+
+{-| `LT`, `EQ` and `GT` as numbers.
+-}
+place : Order -> Value
+place order =
+    case order of
+        LT ->
+            Integer 0
+
+        EQ ->
+            Integer 1
+
+        GT ->
+            Integer 2
+
+
+truth : Bool -> Value
+truth isTrue =
+    if isTrue then
+        Integer 1
+
+    else
+        Integer 0
+
+
+holds : Relation -> Order -> Bool
+holds relation order =
+    case relation of
+        Equal ->
+            order == EQ
+
+        Unequal ->
+            order /= EQ
+
+        Less ->
+            order == LT
+
+        AtMost ->
+            order /= GT
+
+        Greater ->
+            order == GT
+
+        AtLeast ->
+            order /= LT
+
+
+
+-- FUNCTIONS OF THE RUNTIME
+
+
+{-| What the runtime does in C, once more in nuni. What a program does outside of itself is not here, and neither is what depends on how the runtime holds something.
+-}
+ofRuntime : String -> List Value -> Result Stop Value
+ofRuntime name given =
+    case given of
+        [ Integer a ] ->
+            ofInteger name a
+
+        [ Floating a ] ->
+            ofFloating name a
+
+        [ Characters a ] ->
+            ofText name a
+
+        [ Integer a, Integer b ] ->
+            ofIntegers name a b
+
+        [ Floating a, Floating b ] ->
+            if name == "Basics.atan2" then
+                Ok (Floating (atan2 a b))
+
+            else
+                unknown name
+
+        [ Characters a, Characters b ] ->
+            ofTexts name a b
+
+        [ Characters a, Integer i ] ->
+            atByte name a i
+
+        [ Sequence list ] ->
+            if name == "List.size" then
+                Ok (Integer (List.length list))
+
+            else
+                unknown name
+
+        _ ->
+            ofOthers name given
+
+
+unknown : String -> Result Stop a
+unknown name =
+    Err (Broken ("nobody computes " ++ name ++ " here"))
+
+
+ofInteger : String -> Int -> Result Stop Value
+ofInteger name a =
+    case name of
+        "Basics.not" ->
+            Ok (Integer (1 - a))
+
+        "Basics.toFloat" ->
+            Ok (Floating (toFloat a))
+
+        "String.fromInt" ->
+            Ok (Characters (String.fromInt a))
+
+        "Debug.toString" ->
+            Ok (Characters (String.fromInt a))
+
+        "Dict.hash" ->
+            Ok (Integer (mix 0 a))
+
+        "Bitwise.complement" ->
+            Ok (Integer (Bitwise.complement a))
+
+        "Char.toCode" ->
+            Ok (Integer a)
+
+        "Char.fromCode" ->
+            Ok (Integer (Char.toCode (Char.fromCode a)))
+
+        "Char.toLower" ->
+            Ok (Integer (Char.toCode (Char.toLower (Char.fromCode a))))
+
+        "Char.toUpper" ->
+            Ok (Integer (Char.toCode (Char.toUpper (Char.fromCode a))))
+
+        _ ->
+            unknown name
+
+
+{-| Some number that depends on both. The runtime has another one, but no program can tell.
+-}
+mix : Int -> Int -> Int
+mix a b =
+    let
+        product =
+            (Bitwise.xor a b + 1) * 0x9E3779B97F4A7C15
+    in
+    Bitwise.xor product (Bitwise.shiftRightLogicalBy 32 product * 0x100000001)
+
+
+ofFloating : String -> Float -> Result Stop Value
+ofFloating name x =
+    let
+        float f =
+            Ok (Floating (f x))
+
+        int f =
+            Ok (Integer (f x))
+    in
+    case name of
+        "Basics.sqrt" ->
+            float sqrt
+
+        "Basics.log" ->
+            float (logBase e)
+
+        "Basics.cos" ->
+            float cos
+
+        "Basics.sin" ->
+            float sin
+
+        "Basics.tan" ->
+            float tan
+
+        "Basics.acos" ->
+            float acos
+
+        "Basics.asin" ->
+            float asin
+
+        "Basics.atan" ->
+            float atan
+
+        "Basics.isNaN" ->
+            Ok (truth (isNaN x))
+
+        "Basics.isInfinite" ->
+            Ok (truth (isInfinite x))
+
+        "Basics.round" ->
+            int round
+
+        "Basics.floor" ->
+            int floor
+
+        "Basics.ceiling" ->
+            int ceiling
+
+        "Basics.truncate" ->
+            int truncate
+
+        "String.fromFloat" ->
+            Ok (Characters (String.fromFloat x))
+
+        "Debug.toString" ->
+            Ok (Characters (String.fromFloat x))
+
+        "Dict.hash" ->
+            Ok (Integer (List.foldl (\c h -> mix h (Char.toCode c)) 0 (String.toList (String.fromFloat (x + 0)))))
+
+        _ ->
+            unknown name
+
+
+ofText : String -> String -> Result Stop Value
+ofText name a =
+    let
+        text f =
+            Ok (Characters (f a))
+
+        texts f =
+            Ok (Sequence (List.map Characters (f a)))
+
+        perhaps f =
+            case f a of
+                Just value ->
+                    Ok (Made 1 [ value ])
+
+                Nothing ->
+                    Ok (Made 0 [])
+    in
+    case name of
+        "String.length" ->
+            Ok (Integer (String.length a))
+
+        "String.byteLength" ->
+            Ok (Integer (Bytes.width (Bytes.fromString a)))
+
+        "String.lines" ->
+            texts String.lines
+
+        "String.toUpper" ->
+            text String.toUpper
+
+        "String.toLower" ->
+            text String.toLower
+
+        "String.trim" ->
+            text String.trim
+
+        "String.trimLeft" ->
+            text String.trimLeft
+
+        "String.trimRight" ->
+            text String.trimRight
+
+        "String.toInt" ->
+            perhaps (String.toInt >> Maybe.map Integer)
+
+        "String.toFloat" ->
+            perhaps (String.toFloat >> Maybe.map Floating)
+
+        "Debug.toString" ->
+            text Debug.toString
+
+        "Dict.hash" ->
+            Ok (Integer (List.foldl (\c h -> mix h (Char.toCode c)) 0 (String.toList a)))
+
+        "Debug.todo" ->
+            Err (Broken a)
+
+        _ ->
+            unknown name
+
+
+ofIntegers : String -> Int -> Int -> Result Stop Value
+ofIntegers name a b =
+    let
+        int f =
+            Ok (Integer (f a b))
+
+        divided f =
+            if a == 0 then
+                Err DivisionByZero
+
+            else
+                int f
+    in
+    case name of
+        "Basics.and" ->
+            int min
+
+        "Basics.or" ->
+            int max
+
+        "Basics.xor" ->
+            int Bitwise.xor
+
+        "Basics.modBy" ->
+            divided modBy
+
+        "Basics.remainderBy" ->
+            divided remainderBy
+
+        "Bitwise.and" ->
+            int Bitwise.and
+
+        "Bitwise.or" ->
+            int Bitwise.or
+
+        "Bitwise.xor" ->
+            int Bitwise.xor
+
+        "Bitwise.shiftLeftBy" ->
+            int Bitwise.shiftLeftBy
+
+        "Bitwise.shiftRightBy" ->
+            int Bitwise.shiftRightBy
+
+        "Bitwise.shiftRightLogicalBy" ->
+            int Bitwise.shiftRightLogicalBy
+
+        "Dict.mix" ->
+            int mix
+
+        _ ->
+            unknown name
+
+
+ofTexts : String -> String -> String -> Result Stop Value
+ofTexts name a b =
+    case name of
+        "String.contains" ->
+            Ok (truth (String.contains a b))
+
+        "String.startsWith" ->
+            Ok (truth (String.startsWith a b))
+
+        "String.endsWith" ->
+            Ok (truth (String.endsWith a b))
+
+        "String.indexes" ->
+            Ok (Sequence (List.map Integer (String.indexes a b)))
+
+        "String.split" ->
+            Ok (Sequence (List.map Characters (String.split a b)))
+
+        _ ->
+            unknown name
+
+
+{-| The library goes through a text by the places of its bytes, which are those of the text in UTF-8.
+-}
+atByte : String -> String -> Int -> Result Stop Value
+atByte name text i =
+    let
+        -- The characters from this byte on.
+        from =
+            Bytes.slice i (Bytes.width bytes) bytes |> Bytes.toStringLossy
+
+        bytes =
+            Bytes.fromString text
+
+        width part =
+            Bytes.width (Bytes.fromString part)
+
+        while test =
+            i + width (String.fromList (first test (String.toList from)))
+    in
+    case name of
+        "String.at" ->
+            Ok (Integer (String.toList from |> List.head |> Maybe.map Char.toCode |> Maybe.withDefault 0xFFFD))
+
+        "String.previous" ->
+            Ok (Integer (width (String.dropRight 1 (Bytes.toStringLossy (Bytes.slice 0 i bytes)))))
+
+        "String.skipSpaces" ->
+            Ok (Integer (while isSpace))
+
+        "String.wordEnd" ->
+            Ok (Integer (while (isSpace >> not)))
+
+        "String.push" ->
+            Ok (Characters (text ++ String.fromChar (Char.fromCode i)))
+
+        "Bytes.at" ->
+            Ok (Integer (Bytes.get i bytes |> Maybe.withDefault 0))
+
+        _ ->
+            unknown name
+
+
+isSpace : Char -> Bool
+isSpace c =
+    String.trim (String.fromChar c) == ""
+
+
+{-| The elements before the first one for which this does not hold.
+-}
+first : (a -> Bool) -> List a -> List a
+first test list =
+    case list of
+        one :: rest ->
+            if test one then
+                one :: first test rest
+
+            else
+                []
+
+        [] ->
+            []
+
+
+ofOthers : String -> List Value -> Result Stop Value
+ofOthers name given =
+    let
+        text one =
+            case one of
+                Characters content ->
+                    content
+
+                _ ->
+                    ""
+    in
+    case ( name, given ) of
+        ( "List.without", [ Sequence list, Integer i ] ) ->
+            Ok (Sequence (List.take i list ++ List.drop (i + 1) list))
+
+        ( "String.slice", [ Integer start, Integer end, Characters whole ] ) ->
+            Ok (Characters (String.slice start end whole))
+
+        ( "String.piece", [ Characters whole, Integer start, Integer end ] ) ->
+            Ok (Characters (Bytes.toStringLossy (Bytes.slice start end (Bytes.fromString whole))))
+
+        ( "String.repeat", [ Integer n, Characters part ] ) ->
+            Ok (Characters (String.repeat n part))
+
+        ( "String.join", [ Characters between, Sequence parts ] ) ->
+            Ok (Characters (String.join between (List.map text parts)))
+
+        ( "String.appendMany", [ Characters a, Characters b, Characters c, Sequence rest ] ) ->
+            Ok (Characters (String.concat (a :: b :: c :: List.map text rest)))
+
+        _ ->
+            unknown name

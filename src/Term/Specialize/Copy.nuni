@@ -1,5 +1,5 @@
 module Term.Specialize.Copy exposing
-    ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, placeOf, stop
+    ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
     , Inside, Meant(..), Member, needsOf, concrete, made, layout, layoutOf, elementOf, Record, recordOf, placeIn, isInteger, named
     )
 
@@ -8,7 +8,7 @@ module Term.Specialize.Copy exposing
 
 # The copies of a program
 
-@docs Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, placeOf, stop
+@docs Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
 
 
 # The types in a copy
@@ -26,19 +26,19 @@ import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
 import Problem exposing (Kind(..), Problem)
 import Project
-import Set
+import Set exposing (Set)
 import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
 import Term exposing (fresh)
 
 
-{-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, `count` is how many names there are, and `waiting` are the copies that are not translated yet.
+{-| Of the program: `names` has a name for each definition and the numbers of the types it is used at, `reached` has the functions of a `let` that are used, each with the number of the copy it is written in, `count` is how many names there are, and `waiting` are the copies that are not translated yet.
 
 `next` is the number of the next name within a function, `values` are the copies of general values in it that have no place yet, and `wrong` why there is no program.
 
 -}
 type alias Making =
-    { names : Dict Key Term.Name, count : Int, waiting : List Copy, types : Types, next : Int, values : List Copied, wrong : Maybe Wrong }
+    { names : Dict Key Term.Name, reached : Set ( Int, Int ), count : Int, waiting : List Copy, types : Types, next : Int, values : List Copied, wrong : Maybe Wrong }
 
 
 {-| A definition and the numbers of its types. One of a `let` has the number of the copy that it is written in, and its own number there. For one of a module both are -1.
@@ -80,7 +80,7 @@ type alias Copy =
 {-| The program that we copy from.
 -}
 type alias Known =
-    { unions : Dict Global Union, instances : Dict ( Global, Global ) Instance, definitions : Dict Global (Definition Global Node Used (Scheme Type)) }
+    { unions : Dict Global Union, aliases : Dict Global Alias, instances : Dict ( Global, Global ) Instance, byParts : Set ( Global, Global ), definitions : Dict Global (Definition Global Node Used (Scheme Type)) }
 
 
 {-| What is known of each expression.
@@ -114,15 +114,20 @@ demandLocal inside span { owner, definition, needs } at =
     let
         global =
             { home = owner.copyOf.home, name = definition.name.name }
+
+        place =
+            ( owner.number, definition.name.number )
     in
-    copyOf inside span ( global, ( owner.number, definition.name.number ), List.map Type.number at ) at <|
-        \new ->
-            { name = new.owner
-            , inside = { new | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair definition.about.variables at) }
-            , captures = held inside needs
-            , parameters = definition.parameters
-            , body = definition.body
-            }
+    do
+        change (\making -> { making | reached = Set.insert place making.reached })
+        copyOf inside span ( global, place, List.map Type.number at ) at <|
+            \new ->
+                { name = new.owner
+                , inside = { new | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair definition.about.variables at) }
+                , captures = held inside needs
+                , parameters = definition.parameters
+                , body = definition.body
+                }
 
 
 {-| Finds the copy with this key, or puts a new one on the list, which is made for the place that it will be in.

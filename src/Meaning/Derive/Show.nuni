@@ -1,0 +1,76 @@
+module Meaning.Derive.Show exposing (show)
+
+{-| What `Debug.toString` makes of a value, which is how a person would write it:
+
+    show isInside value =
+        case value of
+            Dot -> "Dot"
+            Line x y -> (if isInside then "(" else "") ++ "Line " ++ inside x ++ " " ++ inside y ++ (if isInside then ")" else "")
+
+A value with parts needs parentheses if it is a part of another one, and `isInside` says so. `Debug.inside` shows a part in that way, and depends on the type of the part (`Term.Specialize.Runtime`).
+
+@docs show
+
+-}
+
+import Global
+import Meaning exposing (..)
+import Meaning.Derive.Shape exposing (Kind(..), Shape)
+import Meaning.Derive.Tree exposing (Tree, call, fresh, local, named, text)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| -}
+show : Shape -> State Int ( List (Pattern Span), Tree )
+show { span, kind, variants } =
+    let
+        joined pieces =
+            case pieces of
+                [] ->
+                    text span ""
+
+                first :: others ->
+                    List.foldl (\piece before -> call span (OfClass Global.append "append") [ before, piece ]) first others
+
+        shown part =
+            call span (Kernel "Debug.toString") [ local span part ]
+
+        inside part =
+            call span (Kernel "Debug.inside") [ local span part ]
+
+        when condition content =
+            Expression span (If condition (text span content) (text span ""))
+
+        ofVariant isInside { name, names } parts =
+            case ( kind, parts ) of
+                ( WithFields, [] ) ->
+                    [ text span "{}" ]
+
+                ( WithFields, _ ) ->
+                    List.concat (List.map2 (\field part -> [ text span (field ++ " = "), shown part, text span ", " ]) names parts)
+                        |> List.reverse
+                        |> List.drop 1
+                        |> (\rest -> text span "{ " :: List.reverse (text span " }" :: rest))
+
+                ( Tuple, _ ) ->
+                    text span "(" :: List.intersperse (text span ",") (List.map shown parts) ++ [ text span ")" ]
+
+                ( WithName, [] ) ->
+                    [ text span name ]
+
+                ( WithName, _ ) ->
+                    when isInside "(" :: text span name :: List.concatMap (\part -> [ text span " ", inside part ]) parts ++ [ when isInside ")" ]
+    in
+    do
+        isInside <- fresh "isInside"
+        value <- fresh "value"
+        branches <-
+            each
+                (\variant ->
+                    do
+                        parts <- each (\_ -> fresh "part") variant.types
+                        succeed ( Pattern span (variant.apart (List.map (named span) parts)), joined (ofVariant (local span isInside) variant parts) )
+                )
+                variants
+        succeed ( [ named span isInside, named span value ], Expression span (Choose (local span value) branches) )

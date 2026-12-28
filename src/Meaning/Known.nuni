@@ -1,4 +1,4 @@
-module Meaning.Known exposing (boolean, ordering, ok, tuple, tuples, pair, nil, cons)
+module Meaning.Known exposing (boolean, ordering, ok, tuple, tuples, pair, list, nil, cons)
 
 {-| Constructors that the language itself speaks of, whatever a module can name.
 
@@ -19,7 +19,7 @@ The runtime has a way of its own to hold a list, and `List` has its instances in
 
 would make, and that is what a pattern for one is here.
 
-@docs nil, cons
+@docs list, nil, cons
 
 -}
 
@@ -131,6 +131,13 @@ pair =
 
         Nothing ->
             impossible "there are pairs"
+
+
+{-| The type of lists, whose constructors are `[]` and `::`.
+-}
+list : Union
+list =
+    nil.union
 
 
 {-| `[]`

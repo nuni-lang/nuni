@@ -1,6 +1,6 @@
 module Small exposing (package, uses, library, alone, project)
 
-{-| Small projects for the tests, without any file. The library in them has the names of its modules and nothing else.
+{-| Small projects for the tests, without any file. `library` has the names of a few modules and nothing in them, and projects get it with the texts of `Small.Library`.
 
 @docs package, uses, library, alone, project
 
@@ -10,6 +10,7 @@ import Bytes
 import Dict
 import Project exposing (Package, Project)
 import Project.Manifest exposing (Dependency, Origin(..))
+import Small.Library exposing (textOf)
 
 
 {-| A package with modules as `( name, imports )`, which has all of them for others but `Hidden`. The name of a module for tests begins with `Test`.
@@ -77,4 +78,8 @@ project files =
 
 named : List Package -> Dict.Dict String Package
 named packages =
-    List.map (\one -> ( one.manifest.name, one )) packages |> Dict.fromList
+    let
+        written source =
+            { source | content = Bytes.fromString (textOf source.name) }
+    in
+    List.map (\one -> ( one.manifest.name, { one | sources = List.map written one.sources } )) packages |> Dict.fromList

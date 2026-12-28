@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, unknown, ambiguous)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, ambiguous)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, Meant, meaning, unknown, ambiguous
+@docs Imported, Names, imported, Meant, meaning, ambiguous
 
 -}
 
@@ -22,21 +22,18 @@ import Dict exposing (Dict)
 import Global exposing (Home)
 import Meaning exposing (Name)
 import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
-import Meaning.Library as Library
 import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Naming exposing (Naming, qualified)
-import Problem exposing (Kind(..))
-import Project
 import Project.Modules exposing (Import)
 import State exposing (State, each, succeed)
 import Syntax
 
 
-{-| `ofLibrary` has the names under which modules of the library are known here.
+{-| All that the imports of a module bring.
 -}
 type alias Imported =
-    { types : Names KnownType, classes : Names KnownClass, constructors : Names Name, values : Names Name, operators : Names Operator, ofLibrary : List String }
+    { types : Names KnownType, classes : Names KnownClass, constructors : Names Name, values : Names Name, operators : Names Operator }
 
 
 {-| What each name means that can be written, by what stands before the point and by the name itself. Nothing stands before a name alone.
@@ -132,7 +129,7 @@ imported imports =
     in
     do
         steps <- each bring imports
-        succeed (List.foldl (\step before -> step before) { types = none, classes = none, constructors = none, values = none, operators = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
+        succeed (List.foldl (\step before -> step before) { types = none, classes = none, constructors = none, values = none, operators = none } steps)
 
 
 none : Names a
@@ -154,31 +151,12 @@ nearnessOf { isDefault } list =
 
 
 whose : Import -> Whose
-whose ({ written, isDefault } as use) =
+whose { written, isDefault } =
     if isDefault then
         OfEveryModule
 
-    else if isOfLibrary use then
-        OfLibrary written.name.text
-
     else
         OfImport written.name.text
-
-
-isOfLibrary : Import -> Bool
-isOfLibrary { home } =
-    List.member home.package [ Project.core, Project.testing ]
-
-
-{-| What a name is that nothing here is called: a mistake of this kind, or only `NotYet` if it is said to be of the library. That goes when the library is read.
--}
-unknown : Kind -> Imported -> Maybe String -> String -> Kind
-unknown kind { ofLibrary } qualifier name =
-    if Maybe.map (\module_ -> List.member module_ ofLibrary) qualifier |> Maybe.withDefault (Library.isLater name) then
-        NotYet
-
-    else
-        kind
 
 
 {-| All of this can be written with that before it.

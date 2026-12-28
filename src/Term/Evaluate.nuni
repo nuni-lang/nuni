@@ -1,37 +1,20 @@
-module Term.Evaluate exposing (evaluate, Value(..), Stop(..))
+module Term.Evaluate exposing (evaluate)
 
 {-| What a program means.
 
 This is the shortest exact answer to what a term is: it computes it, as one would by hand. It is slow, and no program is run like this. But the tests run each program both ways, here and through all that comes after this, and compare what they
 give (John Reynolds, _Definitional interpreters for higher-order programming languages_, 1972).
 
-@docs evaluate, Value, Stop
+`Term.Evaluate.Primitive` has the values, and what a primitive makes of them.
+
+@docs evaluate
 
 -}
 
 import Dict exposing (Dict)
 import Layout exposing (Projection(..))
-import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
 import Term exposing (Function, Program, Term(..))
-
-
-{-| A constructor has its tag and its parts, and a function the values that it has already: first its captures, then some arguments.
--}
-type Value
-    = Integer Int
-    | Floating Float
-    | Characters String
-    | Made Int (List Value)
-    | Sequence (List Value)
-    | Closure Function (List Value)
-
-
-{-| Why a program can end without a result. `Endless` is a value that has to be there to be computed. `Broken` is a term that no program becomes, so then the compiler has a mistake.
--}
-type Stop
-    = DivisionByZero
-    | Endless
-    | Broken String
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..), apply)
 
 
 {-| What is known of a value of the program: how it is computed, or what came out.
@@ -287,105 +270,3 @@ part projection whole =
 names : List Term.Local -> List Value -> Dict Int Value -> Dict Int Value
 names locals values known =
     List.foldl (\( { number }, value ) -> Dict.insert number value) known (List.map2 Tuple.pair locals values)
-
-
-apply : Primitive -> List Value -> Result Stop Value
-apply primitive given =
-    case ( primitive, given ) of
-        ( Add Ints, [ Integer a, Integer b ] ) ->
-            Ok (Integer (a + b))
-
-        ( Add Floats, [ Floating a, Floating b ] ) ->
-            Ok (Floating (a + b))
-
-        ( Subtract Ints, [ Integer a, Integer b ] ) ->
-            Ok (Integer (a - b))
-
-        ( Subtract Floats, [ Floating a, Floating b ] ) ->
-            Ok (Floating (a - b))
-
-        ( Multiply Ints, [ Integer a, Integer b ] ) ->
-            Ok (Integer (a * b))
-
-        ( Multiply Floats, [ Floating a, Floating b ] ) ->
-            Ok (Floating (a * b))
-
-        ( Negate Ints, [ Integer a ] ) ->
-            Ok (Integer (negate a))
-
-        ( Negate Floats, [ Floating a ] ) ->
-            Ok (Floating (negate a))
-
-        ( Quotient, [ Integer a, Integer b ] ) ->
-            if b == 0 then
-                Err DivisionByZero
-
-            else
-                Ok (Integer (a // b))
-
-        ( Divide, [ Floating a, Floating b ] ) ->
-            Ok (Floating (a / b))
-
-        ( FloatOfInt, [ Integer a ] ) ->
-            Ok (Floating (toFloat a))
-
-        ( Compare (Numbers Ints) relation, [ Integer a, Integer b ] ) ->
-            Ok (truth (holds relation (compare a b)))
-
-        ( Compare (Numbers Floats) relation, [ Floating a, Floating b ] ) ->
-            Ok (truth (holds relation (compare a b)))
-
-        ( Compare Texts relation, [ Characters a, Characters b ] ) ->
-            Ok (truth (holds relation (compare a b)))
-
-        ( Append, [ Characters a, Characters b ] ) ->
-            Ok (Characters (a ++ b))
-
-        ( TextOf Ints, [ Integer a ] ) ->
-            Ok (Characters (String.fromInt a))
-
-        ( TextOf Floats, [ Floating a ] ) ->
-            Ok (Characters (String.fromFloat a))
-
-        ( MakeList _, _ ) ->
-            Ok (Sequence given)
-
-        ( Cons _, [ first, Sequence rest ] ) ->
-            Ok (Sequence (first :: rest))
-
-        ( HasFirst, [ Sequence list ] ) ->
-            Ok (truth (not (List.isEmpty list)))
-
-        _ ->
-            Err (Broken "a primitive with other arguments")
-
-
-truth : Bool -> Value
-truth isTrue =
-    if isTrue then
-        Integer 1
-
-    else
-        Integer 0
-
-
-holds : Relation -> Order -> Bool
-holds relation order =
-    case relation of
-        Equal ->
-            order == EQ
-
-        Unequal ->
-            order /= EQ
-
-        Less ->
-            order == LT
-
-        AtMost ->
-            order /= GT
-
-        Greater ->
-            order == GT
-
-        AtLeast ->
-            order /= LT

@@ -16,7 +16,7 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning)
 import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, qualified, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, enter)
@@ -418,16 +418,11 @@ variable scope span home name =
         Unknown ->
             do
                 tell
-                    (unknown
-                        (if isConstructor then
-                            UnknownConstructor
+                    (if isConstructor then
+                        UnknownConstructor
 
-                         else
-                            UnknownName
-                        )
-                        scope.imported
-                        home
-                        name
+                     else
+                        UnknownName
                     )
                     span
                     ("I cannot find `" ++ qualified home name ++ "`")
@@ -490,11 +485,7 @@ operator scope { span, text } =
 
         Unknown ->
             do
-                if unknown UnknownOperator scope.imported Nothing text == NotYet then
-                    tell NotYet span ("I do not know the operator `" ++ text ++ "` yet")
-
-                else
-                    tell UnknownOperator span ("There is no operator `" ++ text ++ "`")
+                tell UnknownOperator span ("There is no operator `" ++ text ++ "`")
                 succeed Nothing
 
 

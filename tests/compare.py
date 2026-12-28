@@ -19,9 +19,9 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
+import checked
+
 HERE = pathlib.Path(__file__).resolve().parent
-RUNTIME = HERE.parent.parent / "nuni" / "runtime"
-CHECKED = "-std=c11 -O1 -g -pthread -fno-strict-aliasing -fsanitize=address,undefined -fno-sanitize-recover=all -DNUNI_CHECK".split()
 
 nuni, compiler = (str(pathlib.Path(path).resolve()) for path in sys.argv[1:3])
 
@@ -57,8 +57,7 @@ def program(file, directory):
     wanted = ended(run(out + ".other"))
     if wanted[1] != expected:
         return f"the other prints {wanted[1]!r}"
-    code, said, err = run("cc", *CHECKED, "-I", str(RUNTIME), out + ".c", "-o", out + ".checked", "-lm")
-    if code != 0:
+    if err := checked.compile(out + ".c", out + ".checked"):
         return "not built with checks: " + err
     for binary in (out, out + ".checked"):
         found = ended(run(binary))

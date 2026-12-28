@@ -22,6 +22,7 @@ import Global exposing (Global)
 import Graph
 import Meaning exposing (..)
 import Meaning.Declared exposing (Declared)
+import Set
 import State exposing (State, change, each, get, succeed)
 import Term exposing (fresh)
 import Term.Specialize.Copy exposing (Copy, Making, Meant(..), Wrong, demand, layoutOf, named)
@@ -34,7 +35,7 @@ specialize : Declared -> Global -> Typed -> Result Wrong Term.Program
 specialize declared start { unions, groups } =
     let
         inside =
-            { program = { unions = unions, instances = declared.instances, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
+            { program = { unions = unions, aliases = declared.aliases, instances = declared.instances, byParts = declared.byParts, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
             , owner = { number = -1, copyOf = start }
             , types = Dict.empty
             , locals = Dict.empty
@@ -43,7 +44,7 @@ specialize declared start { unions, groups } =
             }
 
         ( ( main, found ), { wrong } ) =
-            State.run { names = Dict.empty, count = 0, waiting = [], types = declared.types, next = 0, values = [], wrong = Nothing }
+            State.run { names = Dict.empty, reached = Set.empty, count = 0, waiting = [], types = declared.types, next = 0, values = [], wrong = Nothing }
                 (do
                     { definition } <- meant inside (Top start) []
                     name <- demand inside { from = 0, to = 0 } definition []

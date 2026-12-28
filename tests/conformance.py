@@ -16,7 +16,7 @@ from pathlib import Path
 
 COMPILER = str(Path(sys.argv[1]).resolve())
 CASES = Path(__file__).resolve().parent.parent.parent / "nuni/tests/conformance"
-RIGHT = {"grammar": 49, "imports": 11, "layout": 12, "lex": 50, "main": 10, "names": 93, "patterns": 28, "types": 131}
+RIGHT = {"grammar": 50, "imports": 12, "layout": 13, "lex": 50, "main": 12, "names": 100, "patterns": 28, "types": 138}
 
 # Why this compiler is right all the same: `nuni/docs/compiler.md`, "What step 3 does differently".
 END = "what is missing is told where the text before it ends, and not at the start of what comes next"
@@ -29,6 +29,7 @@ ON_PURPOSE = {
     "grammar/expr-prefix-negation-cr.nuni": "a carriage return alone counts as nothing",
     "grammar/nesting-limit.nuni": "there is no limit",
     "grammar/header-exposes-dot-dot-operator.nuni": "the operator is underlined without its parentheses",
+    "grammar/import-exposes-dot-dot-operator.nuni": "the operator is underlined without its parentheses",
     "grammar/deriving.nuni": "it is only about syntax, and derives classes of its own",
     "types/let-once-annotated.nuni": "the type that says too much is underlined, and not the name before it",
     "types/pattern-ctor-class.nuni": "the part of the pattern that is wrong is underlined, and not all of it",

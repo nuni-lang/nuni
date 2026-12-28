@@ -9,7 +9,7 @@ module Meaning.Resolve.Pattern exposing (pattern)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning)
 import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..))
@@ -83,7 +83,7 @@ pattern scope (Syntax.Pattern span form) =
                     Unknown ->
                         do
                             -- What it is applied to is not wrong.
-                            tell (unknown UnknownConstructor scope.imported home name) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                            tell UnknownConstructor { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
                             make (Mistaken inner)
 
                     Ambiguous homes ->

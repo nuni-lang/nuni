@@ -16,7 +16,7 @@ import Impossible exposing (impossible)
 import Layout exposing (Layout(..), Projection(..))
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Compared(..), Numbers(..), Primitive(..))
+import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
 import Set
 import Source exposing (Span)
@@ -25,7 +25,7 @@ import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, elementOf, isInteger, layoutOf, lift, made, named, needsOf, placeIn, placeOf, recordOf, stop)
 import Term.Specialize.Pattern exposing (wish)
-import Term.Specialize.Runtime as Runtime exposing (asksOnly)
+import Term.Specialize.Runtime as Runtime exposing (arity)
 
 
 expression : Inside -> Expression Node Used (Scheme Type) -> State Making Term
@@ -191,7 +191,7 @@ typeOf (Expression { type_ } _) =
 {-| A name that stands by itself. If it is a function, it is one as a value.
 -}
 use : Inside -> Expression Node Used (Scheme Type) -> Used -> State Making Term
-use inside ((Expression note _) as whole) { name, at } =
+use inside whole { name, at } =
     let
         -- A function of the program that does what a call of this does.
         called count =
@@ -228,13 +228,7 @@ use inside ((Expression note _) as whole) { name, at } =
                     construct inside whole name []
 
         Kernel kernel ->
-            do
-                type_ <- concrete inside note.type_
-                if arrows type_ == 0 then
-                    runtime inside whole kernel [] []
-
-                else
-                    called (arrows type_)
+            called (arity kernel)
 
         _ ->
             ofProgram inside whole name at [] []
@@ -275,24 +269,10 @@ call inside whole function { name, at } given arguments =
             unless (isAll (fieldsOf alias_ |> Maybe.map List.length |> Maybe.withDefault 0)) (\_ -> construct inside whole name given)
 
         Kernel kernel ->
-            do
-                type_ <- concrete inside (typeOf function)
-                unless (isAll (arrows type_)) (\_ -> runtime inside whole kernel given arguments)
+            unless (isAll (arity kernel)) (\_ -> runtime inside whole kernel given arguments)
 
         _ ->
             ofProgram inside whole name at given arguments
-
-
-{-| How many arguments a function of the runtime takes, which is what its type says.
--}
-arrows : Type -> Int
-arrows type_ =
-    case Type.shape type_ of
-        Type.Function _ to ->
-            1 + arrows to
-
-        _ ->
-            0
 
 
 {-| A constructor with all its parts.
@@ -320,14 +300,33 @@ ofProgram : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type ->
 ofProgram inside ((Expression { span } _) as whole) name at given arguments =
     do
         { definition, types } <- meant inside name at
-        case ( asksOnly definition, List.length definition.parameters == List.length given ) of
-            ( Just kernel, True ) ->
-                runtime inside whole kernel given arguments
+        held <- layoutOf inside whole
+        case ( definition.parameters, definition.body ) of
+            -- `add` is another name for `Nuni.Kernel.Basics.add`. So `1 + 2` is an addition, and no call of a function that adds.
+            ( [], Expression _ (Use used) ) ->
+                case kernelOf used.name of
+                    Just kernel ->
+                        if List.length given == arity kernel then
+                            runtime inside whole kernel given arguments
+
+                        else
+                            reach inside span definition types held given
+
+                    Nothing ->
+                        reach inside span definition types held given
 
             _ ->
-                do
-                    held <- layoutOf inside whole
-                    reach inside span definition types held given
+                reach inside span definition types held given
+
+
+kernelOf : Name -> Maybe String
+kernelOf name =
+    case name of
+        Kernel kernel ->
+            Just kernel
+
+        _ ->
+            Nothing
 
 
 {-| The copy of a definition with these arguments. `held` is how the result is held.
@@ -445,43 +444,71 @@ general inside { definition } at =
                     succeed (Term.Get local)
 
 
+{-| Something that the runtime does, or perhaps a definition of the program, as that can depend on the types (`Term.Specialize.Runtime`). It has all its arguments.
+-}
 runtime : Inside -> Expression Node Used (Scheme Type) -> String -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
 runtime inside ((Expression { span } _) as whole) kernel given arguments =
     do
-        ofArguments <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
-        held <- each (layoutOf inside) (List.take 1 arguments)
-        case ( Runtime.answer kernel (List.head ofArguments |> Maybe.andThen Type.applied |> Maybe.map Tuple.first) (List.head held), given ) of
-            ( Runtime.Does primitive, _ ) ->
-                succeed (Term.Primitive primitive given)
+        types <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
+        held <- each (layoutOf inside) arguments
+        result <- layoutOf inside whole
+        case Runtime.answer inside.program kernel { types = types, held = held, result = result } of
+            Runtime.Made make ->
+                succeed (make given)
 
-            ( Runtime.Unchanged, value :: _ ) ->
-                succeed value
-
-            ( Runtime.Asks { class, method, is, number }, _ ) ->
+            Runtime.Calls called ->
                 do
-                    { definition, types } <- meant inside (OfClass class method) (List.take 1 ofArguments)
-                    asked <- reach inside span definition types Integer given
-                    succeed (Term.Primitive (Compare (Numbers Ints) is) [ asked, Term.Whole number ])
+                    is <- meant inside called.name called.at
+                    found <- reach inside span is.definition is.types called.held (called.given given)
+                    succeed (called.after found)
 
-            _ ->
+            Runtime.NoAnswer ->
                 do
-                    -- Only a program that needs it is refused, and not one whose library has it.
-                    stop (placeOf inside span) NotYet ("This needs `Nuni.Kernel." ++ kernel ++ "` for a type for which I do not know it yet")
+                    shown <- State.map (\_ -> List.map Type.toString types |> String.join "`, `") get
+                    stop (placeOf inside span) NotYet ("`Nuni.Kernel." ++ kernel ++ "` is for no value of the type `" ++ shown ++ "`")
                     succeed (Term.Whole 0)
 
 
-{-| The definition that a name is at these types, and the types for its variables.
+{-| The definition that a name is at these types, and the types for its variables. If that is only another name for something, as `andThen = chainTasks` in an instance, it is what that is.
 -}
 meant : Inside -> Name -> List Type -> State Making { definition : Definition Global Node Used (Scheme Type), types : List Type }
-meant inside name at =
-    do
-        types <- each (concrete inside) at
-        case chosen inside name types of
-            Just found ->
-                succeed found
+meant inside =
+    let
+        follow seen name at =
+            do
+                types <- each (concrete inside) at
+                case chosen inside name types of
+                    Just ({ definition } as found) ->
+                        case ( definition.parameters, definition.body ) of
+                            ( [], Expression _ (Use used) ) ->
+                                if isOfProgram used.name && not (List.member definition.name seen) then
+                                    do
+                                        next <- each (concrete { inside | types = List.map2 Tuple.pair definition.about.variables found.types |> Dict.fromList }) used.at
+                                        follow (definition.name :: seen) used.name next
 
-            Nothing ->
-                impossible "`Meaning.Infer` has seen that there is an instance"
+                                else
+                                    succeed found
+
+                            _ ->
+                                succeed found
+
+                    Nothing ->
+                        impossible "`Meaning.Infer` has seen that there is an instance"
+    in
+    follow []
+
+
+isOfProgram : Name -> Bool
+isOfProgram name =
+    case name of
+        Top _ ->
+            True
+
+        OfClass _ _ ->
+            True
+
+        _ ->
+            False
 
 
 
@@ -512,7 +539,7 @@ letIn inside definitions result =
     case definitions of
         [ ({ name, about, parameters, body } as definition) ] ->
             if not (List.isEmpty parameters) then
-                expression (withFunctions inside definitions) result
+                functionsIn inside definitions result
 
             else if List.isEmpty about.variables then
                 do
@@ -539,7 +566,75 @@ letIn inside definitions result =
 
         -- They need each other, so they are functions.
         _ ->
-            expression (withFunctions inside definitions) result
+            functionsIn inside definitions result
+
+
+{-| What is computed with these functions, of which nothing is left here. But what a function names is there before the program starts, also if nobody calls it.
+-}
+functionsIn : Inside -> List (Definition Local Node Used (Scheme Type)) -> Expression Node Used (Scheme Type) -> State Making Term
+functionsIn inside definitions result =
+    let
+        with =
+            withFunctions inside definitions
+
+        isUsed { name } { reached } =
+            Set.member ( inside.owner.number, name.number ) reached
+
+        named_ { body } =
+            List.filterMap
+                (\used ->
+                    case used.name of
+                        Top global ->
+                            Dict.get global inside.program.definitions |> Maybe.andThen (\one -> if List.isEmpty one.about.variables then Just one else Nothing)
+
+                        _ ->
+                            Nothing
+                )
+                (uses body)
+    in
+    do
+        term <- expression with result
+        making <- get
+        _ <-
+            each
+                (\definition ->
+                    if isUsed definition making then
+                        succeed ()
+
+                    else
+                        do
+                            at <- openTypes inside definition.about
+                            case ( at, Dict.get definition.name.number with.locals ) of
+                                ( Just types, Just (Function member) ) ->
+                                    State.map (\_ -> ()) (demandLocal with definition.span member types)
+
+                                _ ->
+                                    State.map (\_ -> ()) (each (\one -> demand inside one.span one []) (named_ definition))
+                )
+                definitions
+        succeed term
+
+
+{-| Types for the variables of a definition that nobody uses: `Int` for numbers and `()` for all others, if these have the instances that it needs.
+-}
+openTypes : Inside -> Scheme Type -> State Making (Maybe (List Type))
+openTypes { program } { variables, context } =
+    let
+        about n =
+            List.filter (\one -> Type.shape one.type_ == Type.Variable n) context |> List.map .class
+
+        typeFor n =
+            if List.member Global.num (about n) then
+                Global.int
+
+            else
+                Global.unit
+    in
+    if List.all (\n -> List.all (\class -> Dict.member ( class, typeFor n ) program.instances) (about n)) variables then
+        each (typeFor >> Type.Constructor >> made) variables |> State.map Just
+
+    else
+        succeed Nothing
 
 
 {-| Knows these functions of a `let`, which can need each other. Each captures what all of them need, and so any can call any other.

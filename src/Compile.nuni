@@ -53,7 +53,6 @@ import Meaning.Infer.Given exposing (synonyms)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Infer
 import Meaning.Infer.Kinds
-import Meaning.Library exposing (standIn)
 import Meaning.Kind exposing (taking)
 import Meaning.Limits
 import Meaning.Main
@@ -62,6 +61,7 @@ import Problem exposing (Kind(..), Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Import, Module)
+import Runtime exposing (Part)
 import State exposing (State(..))
 import Term
 import Term.Specialize
@@ -88,7 +88,7 @@ check : Project -> Report
 check project =
     let
         ( modules, declared ) =
-            State.run { none | kinds = Dict.singleton Global.list (taking 1) } (Project.Check.check one (standIn project))
+            State.run { none | kinds = Dict.singleton Global.list (taking 1) } (Project.Check.check one project)
     in
     { modules = modules, declared = declared }
 
@@ -160,11 +160,11 @@ mistakes { modules } =
 -- TRANSLATING
 
 
-{-| The program in C that starts with this definition, or what is wrong with it.
+{-| The program in C that starts with this definition, with the parts of the runtime that it needs, or what is wrong with it.
 -}
-compile : Global -> Report -> Result (List ( Module, List Problem )) String
+compile : Global -> Report -> Result (List ( Module, List Problem )) { program : String, parts : List Part }
 compile start report =
-    stages start report |> Result.map (\{ block } -> C.print block)
+    stages start report |> Result.map (\{ block } -> { program = C.print block, parts = C.partsOf block })
 
 
 {-| A program without mistakes in each of the later languages.
@@ -190,11 +190,21 @@ stages start report =
                 )
                 report.modules
 
-        ofRecords =
-            Meaning.Derive.records report.declared
+        programs =
+            List.map Tuple.second checked
 
-        withRecords =
-            Meaning.Infer.infer ofRecords.declared ofRecords.program
+        begins =
+            Meaning.Main.starting start programs
+
+        ours =
+            Meaning.Derive.forProgram (List.concatMap (.unions >> Dict.values) programs) report.declared
+
+        added { program } =
+            { program | groups = program.groups ++ List.map List.singleton (Maybe.map .added begins |> Maybe.withDefault []) }
+
+        -- What nobody has written.
+        completed =
+            Meaning.Infer.infer ours.declared (added ours)
 
         -- From here on it does not matter which module something is from.
         whole =
@@ -202,7 +212,7 @@ stages start report =
             , aliases = []
             , classes = List.concatMap (Tuple.second >> .classes) checked
             , instances = List.concatMap (Tuple.second >> .instances) checked
-            , groups = withRecords.program.groups ++ List.concatMap (Tuple.second >> .groups) checked
+            , groups = completed.program.groups ++ List.concatMap (Tuple.second >> .groups) checked
             }
 
         limits =
@@ -210,23 +220,22 @@ stages start report =
 
         -- The module can have been left out because of another.
         noStart =
-            at start.home { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `String`" }
+            at start.home { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `Task String ()` or a `String`" }
 
         at home problem =
             List.filter (\( module_, _ ) -> module_.home == home) report.modules |> List.map (\( module_, _ ) -> ( module_, [ problem ] ))
     in
-    case mistakes report ++ limits of
-        [] ->
-            if Meaning.Main.canStart start whole then
-                case Term.Specialize.specialize withRecords.declared start whole of
-                    Ok term ->
-                        Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+    case ( mistakes report ++ limits, begins ) of
+        ( [], Just begin ) ->
+            case Term.Specialize.specialize completed.declared begin.start whole of
+                Ok term ->
+                    Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
 
-                    Err { home, problem } ->
-                        Err (at home problem)
+                Err { home, problem } ->
+                    Err (at home problem)
 
-            else
-                Err noStart
+        ( [], Nothing ) ->
+            Err noStart
 
-        wrong ->
+        ( wrong, _ ) ->
             Err wrong

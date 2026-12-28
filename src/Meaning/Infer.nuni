@@ -369,17 +369,33 @@ nameType scope name =
                 { type_, arguments, fields } <- madeRecord alias_
                 succeed { type_ = Unknown.function fields type_, at = arguments, context = [] }
 
-        -- Derived instances use this one, and no annotation says what it gives.
+        -- What is derived uses these, and no annotation says what they give.
         Kernel "Basics.tag" ->
-            do
-                type_ <- unknown
-                succeed { type_ = Unknown.function [ type_ ] (Unknown.applied Global.int []), at = [], context = [] }
+            ofRuntime [] Global.int
+
+        Kernel "Dict.hashWith" ->
+            ofRuntime [ Global.int ] Global.int
+
+        Kernel "Dict.mix" ->
+            ofRuntime [ Global.int ] Global.int
+
+        Kernel "Debug.inside" ->
+            ofRuntime [] Global.string
 
         -- The library says at each use what type it has there.
         Kernel _ ->
             do
                 type_ <- unknown
                 succeed { type_ = type_, at = [], context = [] }
+
+
+{-| A function of the runtime that takes values of these types, and then one of any type.
+-}
+ofRuntime : List Global -> Global -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
+ofRuntime before gives =
+    do
+        any <- unknown
+        succeed { type_ = Unknown.function (List.map (\name -> Unknown.applied name []) before ++ [ any ]) (Unknown.applied gives []), at = [], context = [] }
 
 
 {-| Learns that something has the type that is expected of it, or tells why it cannot.

@@ -15,9 +15,10 @@ import Global exposing (Global)
 import Meaning exposing (Alias, Class, Instance, Scheme)
 import Meaning.Kind exposing (Kind)
 import Meaning.Type as Type exposing (Type, Types)
+import Set exposing (Set)
 
 
-{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `synonyms` has the types that the aliases stand for, whose variables 0, 1 and so on are the parameters. `instances` are found by their class and their type.
+{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `synonyms` has the types that the aliases stand for, whose variables 0, 1 and so on are the parameters. `instances` are found by their class and their type, and `byParts` are those that say what follows from the parts of a value (`Meaning.Derive`).
 -}
 type alias Declared =
     { types : Types
@@ -26,6 +27,7 @@ type alias Declared =
     , synonyms : Dict Global Type
     , classes : Dict Global Class
     , instances : Dict ( Global, Global ) Instance
+    , byParts : Set ( Global, Global )
     , schemes : Dict Global (Scheme Type)
     }
 
@@ -33,4 +35,4 @@ type alias Declared =
 {-| -}
 none : Declared
 none =
-    { types = Type.none, kinds = Dict.empty, aliases = Dict.empty, synonyms = Dict.empty, classes = Dict.empty, instances = Dict.empty, schemes = Dict.empty }
+    { types = Type.none, kinds = Dict.empty, aliases = Dict.empty, synonyms = Dict.empty, classes = Dict.empty, instances = Dict.empty, byParts = Set.empty, schemes = Dict.empty }

@@ -5,6 +5,7 @@ module Main exposing (main)
     compiler check [PATH]           tells what is wrong with a project, or with a file that is a program by itself
     compiler build PATH OUT         makes a program
     compiler format …               lays out files: `Command.Format` has the rest
+    compiler translate PATH OUT     only writes it in C, for our own tests
     compiler verdicts PATH          what becomes of each module, for our own tests
     compiler syntax FILE            the tree of a file, for our own tests
 
@@ -28,6 +29,7 @@ import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
 import Syntax.Outline
 import Syntax.Parse
+import Runtime exposing (Part(..))
 import Task exposing (Task)
 
 
@@ -48,7 +50,10 @@ main =
             check (Path.from path)
 
         [ "build", path, out ] ->
-            build (Path.from path) out
+            build (Path.from path) (\known compiled -> translate known compiled out)
+
+        [ "translate", path, out ] ->
+            build (Path.from path) (\_ { program } -> File.write (Path.from out) program |> Task.mapError File.errorToString)
 
         "format" :: arguments ->
             Command.Format.run arguments
@@ -122,10 +127,10 @@ stop lines =
         Process.exit 1
 
 
-{-| The program starts in the module `Main` of a project, or in the file.
+{-| Compiles the program that starts in the module `Main` of a project, or in the file, and goes on with what comes out.
 -}
-build : Path -> String -> Task String ()
-build path out =
+build : Path -> (Places -> { program : String, parts : List Part } -> Task String ()) -> Task String ()
+build path next =
     do
         known <- places
         project <- Command.Project.read known path
@@ -135,8 +140,8 @@ build path out =
 
             Just start ->
                 case Compile.compile start (Compile.check project) of
-                    Ok program ->
-                        translate known program out
+                    Ok compiled ->
+                        next known compiled
 
                     Err wrong ->
                         stop (told wrong)
@@ -150,8 +155,8 @@ startOf { root } =
 
 {-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
 -}
-translate : Places -> String -> String -> Task String ()
-translate { runtime } program out =
+translate : Places -> { program : String, parts : List Part } -> String -> Task String ()
+translate { runtime } { program, parts } out =
     let
         source =
             out ++ ".c"
@@ -159,13 +164,24 @@ translate { runtime } program out =
     do
         File.write (Path.from source) program |> Task.mapError File.errorToString
         { exit, stderr } <-
-            Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ])
+            Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ] ++ libraries parts)
                 |> Task.mapError Process.errorToString
         if exit == Process.Exited 0 then
             Task.succeed ()
 
         else
             Task.fail stderr
+
+
+{-| What the system has for these parts. The libraries in C that `nuni` brings itself, as SQLite, are not built here yet.
+-}
+libraries : List Part -> List String
+libraries parts =
+    if List.member Tls parts then
+        [ "-lssl", "-lcrypto" ]
+
+    else
+        []
 
 
 {-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types. The rest is as in the repository `nuni`, where each flag has its reason (`toolchain.rs`).

@@ -21,14 +21,13 @@ import Syntax
 
 {-| Whose list it is. That of an import has the name of the module it imports.
 
-`OfEveryModule` is for the imports that nobody wrote, so nobody can have made a mistake in them. `OfLibrary` goes when the library is read: until then, what is not known of it may well be there.
+`OfEveryModule` is for the imports that nobody wrote, so nobody can have made a mistake in them.
 
 -}
 type Whose
     = OfHeader
     | OfImport String
     | OfEveryModule
-    | OfLibrary String
 
 
 {-| What the list names. An entry that is wrong is told, and brings nothing.
@@ -150,12 +149,14 @@ notThere whose all { span, text } =
         ( _, Just (Make { union }) ) ->
             tell ConstructorAlone span ("`" ++ text ++ "` is a constructor. `" ++ union.name.name ++ "(..)` brings it, with the others of its type")
 
-        ( OfLibrary module_, _ ) ->
-            if text == "List" then
-                tell NotExposed span "Every module has the type `List` already, and none exposes it"
+        ( OfImport "List", _ ) ->
+            tell NotExposed span
+                (if text == "List" then
+                    "Every module has the type `List` already, and none exposes it"
 
-            else
-                tell NotYet span ("I do not know `" ++ text ++ "` of the module `" ++ module_ ++ "` yet")
+                 else
+                    "The module `List` does not expose `" ++ text ++ "`"
+                )
 
         ( OfImport module_, _ ) ->
             tell NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`")

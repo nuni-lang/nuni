@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, unit, pair, triple, result, num, eq, ord, chain, codec, record, and, or)
+module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, append, task, dict, set, hash, show, inLibrary, unit, pair, triple, result, num, eq, ord, chain, codec, record, and, or)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,12 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, float, order, char, string, list, unit, pair, triple, isTuple, result, num, eq, ord, chain, codec, record, and, or
+@docs bool, int, float, order, char, string, list, dict, set, unit, pair, triple, isTuple, result, task, num, eq, ord, append, chain, codec, inLibrary, and, or
+
+
+# What nobody writes
+
+@docs record, hash, show
 
 -}
 
@@ -146,6 +151,52 @@ isTuple global =
 result : Global
 result =
     core "Result" "Result"
+
+
+{-| The class of `++`.
+-}
+append : Global
+append =
+    core "Basics" "Append"
+
+
+{-| -}
+task : Global
+task =
+    core "Host" "Task"
+
+
+{-| -}
+dict : Global
+dict =
+    core "Dict" "Dict"
+
+
+{-| -}
+set : Global
+set =
+    core "Set" "Set"
+
+
+{-| The function that gives a value of this type its number in a dictionary. As it has a point in its name, no program can have another of this name.
+-}
+hash : Global -> Global
+hash type_ =
+    { type_ | name = "hash." ++ type_.name }
+
+
+{-| The function that writes a value of this type for `Debug.toString`.
+-}
+show : Global -> Global
+show type_ =
+    { type_ | name = "show." ++ type_.name }
+
+
+{-| A definition of the library.
+-}
+inLibrary : String -> String -> Global
+inLibrary =
+    core
 
 
 {-| The classes and functions of `Codec`.

@@ -1,43 +1,16 @@
-module Meaning.Library exposing (standIn, isLater)
+module Small.Library exposing (textOf)
 
-{-| A small part of the library, which this compiler can read already.
+{-| A library in a few lines, for tests of one thing that should not read all of the real one.
 
-It is the text of a few modules, and each line of it is as in the library itself, or does the same in fewer words of the language. A project gets it in the place of the real one, and from there on it is read as any package is. Once the compiler knows enough to read a module of the library, its text goes from here, and at last this module does.
+Each line of it is as in the library itself, or does the same in fewer words of the language. What a test needs may be added. The programs in `tests/programs` have the real library.
 
-@docs standIn, isLater
+@docs textOf
 
 -}
 
-import Bytes
-import Dict
-import Project exposing (Project)
 
-
-{-| The project with this library. Of the modules that are not here, there is only the name.
+{-| The text of a module. One that is not here has nothing in it.
 -}
-standIn : Project -> Project
-standIn project =
-    let
-        text source =
-            { source | content = Bytes.fromString (textOf source.name) }
-
-        replaced name package =
-            if name == Project.core || name == Project.testing then
-                { package | sources = List.map text package.sources }
-
-            else
-                package
-    in
-    { project | packages = Dict.map replaced project.packages }
-
-
-{-| Whether the real library brings this name to every module, and this one does not yet.
--}
-isLater : String -> Bool
-isLater name =
-    List.member name (String.words "^ round floor ceiling truncate Power modBy remainderBy sqrt logBase e pi cos sin tan acos asin atan atan2 degrees radians turns toPolar fromPolar isNaN isInfinite Never never Encode Decode")
-
-
 textOf : String -> String
 textOf name =
     case name of
@@ -118,7 +91,7 @@ import Nuni.Kernel.String
 type String = String
 
 instance Eq String where
-    eq a b = Nuni.Kernel.Basics.eq a b
+    eq = Nuni.Kernel.Basics.eq
 
 instance Ord String where
     compare a b =
@@ -127,13 +100,13 @@ instance Ord String where
         else GT
 
 instance Append String where
-    append a b = Nuni.Kernel.String.append a b
+    append = Nuni.Kernel.Basics.append
 
 fromInt : Int -> String
-fromInt n = Nuni.Kernel.String.fromInt n
+fromInt = Nuni.Kernel.String.fromInt
 
 fromFloat : Float -> String
-fromFloat x = Nuni.Kernel.String.fromFloat x
+fromFloat = Nuni.Kernel.String.fromFloat
 
 append : String -> String -> String
 append a b = a ++ b
@@ -148,7 +121,7 @@ import Nuni.Kernel.Basics
 type Char = Char
 
 instance Eq Char where
-    eq a b = Nuni.Kernel.Basics.eq a b
+    eq = Nuni.Kernel.Basics.eq
 
 instance Ord Char where
     compare a b =
@@ -170,7 +143,7 @@ import Nuni.Kernel.List
 infix right 5 (::) = cons
 
 cons : a -> List a -> List a
-cons x xs = Nuni.Kernel.List.cons x xs
+cons = Nuni.Kernel.List.cons
 
 instance Eq a => Eq (List a) where
     eq a b =
@@ -338,50 +311,50 @@ class Num a where
 
 instance Num Int where
     fromInt n = n
-    add a b = Nuni.Kernel.Basics.add a b
-    sub a b = Nuni.Kernel.Basics.sub a b
-    mul a b = Nuni.Kernel.Basics.mul a b
-    neg a = Nuni.Kernel.Basics.negate a
+    add = Nuni.Kernel.Basics.add
+    sub = Nuni.Kernel.Basics.sub
+    mul = Nuni.Kernel.Basics.mul
+    neg = Nuni.Kernel.Basics.negate
 
 instance Num Float where
-    fromInt n = Nuni.Kernel.Basics.toFloat n
-    add a b = Nuni.Kernel.Basics.add a b
-    sub a b = Nuni.Kernel.Basics.sub a b
-    mul a b = Nuni.Kernel.Basics.mul a b
-    neg a = Nuni.Kernel.Basics.negate a
+    fromInt = Nuni.Kernel.Basics.toFloat
+    add = Nuni.Kernel.Basics.add
+    sub = Nuni.Kernel.Basics.sub
+    mul = Nuni.Kernel.Basics.mul
+    neg = Nuni.Kernel.Basics.negate
 
 toFloat : Int -> Float
-toFloat n = Nuni.Kernel.Basics.toFloat n
+toFloat = Nuni.Kernel.Basics.toFloat
 
 fdiv : Float -> Float -> Float
-fdiv a b = Nuni.Kernel.Basics.fdiv a b
+fdiv = Nuni.Kernel.Basics.fdiv
 
 idiv : Int -> Int -> Int
-idiv a b = Nuni.Kernel.Basics.idiv a b
+idiv = Nuni.Kernel.Basics.idiv
 
 class Eq a where
     eq : a -> a -> Bool
 
 instance Eq Int where
-    eq a b = Nuni.Kernel.Basics.eq a b
+    eq = Nuni.Kernel.Basics.eq
 
 instance Eq Float where
-    eq a b = Nuni.Kernel.Basics.eq a b
+    eq = Nuni.Kernel.Basics.eq
 
 neq : Eq a => a -> a -> Bool
-neq a b = Nuni.Kernel.Basics.neq a b
+neq = Nuni.Kernel.Basics.neq
 
 lt : Ord a => a -> a -> Bool
-lt a b = Nuni.Kernel.Basics.lt a b
+lt = Nuni.Kernel.Basics.lt
 
 gt : Ord a => a -> a -> Bool
-gt a b = Nuni.Kernel.Basics.gt a b
+gt = Nuni.Kernel.Basics.gt
 
 le : Ord a => a -> a -> Bool
-le a b = Nuni.Kernel.Basics.le a b
+le = Nuni.Kernel.Basics.le
 
 ge : Ord a => a -> a -> Bool
-ge a b = Nuni.Kernel.Basics.ge a b
+ge = Nuni.Kernel.Basics.ge
 
 min : Ord a => a -> a -> a
 min x y = if lt x y then x else y
