@@ -55,6 +55,21 @@ literal kind =
         Shape ->
             some [ "Dot", "Circle 1.5", "Plate 1 \"p\" Nothing", "Plate 2 \"\" (Just 4)", "Group [ Dot, Circle 0.5, Group [] ]", "Group [ Circle 2.0, Dot ]" ]
 
+        Union _ constructors ->
+            do
+                i <- below (List.length constructors)
+                case List.get i constructors of
+                    Just ( name, kinds ) ->
+                        State.each small kinds |> State.map (List.map parens >> (::) name >> String.join " ")
+
+                    Nothing ->
+                        succeed ""
+
+        Fields _ fields ->
+            do
+                parts <- State.each (\( field, one ) -> small one |> State.map (\value -> field ++ " = " ++ flow value)) fields
+                succeed ("{ " ++ String.join ", " parts ++ " }")
+
         Box one ->
             do
                 a <- small one

@@ -7,7 +7,8 @@ module Random.Function exposing (definitions)
 -}
 
 import Random.Choice exposing (Random, below, fresh, oneOf, often, times)
-import Random.Kind exposing (Kind(..), any, plain)
+import Random.Kind exposing (Kind(..))
+import Random.Types exposing (any, plain)
 import Random.Literal exposing (literal)
 import Random.Scope exposing (Scope, Callable, allow, kindOf)
 import Random.Write exposing (branches, choice, define, flow, letting, nest, parens)

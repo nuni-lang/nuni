@@ -6,13 +6,14 @@ module Random.Choice exposing (Random, Made, from, below, oneOf, often, fresh, t
 
 -}
 
+import Random.Kind exposing (Kind)
 import State exposing (State, change, get, succeed)
 
 
-{-| `seed` is where the next choice comes from, `next` the number of the next name, and `calls` how many more calls of functions of the program there may be in the function that is being written. Without that, a program could take longer than anyone waits.
+{-| `seed` is where the next choice comes from, `next` the number of the next name, and `calls` how many more calls of functions of the program there may be in the function that is being written. Without that, a program could take longer than anyone waits. `types` are those that were made for this program.
 -}
 type alias Made =
-    { seed : Int, next : Int, calls : Int }
+    { seed : Int, next : Int, calls : Int, types : List Kind }
 
 
 {-| -}
@@ -24,7 +25,7 @@ type alias Random a =
 -}
 from : Int -> Random a -> a
 from seed step =
-    State.run { seed = 1 + modBy 2147483646 (seed * 7919), next = 0, calls = 0 } step |> Tuple.first
+    State.run { seed = 1 + modBy 2147483646 (seed * 7919), next = 0, calls = 0, types = [] } step |> Tuple.first
 
 
 {-| A number from 0 up to this one, without it. (Stephen Park and Keith Miller, _Random number generators: good ones are hard to find_, 1988.)

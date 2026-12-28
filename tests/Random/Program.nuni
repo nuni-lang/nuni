@@ -13,7 +13,8 @@ Most programs give a text. In a few of them something is divided by zero, or a `
 -}
 
 import Random.Choice exposing (Random, below, from, fresh, often, times)
-import Random.Kind exposing (Kind(..), any, toText)
+import Random.Kind exposing (Kind(..), toText)
+import Random.Types exposing (any, declarations)
 import Random.Function exposing (definitions)
 import Random.Prelude
 import Random.Scope exposing (Scope, allow)
@@ -28,6 +29,7 @@ program : Int -> String
 program seed =
     from seed
         (do
+            types <- declarations
             -- Some values are there for the functions, and some are made with those.
             before <- times 1 (constant { values = [], functions = [] })
             count <- State.map ((+) 2) (below 5)
@@ -38,7 +40,7 @@ program seed =
                     { scope | values = List.map (\( name, kind, _ ) -> ( name, kind )) after ++ scope.values }
             number <- State.map ((+) 2) (below 4)
             shown <- times number (display known)
-            succeed (String.join "\n\n" (Random.Prelude.text :: functions ++ List.map (\( _, _, source ) -> source) (before ++ after) ++ [ "main : String\nmain =\n    String.join \"\\n\" " ++ nest (list shown) ]) ++ "\n")
+            succeed (String.join "\n\n" (Random.Prelude.text :: types ++ functions ++ List.map (\( _, _, source ) -> source) (before ++ after) ++ [ "main : String\nmain =\n    String.join \"\\n\" " ++ nest (list shown) ]) ++ "\n")
         )
 
 

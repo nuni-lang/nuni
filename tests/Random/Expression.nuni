@@ -7,7 +7,8 @@ module Random.Expression exposing (expression, called, calling, partially, effec
 -}
 
 import Random.Choice exposing (Random, below, fresh, often)
-import Random.Kind exposing (Kind(..), any, plain)
+import Random.Kind exposing (Kind(..))
+import Random.Types exposing (any, plain)
 import Random.Scope exposing (Scope, Callable, allow, forEach, kindOf)
 import Random.Write exposing (branches, choice, flow, letting, nest, parens)
 import Random.Literal exposing (derived, literal)
@@ -71,8 +72,11 @@ general depth scope kind =
             expression (depth - 1) { scope | values = more ++ scope.values }
     in
     do
-        i <- below 28
-        if i >= 26 then
+        i <- below 30
+        if i >= 28 then
+            generally depth scope kind
+
+        else if i >= 26 then
             applied depth scope kind
 
         else if i >= 24 then
@@ -260,6 +264,30 @@ calling depth scope { written, takes, gives, old } =
                 change (\made -> { made | calls = made.calls - 1 })
                 arguments <- State.each identity (List.indexedMap argument takes)
                 succeed (String.join " " (written :: List.map parens arguments))
+
+
+{-| A function of a `let` that works for every type, used at two of them, or one of the program that goes through functions.
+-}
+generally : Int -> Scope -> Kind -> Random String
+generally depth scope kind =
+    do
+        name <- fresh "both"
+        a <- fresh "a"
+        n <- fresh "a"
+        other <- plain 1
+        one <- expression (depth - 1) scope kind
+        another <- expression (depth - 1) scope kind
+        value <- expression (depth - 1) scope other
+        first <- expression (depth - 1) scope (Function kind kind)
+        second <- expression (depth - 1) scope (Function kind kind)
+        isLocal <- often 50
+        succeed
+            (if isLocal then
+                letting (name ++ " " ++ a ++ " " ++ n) (choice (n ++ " > 1") ("( " ++ a ++ ", 1 )") ("( " ++ a ++ ", " ++ n ++ " )")) (choice ("Tuple.second (" ++ name ++ " " ++ parens value ++ " 1) > 0") ("Tuple.first (" ++ name ++ " " ++ parens one ++ " 2)") another)
+
+             else
+                "applyAll [ " ++ flow first ++ ", " ++ flow second ++ " ] " ++ parens one
+            )
 
 
 {-| A call of a function that is a value here, with all it needs to give this.

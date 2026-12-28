@@ -15,6 +15,7 @@ text =
 import Bitwise
 import Debug
 import Dict exposing (Dict)
+import Set
 
 
 type Tree
@@ -142,6 +143,26 @@ tick by =
 start : Int -> Step a -> ( a, Int )
 start n (Step step) =
     step n
+
+
+total : Sized a => List a -> Int
+total list =
+    case list of
+        [] ->
+            0
+
+        first :: rest ->
+            sizeOf first + total rest
+
+
+bump : Int -> { r | x : Int } -> { r | x : Int }
+bump by point =
+    { point | x = point.x + by }
+
+
+applyAll : List (a -> a) -> a -> a
+applyAll functions a =
+    List.foldl (\\f value -> f value) a functions
 
 
 again : (a -> a) -> a -> a

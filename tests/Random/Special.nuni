@@ -7,7 +7,8 @@ module Random.Special exposing (special, choosing, Make)
 -}
 
 import Random.Choice exposing (Random, below, fresh, oneOf, often)
-import Random.Kind exposing (Kind(..), isOrdered, isSized, plain)
+import Random.Kind exposing (Kind(..), isOrdered, isSized)
+import Random.Types exposing (plain)
 import Random.Scope exposing (Scope, forEach)
 import Random.Write exposing (branches, filled, flow, letting, nest, parens)
 import Random.Literal exposing (literal)
@@ -51,7 +52,7 @@ special make depth scope kind =
             do
                 sized <- plain 1
                 items <- plain 0
-                i <- below 22
+                i <- below 29
                 case i of
                     0 ->
                         all "? + ?" [ Whole, Whole ]
@@ -116,6 +117,27 @@ special make depth scope kind =
                     18 ->
                         all "max ? ?" [ Whole, Whole ]
 
+                    22 ->
+                        all "total ?" [ Lists Words ]
+
+                    23 ->
+                        all "bump ? ? |> .x" [ Whole, Point ]
+
+                    24 ->
+                        all "Set.size (Set.fromList ?)" [ Lists (if isOrdered items then items else Whole) ]
+
+                    25 ->
+                        all "String.foldl (\\c n -> n * 31 + Char.toCode c) 7 ?" [ Words ]
+
+                    26 ->
+                        all "Dict.foldl (\\k _ n -> k + n) 0 ?" [ Table items ]
+
+                    27 ->
+                        all "Bitwise.shiftLeftBy (modBy 64 ?) ?" [ Whole, Whole ]
+
+                    28 ->
+                        all "Bitwise.and ? ?" [ Whole, Whole ]
+
                     19 ->
                         all "negate ?" [ Whole ]
 
@@ -144,6 +166,10 @@ special make depth scope kind =
                     , all "String.fromFloat ?" [ Decimal ]
                     , with Letter Truth "String.filter ? ?" [ Words ]
                     , all "String.concat ?" [ Lists Words ]
+                    , all "String.reverse ?" [ Words ]
+                    , all "String.replace ? ? ?" [ Words, Words, Words ]
+                    , all "String.words ? |> String.concat" [ Words ]
+                    , with Letter Letter "String.map ? ?" [ Words ]
                     ]
 
         Letter ->
@@ -152,7 +178,7 @@ special make depth scope kind =
         Truth ->
             do
                 one <- plain 1
-                i <- below 9
+                i <- below 11
                 case i of
                     0 ->
                         all "? && ?" [ Truth, Truth ]
@@ -182,6 +208,12 @@ special make depth scope kind =
                     7 ->
                         all "List.member ? ?" [ one, Lists one ]
 
+                    8 ->
+                        all "Set.member ? (Set.fromList ?)" [ Pair Whole Words, Lists (Pair Whole Words) ]
+
+                    9 ->
+                        all "Dict.member ? ?" [ Whole, Table one ]
+
                     _ ->
                         all "? == ?" [ one, one ]
 
@@ -189,7 +221,7 @@ special make depth scope kind =
             literal kind
 
         Point ->
-            oneOf (all "{ x = ?, y = ? }" [ Whole, Decimal ]) [ changed make depth scope kind [ ( "x", Whole ), ( "y", Decimal ) ], changed make depth scope kind [ ( "x", Whole ) ] ]
+            oneOf (all "{ x = ?, y = ? }" [ Whole, Decimal ]) [ all "bump ? ?" [ Whole, Point ], changed make depth scope kind [ ( "x", Whole ), ( "y", Decimal ) ], changed make depth scope kind [ ( "x", Whole ) ] ]
 
         Person ->
             oneOf (all "{ name = ?, age = ?, tags = ?, at = ?, best = ? }" [ Words, Whole, Lists Words, Pair Whole Whole, Perhaps Colour ])
@@ -203,6 +235,32 @@ special make depth scope kind =
 
         Shape ->
             oneOf (all "Circle ?" [ Decimal ]) [ all "Plate ? ? ?" [ Whole, Words, Perhaps Whole ], all "Group ?" [ Lists Shape ] ]
+
+        Union _ constructors ->
+            do
+                i <- below (List.length constructors)
+                case List.get i constructors of
+                    Just ( name, kinds ) ->
+                        all (String.join " " (name :: List.map (\_ -> "?") kinds)) kinds
+
+                    Nothing ->
+                        literal kind
+
+        Fields _ fields ->
+            do
+                i <- below (List.length fields)
+                isReversed <- often 50
+                let
+                    ordered =
+                        if isReversed then
+                            List.reverse fields
+
+                        else
+                            fields
+                oneOf (all ("{ " ++ String.join ", " (List.map (\( field, _ ) -> field ++ " = ?") ordered) ++ " }") (List.map Tuple.second ordered))
+                    [ changed make depth scope kind (List.drop i fields |> List.take 2)
+                    , changed make depth scope kind (List.drop i fields |> List.take 1)
+                    ]
 
         Box one ->
             oneOf (all "One ?" [ one ]) [ all "Two ? ?" [ one, Box one ], all "Two ? ?" [ one, Box one ], succeed "Empty" ]
@@ -303,6 +361,7 @@ special make depth scope kind =
                     , all "List.head ?" [ Lists one ]
                     , all "List.get ? ?" [ Whole, Lists one ]
                     , all "Dict.get ? ?" [ Whole, Table one ]
+                    , all "Dict.get ? (Dict.fromList [ ( ?, ? ), ( ?, ? ) ])" [ Words, Words, one, Words, one ]
                     , with one Truth "List.find ? ?" [ Lists one ]
                     , bound make depth scope (\inner -> Perhaps inner) one (\result -> "Just " ++ parens result)
                     ]
@@ -321,6 +380,10 @@ special make depth scope kind =
                 , all "Dict.remove ? ?" [ Whole, Table one ]
                 , with (Perhaps one) (Perhaps one) "Dict.update 1 ? ?" [ Table one ]
                 , all "Dict.union ? ?" [ Table one, Table one ]
+                , all "Dict.intersect ? ?" [ Table one, Table one ]
+                , all "Dict.diff ? ?" [ Table one, Table one ]
+                , all "Dict.filter (\\k _ -> k > 1) ?" [ Table one ]
+                , all "List.indexedMap Tuple.pair ? |> Dict.fromList" [ Lists one ]
                 , do
                     a <- fresh "x"
                     body <- make (depth - 1) (forEach [ ( a, one ) ] scope) one
@@ -446,6 +509,18 @@ choosing make depth scope other kind =
 
                     Shape ->
                         [ one ("Plate " ++ a ++ " _ (Just " ++ b ++ ")") [ ( a, Whole ), ( b, Whole ) ], one ("Group (Circle " ++ c ++ " :: _)") [ ( c, Decimal ) ], one "Dot" [], rest ]
+
+                    Union _ constructors ->
+                        List.map
+                            (\( name, kinds ) ->
+                                do
+                                    names <- State.each (\_ -> fresh "p") kinds
+                                    one (String.join " " (name :: names)) (List.map2 Tuple.pair names kinds)
+                            )
+                            constructors
+
+                    Fields _ fields ->
+                        [ one a (( a, other ) :: List.map (\( field, inner ) -> ( a ++ "." ++ field, inner )) fields) ]
 
                     Box inner ->
                         [ one "Empty" [], one ("Two " ++ a ++ " (One " ++ b ++ ")") [ ( a, inner ), ( b, inner ) ], one ("One " ++ c) [ ( c, inner ) ], rest ]
