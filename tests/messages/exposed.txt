@@ -1,0 +1,42 @@
+-- BAD IMPORT ------------------------------------------------ exposed.nuni:3:30
+
+`January` is a constructor:
+
+3| import Date exposing (Month, January, Yeer, toIsoo)
+                                ^^^^^^^
+
+Hint: `Month(..)` brings it, with the others of its type.
+
+-- BAD IMPORT ------------------------------------------------ exposed.nuni:3:39
+
+The module `Date` does not expose `Yeer`:
+
+3| import Date exposing (Month, January, Yeer, toIsoo)
+                                         ^^^^
+
+-- BAD IMPORT ------------------------------------------------ exposed.nuni:3:45
+
+The module `Date` does not expose `toIsoo`:
+
+3| import Date exposing (Month, January, Yeer, toIsoo)
+                                               ^^^^^^
+
+-- METHOD ALONE ---------------------------------------------- exposed.nuni:4:24
+
+`encode` is a method:
+
+4| import Codec exposing (encode)
+                          ^^^^^^
+
+Hint: `Encode(..)` stands for the class with all of them.
+
+-- UNKNOWN NAME ---------------------------------------------- exposed.nuni:16:5
+
+I cannot find a value `toIsso`:
+
+16|     toIsso
+        ^^^^^^
+
+Hint: Did you mean `Date.toIso`?
+
+5 mistakes.

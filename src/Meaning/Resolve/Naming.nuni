@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, note, miss, start, tell, report, once, fresh, largeTuple
+    ( Naming, note, miss, start, tell, report, refuse, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, start, note, miss, tell, report, once, fresh, largeTuple
+@docs Naming, start, note, miss, tell, report, refuse, once, fresh, largeTuple
 
 
 # Words for messages
@@ -27,16 +27,16 @@ import State exposing (State, change, get, succeed)
 import Syntax
 
 
-{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the places of what brought the names that were used (`Meaning.Resolve.Import`).
+{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the places of what brought the names that were used (`Meaning.Resolve.Import`). `refused` has the names that an `import` asked for in vain.
 -}
 type alias Naming =
-    { next : Int, problems : List Problem, used : Set Int, occurrences : List Occurrence, missing : List Missing }
+    { next : Int, problems : List Problem, used : Set Int, refused : Set String, occurrences : List Occurrence, missing : List Missing }
 
 
 {-| -}
 start : Naming
 start =
-    { next = 0, problems = [], used = Set.empty, occurrences = [], missing = [] }
+    { next = 0, problems = [], used = Set.empty, refused = Set.empty, occurrences = [], missing = [] }
 
 
 {-| Writes down that this thing is defined or named here.
@@ -64,6 +64,15 @@ tell kind span message =
 report : Problem -> State Naming ()
 report one =
     change (\naming -> { naming | problems = one :: naming.problems })
+
+
+{-| The same for a name that an `import` asks for and does not get. It is told there, and not again wherever the name is used.
+-}
+refuse : String -> Problem -> State Naming ()
+refuse name one =
+    do
+        change (\naming -> { naming | refused = Set.insert name naming.refused })
+        report one
 
 
 {-| Tells of each name that was there before.

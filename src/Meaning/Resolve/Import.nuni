@@ -31,7 +31,7 @@ import Project.Modules exposing (Import)
 import Similar exposing (similar)
 import Source exposing (Span)
 import Set
-import State exposing (State, change, each, optional, succeed)
+import State exposing (State, change, each, get, optional, succeed)
 import Syntax
 
 
@@ -133,7 +133,7 @@ ambiguous qualifier name homes =
     "`" ++ qualified qualifier name ++ "` can be that of " ++ String.join " or of " (List.map (\home -> "`" ++ home.name ++ "`") homes)
 
 
-{-| Tells that a name means nothing, and what may have been meant. The text says of what kind it is, as `a type`, and the list has what else can be written there without a module.
+{-| Tells that a name means nothing, and what may have been meant, unless an `import` was already told that there is no such name. The text says of what kind it is, as `a type`, and the list has what else can be written there without a module.
 -}
 unknown : Kind -> Span -> String -> List String -> Names a -> Maybe String -> String -> State Naming ()
 unknown kind span what own names qualifier name =
@@ -141,7 +141,13 @@ unknown kind span what own names qualifier name =
         told =
             problem kind span ("I cannot find " ++ what ++ " `" ++ qualified qualifier name ++ "`")
     in
-    report { told | more = [ Replaces (near own names qualifier name) ] }
+    do
+        { refused } <- get
+        if qualifier == Nothing && Set.member name refused then
+            succeed ()
+
+        else
+            report { told | more = [ Replaces (near own names qualifier name) ] }
 
 
 {-| All that can be written after this qualifier, or without one, and means one thing. The dictionary has what needs none.

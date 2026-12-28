@@ -14,7 +14,7 @@ import Meaning exposing (Name(..))
 import Meaning.Exposed as Exposed exposing (Exposed)
 import Meaning.Facts as Facts
 import Meaning.Operator exposing (functionOf)
-import Meaning.Resolve.Naming exposing (Naming, note, report, tell)
+import Meaning.Resolve.Naming exposing (Naming, note, refuse, report, tell)
 import Problem exposing (Kind(..), advised, problem)
 import Set exposing (Set)
 import State exposing (State, each, succeed)
@@ -96,7 +96,7 @@ entry whose all written =
             case Dict.get name.text all.values of
                 Just (OfClass class _) ->
                     do
-                        report (problem MethodAlone name.span ("`" ++ name.text ++ "` is a method") |> advised ("`" ++ class.name ++ "(..)` stands for the class with all of them."))
+                        refuse name.text (problem MethodAlone name.span ("`" ++ name.text ++ "` is a method") |> advised ("`" ++ class.name ++ "(..)` stands for the class with all of them."))
                         succeed nothing
 
                 Just value ->
@@ -165,19 +165,21 @@ notThere whose all { span, text } =
             succeed ()
 
         ( _, Just (Make { union }) ) ->
-            report (problem ConstructorAlone span ("`" ++ text ++ "` is a constructor") |> advised ("`" ++ union.name.name ++ "(..)` brings it, with the others of its type."))
+            refuse text (problem ConstructorAlone span ("`" ++ text ++ "` is a constructor") |> advised ("`" ++ union.name.name ++ "(..)` brings it, with the others of its type."))
 
         ( OfImport "List", _ ) ->
-            tell NotExposed span
+            problem NotExposed
+                span
                 (if text == "List" then
                     "Every module has the type `List` already, and none exposes it"
 
                  else
                     "The module `List` does not expose `" ++ text ++ "`"
                 )
+                |> refuse text
 
         ( OfImport module_, _ ) ->
-            tell NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`")
+            problem NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`") |> refuse text
 
 
 {-| Tells of each name that the list had before. A value, a type and an operator never look the same, so the text is enough.

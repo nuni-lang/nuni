@@ -20,7 +20,7 @@ import Test exposing (Test, describe)
 
 messages : Test
 messages =
-    describe "messages" (List.map says [ "imports", "names", "syntax", "types", "unused" ])
+    describe "messages" (List.map says [ "exposed", "imports", "names", "syntax", "types", "unused" ])
 
 
 says : String -> Test

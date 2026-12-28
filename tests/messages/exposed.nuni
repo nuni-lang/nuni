@@ -1,0 +1,16 @@
+module Main exposing (main)
+
+import Date exposing (Month, January, Yeer, toIsoo)
+import Codec exposing (encode)
+
+
+type alias Row =
+    { month : Month, year : Yeer }
+
+
+main =
+    toIsoo (toIsoo (encode January))
+
+
+other =
+    toIsso

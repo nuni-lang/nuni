@@ -204,7 +204,7 @@ server =
                             ]
                     Task.succeed
                         (Expect.equal
-                            ( [ [], [], [ 2005 ], [] ], [ [ 3010, 3001 ], [], [ 2005 ], [] ] )
+                            ( [ [], [], [ 2005 ], [] ], [ [ 3010 ], [], [ 2005 ], [] ] )
                             ( toldAbout fileA all, toldAbout fileB all )
                         )
         , withFiles "places are counted in the units of UTF-16, or in characters" [ manifest, ( "src/A.nuni", a ), ( "src/B.nuni", b ) ] <|
