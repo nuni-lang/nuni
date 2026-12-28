@@ -1,6 +1,6 @@
 module Block.Check exposing (check)
 
-{-| Follows every reference through a function, and tells if one is lost or used after it is gone.
+{-| Finds mistakes in blocks without running them. It follows every reference through a function, and tells if one is lost or used after it is gone. And it sees whether who takes values gets as many as it takes, held in the same way.
 
 `Block.Count` finds out where to count by going backwards. This goes forwards and does not use what was found there, so a mistake would have to be made twice, in two ways, to go unseen. It keeps how many references to each name are held, and
 
@@ -20,13 +20,15 @@ For the example of `Block.Count`:
 
 Without the `Share`, `h` takes the only one, and `g` finds that nobody holds `x`.
 
+C would not tell if a jump forgets one of the parameters of a block, as that one only keeps its old value. So all jumps, calls and results are compared with what is expected there (`fitting`).
+
 It is for tests: the compiler does not run it for each program.
 
 @docs check
 
 -}
 
-import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..), layoutOf)
 import Block.Lend exposing (Lent, lentOf)
 import Dict exposing (Dict)
 import Layout exposing (isCounted, isFlat)
@@ -49,7 +51,50 @@ check ({ functions, values } as program) =
         lent =
             lentOf program
     in
-    List.concatMap (\one -> function lent one.lent one.name.copyOf.name one.blocks) functions ++ List.concatMap (\{ name, blocks } -> function lent Set.empty name.copyOf.name blocks) values
+    fitting program ++ List.concatMap (\one -> function lent one.lent one.name.copyOf.name one.blocks) functions ++ List.concatMap (\{ name, blocks } -> function lent Set.empty name.copyOf.name blocks) values
+
+
+{-| The places where somebody gets other values than it takes.
+-}
+fitting : Program Counted -> List String
+fitting { functions, values } =
+    let
+        takenBy blocks =
+            List.head blocks |> Maybe.map .parameters |> Maybe.withDefault [] |> List.map .layout
+
+        known =
+            List.map (\one -> ( one.name.number, { takes = takenBy one.blocks, gives = one.result } )) functions |> Dict.fromList
+
+        inFunction name result blocks =
+            let
+                targets =
+                    List.map (\one -> ( one.number, List.map .layout one.parameters )) blocks |> Dict.fromList
+
+                inStep one =
+                    case one of
+                        Do (Set local (Call called_ arguments)) ->
+                            Dict.get called_.number known == Just { takes = List.map layoutOf arguments, gives = local.layout }
+
+                        Do (Set local (Copy atom)) ->
+                            layoutOf atom == local.layout
+
+                        _ ->
+                            True
+
+                inEnd one =
+                    case one of
+                        Return atom ->
+                            layoutOf atom == result
+
+                        Jump target arguments ->
+                            Dict.get target targets == Just (List.map layoutOf arguments)
+
+                        Branch _ cases others ->
+                            List.all (\target -> Dict.get target targets == Just []) (List.map Tuple.second cases ++ List.filterMap identity [ others ])
+            in
+            List.filter (\one -> not (List.all inStep one.steps && inEnd one.end)) blocks |> List.map (\one -> name ++ ", block " ++ String.fromInt one.number ++ ": somebody gets other values than it takes")
+    in
+    List.concatMap (\one -> inFunction one.name.copyOf.name one.result one.blocks) functions ++ List.concatMap (\one -> inFunction one.name.copyOf.name one.layout one.blocks) values
 
 
 function : Lent -> Set Int -> String -> List (Block Counted) -> List String
