@@ -71,14 +71,35 @@ remember number entry =
 -}
 call : Run ()
 call =
+    calls 1
+
+
+{-| So many calls more, or something that takes as long.
+-}
+calls : Int -> Run ()
+calls count =
     Run
         (\world ->
-            if world.calls <= 0 then
+            if world.calls < count then
                 ( Err Endless, world )
 
             else
-                ( Ok (), { world | calls = world.calls - 1 } )
+                ( Ok (), { world | calls = world.calls - count } )
         )
+
+
+{-| What a primitive makes. A long text takes as long as some calls: one that is put together from itself in each round would fill the memory long before there were many of those.
+-}
+made : Result Stop Value -> Run Value
+made result =
+    do
+        case result of
+            Ok (Characters text) ->
+                calls (String.length text // 64)
+
+            _ ->
+                from (Ok ())
+        from result
 
 
 write : String -> Run ()
@@ -112,10 +133,10 @@ observe =
     observeWithin 0x7FFFFFFFFFFFFFFF
 
 
-{-| The same for a program that may have no end: after so many calls it is `Endless`.
+{-| The same for a program that may have no end: after so many calls it is `Endless`. (A long text counts as some.)
 -}
 observeWithin : Int -> Program -> Outcome
-observeWithin calls { functions, values, main } =
+observeWithin limit { functions, values, main } =
     let
         scope =
             { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, locals = Dict.empty, joins = Dict.empty }
@@ -129,7 +150,7 @@ observeWithin calls { functions, values, main } =
                 read scope main.number
 
         ( result, { written } ) =
-            run all_ { values = waiting, written = [], calls = calls }
+            run all_ { values = waiting, written = [], calls = limit }
     in
     { written = List.reverse written, result = result }
 
@@ -220,10 +241,10 @@ term scope whole =
                                 from (Ok (Integer 0))
 
                         else
-                            from (apply primitive given)
+                            made (apply primitive given)
 
                     _ ->
-                        from (apply primitive given)
+                        made (apply primitive given)
 
         Make { tag } parts ->
             do

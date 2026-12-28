@@ -1,4 +1,4 @@
-module RandomProgramTest exposing (programs)
+module RandomProgramTest exposing (programs, large)
 
 {-| Programs made at random (`Random.Program`) mean the same after each pass (`Random.Judge`).
 
@@ -125,3 +125,16 @@ storeResult ( seed, judgement ) =
 lines : List String -> String
 lines =
     List.map (\line -> line ++ "\n") >> String.concat
+
+
+{-| It would need all memory after a few dozen calls, so nobody can wait for a limit on calls alone.
+-}
+large : Test
+large =
+    Test.task "a text that gets three times as long in each round has no end either" <|
+        do
+            packages <- Judge.library
+            let
+                source =
+                    "module Main exposing (main)\n\n\ngrow : Int -> String -> String\ngrow n text =\n    if n == 0 then\n        text\n\n    else\n        grow (n - 1) (text ++ text ++ text)\n\n\nmain : String\nmain =\n    grow 60 \"a\"\n"
+            Task.succeed (Judge.judged (Judge.start packages source) source |> Expect.equal (Unknown "it takes too long"))
