@@ -41,11 +41,19 @@ run : Mode -> List String -> Task String ()
 run mode arguments =
     do
         { exit, stderr } <- Process.run program (flags mode ++ arguments) |> Task.mapError Process.errorToString
-        if exit == Process.Exited 0 then
-            Task.succeed ()
+        case ( exit, String.trim stderr ) of
+            ( Process.Exited 0, _ ) ->
+                Task.succeed ()
 
-        else
-            Task.fail stderr
+            -- Such as by the system, when there is no memory left.
+            ( Process.Killed signal, _ ) ->
+                Task.fail ("`" ++ program ++ "` was ended by the signal " ++ String.fromInt signal ++ " while it compiled the C of this program")
+
+            ( _, "" ) ->
+                Task.fail ("`" ++ program ++ "` failed, and does not say why")
+
+            _ ->
+                Task.fail stderr
 
 
 {-| Runs this for each, four of them at the same time and never more, as a compiler of C needs much memory.
