@@ -110,7 +110,8 @@ parts is still an error (`[ [ 1, "a" ], "b" ]` has two).
 
 <a id="types.let"></a>
 **[types.let]** A `let`'s definitions are checked in groups of mutually dependent definitions,
-in dependency order. The unannotated definitions of a group are checked first, each with one
+in dependency order. An annotated definition has the type its annotation says from the start, so needing one makes nobody wait: definitions
+that need each other only through an annotated one are not of one group. The unannotated definitions of a group are checked together, each with one
 type throughout their bodies, and then each is generalized over the type variables nothing outside it fixes, so later uses may instantiate
 them differently (`let id a = a in ( id 1, id "s" )`). A variable fixed from outside, such as
 the type of an enclosing function's parameter, is not generalized. The `let` has the type of
@@ -130,11 +131,11 @@ generalizes each variable `p` binds on its own:
 
 <a id="types.let.annotation"></a>
 **[types.let.annotation]** An annotated `let` definition has its annotation's type, generalized over
-the annotation's variables, from the start of its group (so its group's other members may use it at
-several types), and its body is checked with those variables rigid, after the group's unannotated
-members are generalized (so it may use them at several types too). Its own body uses it at that
+the annotation's variables, from the start (so whatever needs it may use it at
+several types), and its body is checked with those variables rigid, after the unannotated definitions it
+needs are generalized (so it may use them at several types too). Its own body uses it at that
 rigid type, not an instance: `f : a -> Int` may not call `f [ x ]`, though it may call another
-member of its group that does (its rigid variables are not generic while its body is solved). The
+definition that does (its rigid variables are not generic while its body is solved). The
 same holds for top-level definitions. A variable name an enclosing annotation already uses is that
 annotation's variable (rigid in the enclosing body), not a new one, and is not generalized. An
 annotation whose variable would stand for a type from outside the definition is a type error.
