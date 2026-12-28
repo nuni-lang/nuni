@@ -1,0 +1,53 @@
+module Itself exposing (main)
+
+{-| The compiler compiles itself, and what comes out does the same once more. Both times the program in C has to be the same.
+
+    nuni run long/src/Itself.nuni .nuni/Main
+
+That uses nearly all of the language on a program that is larger than any other test. It takes more than a minute, most of it for the compiler of C.
+
+It has to run in the directory of the project, and writes `.nuni/self` there: a compiler finds the library from where it is, so this one has to be where the other one is.
+
+-}
+
+import Console
+import Env
+import File
+import Path
+import Process exposing (Exit(..))
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        [ compiler ] ->
+            do
+                done compiler [ "build", ".", ".nuni/self" ]
+                done ".nuni/self" [ "translate", ".", ".nuni/again.c" ]
+                first <- read ".nuni/self.c"
+                second <- read ".nuni/again.c"
+                if first == second then
+                    Console.print "It makes itself again."
+
+                else
+                    Task.fail "What it makes of itself is not what made it: compare .nuni/self.c and .nuni/again.c"
+
+        _ ->
+            Task.fail "nuni run long/src/Itself.nuni COMPILER"
+
+
+done : String -> List String -> Task String ()
+done program arguments =
+    do
+        { exit, stdout, stderr } <- Process.run program arguments |> Task.mapError Process.errorToString
+        if exit == Exited 0 then
+            Task.succeed ()
+
+        else
+            Task.fail (String.join " " (program :: arguments) ++ " did not work:\n" ++ stdout ++ stderr)
+
+
+read : String -> Task String String
+read path =
+    File.read (Path.from path) |> Task.mapError File.errorToString

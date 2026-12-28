@@ -1,4 +1,4 @@
-module Command.Format exposing (run)
+module Command.Format exposing (run, Answer, answer, laidOut)
 
 {-| The command that lays out files:
 
@@ -10,6 +10,11 @@ module Command.Format exposing (run)
 The program ends with 1 if a file has a mistake in its syntax, or with `--check` if one would be changed, and with 2 if it was not asked for something it can do.
 
 @docs run
+
+
+# What it answers
+
+@docs Answer, answer, laidOut
 
 -}
 
@@ -30,6 +35,27 @@ import Task exposing (Task)
 -}
 run : List String -> Task x ()
 run arguments =
+    do
+        { printed, told, code } <- answer Env.workingDirectory Command.Read.standardInput arguments
+        Task.forEach Console.printError told
+        Console.write printed
+        if code == 0 then
+            Task.succeed ()
+
+        else
+            Process.exit code
+
+
+{-| What goes to the standard output, what is said on the standard error, and with which code the program ends.
+-}
+type alias Answer =
+    { printed : String, told : List String, code : Int }
+
+
+{-| Lays out the files that are asked for from this directory, and gives what is to be said about it. The second is what reads the standard input.
+-}
+answer : Path -> Task String Bytes -> List String -> Task x Answer
+answer directory input arguments =
     let
         ( options, paths ) =
             List.partition (\argument -> String.startsWith "-" argument && argument /= "-") arguments
@@ -37,31 +63,26 @@ run arguments =
         isCheck =
             List.member "--check" options
     in
-    Task.onError
-        (\message ->
+    (case ( List.find ((/=) "--check") options, paths ) of
+        ( Just unknown, _ ) ->
+            Task.fail ("I do not know the option `" ++ unknown ++ "`")
+
+        ( Nothing, [ "-" ] ) ->
+            Task.map (laidOut isCheck) input
+
+        ( Nothing, [] ) ->
             do
-                Console.printError message
-                Process.exit 2
-        )
-        (case ( List.find ((/=) "--check") options, paths ) of
-            ( Just unknown, _ ) ->
-                Task.fail ("I do not know the option `" ++ unknown ++ "`")
+                found <- project directory
+                files isCheck found
 
-            ( Nothing, [ "-" ] ) ->
-                standardInput isCheck
+        _ ->
+            if List.member "-" paths then
+                Task.fail "`-` is the standard input, and stands without other files"
 
-            ( Nothing, [] ) ->
-                do
-                    found <- project Env.workingDirectory
-                    files isCheck found
-
-            _ ->
-                if List.member "-" paths then
-                    Task.fail "`-` is the standard input, and stands without other files"
-
-                else
-                    files isCheck (List.map Path.from paths)
-        )
+            else
+                files isCheck (List.map Path.from paths)
+    )
+        |> Task.onError (\message -> Task.succeed { printed = "", told = [ message ], code = 2 })
 
 
 {-| What became of a file, with its text.
@@ -94,72 +115,62 @@ outcomeOf name bytes =
         Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
 
 
-standardInput : Bool -> Task String ()
-standardInput isCheck =
-    do
-        source <- Command.Read.standardInput
-        case outcomeOf "<stdin>" source of
-            Wrong message ->
-                do
-                    Console.printError message
-                    Process.exit 1
+{-| The answer for the standard input.
+-}
+laidOut : Bool -> Bytes -> Answer
+laidOut isCheck source =
+    case outcomeOf "<stdin>" source of
+        Wrong message ->
+            { printed = "", told = [ message ], code = 1 }
 
-            Same text ->
-                if isCheck then
-                    Task.succeed ()
+        Same text ->
+            { printed = if isCheck then "" else text, told = [], code = 0 }
 
-                else
-                    Console.write text
+        Changed new ->
+            if isCheck then
+                { printed = "-\n", told = [], code = 1 }
 
-            Changed new ->
-                if isCheck then
-                    do
-                        Console.print "-"
-                        Process.exit 1
-
-                else
-                    Console.write new
+            else
+                { printed = new, told = [], code = 0 }
 
 
 {-| A mistake in one file is told, and does not keep the others from being done.
 -}
-files : Bool -> List Path -> Task String ()
+files : Bool -> List Path -> Task String Answer
 files isCheck paths =
     do
         found <- Task.sequence (List.map (Command.Read.below [ "nuni" ]) paths)
         done <- Task.sequence (List.map (one isCheck) (List.unique (List.concat found)))
-        if List.all identity done then
-            Task.succeed ()
+        Task.succeed
+            { printed = String.concat (List.map .printed done)
+            , told = List.concatMap .told done
+            , code = List.foldl (.code >> max) 0 done
+            }
 
-        else
-            Process.exit 1
 
-
-{-| Whether all is well with this file.
--}
-one : Bool -> Path -> Task String Bool
+one : Bool -> Path -> Task String Answer
 one isCheck path =
+    let
+        name =
+            Path.toString path
+    in
     do
         source <- Command.Read.file path
-        case outcomeOf (Path.toString path) source of
+        case outcomeOf name source of
             Same _ ->
-                Task.succeed True
+                Task.succeed { printed = "", told = [], code = 0 }
 
             Wrong message ->
-                do
-                    Console.printError message
-                    Task.succeed False
+                Task.succeed { printed = "", told = [ message ], code = 1 }
 
             Changed new ->
                 if isCheck then
-                    do
-                        Console.print (Path.toString path)
-                        Task.succeed False
+                    Task.succeed { printed = name ++ "\n", told = [], code = 1 }
 
                 else
                     do
                         File.write path new |> explained
-                        Task.succeed True
+                        Task.succeed { printed = "", told = [], code = 0 }
 
 
 explained : Task File.Error a -> Task String a

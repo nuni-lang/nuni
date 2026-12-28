@@ -8,15 +8,13 @@ module Command.Check exposing (run, refuse, stop)
 
 import Command.Places exposing (places)
 import Command.Project
-import Compile
 import Console
 import File
-import Meaning.Resolve.Unused exposing (Unused)
 import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
-import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
+import Report exposing (Report(..), report, told)
 import Source exposing (Change)
 import Task exposing (Task)
 
@@ -27,50 +25,23 @@ run mends path =
     do
         known <- places
         project <- Command.Project.read known path
-        let
-            report =
-                Compile.check project
-        case ( Compile.mistakes report, Compile.unused project report ) of
-            ( [], [] ) ->
-                Console.print "No mistakes."
+        case report project of
+            Right lines ->
+                Task.forEach Console.print lines
 
-            ( [], idle ) ->
-                let
-                    changed =
-                        List.filterMap changesOf idle
-                in
-                if mends && not (List.isEmpty changed) then
+            Idle changes lines ->
+                if mends && not (List.isEmpty changes) then
                     do
-                        Task.forEach mend changed
-                        Console.print ("Removed what was not used of " ++ count (List.length (List.concatMap Tuple.second changed)) "import" ++ ".")
+                        Task.forEach mend changes
+                        Console.print "Removed what was not used."
                         -- What is left is at other places now.
                         run False path
 
                 else
-                    do
-                        Task.forEach Console.print (told (List.map (Tuple.mapSecond (List.map .problem)) idle))
-                        Console.print
-                            (if List.isEmpty changed then
-                                "No mistakes."
+                    Task.forEach Console.print lines
 
-                             else
-                                "No mistakes. `check --fix` removes what is not used."
-                            )
-
-            ( wrong, _ ) ->
-                stop (told wrong ++ notChecked report ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ])
-
-
-{-| How a module gets rid of what it does not use, if it can.
--}
-changesOf : ( Module, List Unused ) -> Maybe ( Module, List Change )
-changesOf ( module_, idle ) =
-    case List.filterMap .change idle of
-        [] ->
-            Nothing
-
-        changes ->
-            Just ( module_, changes )
+            Wrong lines ->
+                stop lines
 
 
 mend : ( Module, List Change ) -> Task String ()
@@ -83,45 +54,6 @@ mend ( { path, file }, changes ) =
 refuse : List ( Module, List Problem ) -> Task String ()
 refuse wrong =
     stop (told wrong)
-
-
-{-| What is wrong, in the words for a person.
--}
-told : List ( Module, List Problem ) -> List String
-told =
-    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
-
-
-{-| Who mends what was told may find more, and should not be surprised.
--}
-notChecked : Compile.Report -> List String
-notChecked { modules } =
-    let
-        isBlocked ( _, outcome ) =
-            case outcome of
-                Blocked _ ->
-                    True
-
-                _ ->
-                    False
-    in
-    case List.length (List.filter isBlocked modules) of
-        0 ->
-            []
-
-        n ->
-            [ count n "module" ++ " not checked, for want of one of these." ]
-
-
-{-| `1 mistake`, `2 mistakes`.
--}
-count : Int -> String -> String
-count n thing =
-    if n == 1 then
-        "1 " ++ thing
-
-    else
-        String.fromInt n ++ " " ++ thing ++ "s"
 
 
 {-| Prints this and ends the program, which has failed.

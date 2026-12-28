@@ -1,0 +1,223 @@
+module RandomLayoutTest exposing (layouts)
+
+{-| Lays out programs made at random, with texts and comments of several lines at any place.
+
+Where such a text ends does not change with its indentation, so what follows it can end up too far to the left. What a program says must stay the same, and laying it out again must change nothing.
+
+The programs are the same each time, as they come from numbers that do.
+
+-}
+
+import Expect
+import Format exposing (format, isSameProgram)
+import State exposing (State, change, get, succeed)
+import Syntax.Parse exposing (parse)
+import Test exposing (Test, describe, test)
+
+
+{-| So many programs of each of these, which is the first number.
+-}
+layouts : Test
+layouts =
+    describe "layouts made at random" (List.map (\seed -> test (String.fromInt seed) (\_ -> wrongOf seed |> List.take 3 |> Expect.equal [])) (List.range 1 8))
+
+
+count : Int
+count =
+    500
+
+
+wrongOf : Int -> List String
+wrongOf seed =
+    let
+        ( programs, _ ) =
+            State.run (seed * 7919) (times count program)
+    in
+    List.filter (\source -> not (isRight source)) programs
+
+
+{-| Some of them have a mistake in their syntax, and say nothing.
+-}
+isRight : String -> Bool
+isRight source =
+    let
+        file =
+            parse source
+
+        once =
+            format file
+    in
+    not (List.isEmpty file.problems) || isSameProgram file once && (format once).source == once.source
+
+
+
+-- AT RANDOM
+
+
+type alias Random a =
+    State Int a
+
+
+{-| A number from 0 up to this one, without it. (Stephen Park and Keith Miller, _Random number generators: good ones are hard to find_, 1988.)
+-}
+below : Int -> Random Int
+below limit =
+    do
+        change (\seed -> modBy 2147483647 (seed * 48271))
+        seed <- get
+        succeed (modBy limit (seed // 8))
+
+
+oneOf : List (Random String) -> Random String
+oneOf choices =
+    do
+        i <- below (List.length choices)
+        List.get i choices |> Maybe.withDefault (succeed "")
+
+
+times : Int -> Random a -> Random (List a)
+times n one =
+    State.each (\_ -> one) (List.range 1 n)
+
+
+{-| One of these texts.
+-}
+any : List String -> Random String
+any choices =
+    oneOf (List.map succeed choices)
+
+
+blanks : Int -> Random String
+blanks most =
+    State.map (\n -> String.repeat n " ") (below most)
+
+
+{-| These, joined.
+-}
+row : List (Random String) -> Random String
+row pieces =
+    State.map String.concat (State.each identity pieces)
+
+
+text : Random String
+text =
+    row [ succeed "\"\"\"a\n", blanks 16, succeed "\"\"\"" ]
+
+
+{-| What can stand between two words: mostly a blank, and else a comment or a new line.
+-}
+space : Random String
+space =
+    do
+        n <- below 100
+        let
+            comment =
+                row [ succeed "{- c", oneOf [ succeed "", row [ succeed "\n", blanks 16 ] ], succeed "-}" ]
+
+            line =
+                row [ succeed "\n    ", blanks 20 ]
+        if n < 88 then
+            succeed " "
+
+        else if n < 93 then
+            row [ succeed " ", comment, succeed " " ]
+
+        else if n < 95 then
+            row [ succeed " ", comment, line ]
+
+        else
+            line
+
+
+{-| Between so many and so many of them, with this between two.
+-}
+several : Int -> Int -> Random String -> Random String -> Random String
+several least most between one =
+    do
+        more <- below (most - least + 1)
+        case least + more of
+            0 ->
+                succeed ""
+
+            n ->
+                row (one :: List.repeat (n - 1) (row [ between, one ]))
+
+
+term : Int -> Random String
+term depth =
+    do
+        isSmall <- below 2
+        if depth <= 0 || isSmall == 0 then
+            oneOf [ text, text, any [ "a", "b", "1", "r.x", ".y", "\"s\"", "()" ] ]
+
+        else
+            do
+                i <- below 4
+                let
+                    inner =
+                        expression (depth - 1)
+                case i of
+                    0 ->
+                        row [ succeed "(", inner, succeed ")" ]
+
+                    1 ->
+                        row [ succeed "[", several 0 3 (row [ succeed ",", space ]) inner, succeed "]" ]
+
+                    2 ->
+                        row [ succeed "(", inner, succeed ", ", inner, succeed ")" ]
+
+                    _ ->
+                        row [ succeed "{ x = ", inner, succeed ", y = ", inner, succeed " }" ]
+
+
+expression : Int -> Random String
+expression depth =
+    do
+        isSmall <- below 5
+        if depth <= 0 || isSmall == 0 then
+            term depth
+
+        else
+            do
+                i <- below 7
+                let
+                    part =
+                        term (depth - 1)
+
+                    inner =
+                        expression (depth - 1)
+                case i of
+                    0 ->
+                        row [ part, space, any [ "|>", "<|", "++", "+", "&&" ], succeed " ", part ]
+
+                    1 ->
+                        row [ succeed "let p = ", inner, space, succeed "in ", inner ]
+
+                    2 ->
+                        row [ succeed "case ", inner, succeed " of _ -> ", inner ]
+
+                    3 ->
+                        row [ succeed "if ", part, space, succeed "then ", part, succeed " else ", inner ]
+
+                    4 ->
+                        row [ succeed "\\q -> ", inner ]
+
+                    _ ->
+                        several 2 4 space part
+
+
+program : Random String
+program =
+    do
+        depth <- State.map ((+) 1) (below 4)
+        isDo <- below 2
+        if isDo == 0 then
+            row [ succeed "f = ", expression depth, succeed "\n" ]
+
+        else
+            do
+                indent <- any [ " ", "  ", "    ", "      " ]
+                let
+                    line =
+                        row [ succeed indent, any [ "", "", "x <- ", "let v = " ], expression depth, succeed "\n" ]
+                row [ succeed "f = do\n", several 0 3 (succeed "") line, succeed indent, expression depth, succeed "\n" ]

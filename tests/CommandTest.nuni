@@ -1,0 +1,174 @@
+module CommandTest exposing (formatting, fixing)
+
+{-| What `compiler format` answers and changes, and what `check --fix` removes.
+-}
+
+import Bytes
+import Command.Format exposing (answer, laidOut)
+import Command.Places exposing (places)
+import Command.Project
+import Env
+import Expect exposing (Expectation)
+import File
+import Path exposing (Path)
+import Process
+import Random
+import Report exposing (Report(..), report)
+import Small
+import Source
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+{-| What is printed, a part of what is told about a mistake, and how the program ends.
+-}
+gives : Int -> String -> String -> { printed : String, told : List String, code : Int } -> Expectation
+gives code printed mistake found =
+    if found.code == code && found.printed == printed && String.contains mistake (String.concat found.told) && List.isEmpty found.told == (mistake == "") then
+        Expect.pass
+
+    else
+        Expect.fail (Debug.toString found)
+
+
+formatting : Test
+formatting =
+    describe "format"
+        [ describe "the standard input"
+            [ input False "x=1\n" 0 "x = 1\n" ""
+            , input False "" 1 "" "<stdin>:1:1"
+            , input False "x = (\n" 1 "" "<stdin>:1:6"
+
+            -- Without the carriage return, `-.` would be one operator. So this cannot be laid out, and is refused.
+            , input False "x = f -\r.y\n" 1 "" "The formatter is wrong"
+            , input True "x=1\n" 1 "-\n" ""
+            , input True "x = 1\n" 0 "" ""
+            , test "a byte that is no text, after a character of two" <|
+                \_ -> laidOut False (Bytes.concat [ Bytes.fromString "x = \"é", Bytes.fromList [ 255 ], Bytes.fromString "\"\n" ]) |> gives 1 "" "<stdin>:1:7"
+            ]
+        , Test.task "files and directories" (within "format" files)
+        ]
+
+
+input : Bool -> String -> Int -> String -> String -> Test
+input isCheck source code printed mistake =
+    test (Debug.toString source) <|
+        \_ -> laidOut isCheck (Bytes.fromString source) |> gives code printed mistake
+
+
+{-| A mistake in one file does not keep the others from being done.
+-}
+files : Path -> Task String Expectation
+files here =
+    let
+        at name =
+            Path.join name here
+
+        nameOf name =
+            Path.toString (at name)
+
+        texts =
+            [ ( "nuni.toml", "" )
+            , ( "src/A.nuni", "x=1\n" )
+            , ( "src/B/C.nuni", "x = 1\n" )
+            , ( "src/B/D.nuni", "x = (\n" )
+            , ( "src/.hidden/E.nuni", "x=1\n" )
+            , ( "src/B/.F.nuni", "x=1\n" )
+            , ( "src/G.txt", "x=1\n" )
+            ]
+
+        asked inside arguments =
+            answer inside (Task.succeed Bytes.empty) arguments
+    in
+    do
+        Task.forEach (\( name, text ) -> write (at name) text) texts
+        checked <- asked here [ "--check" ]
+        below <- asked (at "src/B") [ "--check" ]
+        named <- asked here [ "--check", nameOf "src/.hidden", nameOf "src/G.txt", nameOf "src/.hidden/E.nuni" ]
+        mixed <- asked here [ "-", "src" ]
+        unknown <- asked here [ "--fast" ]
+        missing <- asked here [ nameOf "nothing" ]
+        homeless <- answer (Path.from "/") (Task.succeed Bytes.empty) []
+        done <- asked here []
+        after <- Task.sequence (List.map (Tuple.first >> at >> read) texts)
+        Task.succeed
+            (Expect.all
+                [ \_ -> gives 1 (nameOf "src/A.nuni" ++ "\n") "src/B/D.nuni:1:6" checked
+                , \_ -> gives 1 (nameOf "src/A.nuni" ++ "\n") "D.nuni" below
+                , \_ -> gives 1 (nameOf "src/.hidden/E.nuni" ++ "\n" ++ nameOf "src/G.txt" ++ "\n") "" named
+                , \_ -> gives 2 "" "standard input" mixed
+                , \_ -> gives 2 "" "--fast" unknown
+                , \_ -> gives 2 "" "nothing" missing
+                , \_ -> gives 2 "" "no project" homeless
+                , \_ -> gives 1 "" "D.nuni" done
+                , \_ -> List.map2 Tuple.pair (List.map Tuple.first texts) after |> Expect.equal (( "nuni.toml", "" ) :: ( "src/A.nuni", "x = 1\n" ) :: List.drop 2 texts)
+                ]
+                ()
+            )
+
+
+{-| Does this with an empty directory, which is gone afterwards.
+-}
+within : String -> (Path -> Task String a) -> Task String a
+within name use =
+    let
+        directory =
+            Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-" ++ name ++ "-" ++ String.fromInt (Random.int 0 1000000000))
+    in
+    Task.finally (Process.run "rm" [ "-r", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
+        (do
+            File.makeDirectory directory |> Task.mapError File.errorToString
+            use directory
+        )
+
+
+write : Path -> String -> Task String ()
+write path text =
+    do
+        File.makeDirectory (Path.parent path) |> Task.mapError File.errorToString
+        File.write path text |> Task.mapError File.errorToString
+
+
+read : Path -> Task String String
+read path =
+    File.read path |> Task.mapError File.errorToString
+
+
+
+-- REMOVING IMPORTS
+
+
+fixing : Test
+fixing =
+    describe "check --fix"
+        [ fixes "what is not used goes with its line, and a comment stays" []
+            (\imports -> "module Main exposing (main)\n\n" ++ imports ++ "\n\nf : Dict Int Int -> B.Bytes\nf _ =\n    B.empty\n\n\nmain =\n    \"a\"\n")
+            "import Dict exposing (Dict, empty)\nimport Set\nimport Bytes as B exposing (Bytes)\nimport Char exposing\n    ( isDigit -- why\n    )"
+            -- Only a person knows whether the comment is still needed.
+            "import Dict exposing (Dict)\nimport Bytes as B\nimport Char exposing\n    ( isDigit -- why\n    )"
+        , fixes "who is asked for by name wins, so nothing uses `(..)`"
+            [ ( "A", "module A exposing (size)\n\nsize = 1\n" ), ( "B", "module B exposing (size)\n\nsize = 2\n" ) ]
+            (\imports -> "module Main exposing (main)\n\n" ++ imports ++ "\nmain = String.fromInt size\n")
+            "import B exposing (size)\nimport A exposing (..)\n"
+            "import B exposing (size)\n"
+        ]
+
+
+{-| With these modules beside it, a `Main` with the first imports becomes one with the second.
+-}
+fixes : String -> List ( String, String ) -> (String -> String) -> String -> String -> Test
+fixes name others main before after =
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            let
+                { root } =
+                    Small.project (others ++ [ ( "Main", main before ) ])
+            case report { root = root, packages = library } of
+                Idle changes _ ->
+                    List.map (\( { file }, change ) -> Source.change change file.source) changes |> Expect.equal [ main after ] |> Task.succeed
+
+                other ->
+                    Task.fail (Debug.toString other)
+        )

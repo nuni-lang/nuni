@@ -21,9 +21,17 @@ A text becomes a program in C by going from one language to the next. Each has a
       | Term.Specialize     makes a copy for each type
       | Term.Decide         makes questions of patterns
     Term
+      | Term.Optimize       says the same so that less has to be done
       | Block.Sequence      puts it into an order
+    Block                   of plain steps
+      | Block.Constant      takes out what is always the same
+      | Block.Ahead         makes an object before one of its parts is there
+      | Block.Refill        writes a new list over the one that it walks
+      | Block.Early         reads what is needed of an object before it changes
+      | Block.Lend          finds out what a function only looks at
       | Block.Count         says who holds what
-    Block
+    Block                   of counted steps
+      | Block.Reuse         makes the next object in the memory of the last
       | C                   writes it down
 
 `Term.Evaluate` and `Block.Check` are beside this way: they are how the tests know that it is right.
@@ -261,7 +269,7 @@ stages start report =
                         simple =
                             optimize term
                     in
-                    Ok { term = term, simple = simple, block = Block.Sequence.sequence simple |> Block.Constant.constant |> Block.Ahead.ahead |> Block.Refill.refill |> Block.Early.early |> Block.Lend.lend |> Block.Count.count |> Block.Reuse.reuse }
+                    Ok { term = term, simple = simple, block = inBlocks simple }
 
                 Err { home, problem } ->
                     Err (at home problem)
@@ -271,3 +279,15 @@ stages start report =
 
         ( wrong, _ ) ->
             Err wrong
+
+
+inBlocks : Term.Program -> Block.Program Block.Counted
+inBlocks =
+    Block.Sequence.sequence
+        >> Block.Constant.constant
+        >> Block.Ahead.ahead
+        >> Block.Refill.refill
+        >> Block.Early.early
+        >> Block.Lend.lend
+        >> Block.Count.count
+        >> Block.Reuse.reuse

@@ -1,0 +1,53 @@
+module MessagesTest exposing (messages)
+
+{-| What a person reads about a mistake, word for word. For `tests/messages/names.nuni` that is `names.txt` beside it.
+
+If the words are to change, write the new ones with `cd tests/messages; ../../.nuni/Main check names.nuni > names.txt`. Then read them, as nobody else will before the people who need them.
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Command.Read
+import Expect
+import File
+import Path
+import Project
+import Report exposing (Report(..), report)
+import Task
+import Test exposing (Test, describe)
+
+
+messages : Test
+messages =
+    describe "messages" (List.map says [ "imports", "names", "syntax", "types", "unused" ])
+
+
+says : String -> Test
+says name =
+    let
+        file extension =
+            Path.from ("tests/messages/" ++ name ++ extension)
+
+        linesOf told =
+            case told of
+                Right lines ->
+                    lines
+
+                Idle _ lines ->
+                    lines
+
+                Wrong lines ->
+                    lines
+    in
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            source <- Command.Read.file (file ".nuni")
+            expected <- File.read (file ".txt") |> Task.mapError File.errorToString
+            let
+                said =
+                    Project.alone library (name ++ ".nuni") source |> report |> linesOf
+            Task.succeed (String.join "\n" said ++ "\n" |> Expect.equal expected)
+        )

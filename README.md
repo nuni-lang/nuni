@@ -38,7 +38,7 @@ Type classes it knows as well: classes with others above them, instances, what a
 
 The library is that of `nuni`, read as any other module is. What it asks of the runtime in C is listed in `Runtime`, a line for each function. The libraries in C that the runtime brings with it, such as SQLite, are compiled when a program first needs them, and kept in `~/.cache/nuni/built`.
 
-Programs are optimized in two places. On `Term`, where a function is still an expression: small functions are copied to where they are used, a function that is given another gets a copy for it, a function that gives a function takes the arguments of both at once, a list that is only made to be taken apart is never made, and functions that call each other last become one loop (`Term.Optimize` has the order). On `Block`, where it is known who holds what: a function borrows what it only looks at, an object is read before a part of it changes, and what is let go is used again for what is made next. Small records, tuples and choices are no objects at all, but their bare parts (`Layout`).
+Programs are optimized in two places. On `Term`, where a function is still an expression: small functions are copied to where they are used, a function that is given another gets a copy for it, a function that gives a function takes the arguments of both at once, a list that is only made to be taken apart is never made, and functions that call each other last become one loop (`Term.Optimize` has the order). On `Block`, where it is known who holds what: a function borrows what it only looks at, an object is read before a part of it changes, what is let go is used again for what is made next, and an object that is always the same is written into the program. Small records, tuples and choices are no objects at all, but their bare parts (`Layout`).
 
 ## Using it
 
@@ -54,16 +54,11 @@ nuni build                                  # makes .nuni/Main with the nuni of 
 ## Tests
 
 ```sh
-nuni test                                   # each part by itself
-python3 tests/pure.py                       # only `Main` and `Command` touch anything outside
-python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
-python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
-python3 tests/conformance.py .nuni/Main all # the cases of the specification: how many are right, not known yet, and wrong
-python3 tests/messages.py .nuni/Main        # what a person reads about a mistake, word for word
-python3 tests/library.py .nuni/Main         # the programs in `nuni/tests`, which use all of the library, with checks for memory: some minutes
-python3 tests/itself.py .nuni/Main          # it compiles itself, twice, and both have to be the same: more than a minute
+nuni test                                       # each part by itself, and the cases of the specification
+nuni run long/src/Itself.nuni .nuni/Main        # it compiles itself, twice, and both have to be the same: more than a minute
+nuni run long/src/Library.nuni .nuni/Main       # the programs in `nuni/tests`, which use all of the library, with checks for memory: some minutes
 
-# Against the compiler in Rust:
+# Against the compiler in Rust, and gone with it:
 python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module
 python3 tests/compare.py NUNI .nuni/Main            # programs, and programs with mistakes
 python3 tests/trees.py NUNI .nuni/Main FILE…        # the tree of each file, or its first mistake

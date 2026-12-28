@@ -1,8 +1,8 @@
-module Command.Project exposing (read)
+module Command.Project exposing (read, library)
 
 {-| Reads all files of a project, and those of the packages it uses. What comes out is a `Project`, which knows of no disk any more.
 
-@docs read
+@docs read, library
 
 -}
 
