@@ -864,10 +864,19 @@ finish here question targets value =
         isFor answer one =
             one.answer == Just answer || one.answer == Nothing
 
+        -- All other values are made of atoms by now (`parts`). The elements of a list may still have to be computed, though nobody reads them.
+        isMade =
+            case value of
+                Primitive (MakeList _) elements ->
+                    List.all (isAtom here) elements
+
+                _ ->
+                    True
+
         canGo one =
             case one.reads of
                 Just reads ->
-                    isAtom here value || List.all (\projection -> partOf here projection value /= Nothing) reads
+                    isAtom here value || isMade && List.all (\projection -> partOf here projection value /= Nothing) reads
 
                 Nothing ->
                     True
