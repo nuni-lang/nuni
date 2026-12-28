@@ -165,15 +165,15 @@ printed result =
         Ok _ ->
             "This is no text"
 
-        -- It ends before it prints anything.
+        -- It ends before it prints anything, and then the file has why.
         Err DivisionByZero ->
-            ""
+            "nuni: trap division-by-zero\nexit 11\n"
 
         Err Endless ->
-            ""
+            "nuni: trap stack\nexit 20\n"
 
-        Err (Stopped _) ->
-            ""
+        Err (Stopped message) ->
+            message
 
         Err (Broken message) ->
             message
@@ -194,7 +194,7 @@ programs =
                 Test.task name
                     (do
                         project <- Command.Project.read places (Path.from ("tests/programs/" ++ name ++ ".nuni"))
-                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".txt")) |> Task.mapError File.errorToString
+                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".out")) |> Task.mapError File.errorToString
                         Task.succeed (isRight expected project)
                     )
             )
