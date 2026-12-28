@@ -2,13 +2,16 @@ module Random.Judge exposing (Judgement(..), Known, isUnknown, judged, library, 
 
 {-| Whether the compiler leaves a program what it is.
 
-What a program means is what `Term.Evaluate` finds before anything was optimized: what it says with `Debug.log`, in that order, and its result or why it stops. It has to be the same after each pass on `Term`. After the last ones on `Block`, everybody holds what they should.
+What a program means is what `Term.Evaluate` finds before anything was optimized: what it says with `Debug.log`, in that order, and its result or why it stops. It has to be the same after each pass on `Term`. After each pass on `Block`, `Block.Check` finds every reference in its place once they are counted.
 
 @docs Judgement, isUnknown, Known, start, library, judged
 
 -}
 
-import Block.Check
+import Block
+import Block.Check exposing (check)
+import Block.Count exposing (count)
+import Block.Sequence exposing (sequence)
 import Bytes
 import Command.Places exposing (Places)
 import Command.Project
@@ -18,6 +21,7 @@ import Path
 import Problem
 import Project exposing (Package)
 import Task exposing (Task)
+import Term
 import Term.Evaluate exposing (Outcome, observeWithin)
 import Term.Evaluate.Primitive exposing (Stop(..), Value(..))
 import Term.Optimize
@@ -89,7 +93,7 @@ judged { packages, earlier } source =
             else
                 Wrong ("has mistakes: " ++ String.join "; " (List.concatMap Tuple.second problems |> List.map (Problem.short source)))
 
-        Ok { term, block } ->
+        Ok { term, simple, block } ->
             let
                 meant =
                     observeWithin 20000 term
@@ -122,18 +126,54 @@ judged { packages, earlier } source =
                         Wrong ("is broken from the start: " ++ message)
 
                 _ ->
-                    case ( Term.Optimize.watched see Nothing term |> Tuple.second, Block.Check.check block, meant.result ) of
+                    case ( Term.Optimize.watched see Nothing term |> Tuple.second, miscounted simple block, meant.result ) of
                         ( Just message, _, _ ) ->
                             Wrong message
 
-                        ( Nothing, message :: _, _ ) ->
-                            Wrong ("counts wrongly: " ++ message)
+                        ( Nothing, Just message, _ ) ->
+                            Wrong message
 
-                        ( Nothing, [], Ok (Characters text) ) ->
+                        ( Nothing, Nothing, Ok (Characters text) ) ->
                             Prints { said = meant.written, text = text }
 
                         _ ->
                             Stops meant.written
+
+
+{-| The first pass on blocks after which a reference is counted wrongly. `block` is the program as it is in the end.
+-}
+miscounted : Term.Program -> Block.Program Block.Counted -> Maybe String
+miscounted simple block =
+    let
+        wrong name counted =
+            List.head (check counted) |> Maybe.map (\message -> "after " ++ name ++ " it counts wrongly: " ++ message)
+
+        start_ =
+            sequence simple
+
+        ( _, last ) =
+            List.foldl
+                (\( name, pass ) ( before, found ) ->
+                    let
+                        now =
+                            pass before
+                    in
+                    ( now
+                    , if found == Nothing then
+                        wrong name (count now)
+
+                      else
+                        found
+                    )
+                )
+                ( start_, wrong "Sequence" (count start_) )
+                Compile.onBlocks
+    in
+    if last == Nothing then
+        wrong "Reuse" block
+
+    else
+        last
 
 
 told : Outcome -> String

@@ -1,4 +1,4 @@
-module Compile exposing (check, Report, Checked, mistakes, unused, again, checkAfter, Earlier, nothingYet, compile, stages, Stages)
+module Compile exposing (check, Report, Checked, mistakes, unused, again, checkAfter, Earlier, nothingYet, compile, stages, Stages, onBlocks)
 
 {-| The whole compiler on one page.
 
@@ -47,7 +47,7 @@ A text becomes a program in C by going from one language to the next. Each has a
 
 # Translating
 
-@docs compile, stages, Stages
+@docs compile, stages, Stages, onBlocks
 
 -}
 
@@ -386,13 +386,22 @@ stages start report =
             Err wrong
 
 
+{-| A program in blocks, where memory is used again.
+-}
 inBlocks : Term.Program -> Block.Program Block.Counted
-inBlocks =
-    Block.Sequence.sequence
-        >> Block.Constant.constant
-        >> Block.Ahead.ahead
-        >> Block.Refill.refill
-        >> Block.Early.early
-        >> Block.Lend.lend
-        >> Block.Count.count
-        >> Block.Reuse.reuse
+inBlocks program =
+    List.foldl (\( _, pass ) -> pass) (Block.Sequence.sequence program) onBlocks
+        |> Block.Count.count
+        |> Block.Reuse.reuse
+
+
+{-| What is done to a program in blocks before its references are counted, in this order, each by the name of its module. After any of them they could be counted: the tests do that, and let `Block.Check` look at it.
+-}
+onBlocks : List ( String, Block.Program Block.Step -> Block.Program Block.Step )
+onBlocks =
+    [ ( "Constant", Block.Constant.constant )
+    , ( "Ahead", Block.Ahead.ahead )
+    , ( "Refill", Block.Refill.refill )
+    , ( "Early", Block.Early.early )
+    , ( "Lend", Block.Lend.lend )
+    ]
