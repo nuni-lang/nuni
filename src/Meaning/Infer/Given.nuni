@@ -70,7 +70,7 @@ madeRecord alias_ =
 promise : Dict String Type -> Signature -> Learning { scheme : Scheme, named : Dict String Type }
 promise around { variables, context, type_ } =
     do
-        numbers <- Unknown.variables (List.length variables)
+        numbers <- Unknown.variables variables
         let
             images =
                 Dict.union (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)) around
@@ -157,7 +157,7 @@ synonyms aliases before =
                     )
 
         ( _, { declared, types } ) =
-            State.run (Unknown.start before []) (each add aliases)
+            State.run (Unknown.start "" before []) (each add aliases)
     in
     { declared | types = types }
 

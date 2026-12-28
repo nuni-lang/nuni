@@ -1,0 +1,106 @@
+-- BAD EXPOSING ------------------------------------------------ names.nuni:1:29
+
+This module exposes `gone`, and does not define it:
+
+1| module Main exposing (main, gone)
+                               ^^^^
+
+-- BAD IMPORT -------------------------------------------------- names.nuni:3:29
+
+The module `Dict` does not expose `nothing`:
+
+3| import Dict exposing (Dict, nothing)
+                               ^^^^^^^
+
+-- UNKNOWN NAME ------------------------------------------------ names.nuni:16:9
+
+I cannot find a type `Color`:
+
+16| paint : Color -> Int
+            ^^^^^
+
+Hint: Did you mean `Colour`?
+
+-- UNKNOWN NAME ------------------------------------------------ names.nuni:19:9
+
+I cannot find a constructor `Rad`:
+
+19|         Rad ->
+            ^^^
+
+Hint: Did you mean `Red`?
+
+-- WRONG NUMBER OF PARTS --------------------------------------- names.nuni:22:9
+
+`Green` has 0 parts, and here are 1:
+
+22|         Green 2 ->
+            ^^^^^^^
+
+-- WRONG NUMBER OF ARGUMENTS ----------------------------------- names.nuni:26:9
+
+`Table` has 0 parameters, and here are 1:
+
+26| table : Table Int
+            ^^^^^^^^^
+
+-- PARENTHESES MISSING ----------------------------------------- names.nuni:32:5
+
+I do not know which `==` comes first here:
+
+32|     1 == 2 == 3
+        ^^^^^^^^^^^
+
+Hint: Parentheses say it.
+
+-- NAME CLASH -------------------------------------------------- names.nuni:39:1
+
+There is another value `twice`:
+
+39| twice =
+    ^^^^^
+
+-- LARGE TUPLE ------------------------------------------------- names.nuni:44:5
+
+A tuple has two or three parts:
+
+44|     ( 1, 2, 3, 4 )
+        ^^^^^^^^^^^^^^
+
+Hint: A record can have more, and gives each a name.
+
+-- SHADOWING --------------------------------------------------- names.nuni:47:8
+
+There is a `paint` here already:
+
+47| shadow paint =
+           ^^^^^
+
+-- UNKNOWN OPERATOR -------------------------------------------- names.nuni:48:7
+
+I cannot find an operator `+++`:
+
+48|     1 +++ 2
+          ^^^
+
+Hint: Did you mean `++`?
+
+-- UNKNOWN NAME ------------------------------------------------ names.nuni:52:5
+
+I cannot find a value `Strin.length`:
+
+52|     Strin.length "a" + Encode.strin "a"
+        ^^^^^^^^^^^^
+
+Hint: Did you mean `String.length`?
+
+-- UNKNOWN NAME ----------------------------------------------- names.nuni:52:24
+
+I cannot find a value `Encode.strin`:
+
+52|     Strin.length "a" + Encode.strin "a"
+                           ^^^^^^^^^^^^
+
+Hint: Did you mean `Encode.string`?
+
+13 mistakes.

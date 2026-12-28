@@ -10,7 +10,7 @@ import Global exposing (Global, Home, mainOf)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Source exposing (Span)
 
 
@@ -25,7 +25,7 @@ check home program =
         Just { name, span, about } ->
             if isText about then
                 if needsItself name program then
-                    [ { kind = EndlessMain, span = span, message = "`main` is a text, and needs itself to be computed" } ]
+                    [ problem EndlessMain span "`main` is a text, and needs itself to be computed" ]
 
                 else
                     []
@@ -34,7 +34,7 @@ check home program =
                 []
 
             else
-                [ { kind = BadMain, span = span, message = "`main` has to be a `Task String ()` or a `String`, and this is `" ++ Type.toString about.type_ ++ "`" } ]
+                [ problem BadMain span ("`main` has to be a `Task String ()` or a `String`, and this is `" ++ Type.toString about.type_ ++ "`") ]
 
 
 {-| The definition that a program starts with, if it can start with this one, and what has to be added for that. A text is printed as it is. For a task there is its first step, after which the runtime goes on:

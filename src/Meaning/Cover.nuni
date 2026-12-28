@@ -12,7 +12,7 @@ import Global
 import Meaning exposing (..)
 import Meaning.Exhaustive as Exhaustive exposing (missing, redundant)
 import Meaning.Known exposing (cons, nil)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Source exposing (Span)
 
 
@@ -35,7 +35,7 @@ single what ((Pattern { span } _) as pattern) =
             []
 
         forgotten ->
-            [ { kind = UnsafePattern, span = span, message = "This " ++ what ++ " does not match " ++ listed forgotten } ]
+            [ problem UnsafePattern span ("This " ++ what ++ " does not match " ++ listed forgotten) ]
 
 
 expression : Expression { note | span : Span } use about -> List Problem
@@ -74,7 +74,7 @@ choice span patterns =
     in
     case redundant outlines |> Maybe.andThen (\i -> List.get i patterns) of
         Just (Pattern note _) ->
-            [ { kind = RedundantPattern, span = note.span, message = "This branch is never reached, as those before it handle all that it matches" } ]
+            [ problem RedundantPattern note.span "This branch is never reached, as those before it handle all that it matches" ]
 
         Nothing ->
             case missing 4 outlines of
@@ -82,7 +82,7 @@ choice span patterns =
                     []
 
                 forgotten ->
-                    [ { kind = MissingBranches, span = span, message = "This `case` has no branch for " ++ listed forgotten } ]
+                    [ problem MissingBranches span ("This `case` has no branch for " ++ listed forgotten) ]
 
 
 {-| What matters of a pattern here.

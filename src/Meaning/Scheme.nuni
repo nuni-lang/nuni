@@ -62,7 +62,7 @@ generalize mayBeGeneral types =
                         List.map2 Tuple.pair unknowns levels
                             |> List.filter (\( _, deep ) -> deep > level)
                             |> List.map Tuple.first
-                made <- variables (List.length general)
+                made <- variables (List.map (\_ -> "") general)
                 _ <- each (\( i, n ) -> bind i (Shaped (Variable n))) (List.map2 Tuple.pair general made)
                 succeed made
 

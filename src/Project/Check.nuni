@@ -14,7 +14,7 @@ If `A` were checked nevertheless, what is wrong with `B` would be told once more
 
 import Dict exposing (Dict)
 import Global exposing (Home)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Modules exposing (Import, Module, inOrder)
 import State exposing (State, succeed)
@@ -113,6 +113,6 @@ notes missing =
                 ( Dict.insert use.home () seen, note use :: told )
 
         note use =
-            { kind = NotChecked, span = use.written.name.span, message = "`" ++ use.written.name.text ++ "` has problems, so this module is not checked" }
+            problem NotChecked use.written.name.span ("`" ++ use.written.name.text ++ "` has problems, so this module is not checked")
     in
     List.foldl add ( Dict.empty, [] ) (written ++ implied) |> Tuple.second |> List.reverse

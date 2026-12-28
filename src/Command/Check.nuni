@@ -26,10 +26,10 @@ run path =
         report <- Command.Project.read known path |> Task.map Compile.check
         case Compile.mistakes report of
             [] ->
-                Task.succeed ()
+                Console.print "No mistakes."
 
             wrong ->
-                stop (told wrong ++ notChecked report)
+                stop (told wrong ++ notChecked report ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ])
 
 
 {-| Tells these mistakes and ends the program, which has failed.
@@ -63,11 +63,19 @@ notChecked { modules } =
         0 ->
             []
 
-        1 ->
-            [ "1 module is not checked, as it needs one of these." ]
+        n ->
+            [ count n "module" ++ " not checked, for want of one of these." ]
 
-        count ->
-            [ String.fromInt count ++ " modules are not checked, as they need one of these." ]
+
+{-| `1 mistake`, `2 mistakes`.
+-}
+count : Int -> String -> String
+count n thing =
+    if n == 1 then
+        "1 " ++ thing
+
+    else
+        String.fromInt n ++ " " ++ thing ++ "s"
 
 
 {-| Prints this and ends the program, which has failed.

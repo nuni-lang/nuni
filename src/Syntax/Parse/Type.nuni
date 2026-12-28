@@ -202,7 +202,7 @@ inParentheses =
         take
         next <- look
         if next == Just (Mark Close) && not isTight then
-            broken Syntax "expected a type. The type without a value of interest is `()`, with nothing in it" BrokenType
+            broken Syntax "expected a type, which is `()` if there is no value of interest" BrokenType
 
         else
             do

@@ -12,8 +12,8 @@ other names.
 import Dict
 import Meaning exposing (Name(..))
 import Meaning.Exposed as Exposed exposing (Exposed)
-import Meaning.Resolve.Naming exposing (Naming, tell)
-import Problem exposing (Kind(..))
+import Meaning.Resolve.Naming exposing (Naming, report, tell)
+import Problem exposing (Kind(..), advised, problem)
 import Set exposing (Set)
 import State exposing (State, each, succeed)
 import Syntax
@@ -85,7 +85,7 @@ entry whose all written =
             case Dict.get name.text all.values of
                 Just (OfClass class _) ->
                     do
-                        tell MethodAlone name.span ("`" ++ name.text ++ "` is a method. `" ++ class.name ++ "(..)` stands for the class with all of them")
+                        report (problem MethodAlone name.span ("`" ++ name.text ++ "` is a method") |> advised ("`" ++ class.name ++ "(..)` stands for the class with all of them."))
                         succeed nothing
 
                 Just value ->
@@ -128,7 +128,7 @@ entry whose all written =
                     in
                     do
                         if Dict.isEmpty methods && not (List.isEmpty class.methods) then
-                            tell ClosedClass { from = name.span.from, to = name.span.to + String.length "(..)" } ("The methods of `" ++ name.text ++ "` are not exposed by its module. `" ++ name.text ++ "` alone brings the class")
+                            report (problem ClosedClass { from = name.span.from, to = name.span.to + String.length "(..)" } ("The methods of `" ++ name.text ++ "` are not exposed by its module") |> advised ("`" ++ name.text ++ "` alone brings the class."))
 
                         else
                             succeed ()
@@ -147,7 +147,7 @@ notThere whose all { span, text } =
             succeed ()
 
         ( _, Just (Make { union }) ) ->
-            tell ConstructorAlone span ("`" ++ text ++ "` is a constructor. `" ++ union.name.name ++ "(..)` brings it, with the others of its type")
+            report (problem ConstructorAlone span ("`" ++ text ++ "` is a constructor") |> advised ("`" ++ union.name.name ++ "(..)` brings it, with the others of its type."))
 
         ( OfImport "List", _ ) ->
             tell NotExposed span

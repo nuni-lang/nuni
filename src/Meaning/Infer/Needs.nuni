@@ -24,8 +24,8 @@ import Meaning.Structural as Structural exposing (Structural(..))
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
 import Meaning.Unify exposing (unify)
-import Meaning.Unknown as Unknown exposing (Part, partOf, Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, row, sortOf, tell)
-import Problem exposing (Kind(..))
+import Meaning.Unknown as Unknown exposing (Part, partOf, Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, report, row, sortOf, tell)
+import Problem exposing (Kind(..), advised, problem)
 import Set exposing (Set)
 import State exposing (change, each, get, succeed)
 
@@ -323,7 +323,7 @@ decide level open all =
                         else if isApplied then
                             do
                                 shown <- describe need.type_
-                                tell NoInstance need.span ("This needs an instance of `" ++ need.class.name ++ "` for `" ++ shown ++ "`, and nothing says what type that is. A type annotation can")
+                                report (problem NoInstance need.span ("This needs an instance of `" ++ need.class.name ++ "` for `" ++ shown ++ "`, and nothing says what type that is") |> advised "A type annotation can.")
                                 go (Set.insert head told) others context
 
                         else if List.member head open then
@@ -334,7 +334,7 @@ decide level open all =
 
                         else
                             do
-                                tell AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here. A type annotation can")
+                                report (problem AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here") |> advised "A type annotation can.")
                                 go (Set.insert head told) others context
     in
     do

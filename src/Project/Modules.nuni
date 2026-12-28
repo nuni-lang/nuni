@@ -17,8 +17,9 @@ Only what is used is read: all of the project, and of the packages what somebody
 import Dict exposing (Dict)
 import Global exposing (Home)
 import Graph exposing (Group(..))
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, advised, problem)
 import Project exposing (Package, Project, Source)
+import Similar exposing (didYouMean, similar)
 import State exposing (State, change, each, get, succeed)
 import Syntax
 import Syntax.Parse exposing (File)
@@ -77,18 +78,15 @@ inOrder project =
 circular : List Home -> Module -> Module
 circular members one =
     let
-        problem { written } =
-            { kind = ImportCycle
-            , span = written.name.span
-            , message =
+        cycle { written } =
+            problem ImportCycle written.name.span <|
                 if List.length members == 1 then
                     "This module imports itself"
 
                 else
                     "This import is part of a cycle of " ++ String.fromInt (List.length members) ++ " modules, through `" ++ written.name.text ++ "`"
-            }
     in
-    { one | problems = List.filter (\{ home } -> List.member home members) one.imports |> List.take 1 |> List.map problem }
+    { one | problems = List.filter (\{ home } -> List.member home members) one.imports |> List.take 1 |> List.map cycle }
 
 
 
@@ -198,20 +196,22 @@ named source header =
                     []
 
                 else
-                    [ { kind = ModuleNameMismatch, span = name.span, message = "This file is called as `" ++ source.name ++ "` would be, and not as `" ++ name.text ++ "`" } ]
+                    [ problem ModuleNameMismatch name.span ("This file is called as `" ++ source.name ++ "` would be, and not as `" ++ name.text ++ "`") ]
 
             Nothing ->
-                [ { kind = ModuleNameMissing, span = { from = 0, to = 0 }, message = "This module needs a header, such as `module " ++ source.name ++ " exposing (..)`" } ]
+                [ problem ModuleNameMissing { from = 0, to = 0 } ("This module needs a header, such as `module " ++ source.name ++ " exposing (..)`") ]
 
 
 
 -- WHAT AN IMPORT MEANS
 
 
+{-| `Unknown` has the names of modules that may have been meant.
+-}
 type Meaning
     = Means Package Source
     | OfRuntime
-    | Unknown
+    | Unknown (List String)
     | OfLibraryToo
     | Several (List String)
 
@@ -244,7 +244,7 @@ meaning project package source name =
             OfRuntime
 
         else
-            Unknown
+            Unknown []
 
     else
         case ( own, List.concatMap (offered project name) used, List.concatMap (offered project name) library ) of
@@ -265,7 +265,7 @@ meaning project package source name =
                 Means other found
 
             ( Nothing, [], [] ) ->
-                Unknown
+                Unknown (similar name (List.map .name package.sources ++ List.concatMap (offers project) used ++ List.concatMap (offers project) library))
 
 
 onlyIf : Bool -> List a -> List a
@@ -275,6 +275,13 @@ onlyIf condition list =
 
     else
         []
+
+
+{-| The names of all modules that a package has for others.
+-}
+offers : Project -> { a | name : String, renamed : List ( String, String ) } -> List String
+offers { packages } use =
+    Dict.get use.name packages |> Maybe.map (\{ manifest } -> List.map (Project.nameHere use) manifest.exposed) |> Maybe.withDefault []
 
 
 {-| The modules that a package has for others under this name. One that got another name is not there under its own.
@@ -300,8 +307,8 @@ isTaken { manifest } name =
 problemOf : Syntax.Name -> Meaning -> Maybe Problem
 problemOf name means =
     let
-        problem kind message =
-            Just { kind = kind, span = name.span, message = message }
+        told kind message =
+            Just (problem kind name.span message)
     in
     case means of
         Means _ _ ->
@@ -310,11 +317,17 @@ problemOf name means =
         OfRuntime ->
             Nothing
 
-        Unknown ->
-            problem UnknownModule ("I cannot find a module `" ++ name.text ++ "`")
+        Unknown meant ->
+            let
+                found =
+                    problem UnknownModule name.span ("I cannot find a module `" ++ name.text ++ "`")
+            in
+            didYouMean meant |> Maybe.map (\hint -> advised hint found) |> Maybe.withDefault found |> Just
 
         OfLibraryToo ->
-            problem AmbiguousImport ("`" ++ name.text ++ "` is a module of this project, and one of the library that every module imports. It needs another name")
+            told AmbiguousImport ("`" ++ name.text ++ "` is a module of this project, and one of the library that every module imports, so it needs another name")
 
         Several packages ->
-            problem AmbiguousPackage ("`" ++ name.text ++ "` is a module of " ++ String.join " and of " packages ++ ". In `nuni.toml`, `modules = { " ++ name.text ++ " = \"…\" }` gives one of them another name for this project")
+            problem AmbiguousPackage name.span ("`" ++ name.text ++ "` is a module of " ++ String.join " and of " packages)
+                |> advised ("In `nuni.toml`, `modules = { " ++ name.text ++ " = \"…\" }` gives one of them another name for this project.")
+                |> Just

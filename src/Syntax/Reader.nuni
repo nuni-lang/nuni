@@ -40,7 +40,7 @@ as it would only be a consequence. So each branch, each definition and each decl
 
 -}
 
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
 import Syntax.Token exposing (Mark(..), Token(..))
@@ -335,28 +335,28 @@ fail kind message =
                         [] ->
                             { from = reading.end, to = reading.end }
 
-                problem =
+                told =
                     case List.head reading.rest |> Maybe.map .token of
                         Just (Unreadable found) ->
                             -- A bad name can begin the next item, and has nothing to do with what is missing before it.
                             if found.kind == BadName && seen reading == Nothing then
-                                { kind = kind, span = place, message = message }
+                                problem kind place message
 
                             else
                                 found
 
                         _ ->
-                            { kind = kind, span = place, message = message }
+                            problem kind place message
 
                 -- If an item ends too early, that is told at the first word of the next one. That this begins no item either is a consequence.
                 isConsequence =
-                    problem.kind /= BadName && Maybe.map .span (List.head reading.problems) == Just problem.span
+                    told.kind /= BadName && Maybe.map .span (List.head reading.problems) == Just told.span
             in
             if reading.isLost || isConsequence then
                 skip { reading | isLost = True }
 
             else
-                skip { reading | isLost = True, problems = problem :: reading.problems }
+                skip { reading | isLost = True, problems = told :: reading.problems }
         )
 
 
@@ -380,7 +380,7 @@ tellAt span kind message =
                 reading
 
             else
-                { reading | problems = { kind = kind, span = span, message = message } :: reading.problems }
+                { reading | problems = problem kind span message :: reading.problems }
         )
 
 

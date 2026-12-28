@@ -159,7 +159,7 @@ outcomesOf bad files =
                 State.change (\before -> before ++ [ fullName home ])
                 State.succeed
                     (if List.member home.name bad then
-                        Err [ { kind = Problem.TypeMismatch, span = { from = 5, to = 6 }, message = "" } ]
+                        Err [ Problem.problem Problem.TypeMismatch { from = 5, to = 6 } "" ]
 
                      else
                         Ok ( fullName home, List.map (\( use, ( given, _ ) ) -> use.written.name.text ++ "=" ++ given) imports |> List.filter (not << String.contains "nuni/core") )

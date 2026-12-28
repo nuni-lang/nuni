@@ -57,6 +57,7 @@ python3 tests/pure.py                       # only `Main` and `Command` touch an
 python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
 python3 tests/conformance.py .nuni/Main all # the cases of the specification: how many are right, not known yet, and wrong
+python3 tests/messages.py .nuni/Main        # what a person reads about a mistake, word for word
 python3 tests/library.py .nuni/Main         # the programs in `nuni/tests`, which use all of the library, with checks for memory: some minutes
 python3 tests/itself.py .nuni/Main          # it compiles itself, twice, and both have to be the same: more than a minute
 

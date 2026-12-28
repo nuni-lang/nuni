@@ -1,0 +1,166 @@
+module Similar exposing (similar, didYouMean)
+
+{-| Finds the name that somebody may have meant, if there is none as they wrote it.
+
+@docs similar, didYouMean
+
+-}
+
+
+{-| Those of the known names that this one may be a slip for, the nearest first and at most three.
+
+A name is near if at most a third of its letters are other ones, missing, too many or in the place of their neighbour. If there is none, it may be short for one: `args` for `arguments`.
+
+-}
+similar : String -> List String -> List String
+similar name known =
+    let
+        most =
+            max 1 (String.length name // 3)
+
+        near other =
+            if other == name || abs (String.length other - String.length name) > most then
+                Nothing
+
+            else
+                let
+                    apart =
+                        distance (String.toList name) (String.toList other)
+                in
+                -- One letter in the place of the only one says nothing.
+                if apart <= most && apart < String.length name then
+                    Just ( apart, other )
+
+                else
+                    Nothing
+
+        found =
+            List.filterMap near (List.unique known) |> List.sort
+    in
+    case found of
+        [] ->
+            if String.length name > 2 then
+                List.unique known |> List.filter (isShortFor name) |> List.sortBy String.length |> List.take 3
+
+            else
+                []
+
+        ( least, _ ) :: _ ->
+            List.filter (\( apart, _ ) -> apart <= least + 1) found |> List.take 3 |> List.map Tuple.second
+
+
+{-| Whether all letters of the first are in the second, in the same order, and both begin with the same one.
+-}
+isShortFor : String -> String -> Bool
+isShortFor short long =
+    let
+        go letters rest =
+            case ( letters, rest ) of
+                ( [], _ ) ->
+                    True
+
+                ( _, [] ) ->
+                    False
+
+                ( letter :: others, next :: further ) ->
+                    if letter == next then
+                        go others further
+
+                    else
+                        go letters further
+    in
+    String.left 1 short == String.left 1 long && go (String.toList short) (String.toList long)
+
+
+{-| How many steps lead from one word to the other: to change a letter, to put one in, to take one out, or to swap two neighbours. A capital letter for a small one is no step, but the words are at least one apart if they are not the same.
+
+It is the table of Vladimir Levenshtein, with a row for each letter of the first word. A row needs the two before it, as a swap goes two letters back.
+
+-}
+distance : List Char -> List Char -> Int
+distance one other =
+    let
+        isSame a b =
+            Char.toLower a == Char.toLower b
+
+        -- What is known when we come to a letter of the second word: the results to the left, above and above to the left, and that from before a swap.
+        next { before, letter, row, above } =
+            let
+                cells { left, corner, swapped, last, done } rest upper earlier =
+                    case ( rest, upper ) of
+                        ( b :: others, up :: further ) ->
+                            let
+                                changed =
+                                    corner
+                                        +
+                                            (if isSame letter b then
+                                                0
+
+                                             else
+                                                1
+                                            )
+
+                                isSwap =
+                                    case ( before, last ) of
+                                        ( Just a, Just c ) ->
+                                            isSame letter c && isSame a b
+
+                                        _ ->
+                                            False
+
+                                best =
+                                    min (min (left + 1) (up + 1)) changed
+
+                                value =
+                                    case ( isSwap, swapped ) of
+                                        ( True, Just least ) ->
+                                            min best (least + 1)
+
+                                        _ ->
+                                            best
+                            in
+                            cells { left = value, corner = up, swapped = List.head earlier, last = Just b, done = value :: done } others further (List.drop 1 earlier)
+
+                        _ ->
+                            List.reverse done
+
+                first =
+                    List.head row |> Maybe.withDefault 0
+            in
+            (first + 1) :: cells { left = first + 1, corner = first, swapped = Nothing, last = Nothing, done = [] } other (List.drop 1 row) above
+
+        rows before letters row above =
+            case letters of
+                [] ->
+                    row
+
+                letter :: others ->
+                    rows (Just letter) others (next { before = before, letter = letter, row = row, above = above }) row
+
+        result =
+            rows Nothing one (List.range 0 (List.length other)) [] |> List.last |> Maybe.withDefault 0
+    in
+    if one == other then
+        0
+
+    else
+        max 1 result
+
+
+{-| `Did you mean …?`, if there are such names.
+-}
+didYouMean : List String -> Maybe String
+didYouMean names =
+    let
+        quoted =
+            List.map (\name -> "`" ++ name ++ "`") names
+    in
+    case List.reverse quoted of
+        [] ->
+            Nothing
+
+        [ one ] ->
+            Just ("Did you mean " ++ one ++ "?")
+
+        last :: others ->
+            Just ("Did you mean " ++ String.join ", " (List.reverse others) ++ " or " ++ last ++ "?")

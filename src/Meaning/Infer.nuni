@@ -23,6 +23,7 @@ The rules of chapter 6 of the specification are above the code that follows them
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Graph
+import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Declared exposing (Declared)
@@ -30,10 +31,11 @@ import Meaning.Type as Type
 import Meaning.Infer.Given as Given exposing (literalType, made, madeRecord, wrong)
 import Meaning.Infer.Needs as Needs exposing (Given, decide, needing)
 import Meaning.Infer.Open as Open
+import Meaning.Infer.Reason as Reason exposing (Reason(..), Several(..))
 import Meaning.Scheme as Scheme exposing (Scheme, generalize, instantiate, one)
 import Meaning.Unify exposing (Match(..), poison, unify)
-import Meaning.Unknown as Unknown exposing (Learning, Need, Type(..), asRest, deeper, describe, tell, unknown, within)
-import Problem exposing (Kind(..), Problem)
+import Meaning.Unknown as Unknown exposing (Learning, Need, Sort(..), Type(..), asRest, deeper, describe, known, report, seen, sortOf, tell, unknown, within)
+import Problem exposing (Kind(..), Problem, advised, problem)
 import Source exposing (Span)
 import Set
 import State exposing (each, eachNamed, get, succeed)
@@ -53,21 +55,21 @@ type alias Untyped name =
 
 {-| The program with its types, what is declared now with the types of its definitions, and the mistakes by their place in the file.
 
-If there are mistakes, the types are what could be found all the same.
+If there are mistakes, the types are what could be found all the same. `source` is the text of the module, as a message names things as they are written there.
 
 -}
-infer : Declared -> Resolved -> { program : Typed, declared : Declared, problems : List Problem }
-infer before { unions, aliases, classes, instances, groups } =
+infer : String -> Declared -> Resolved -> { program : Typed, declared : Declared, problems : List Problem }
+infer source before { unions, aliases, classes, instances, groups } =
     let
         next members done =
             let
                 ( ( found, scope ), learned ) =
-                    State.run (Unknown.start { before | types = done.types } done.problems) (topGroup done.scope members)
+                    State.run (Unknown.start source { before | types = done.types } done.problems) (topGroup done.scope members)
             in
             { scope = scope, types = learned.types, problems = learned.problems, groups = found :: done.groups }
 
         ( methods, start ) =
-            State.run (Unknown.start before []) (methodSchemes classes)
+            State.run (Unknown.start source before []) (methodSchemes classes)
 
         tops =
             Dict.union (Dict.fromList methods) (Dict.map (\_ scheme -> openScheme scheme) before.schemes)
@@ -76,7 +78,7 @@ infer before { unions, aliases, classes, instances, groups } =
             List.foldl next { scope = { tops = tops, methods = tops, locals = Dict.empty, given = Set.empty, variables = Dict.empty }, types = start.types, problems = [], groups = [] } groups
 
         ( ofMethods, checked ) =
-            State.run (Unknown.start { before | types = all.types } all.problems)
+            State.run (Unknown.start source { before | types = all.types } all.problems)
                 (do
                     _ <- each instanceAbove instances
                     each (\( name, scheme ) -> Open.settledScheme scheme |> State.map (Tuple.pair name)) methods
@@ -132,11 +134,51 @@ instanceAbove { class, head, span, context } =
 -- EXPRESSIONS
 
 
-expression : Scope -> Type -> Expression Span Name (Maybe Signature) -> Learning Open.Expression
+{-| The type that something should have, and why.
+-}
+type alias Wanted =
+    { type_ : Type, reason : Reason }
+
+
+{-| Nothing is needed. What the type is will be learned.
+-}
+anything : Learning Wanted
+anything =
+    unknown |> State.map (because Unsaid)
+
+
+because : Reason -> Type -> Wanted
+because reason type_ =
+    { type_ = type_, reason = reason }
+
+
+{-| What several expressions need that all have one type. If it is needed from outside, each can be wrong. If not, the first one says what it is, and the others can only differ from those before them.
+-}
+several : Several -> Wanted -> Learning { first : Wanted, later : Wanted }
+several which expected =
+    do
+        outside <- known expected.type_
+        isOpen <-
+            case outside of
+                Unknown i ->
+                    sortOf i |> State.map ((==) OfAll)
+
+                _ ->
+                    succeed False
+        succeed
+            (if isOpen then
+                { first = { expected | reason = Unsaid }, later = { expected | reason = Later which } }
+
+             else
+                { first = expected, later = expected }
+            )
+
+
+expression : Scope -> Wanted -> Expression Span Name (Maybe Signature) -> Learning Open.Expression
 expression scope expected (Expression span form) =
     let
         found new =
-            succeed (Expression { span = span, type_ = expected } new)
+            succeed (Expression { span = span, type_ = expected.type_ } new)
     in
     case form of
         --  1 : t, if  Num t
@@ -168,9 +210,9 @@ expression scope expected (Expression span form) =
         --  f x : b
         Call called_ arguments ->
             do
-                whole <- unknown
+                whole <- anything
                 called <- expression scope whole called_
-                ( given, result ) <- apply scope (spanOf called_) whole arguments
+                ( given, result ) <- apply scope (reasonsOf span called_ arguments) (spanOf called_) whole.type_ arguments
                 expect span expected result
                 found (Call called given)
 
@@ -179,9 +221,24 @@ expression scope expected (Expression span form) =
         --  if c then a else b : t
         If condition yes no ->
             do
-                asked <- expression scope (Unknown.applied Global.bool []) condition
-                whenTrue <- expression scope expected yes
-                whenFalse <- expression scope expected no
+                { source } <- get
+                let
+                    -- `a && b` is `if a then b else False`, and `a || b` is `if a then True else b`. What nobody has written stands where the operator is.
+                    side isLeft called =
+                        because (Operand { called = called, isLeft = isLeft }) (Unknown.applied Global.bool [])
+                { asks, first, later } <-
+                    if written source (spanOf no) == "&&" then
+                        succeed { asks = side True (spanOf no), first = side False (spanOf no), later = expected }
+
+                    else if written source (spanOf yes) == "||" then
+                        succeed { asks = side True (spanOf yes), first = expected, later = side False (spanOf yes) }
+
+                    else
+                        several BranchesOfIf expected
+                            |> State.map (\branches -> { asks = because Condition (Unknown.applied Global.bool []), first = branches.first, later = branches.later })
+                asked <- expression scope asks condition
+                whenTrue <- expression scope first yes
+                whenFalse <- expression scope later no
                 found (If asked whenTrue whenFalse)
 
         --  v : a    p : a  gives  e : b, for each branch
@@ -189,9 +246,23 @@ expression scope expected (Expression span form) =
         --  case v of p -> e … : b
         Choose value branches ->
             do
-                asked <- unknown
+                asked <- anything
                 looked <- expression scope asked value
-                chosen <- each (branch scope asked expected) branches
+                { first, later } <- several BranchesOfCase expected
+                chosen <-
+                    each
+                        (\( i, one_ ) ->
+                            branch scope
+                                asked.type_
+                                (if i == 0 then
+                                    first
+
+                                 else
+                                    later
+                                )
+                                one_
+                        )
+                        (List.indexedMap Tuple.pair branches)
                 found (Choose looked chosen)
 
         --  e : t    x : ∀a. t  gives  r : u
@@ -213,8 +284,8 @@ expression scope expected (Expression span form) =
                         (deeper
                             (do
                                 type_ <- unknown
-                                taken <- pattern type_ parts
-                                given <- expression scope type_ value
+                                taken <- pattern (because Unsaid type_) parts
+                                given <- expression scope (because Taken type_) value
                                 succeed ( ( type_, taken ), given )
                             )
                         )
@@ -235,10 +306,14 @@ expression scope expected (Expression span form) =
                 parameter <- unknown
                 asked <- unknown
                 after <- unknown
-                expect span type_ (Unknown.function [ Unknown.function [ parameter ] after, asked ] expected)
-                taken <- pattern parameter parts
-                given <- expression scope asked step
-                others <- expression (addBound ofOneType [ taken ] scope) after rest
+                expect span (because Unsaid type_) (Unknown.function [ Unknown.function [ parameter ] after, asked ] after)
+                expect span { expected | reason = Block } after
+                taken <- pattern (because Unsaid parameter) parts
+                let
+                    isAlone =
+                        patternSpan parts == spanOf step
+                given <- expression scope (because (Step { isAlone = isAlone }) asked) step
+                others <- expression (addBound ofOneType [ taken ] scope) { expected | type_ = after } rest
                 found (Chain { name = name, at = at } taken given others)
 
         --  e : t, for each field
@@ -248,7 +323,7 @@ expression scope expected (Expression span form) =
             do
                 types <- eachNamed (\_ -> unknown) fields
                 expect span expected (Unknown.record types Nothing)
-                values <- each (\( ( _, type_ ), ( name, value ) ) -> expression scope type_ value |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                values <- each (fieldValue scope) (List.map2 Tuple.pair types fields)
                 found (Record values)
 
         --  e : t, for each element
@@ -258,7 +333,20 @@ expression scope expected (Expression span form) =
             do
                 element <- unknown
                 expect span expected (Unknown.applied Global.list [ element ])
-                values <- each (expression scope element) elements
+                { first, later } <- several Elements (because (Among Elements) element)
+                values <-
+                    each
+                        (\( i, one_ ) ->
+                            expression scope
+                                (if i == 0 then
+                                    first
+
+                                 else
+                                    later
+                                )
+                                one_
+                        )
+                        (List.indexedMap Tuple.pair elements)
                 found (ListOf values)
 
         --  p : a  gives  e : b
@@ -282,10 +370,12 @@ expression scope expected (Expression span form) =
         --  e.x : t
         Access value field ->
             do
-                from <- unknown
+                from <- anything
                 looked <- expression scope from value
-                wanted <- having [ ( field.name, expected ) ]
-                expect field.span wanted from
+                type_ <- unknown
+                wanted <- having [ ( field.name, type_ ) ]
+                expect field.span (because (HasField field.name) wanted) from.type_
+                expect field.span expected type_
                 found (Access looked field)
 
         --  a : { r | x : t }    e : t
@@ -294,16 +384,24 @@ expression scope expected (Expression span form) =
         Update value fields ->
             do
                 types <- eachNamed (\_ -> unknown) fields
-                whole <- having types
-                old <- expression scope whole value
-                new <- each (\( ( _, type_ ), ( name, is ) ) -> expression scope type_ is |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                needed <- having types
+                -- An unknown can be marked as wrong. So if the record lacks a field, that is told once.
+                whole <- unknown
+                expect span (because Unsaid whole) needed
+                old <- expression scope (because (HasFields (List.map Tuple.first fields)) whole) value
+                new <- each (fieldValue scope) (List.map2 Tuple.pair types fields)
                 expect span expected whole
                 found (Update old new)
 
         Mistake ->
             do
-                poison expected
+                poison expected.type_
                 found Mistake
+
+
+fieldValue : Scope -> ( ( String, Type ), ( String, Expression Span Name (Maybe Signature) ) ) -> Learning ( String, Open.Expression )
+fieldValue scope ( ( _, type_ ), ( name, value ) ) =
+    expression scope (because (FieldOf name) type_) value |> State.map (Tuple.pair name)
 
 
 {-| The type of a record that has these fields, and perhaps others.
@@ -318,20 +416,67 @@ having fields =
 
 {-| Takes the arguments one at a time, as a function does: this one has the type of the next parameter, and what is left is a function for the others. The result is what is left at the end.
 -}
-apply : Scope -> Span -> Type -> List (Expression Span Name (Maybe Signature)) -> Learning ( List Open.Expression, Type )
-apply scope span type_ arguments =
-    case arguments of
-        [] ->
-            succeed ( [], type_ )
+apply : Scope -> Reasons -> Span -> Type -> List (Expression Span Name (Maybe Signature)) -> Learning ( List Open.Expression, Type )
+apply scope reasons span type_ arguments =
+    let
+        go place left arguments_ =
+            case arguments_ of
+                [] ->
+                    succeed ( [], left )
 
-        first :: others ->
-            do
-                parameter <- unknown
-                rest <- unknown
-                expect span (Unknown.function [ parameter ] rest) type_
-                given <- expression scope parameter first
-                ( after, result ) <- apply scope span rest others
-                succeed ( given :: after, result )
+                first :: others ->
+                    do
+                        parameter <- unknown
+                        rest <- unknown
+                        expect span (because (reasons.function place) (Unknown.function [ parameter ] rest)) left
+                        given <- expression scope (because (reasons.argument place) parameter) first
+                        ( after, result ) <- go (place + 1) rest others
+                        succeed ( given :: after, result )
+    in
+    go 0 type_ arguments
+
+
+{-| Why something has to be a function when it gets this argument, counted from 0, and why the argument has to be of its type.
+-}
+type alias Reasons =
+    { function : Int -> Reason, argument : Int -> Reason }
+
+
+{-| An operator stands behind its left operand, and the function that is `-` in `-x` is where all of it is. So the places tell how something is written that means a call.
+-}
+reasonsOf : Span -> Expression Span Name (Maybe Signature) -> List (Expression Span Name (Maybe Signature)) -> Reasons
+reasonsOf whole function_ arguments =
+    let
+        called =
+            spanOf function_
+
+        count =
+            List.length arguments
+    in
+    { function = \place -> Called { called = called, before = place, count = count }
+    , argument =
+        \place ->
+            if called == whole then
+                Negated
+
+            else if List.any (\one_ -> (spanOf one_).from < called.from) arguments then
+                Operand { called = called, isLeft = place == 0 }
+
+            else
+                Argument { called = called, place = place, count = count }
+    }
+
+
+{-| What stands at this place.
+-}
+written : String -> Span -> String
+written source { from, to } =
+    String.left to source |> String.dropLeft from
+
+
+patternSpan : Pattern Span -> Span
+patternSpan (Pattern span _) =
+    span
 
 
 spanOf : Expression Span use about -> Span
@@ -339,10 +484,10 @@ spanOf (Expression span _) =
     span
 
 
-branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Signature) ) -> Learning ( Open.Pattern, Open.Expression )
+branch : Scope -> Type -> Wanted -> ( Pattern Span, Expression Span Name (Maybe Signature) ) -> Learning ( Open.Pattern, Open.Expression )
 branch scope asked expected ( wanted, body ) =
     do
-        matched <- pattern asked wanted
+        matched <- pattern (because OfCase asked) wanted
         rest <- expression (addBound ofOneType [ matched ] scope) expected body
         succeed ( matched, rest )
 
@@ -400,24 +545,32 @@ ofRuntime before gives =
 
 {-| Learns that something has the type that is expected of it, or tells why it cannot.
 -}
-expect : Span -> Type -> Type -> Learning ()
+expect : Span -> Wanted -> Type -> Learning ()
 expect span expected type_ =
     do
-        match <- unify expected type_
+        match <- unify expected.type_ type_
         case match of
             Fits ->
                 succeed ()
 
             Differs ->
                 do
-                    wanted <- describe expected
-                    is <- describe type_
-                    tell TypeMismatch span ("This is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
-                    poison expected
+                    { source } <- get
+                    { types, show } <- seen [ type_, expected.type_ ]
+                    let
+                        { message, more } =
+                            case types of
+                                [ is, wanted ] ->
+                                    Reason.explain { written = written source, show = show } expected.reason { is = is, wanted = wanted }
+
+                                _ ->
+                                    impossible "each type that is asked for is there"
+                    report { kind = TypeMismatch, span = span, message = message, more = more }
+                    poison expected.type_
 
             Escapes ->
                 do
-                    wanted <- describe expected
+                    wanted <- describe expected.type_
                     is <- describe type_
                     let
                         variable =
@@ -427,19 +580,19 @@ expect span expected type_ =
                             else
                                 is
                     tell TypeMismatch span ("The type of this is known outside of the definition too, so it cannot be `" ++ variable ++ "`, which the annotation says is any type")
-                    poison expected
+                    poison expected.type_
 
             Endless ->
                 do
                     tell InfiniteType span "The type of this would be a part of itself, and so have no end"
-                    poison expected
+                    poison expected.type_
 
 
 
 -- PATTERNS
 
 
-pattern : Type -> Pattern Span -> Learning Open.Pattern
+pattern : Wanted -> Pattern Span -> Learning Open.Pattern
 pattern expected (Pattern span form) =
     do
         found <-
@@ -452,7 +605,7 @@ pattern expected (Pattern span form) =
 
                 Mistaken parts ->
                     do
-                        inner <- each (pattern wrong) parts
+                        inner <- each (pattern (because Unsaid wrong)) parts
                         succeed (Mistaken inner)
 
                 Fields fields ->
@@ -460,7 +613,7 @@ pattern expected (Pattern span form) =
                         types <- eachNamed (\_ -> unknown) fields
                         type_ <- having types
                         expect span expected type_
-                        inner <- each (\( ( _, is ), ( name, part ) ) -> pattern is part |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
+                        inner <- each (\( ( _, is ), ( name, part ) ) -> pattern (because OfPattern is) part |> State.map (Tuple.pair name)) (List.map2 Tuple.pair types fields)
                         succeed (Fields inner)
 
                 Match literal ->
@@ -475,7 +628,7 @@ pattern expected (Pattern span form) =
                     do
                         { type_, fields } <- made constructed.union constructed.constructor
                         expect span expected type_
-                        inner <- each (\( field, part ) -> pattern field part) (List.map2 Tuple.pair fields parts)
+                        inner <- each (\( field, part ) -> pattern (because OfPattern field) part) (List.map2 Tuple.pair fields parts)
                         succeed (Construct constructed inner)
 
                 Both first second ->
@@ -483,7 +636,7 @@ pattern expected (Pattern span form) =
                         one_ <- pattern expected first
                         other <- pattern expected second
                         succeed (Both one_ other)
-        succeed (Pattern { span = span, type_ = expected } found)
+        succeed (Pattern { span = span, type_ = expected.type_ } found)
 
 
 addLocal : Int -> Scheme -> Scope -> Scope
@@ -502,10 +655,10 @@ addBound about patterns scope =
 -- DEFINITIONS
 
 
-{-| How the names of a module and those of a `let` differ: how general their definitions can be, how one becomes known, and which of these need each other.
+{-| How the names of a module and those of a `let` differ: how a person calls one, how general their definitions can be, how one becomes known, and which of these need each other.
 -}
 type alias Place name =
-    { generality : Untyped name -> Generality, add : name -> Scheme -> Scope -> Scope, groups : List (Untyped name) -> List (List (Untyped name)) }
+    { generality : Untyped name -> Generality, nameOf : name -> String, add : name -> Scheme -> Scope -> Scope, groups : List (Untyped name) -> List (List (Untyped name)) }
 
 
 {-| The definitions of a group, and the scope in which their names have a type.
@@ -522,7 +675,7 @@ group place scope definitions =
             withPromised =
                 List.foldl (\{ member, scheme } -> place.add member.name scheme) scope promised
         ( found, after ) <- inOrder place withPromised (place.groups (List.filter (\member -> member.about == Nothing) definitions))
-        checked <- each (\{ member, scheme, named } -> against scheme (place.add member.name (one scheme.type_) { after | variables = named }) member) promised
+        checked <- each (\{ member, scheme, named } -> against place scheme (place.add member.name (one scheme.type_) { after | variables = named }) member) promised
         succeed ( found ++ checked, after )
 
 
@@ -548,7 +701,7 @@ promise place scope member signature =
     do
         { scheme, named } <- Given.promise scope.variables signature
         if isMore then
-            tell AmbiguousType span ("This is computed once, so it has one type, and this says that it has any. It could be a function")
+            report (problem AmbiguousType span "This is computed once, so it has one type, and this says that it has any" |> advised "It could be a function.")
 
         else
             succeed ()
@@ -583,7 +736,7 @@ together place scope members =
                         let
                             inside =
                                 List.foldl (\{ member, type_ } -> place.add member.name (one type_)) scope expected
-                        each (\{ member, type_ } -> definition inside type_ member) expected
+                        each (\{ member, type_ } -> definition inside (because Unsaid type_) member) expected
                     )
                 )
         whole <- general (List.map place.generality members) (List.map (.about >> .type_) found) waiting
@@ -595,14 +748,14 @@ together place scope members =
 
 {-| A definition that has to have this type, whatever the types of its variables are, and that can rely on its context.
 -}
-against : Scheme -> Scope -> Untyped name -> Learning (Open.Definition name)
-against scheme scope member =
+against : Place name -> Scheme -> Scope -> Untyped name -> Learning (Open.Definition name)
+against place scheme scope member =
     do
         { declared, level } <- get
         let
             relied =
                 Set.union (Needs.given declared scheme.context) scope.given
-        ( found, waiting ) <- needing relied (deeper (definition { scope | given = relied } scheme.type_ member))
+        ( found, waiting ) <- needing relied (deeper (definition { scope | given = relied } (because (Annotated (place.nameOf member.name)) scheme.type_) member))
         _ <- decide level [] waiting
         succeed { found | about = scheme }
 
@@ -667,23 +820,40 @@ general all types waiting =
                 succeed { variables = variables, context = List.map (\{ class, type_ } -> { class = class, type_ = type_ }) ofThese }
 
 
-definition : Scope -> Type -> Untyped name -> Learning (Open.Definition name)
+definition : Scope -> Wanted -> Untyped name -> Learning (Open.Definition name)
 definition scope expected { name, span, parameters, body } =
     do
         ( taken, result ) <- function scope span expected parameters body
-        succeed { name = name, span = span, about = one expected, parameters = taken, body = result }
+        succeed { name = name, span = span, about = one expected.type_, parameters = taken, body = result }
 
 
 {-| Parameters and what is made of them, which have this type together. If there are none, it is the type of the body.
 -}
-function : Scope -> Span -> Type -> List (Pattern Span) -> Expression Span Name (Maybe Signature) -> Learning ( List Open.Pattern, Open.Expression )
+function : Scope -> Span -> Wanted -> List (Pattern Span) -> Expression Span Name (Maybe Signature) -> Learning ( List Open.Pattern, Open.Expression )
 function scope span expected parameters body =
     do
         types <- each (\_ -> unknown) parameters
         result <- unknown
         expect span expected (Unknown.function types result)
-        taken <- each (\( type_, parameter ) -> pattern type_ parameter) (List.map2 Tuple.pair types parameters)
-        found <- expression (addBound ofOneType taken scope) result body
+        let
+            ( ofParameter, ofResult ) =
+                case ( parameters, expected.reason ) of
+                    ( [], reason ) ->
+                        ( Unsaid, reason )
+
+                    ( _, Annotated name ) ->
+                        ( Parameter name, Annotated name )
+
+                    ( _, Argument { called } ) ->
+                        ( OfPattern, Gives { called = called } )
+
+                    ( _, Operand { called } ) ->
+                        ( OfPattern, Gives { called = called } )
+
+                    _ ->
+                        ( OfPattern, Unsaid )
+        taken <- each (\( type_, parameter ) -> pattern (because ofParameter type_) parameter) (List.map2 Tuple.pair types parameters)
+        found <- expression (addBound ofOneType taken scope) (because ofResult result) body
         succeed ( taken, found )
 
 
@@ -691,7 +861,7 @@ function scope span expected parameters body =
 -}
 ofLet : Place Local
 ofLet =
-    { generality = generalityOf, add = \local -> addLocal local.number, groups = Graph.groups (.name >> .number) (.body >> uses >> List.filterMap numberOf) >> List.map Graph.members }
+    { generality = generalityOf, nameOf = .name, add = \local -> addLocal local.number, groups = Graph.groups (.name >> .number) (.body >> uses >> List.filterMap numberOf) >> List.map Graph.members }
 
 
 numberOf : Name -> Maybe Int
@@ -707,6 +877,7 @@ numberOf name =
 ofModule : Place Global
 ofModule =
     { generality = \_ -> OfAllTypes
+    , nameOf = .name
     , add = \name scheme before -> { before | tops = Dict.insert name scheme before.tops }
     , groups = Graph.groups .name (needs identity) >> List.map Graph.members
     }

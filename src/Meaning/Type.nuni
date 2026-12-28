@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString, toStringWith)
 
 {-| Types, once they are known.
 
@@ -37,7 +37,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # For messages
 
-@docs toString
+@docs toString, toStringWith
 
 -}
 
@@ -300,80 +300,92 @@ closes outside =
 -- FOR MESSAGES
 
 
-{-| As a person writes it. The variables are `a`, `b` and so on, and after `z` comes `a1`.
+{-| As a person writes it. `nameOf` has the names of the variables that somebody has named. The others are `a`, `b` and so on, and after `z` comes `a1`.
 
 What is in more than five parentheses is only `…`. Nobody reads that, and it could have a billion parts.
 
 -}
+toStringWith : (Int -> Maybe String) -> Type -> String
+toStringWith nameOf =
+    written nameOf 5
+
+
+{-| The same if nobody has named them.
+-}
 toString : Type -> String
 toString =
-    written 5
+    toStringWith (\_ -> Nothing)
 
 
-written : Int -> Type -> String
-written left type_ =
+written : (Int -> Maybe String) -> Int -> Type -> String
+written nameOf left type_ =
     case ( applied type_, shape type_ ) of
         ( Just ( name, arguments ), _ ) ->
             if Global.isTuple name then
-                tuple left arguments
+                tuple nameOf left arguments
 
             else
-                String.join " " (name.name :: List.map (asArgument left) arguments)
+                String.join " " (name.name :: List.map (asArgument nameOf left) arguments)
 
         ( Nothing, Variable n ) ->
-            (Char.fromCode (Char.toCode 'a' + modBy 26 n) |> String.fromChar)
-                ++
-                    (if n < 26 then
-                        ""
-
-                     else
-                        String.fromInt (n // 26)
-                    )
+            nameOf n |> Maybe.withDefault (letter n)
 
         ( Nothing, Function from to ) ->
             (if isFunction from then
-                inParentheses left from
+                inParentheses nameOf left from
 
              else
-                written left from
+                written nameOf left from
             )
                 ++ " -> "
-                ++ written left to
+                ++ written nameOf left to
 
         ( Nothing, Record fields rest ) ->
-            record left fields rest
+            record nameOf left fields rest
 
         ( Nothing, Apply function argument ) ->
-            written left function ++ " " ++ asArgument left argument
+            written nameOf left function ++ " " ++ asArgument nameOf left argument
 
         _ ->
             "_"
 
 
+letter : Int -> String
+letter n =
+    String.fromChar (Char.fromCode (Char.toCode 'a' + modBy 26 n))
+        ++
+            (if n < 26 then
+                ""
+
+             else
+                String.fromInt (n // 26)
+            )
+
+
 {-| `Maybe Int` is `(Maybe Int)` there, but a tuple needs no more parentheses than it has.
 -}
-asArgument : Int -> Type -> String
-asArgument left type_ =
+asArgument : (Int -> Maybe String) -> Int -> Type -> String
+asArgument nameOf left type_ =
     case ( applied type_, shape type_ ) of
         ( Just ( name, _ :: _ ), _ ) ->
             if Global.isTuple name then
-                written left type_
+                written nameOf left type_
 
             else
-                inParentheses left type_
+                inParentheses nameOf left type_
 
         ( Nothing, Apply _ _ ) ->
-            inParentheses left type_
+            inParentheses nameOf left type_
 
         ( Nothing, Function _ _ ) ->
-            inParentheses left type_
+            inParentheses nameOf left type_
 
         _ ->
-            written left type_
+            written nameOf left type_
 
 
-tuple : Int -> List Type -> String
-tuple left members =
+tuple : (Int -> Maybe String) -> Int -> List Type -> String
+tuple nameOf left members =
     if List.isEmpty members then
         "()"
 
@@ -381,17 +393,17 @@ tuple left members =
         "…"
 
     else
-        "( " ++ String.join ", " (List.map (written (left - 1)) members) ++ " )"
+        "( " ++ String.join ", " (List.map (written nameOf (left - 1)) members) ++ " )"
 
 
-record : Int -> List ( String, Type ) -> Maybe Type -> String
-record left fields rest =
+record : (Int -> Maybe String) -> Int -> List ( String, Type ) -> Maybe Type -> String
+record nameOf left fields rest =
     let
         one ( name, type_ ) =
-            name ++ " : " ++ written (left - 1) type_
+            name ++ " : " ++ written nameOf (left - 1) type_
 
         before =
-            Maybe.map (\type_ -> written (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
+            Maybe.map (\type_ -> written nameOf (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
     in
     if List.isEmpty fields && rest == Nothing then
         "{}"
@@ -403,13 +415,13 @@ record left fields rest =
         "{ " ++ before ++ String.join ", " (List.map one fields) ++ " }"
 
 
-inParentheses : Int -> Type -> String
-inParentheses left type_ =
+inParentheses : (Int -> Maybe String) -> Int -> Type -> String
+inParentheses nameOf left type_ =
     if left == 0 then
         "…"
 
     else
-        "(" ++ written (left - 1) type_ ++ ")"
+        "(" ++ written nameOf (left - 1) type_ ++ ")"
 
 
 isFunction : Type -> Bool

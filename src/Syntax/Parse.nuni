@@ -13,7 +13,7 @@ Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and 
 -}
 
 import Bytes exposing (Bytes)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import State exposing (succeed)
 import Syntax exposing (..)
 import Syntax.Parse.Declaration exposing (declaration, infix, saysWhatIs)
@@ -60,7 +60,7 @@ fromBytes bytes =
                 read =
                     parse (Bytes.toStringLossy bytes)
             in
-            { read | problems = [ { kind = NotText, span = { from = before, to = before + 1 }, message = "A program is a text in UTF-8, and this byte is none of it" } ] }
+            { read | problems = [ problem NotText { from = before, to = before + 1 } "A program is a text in UTF-8, and this byte is none of it" ] }
 
 
 

@@ -1,4 +1,4 @@
-module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, append, task, dict, set, hash, show, inLibrary, unit, pair, triple, result, num, eq, ord, chain, codec, record, and, or)
+module Global exposing (Global, Home, mainOf, isTuple, bool, int, float, order, char, string, list, append, task, maybe, dict, set, hash, show, inLibrary, unit, pair, triple, result, num, eq, ord, chain, codec, record, and, or)
 
 {-| The full names of what modules define.
 
@@ -11,7 +11,7 @@ Two modules may both have a `size`, and two packages may both have a module `Htm
 
 A condition is a `Bool`, whatever a module calls so. These types are of the library like any other, and are only named here.
 
-@docs bool, int, float, order, char, string, list, dict, set, unit, pair, triple, isTuple, result, task, num, eq, ord, append, chain, codec, inLibrary, and, or
+@docs bool, int, float, order, char, string, list, dict, set, unit, pair, triple, isTuple, result, maybe, task, num, eq, ord, append, chain, codec, inLibrary, and, or
 
 
 # What nobody writes
@@ -67,6 +67,12 @@ char =
 order : Global
 order =
     core "Basics" "Order"
+
+
+{-| -}
+maybe : Global
+maybe =
+    core "Maybe" "Maybe"
 
 
 {-| The class behind `do`.

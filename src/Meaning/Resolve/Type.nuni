@@ -13,7 +13,7 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Exposed exposing (KnownClass, KnownType)
 import Meaning.Known exposing (tuple)
-import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning)
+import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -298,7 +298,9 @@ inPlace known variables place (Syntax.Type span form) =
                             mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
                     Unknown ->
-                        mistaken UnknownType (wordAt span (qualified home name)) ("I cannot find a type `" ++ qualified home name ++ "`")
+                        do
+                            unknown UnknownType (wordAt span (qualified home name)) "a type" (Dict.keys known.own) known.imported.types home name
+                            make Unclear
 
                     Ambiguous homes ->
                         mistaken AmbiguousName (wordAt span (qualified home name)) (ambiguous home name homes)
@@ -433,7 +435,7 @@ classNamed known { span, home, text } =
 
         Unknown ->
             do
-                tell UnknownClass span ("I cannot find a class `" ++ qualified home text ++ "`")
+                unknown UnknownClass span "a class" (Dict.keys known.classes) known.imported.classes home text
                 succeed Nothing
 
         Ambiguous homes ->

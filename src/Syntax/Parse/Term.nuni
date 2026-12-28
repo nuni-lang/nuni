@@ -188,7 +188,7 @@ simple expression =
                 taking (Syntax.Fraction float)
 
             Just Syntax.Token.Smallest ->
-                broken BadNumber "This number is too large for an `Int`, which has 64 bits" Broken
+                broken BadNumber "This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`" Broken
 
             Just (Quoted text) ->
                 taking (Text text)

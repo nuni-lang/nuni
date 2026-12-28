@@ -8,7 +8,7 @@ A wrong one is taken as far as it was meant to go. So `12ab` is one wrong word, 
 
 -}
 
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Syntax.Token exposing (Token(..), unreadable)
 import Syntax.Word.Character exposing (count, isInName)
 import Syntax.Word.Hexadecimal as Hexadecimal
@@ -108,7 +108,7 @@ decimal text =
                     ( Smallest, size )
 
                 else
-                    wrong 0 "This number is too large for an `Int`, which has 64 bits. A `Float` can be larger, and is written `1.0e20`"
+                    wrong 0 "This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`"
 
 
 {-| The digits are the bits of an `Int`, so the largest one is -1.
@@ -189,7 +189,7 @@ character text =
             Character c
 
         _ ->
-            unreadable BadCharacter { from = 0, to = size } "Between single quotes there is exactly one character. A text has double quotes"
+            unreadable BadCharacter { from = 0, to = size } "Between single quotes there is exactly one character, and a text has double quotes"
     , size
     )
 
@@ -234,10 +234,9 @@ content quote text =
                         { says = says, size = size, wrong = wrong, isClosed = False }
 
         unknown at =
-            { kind = UnknownEscape
-            , span = { from = at, to = at + 2 }
-            , message = "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits"
-            }
+            problem UnknownEscape
+                { from = at, to = at + 2 }
+                "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits"
     in
     read "" width Nothing (String.dropLeft width text)
 

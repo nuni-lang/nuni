@@ -6,7 +6,7 @@ module Syntax.Token exposing (Mark(..), Token(..), reserved, signs, spelling, st
 
 -}
 
-import Problem exposing (Kind, Problem)
+import Problem exposing (Kind, Problem, problem)
 import Source exposing (Span)
 
 
@@ -42,7 +42,7 @@ type Token
 -}
 unreadable : Kind -> Span -> String -> Token
 unreadable kind span message =
-    Unreadable { kind = kind, span = span, message = message }
+    Unreadable (problem kind span message)
 
 
 {-| The names that are none, as an expression is built of them. A field may have such a name all the same.

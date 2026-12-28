@@ -57,7 +57,7 @@ import Meaning.Kind exposing (taking)
 import Meaning.Limits
 import Meaning.Main
 import Meaning.Resolve
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Import, Module)
@@ -113,7 +113,7 @@ one { home, file } imports =
                     Meaning.Derive.derive home (synonyms kinds.program.aliases kinds.declared) kinds.program
 
                 { program, declared, problems } =
-                    Meaning.Infer.infer derived.declared derived.program
+                    Meaning.Infer.infer file.source derived.declared derived.program
             in
             ( do
                 without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems))
@@ -204,7 +204,7 @@ stages start report =
 
         -- What nobody has written.
         completed =
-            Meaning.Infer.infer ours.declared (added ours)
+            Meaning.Infer.infer "" ours.declared (added ours)
 
         -- From here on it does not matter which module something is from.
         whole =
@@ -220,7 +220,7 @@ stages start report =
 
         -- The module can have been left out because of another.
         noStart =
-            at start.home { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `Task String ()` or a `String`" }
+            at start.home (problem BadMain { from = 0, to = 0 } ("The program has no `" ++ start.name ++ "` that is a `Task String ()` or a `String`"))
 
         at home problem =
             List.filter (\( module_, _ ) -> module_.home == home) report.modules |> List.map (\( module_, _ ) -> ( module_, [ problem ] ))

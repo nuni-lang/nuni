@@ -1,0 +1,35 @@
+module Main exposing (main)
+
+
+a =
+    if True then
+        1
+
+
+b =
+    [ 1, 2
+
+
+c =
+    ( 1 + )
+
+
+d : Int ->
+d =
+    1
+
+
+e =
+    case 1 of
+
+
+f =
+    "\q" ++ "a
+
+
+g =
+    9223372036854775808
+
+
+main =
+    "a"

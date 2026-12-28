@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, ambiguous)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, ambiguous, unknown)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, Meant, meaning, ambiguous
+@docs Imported, Names, imported, Meant, meaning, ambiguous, unknown
 
 -}
 
@@ -24,8 +24,11 @@ import Meaning exposing (Name)
 import Meaning.Exposed exposing (Exposed, KnownClass, KnownType)
 import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
-import Meaning.Resolve.Naming exposing (Naming, qualified)
+import Meaning.Resolve.Naming exposing (Naming, qualified, report)
+import Problem exposing (Kind, advised, problem)
 import Project.Modules exposing (Import)
+import Similar exposing (didYouMean, similar)
+import Source exposing (Span)
 import State exposing (State, each, succeed)
 import Syntax
 
@@ -90,6 +93,59 @@ meaning own (Names known) qualifier name =
 ambiguous : Maybe String -> String -> List Home -> String
 ambiguous qualifier name homes =
     "`" ++ qualified qualifier name ++ "` can be that of " ++ String.join " or of " (List.map (\home -> "`" ++ home.name ++ "`") homes)
+
+
+{-| Tells that a name means nothing, and what may have been meant. The text says of what kind it is, as `a type`, and the list has what else can be written there without a module.
+-}
+unknown : Kind -> Span -> String -> List String -> Names a -> Maybe String -> String -> State Naming ()
+unknown kind span what own names qualifier name =
+    let
+        told =
+            problem kind span ("I cannot find " ++ what ++ " `" ++ qualified qualifier name ++ "`")
+    in
+    report (near own names qualifier name |> didYouMean |> Maybe.map (\hint -> advised hint told) |> Maybe.withDefault told)
+
+
+{-| What somebody may have meant, if this name means nothing. That is one of just this name that needs that of its module before it, or else one that is written nearly the same. The first argument has what can be written there without a module.
+-}
+near : List String -> Names a -> Maybe String -> String -> List String
+near own (Names known) qualifier name =
+    let
+        all =
+            Dict.keys known |> List.sort
+
+        with before =
+            List.filter (\( other, _ ) -> other == before) all |> List.map Tuple.second
+
+        elsewhere other =
+            List.filter (\( before, one ) -> before /= "" && one == other) all |> List.map (\( before, one ) -> before ++ "." ++ one)
+
+        places =
+            case qualifier of
+                Nothing ->
+                    [ \_ -> elsewhere name
+                    , \_ -> similar name (own ++ with "")
+                    , \_ -> similar name (List.map Tuple.second all) |> List.concatMap elsewhere
+                    ]
+
+                Just before ->
+                    [ \_ -> similar name (with before) |> List.map (\other -> before ++ "." ++ other)
+
+                    -- The name of the module may be the slip.
+                    , \_ -> similar before (List.map Tuple.first all) |> List.filter (\other -> List.member name (with other)) |> List.map (\other -> other ++ "." ++ name)
+                    ]
+    in
+    List.foldl
+        (\place found ->
+            if List.isEmpty found then
+                place ()
+
+            else
+                found
+        )
+        []
+        places
+        |> List.take 3
 
 
 {-| All imports of a module together. An entry of a list that its module does not expose is told, and brings nothing.

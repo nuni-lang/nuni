@@ -24,7 +24,7 @@ import Layout exposing (Layout(..), Shape)
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem)
 import Project
 import Set exposing (Set)
 import Source exposing (Span)
@@ -218,7 +218,7 @@ placeOf inside span =
 -}
 stop : Place -> Kind -> String -> State Making ()
 stop { home, span } kind message =
-    change (\making -> { making | wrong = Just { home = home, problem = { kind = kind, span = span, message = message } } })
+    change (\making -> { making | wrong = Just { home = home, problem = problem kind span message } })
 
 
 {-| How often the same definition may be met again with deeper types than before.

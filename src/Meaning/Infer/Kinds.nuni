@@ -36,7 +36,7 @@ check declared program =
 
         ( ( kinds, new ), learned ) =
             -- The kinds are written as types, but these are not types of the program, so they get a table of their own.
-            State.run (Unknown.start { nothing | aliases = Dict.union (byName program.aliases) declared.aliases } []) (declarations declared program)
+            State.run (Unknown.start "" { nothing | aliases = Dict.union (byName program.aliases) declared.aliases } []) (declarations declared program)
     in
     { declared =
         { declared

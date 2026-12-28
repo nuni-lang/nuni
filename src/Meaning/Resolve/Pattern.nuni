@@ -6,13 +6,14 @@ module Meaning.Resolve.Pattern exposing (pattern)
 
 -}
 
+import Dict
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning)
-import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, tell)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
-import Problem exposing (Kind(..))
+import Problem exposing (Kind(..), advised, problem)
 import Source exposing (Span)
 import State exposing (State, each, eachNamed, succeed)
 import Syntax
@@ -77,13 +78,13 @@ pattern scope (Syntax.Pattern span form) =
 
                     Means _ ->
                         do
-                            tell ConstructorOfRecord span ("`" ++ name ++ "` makes a record. A pattern for one is `{ x, y }`, with the fields that are needed")
+                            report (problem ConstructorOfRecord span ("`" ++ name ++ "` makes a record") |> advised "A pattern for one is `{ x, y }`, with the fields that are needed.")
                             make (Mistaken inner)
 
                     Unknown ->
                         do
                             -- What it is applied to is not wrong.
-                            tell UnknownConstructor { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                            unknown UnknownConstructor { from = span.from, to = span.from + String.length (qualified home name) } "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
                             make (Mistaken inner)
 
                     Ambiguous homes ->

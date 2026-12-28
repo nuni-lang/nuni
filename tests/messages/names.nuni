@@ -1,0 +1,56 @@
+module Main exposing (main, gone)
+
+import Dict exposing (Dict, nothing)
+import Json.Encode as Encode
+
+
+type Colour
+    = Red
+    | Green
+
+
+type alias Table =
+    Dict String Colour
+
+
+paint : Color -> Int
+paint colour =
+    case colour of
+        Rad ->
+            1
+
+        Green 2 ->
+            3
+
+
+table : Table Int
+table =
+    Dict.empty
+
+
+both =
+    1 == 2 == 3
+
+
+twice =
+    1
+
+
+twice =
+    2
+
+
+four =
+    ( 1, 2, 3, 4 )
+
+
+shadow paint =
+    1 +++ 2
+
+
+strange =
+    Strin.length "a" + Encode.strin "a"
+
+
+main =
+    "a"

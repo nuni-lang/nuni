@@ -1,18 +1,40 @@
-module Problem exposing (Problem, Kind(..), code, toString, short)
+module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, toString, short)
 
 {-| What is wrong with a program, as it is told to the person who wrote it.
 
-@docs Problem, Kind, code, toString, short
+@docs Problem, Kind, Detail, problem, advised, code, toString, short
 
 -}
 
 import Source exposing (Span)
 
 
-{-| The message has no `.` at its end, as `toString` puts it there.
+{-| The message is one sentence. A person reads it above the line that it is about, and what else there is to say below it. It has no `.` at its end, as a `:` comes there.
 -}
 type alias Problem =
-    { kind : Kind, span : Span, message : String }
+    { kind : Kind, span : Span, message : String, more : List Detail }
+
+
+{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`.
+-}
+type Detail
+    = Says String
+    | Shows String
+    | Advises String
+
+
+{-| One of which there is no more to say.
+-}
+problem : Kind -> Span -> String -> Problem
+problem kind span message =
+    { kind = kind, span = span, message = message, more = [] }
+
+
+{-| With what may solve it. A sentence, with its `.`.
+-}
+advised : String -> Problem -> Problem
+advised hint one =
+    { one | more = one.more ++ [ Advises hint ] }
 
 
 {-| `NotChecked` is no mistake of the module where it is told, but says that one it uses has some.
@@ -335,23 +357,25 @@ describe kind =
 
     -- UNKNOWN NAME ------------------------------ Main.nuni:7:5
 
-    7|     area r
+    I cannot find `aera`:
+
+    7|     aera r
            ^^^^
 
-    I cannot find `area`.
+    Hint: Did you mean `area`?
 
 -}
 toString : { path : String, source : String } -> Problem -> String
-toString { path, source } problem =
+toString { path, source } { kind, span, message, more } =
     let
         { line, column } =
-            Source.position source problem.span.from
+            Source.position source span.from
 
         place =
             " " ++ path ++ ":" ++ String.fromInt line ++ ":" ++ String.fromInt column
 
         head =
-            "-- " ++ title problem.kind ++ " "
+            "-- " ++ title kind ++ " "
 
         text =
             String.split "\n" source |> List.get (line - 1) |> Maybe.withDefault ""
@@ -361,17 +385,71 @@ toString { path, source } problem =
 
         -- A problem of several lines is underlined to the end of the first one.
         width =
-            min (problem.span.to - problem.span.from) (String.length text - column + 1) |> max 1
+            min (span.to - span.from) (String.length text - column + 1) |> max 1
+
+        detail one =
+            case one of
+                Says sentence ->
+                    [ wrapped sentence, "" ]
+
+                Shows code_ ->
+                    [ "    " ++ code_, "" ]
+
+                Advises sentence ->
+                    [ wrapped ("Hint: " ++ sentence), "" ]
     in
-    String.join "\n"
-        [ String.padRight (80 - String.length place) '-' head ++ place
-        , ""
-        , margin ++ text
-        , String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
-        , ""
-        , problem.message ++ "."
-        , ""
-        ]
+    [ String.padRight (80 - String.length place) '-' head ++ place
+    , ""
+    , wrapped (capital message ++ ":")
+    , ""
+    , margin ++ text
+    , String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
+    , ""
+    ]
+        ++ List.concatMap detail more
+        |> String.join "\n"
+
+
+{-| The parser says `expected …`, which begins the sentence here.
+-}
+capital : String -> String
+capital sentence =
+    String.toUpper (String.left 1 sentence) ++ String.dropLeft 1 sentence
+
+
+{-| On lines of at most 80 characters. What is in one pair of backquotes stays on one line, as it is no text to read but something to look for.
+-}
+wrapped : String -> String
+wrapped sentence =
+    let
+        -- What is between two backquotes is every other part.
+        pieces =
+            String.split "`" sentence
+                |> List.indexedMap
+                    (\i part ->
+                        if modBy 2 i == 1 then
+                            String.replace " " "\u{00A0}" part
+
+                        else
+                            part
+                    )
+                |> String.join "`"
+                |> String.split " "
+
+        add word { lines, line } =
+            if line == "" then
+                { lines = lines, line = word }
+
+            else if String.length line + 1 + String.length word > 80 then
+                { lines = line :: lines, line = word }
+
+            else
+                { lines = lines, line = line ++ " " ++ word }
+
+        all =
+            List.foldl add { lines = [], line = "" } pieces
+    in
+    List.reverse (all.line :: all.lines) |> String.join "\n" |> String.replace "\u{00A0}" " "
 
 
 {-| For a program that reads it, on one line: `3001 7:5-7:9`.

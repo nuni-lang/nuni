@@ -42,7 +42,7 @@ import Meaning.Known as Known
 import Meaning.Structural as Structural exposing (Structural(..))
 import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Type(..))
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem, advised)
 import Set exposing (Set)
 import Source exposing (Span)
 import State exposing (State, each, succeed)
@@ -109,7 +109,7 @@ derive home declared program =
     in
     { declared = { complete | byParts = List.foldl (\one -> Set.insert ( one.class, one.type_ )) complete.byParts (instances ++ ofLists) }
     , program = { program | instances = program.instances ++ instances, groups = List.map (List.map written) program.groups ++ List.map (\one -> [ one ]) definitions }
-    , problems = missing ++ List.map (\( ( class, _ ), span ) -> { kind = BadDeriving, span = span, message = "`" ++ class.name ++ "` cannot be derived. An `instance` can say what it is for this type" }) impossible
+    , problems = missing ++ List.map (\( ( class, _ ), span ) -> problem BadDeriving span ("`" ++ class.name ++ "` cannot be derived") |> advised "An `instance` can say what it is for this type.") impossible
     }
 
 
@@ -224,7 +224,7 @@ missingFor declared unions class type_ =
     in
     case Dict.get type_ unions of
         Just union ->
-            State.run (Unknown.start declared []) (about union) |> Tuple.first
+            State.run (Unknown.start "" declared []) (about union) |> Tuple.first
 
         Nothing ->
             []
@@ -233,10 +233,10 @@ missingFor declared unions class type_ =
 whyNot : ( Global, Global ) -> Span -> List Missing -> Problem
 whyNot ( class, type_ ) span missing =
     if List.member OfApplied missing then
-        { kind = BadDeriving, span = span, message = "Whether `" ++ type_.name ++ "` can have this depends on more than its parameters. An `instance` can say it" }
+        problem BadDeriving span ("Whether `" ++ type_.name ++ "` can have this depends on more than its parameters") |> advised "An `instance` can say it."
 
     else
-        { kind = NoInstance, span = span, message = "A part of `" ++ type_.name ++ "` has a type without an instance of `" ++ class.name ++ "`" }
+        problem NoInstance span ("A part of `" ++ type_.name ++ "` has a type without an instance of `" ++ class.name ++ "`")
 
 
 

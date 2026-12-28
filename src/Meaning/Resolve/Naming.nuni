@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, tell, once, fresh, largeTuple
+    ( Naming, tell, report, once, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, tell, once, fresh, largeTuple
+@docs Naming, tell, report, once, fresh, largeTuple
 
 
 # Words for messages
@@ -19,7 +19,7 @@ module Meaning.Resolve.Naming exposing
 
 import Dict
 import Meaning exposing (Local)
-import Problem exposing (Kind(..), Problem)
+import Problem exposing (Kind(..), Problem, problem, advised)
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
 import Syntax
@@ -34,7 +34,14 @@ type alias Naming =
 {-| -}
 tell : Kind -> Span -> String -> State Naming ()
 tell kind span message =
-    change (\naming -> { naming | problems = { kind = kind, span = span, message = message } :: naming.problems })
+    report (problem kind span message)
+
+
+{-| The same for a problem of which there is more to say.
+-}
+report : Problem -> State Naming ()
+report one =
+    change (\naming -> { naming | problems = one :: naming.problems })
 
 
 {-| Tells of each name that was there before.
@@ -100,4 +107,4 @@ qualified home name =
 -}
 largeTuple : Span -> State Naming ()
 largeTuple span =
-    tell LargeTuple span "A tuple has two or three parts. A record can have more, and gives each a name"
+    report (problem LargeTuple span "A tuple has two or three parts" |> advised "A record can have more, and gives each a name.")

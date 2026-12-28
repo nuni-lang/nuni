@@ -16,12 +16,12 @@ import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
-import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning)
-import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, qualified, tell)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, report, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, enter)
 import Meaning.Resolve.Type exposing (annotated)
-import Problem exposing (Kind(..))
+import Problem exposing (Kind(..), advised, problem)
 import Source exposing (Span)
 import State exposing (State, each, eachNamed, succeed)
 import Syntax
@@ -417,15 +417,11 @@ variable scope span home name =
 
         Unknown ->
             do
-                tell
-                    (if isConstructor then
-                        UnknownConstructor
+                if isConstructor then
+                    unknown UnknownConstructor span "a constructor" (Dict.keys scope.own.constructors) scope.imported.constructors home name
 
-                     else
-                        UnknownName
-                    )
-                    span
-                    ("I cannot find `" ++ qualified home name ++ "`")
+                else
+                    unknown UnknownName span "a value" (Dict.keys scope.locals ++ Dict.keys scope.own.values) scope.imported.values home name
                 succeed Mistake
 
         Ambiguous homes ->
@@ -463,7 +459,7 @@ operators scope span first others =
             case Operator.clash (Tuple.second >> .strength) (List.map Tuple.first row) of
                 Just ( ( left, _ ), ( right, _ ) ) ->
                     do
-                        tell ParenthesesMissing span ("I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here. Parentheses say it")
+                        report (problem ParenthesesMissing span (if left.text == right.text then "I do not know which `" ++ left.text ++ "` comes first here" else "I do not know whether `" ++ left.text ++ "` or `" ++ right.text ++ "` comes first here") |> advised "Parentheses say it.")
                         succeed (Expression span Mistake)
 
                 Nothing ->
@@ -485,7 +481,7 @@ operator scope { span, text } =
 
         Unknown ->
             do
-                tell UnknownOperator span ("There is no operator `" ++ text ++ "`")
+                unknown UnknownOperator span "an operator" [] scope.imported.operators Nothing text
                 succeed Nothing
 
 
