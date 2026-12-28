@@ -1,0 +1,554 @@
+module Term.Arity exposing (atOnce)
+
+{-| Lets a function that gives a function take the arguments of both at once.
+
+    add a =                             add a b =
+        \b -> a + b                         a + b
+
+Called with both, the first makes an object for `\b -> a + b`, only to call it and let it go. The second makes nothing. Hardly anybody writes `add` like this, but steps that share a state are such functions, and so are parsers:
+
+    fresh : State Int Int                   what it is: Int -> ( Int, Int )
+
+    twice : Int -> State Int Int            twice n = \s -> …
+    twice n =                               twice n s = …
+        State.map ((*) n) fresh
+
+There nearly every call makes a function that runs at once and never again. (Andy Gill, _Cheap deforestation for non-strict functional languages_, 1996, on η-expansion; Joachim Breitner, _Call arity_, 2014.)
+
+
+# When it is right
+
+What a function does before it gives the other one, it would now do each time the other one is called:
+
+    finder words =
+        let
+            table = Set.fromList words
+        in
+        \word -> Set.member word table
+
+    List.filter (finder words) names
+
+With both arguments at once this would make a table for each name. So one of these has to hold:
+
+  - _It does little before that_: it decides something, looks something up, or makes a few objects. Then that costs no more than to call a function that nobody knows. And the function it gives holds all that it was given itself. Otherwise something large could be held for longer than now.
+  - _Every use gives it all arguments at once_. Then there is no function that could be called twice.
+
+The first is found from nothing up. So a function that calls itself before it gives the other one is not among them, as that can take long. The second is found from all down: two functions that give what the other one gives are right together.
+
+@docs atOnce
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), isFlat)
+import Primitive exposing (Compared(..), Primitive(..))
+import Set exposing (Set)
+import State exposing (each)
+import Term exposing (Function, Local, Program, Term(..), fresh, rebuild, within)
+import Term.Simplify.Unused exposing (isQuiet)
+
+
+{-| What a function still wants after it has all its arguments, and how the result is held then.
+-}
+type alias Lack =
+    { wants : List Layout, result : Layout }
+
+
+{-| -}
+atOnce : Program -> Program
+atOnce program =
+    let
+        lacks =
+            lacksOf program.functions
+
+        candidates =
+            List.filter (\one -> Dict.member one.name.number lacks) program.functions
+
+        little =
+            doingLittle lacks candidates
+
+        uses =
+            List.foldl (\one -> usesIn Nothing one.body) [] program.values
+                |> (\found -> List.foldl (\one -> usesIn (Just one.name.number) one.body) found program.functions)
+                |> List.filter (\(Use number _) -> Dict.member number lacks && not (Set.member number little))
+
+        right =
+            Set.union little (alwaysGiven lacks uses (List.map (.name >> .number) candidates |> Set.fromList))
+
+        more =
+            Dict.filter (\number _ -> Set.member number right) lacks
+
+        value one =
+            { one | body = calls more one.body }
+    in
+    if Dict.isEmpty more then
+        program
+
+    else
+        { program | functions = List.map (extended more) program.functions, values = List.map value program.values }
+
+
+
+-- WHAT A FUNCTION GIVES
+
+
+{-| Where a function has its result, and what that is.
+-}
+ends : Term -> List Term
+ends term =
+    case term of
+        Let _ _ body ->
+            ends body
+
+        Switch _ cases others ->
+            List.concatMap (Tuple.second >> ends) cases ++ (Maybe.map ends others |> Maybe.withDefault [])
+
+        Join _ _ body rest ->
+            ends body ++ ends rest
+
+        Go _ _ ->
+            []
+
+        _ ->
+            [ term ]
+
+
+{-| For each function that gives a function we know something of: what that wants. All ends give the same type, so any of them can tell, and we take the one that wants the least.
+
+An end that is a call of another function gives what that one does. This is asked again until nothing is new.
+
+-}
+lacksOf : List Function -> Dict Int Lack
+lacksOf functions =
+    let
+        parameters =
+            List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
+
+        giving =
+            List.filter (\one -> one.result == Reference) functions |> List.map (\one -> ( one.name.number, ends one.body ))
+
+        lackAt known end =
+            case end of
+                Close { number } held ->
+                    Dict.get number parameters
+                        |> Maybe.map (\one -> { wants = List.drop (List.length held) (List.map .layout (one.captures ++ one.parameters)), result = one.result })
+
+                Call { number } _ _ ->
+                    Dict.get number known
+
+                _ ->
+                    Nothing
+
+        least known found =
+            List.filterMap (lackAt known) found |> List.sortBy (.wants >> List.length) |> List.head
+
+        turn known =
+            let
+                next =
+                    List.filterMap (\( number, found ) -> least known found |> Maybe.map (Tuple.pair number)) giving |> Dict.fromList
+            in
+            if next == known then
+                known
+
+            else
+                turn next
+    in
+    turn Dict.empty |> Dict.filter (\_ { wants } -> not (List.isEmpty wants))
+
+
+
+-- DOING LITTLE
+
+
+{-| How many objects are made again at each call.
+-}
+objects : Int
+objects =
+    3
+
+
+doingLittle : Dict Int Lack -> List Function -> Set Int
+doingLittle lacks candidates =
+    let
+        turn known =
+            let
+                next =
+                    List.filter (doesLittle lacks known) candidates |> List.map (.name >> .number) |> Set.fromList
+            in
+            if next == known then
+                known
+
+            else
+                turn next
+    in
+    turn Set.empty
+
+
+{-| `known` are functions that do little.
+-}
+doesLittle : Dict Int Lack -> Set Int -> Function -> Bool
+doesLittle lacks known { name, captures, parameters, body } =
+    let
+        wanted =
+            Dict.get name.number lacks |> Maybe.map (.wants >> List.length) |> Maybe.withDefault 0
+
+        -- Of a function that nobody knows we cannot say that it only does much once it has all arguments.
+        isRight end =
+            case end of
+                Get _ ->
+                    wanted == 1
+
+                _ ->
+                    True
+
+        isHeld local =
+            List.member local.layout [ Integer, Floating ] || List.all (holds local) (ends body)
+
+        holds local end =
+            case end of
+                Get _ ->
+                    end == Get local
+
+                _ ->
+                    List.member (Get local) (within end)
+    in
+    List.all isRight (ends body)
+        && List.all isHeld (captures ++ parameters)
+        && (made known body |> Maybe.map (\count -> count <= objects + 1) |> Maybe.withDefault False)
+
+
+{-| How many objects a term makes, if it does nothing else that takes time.
+-}
+made : Set Int -> Term -> Maybe Int
+made known term =
+    let
+        inside extra =
+            List.map (made known) (within term) |> Maybe.sequence |> Maybe.map (List.sum >> (+) extra)
+    in
+    case term of
+        Primitive primitive _ ->
+            if isQuick primitive then
+                inside 0
+
+            else
+                Nothing
+
+        -- This is a function too, as it would only have some of its arguments.
+        Call { number } _ _ ->
+            if Set.member number known then
+                inside 1
+
+            else
+                Nothing
+
+        Close _ [] ->
+            Just 0
+
+        Close _ _ ->
+            inside 1
+
+        Make shape _ ->
+            inside
+                (if isFlat shape then
+                    0
+
+                 else
+                    1
+                )
+
+        Apply _ _ _ ->
+            Nothing
+
+        _ ->
+            inside 0
+
+
+{-| A few instructions of the processor.
+-}
+isQuick : Primitive -> Bool
+isQuick primitive =
+    case primitive of
+        Add _ ->
+            True
+
+        Subtract _ ->
+            True
+
+        Multiply _ ->
+            True
+
+        Negate _ ->
+            True
+
+        Divide ->
+            True
+
+        Compare (Numbers _) _ ->
+            True
+
+        HasFirst ->
+            True
+
+        _ ->
+            False
+
+
+
+-- WHAT IS ALWAYS GIVEN
+
+
+{-| A use of the function with this number.
+-}
+type Use
+    = Use Int Given
+
+
+{-| With how many arguments more than it takes, or as the result of a function, which passes on what it is given itself.
+-}
+type Given
+    = Exactly Int
+    | AsResultOf Int
+
+
+{-| All uses in a term, before those that were found already. `whose` is the function that this is the result of.
+-}
+usesIn : Maybe Int -> Term -> List Use -> List Use
+usesIn whose term found =
+    let
+        inAll terms before =
+            List.foldl (usesIn Nothing) before terms
+
+        add number how terms =
+            Use number how :: inAll terms found
+    in
+    case term of
+        Let local ((Call { number } _ arguments) as value) body ->
+            case givenTo local body of
+                Just values ->
+                    add number (Exactly (List.length values)) arguments |> usesIn whose body
+
+                Nothing ->
+                    usesIn Nothing value found |> usesIn whose body
+
+        Let _ value body ->
+            usesIn Nothing value found |> usesIn whose body
+
+        Switch asked cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.foldl (usesIn whose) (usesIn Nothing asked found)
+
+        Join _ _ body rest ->
+            usesIn whose body found |> usesIn whose rest
+
+        Apply (Call { number } _ arguments) _ values ->
+            if List.all isStill values then
+                add number (Exactly (List.length values)) (arguments ++ values)
+
+            else
+                add number (Exactly 0) (arguments ++ values)
+
+        Call { number } _ arguments ->
+            add number (Maybe.map AsResultOf whose |> Maybe.withDefault (Exactly 0)) arguments
+
+        Close { number } held ->
+            add number (Exactly 0) held
+
+        _ ->
+            inAll (within term) found
+
+
+{-| Whether nobody can tell when it is computed.
+-}
+isStill : Term -> Bool
+isStill =
+    isQuiet { functions = Set.empty, onRead = Set.empty }
+
+
+{-| What this function is applied to, if that is the first thing that happens in the term, and the only one with the function.
+-}
+givenTo : Local -> Term -> Maybe (List Term)
+givenTo local term =
+    let
+        isOther one =
+            one /= Get local && List.all isOther (within one)
+
+        first one =
+            case one of
+                Apply called _ values ->
+                    if called == Get local && List.all isOther values && List.all isStill values then
+                        Just values
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+    in
+    case term of
+        Let _ value body ->
+            case first value of
+                Just values ->
+                    if isOther body then
+                        Just values
+
+                    else
+                        Nothing
+
+                Nothing ->
+                    if isStill value && isOther value then
+                        givenTo local body
+
+                    else
+                        Nothing
+
+        _ ->
+            first term
+
+
+{-| Those of the functions that get all they want wherever they are used.
+-}
+alwaysGiven : Dict Int Lack -> List Use -> Set Int -> Set Int
+alwaysGiven lacks uses candidates =
+    let
+        wantedBy number =
+            Dict.get number lacks |> Maybe.map (.wants >> List.length) |> Maybe.withDefault 0
+
+        isMissing (Use number how) =
+            case how of
+                Exactly count ->
+                    count < wantedBy number
+
+                AsResultOf other ->
+                    not (Set.member other candidates) || wantedBy other < wantedBy number
+
+        next =
+            List.filter isMissing uses |> List.map (\(Use number _) -> number) |> List.foldl Set.remove candidates
+    in
+    if Set.size next == Set.size candidates then
+        candidates
+
+    else
+        alwaysGiven lacks uses next
+
+
+
+-- TAKING MORE
+
+
+{-| The function with the parameters that it lacks, and with calls that fit.
+-}
+extended : Dict Int Lack -> Function -> Function
+extended more one =
+    case Dict.get one.name.number more of
+        Just { wants, result } ->
+            let
+                ( locals, { next } ) =
+                    State.run { next = one.size } (each (fresh "") wants)
+            in
+            { one | size = next, parameters = one.parameters ++ locals, result = result, body = given result (List.map Get locals) one.body |> calls more }
+
+        Nothing ->
+            { one | body = calls more one.body }
+
+
+{-| What the term gives, applied to these.
+-}
+given : Layout -> List Term -> Term -> Term
+given result values term =
+    let
+        again =
+            given result values
+    in
+    case term of
+        Let local value body ->
+            Let local value (again body)
+
+        Switch asked cases others ->
+            Switch asked (List.map (Tuple.mapSecond again) cases) (Maybe.map again others)
+
+        Join number parameters body rest ->
+            Join number parameters (again body) (again rest)
+
+        Go _ _ ->
+            term
+
+        _ ->
+            Apply term result values
+
+
+{-| The term with calls that give these functions all they want. What gives them less only holds what there is, which is a function as before.
+-}
+calls : Dict Int Lack -> Term -> Term
+calls more term =
+    case term of
+        Let local ((Call name _ arguments) as value) body ->
+            case ( Dict.get name.number more, givenTo local body ) of
+                ( Just _, Just _ ) ->
+                    calls more (inPlaceOf local value body)
+
+                _ ->
+                    Let local (calls more value) (calls more body)
+
+        Apply ((Call name _ arguments) as called) layout values ->
+            case Dict.get name.number more of
+                Just { wants, result } ->
+                    let
+                        count =
+                            List.length wants
+
+                        all =
+                            List.map (calls more) (arguments ++ values)
+
+                        wanted =
+                            List.length arguments + count
+                    in
+                    case compare (List.length values) count of
+                        LT ->
+                            Close name all
+
+                        EQ ->
+                            Call name layout all
+
+                        GT ->
+                            Apply (Call name result (List.take wanted all)) layout (List.drop wanted all)
+
+                Nothing ->
+                    Apply (calls more called) layout (List.map (calls more) values)
+
+        Call name layout arguments ->
+            if Dict.member name.number more then
+                Close name (List.map (calls more) arguments)
+
+            else
+                Call name layout (List.map (calls more) arguments)
+
+        _ ->
+            State.run () (rebuild (calls more >> State.succeed) term) |> Tuple.first
+
+
+{-| The term with this value where the name of it is applied.
+-}
+inPlaceOf : Local -> Term -> Term -> Term
+inPlaceOf local value term =
+    let
+        put one =
+            case one of
+                Apply called layout values ->
+                    if called == Get local then
+                        Apply value layout values
+
+                    else
+                        one
+
+                _ ->
+                    one
+    in
+    case term of
+        Let other first body ->
+            if put first == first then
+                Let other first (inPlaceOf local value body)
+
+            else
+                Let other (put first) body
+
+        _ ->
+            put term

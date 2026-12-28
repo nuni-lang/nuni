@@ -1,189 +1,169 @@
 module Main exposing (main)
 
--- `do`, patterns in a `let`, and `as`.
+{-| Functions that give functions, called with the arguments of both, or kept and called later.
+-}
 
 
-type State s a
-    = State (s -> ( a, s ))
+type Step s a
+    = Step (s -> ( a, s ))
 
 
-instance Chain (State s) where
-    andThen next (State step) =
-        State
-            (\s ->
+instance Chain (Step s) where
+    andThen next (Step step) =
+        Step
+            (\before ->
                 let
-                    ( a, between ) =
-                        step s
+                    ( a, after ) =
+                        step before
 
-                    (State after) =
+                    (Step rest) =
                         next a
                 in
-                after between
+                rest after
             )
 
 
-run : State s a -> s -> ( a, s )
-run (State step) s =
-    step s
+run : s -> Step s a -> ( a, s )
+run start (Step step) =
+    step start
 
 
-succeed : a -> State s a
+succeed : a -> Step s a
 succeed a =
-    State (\s -> ( a, s ))
+    Step (\s -> ( a, s ))
 
 
-count : State Int Int
-count =
-    State (\n -> ( n, n + 1 ))
+fresh : Step Int Int
+fresh =
+    Step (\s -> ( s, s + 1 ))
 
 
-type Tree a
-    = Leaf
-    | Node (Tree a) a (Tree a)
+walk : Int -> Step Int Int
+walk n =
+    if n == 0 then
+        fresh
+
+    else
+        do
+            a <- walk (n - 1)
+            b <- walk (n - 1)
+            succeed (modBy 10007 (a + 2 * b))
 
 
-{-| The same tree with a number for each place, from left to right.
--}
-numbered : Tree a -> State Int (Tree ( Int, a ))
-numbered tree =
-    case tree of
-        Leaf ->
-            succeed Leaf
+each : (a -> Step s b) -> List a -> Step s (List b)
+each step list =
+    case list of
+        [] ->
+            succeed []
 
-        Node left x right ->
+        first :: rest ->
             do
-                newLeft <- numbered left
-                n <- count
-                newRight <- numbered right
-                succeed (Node newLeft ( n, x ) newRight)
+                one <- step first
+                others <- each step rest
+                succeed (one :: others)
 
 
-show : (a -> String) -> Tree a -> String
-show one tree =
-    case tree of
-        Leaf ->
-            "."
-
-        Node left x right ->
-            "(" ++ show one left ++ one x ++ show one right ++ ")"
-
-
-half : Int -> Result String Int
-half n =
-    if n // 2 * 2 == n then
-        Ok (n // 2)
-
-    else
-        Err (String.fromInt n ++ " is odd")
+{-| It does much before it gives a function. That it is done once is tested in `long`.
+-}
+finder : List Int -> Int -> Bool
+finder list =
+    let
+        table =
+            List.sum list
+    in
+    \n -> table == n
 
 
-quarter : Int -> Result String String
-quarter n =
-    do
-        a <- half n
-        let
-            text =
-                "then " ++ String.fromInt a
-
-            join b =
-                text ++ " and " ++ String.fromInt b
-        b <- half a
-        only (b > 0) "too small"
-        Ok (join b)
+{-| Always called with both.
+-}
+apart : List Int -> Int -> ( Int, List Int )
+apart list =
+    let
+        sum =
+            List.sum list
+    in
+    \n -> ( sum + n, List.push n list )
 
 
-only : Bool -> error -> Result error ()
-only isRight error =
-    if isRight then
-        Ok ()
+choose : Int -> Int -> Int -> Int
+choose n =
+    if n > 2 then
+        \a b -> a * b + n
+
+    else if n > 1 then
+        max
 
     else
-        Err error
+        \a -> if a > 1 then (\b -> b - a) else (+) n
 
 
-said : Result String String -> String
-said result =
-    case result of
-        Ok text ->
-            text
+{-| They give what the other one gives.
+-}
+even : Int -> String -> String
+even n =
+    if n == 0 then
+        String.append "even "
 
-        Err text ->
-            "no: " ++ text
-
-
-twice : Chain m => (a -> m a) -> a -> m a
-twice f a =
-    do
-        b <- f a
-        f b
+    else
+        odd (n - 1)
 
 
-firstTwo : List a -> Maybe ( a, List a )
-firstTwo xs =
-    case xs of
-        (x :: ((_ :: _) as rest)) as all ->
-            Just ( x, all ++ rest )
+odd : Int -> String -> String
+odd n =
+    if n == 0 then
+        String.append "odd "
 
-        _ ->
-            Nothing
+    else
+        even (n - 1)
 
 
-names : { first : String, last : String } -> String
-names ({ first, last } as person) =
-    first ++ last ++ person.first
+type Wrap a
+    = Wrap a
+
+
+type alias Only a =
+    { only : a }
+
+
+type Deep
+    = Deep (Wrap (Only (List Int)))
+
+
+unwrap : Deep -> List Int
+unwrap (Deep (Wrap { only })) =
+    only
+
+
+more : Only (List Int) -> Only (List Int)
+more r =
+    { r | only = List.push (List.length r.only) r.only }
 
 
 main : String
 main =
     let
-        tree =
-            Node (Node Leaf "a" Leaf) "b" (Node Leaf "c" (Node Leaf "d" Leaf))
+        find =
+            finder [ 1, 2, 3 ]
 
-        ( done, next ) =
-            run (numbered tree) 10
+        kept =
+            List.map choose [ 1, 2, 3, 4 ]
 
-        -- Each name can have many types.
-        ( same, ( first, none ) ) =
-            ( \one -> one, ( \a _ -> a, [] ) )
+        ( sum, longer ) =
+            apart [ 4, 5 ] 6
 
-        { x, y } =
-            { y = same 1, x = same "x" }
-
-        (( p, _ ) as pair) =
-            ( y + 1, "pair" )
-
-        -- After what it needs, wherever that is.
-        ( late, _ ) =
-            ( early ++ "!", () )
-
-        early =
-            "early"
-
-        _ =
-            "nobody asks"
-
-        () =
-            ()
-
-        lengths =
-            ( List.length (1 :: none), List.length ("" :: none) )
+        named =
+            even 7
     in
-    [ show (\( n, text ) -> String.fromInt n ++ text) done ++ String.fromInt next
-    , said (quarter 12)
-    , said (quarter 6)
-    , said (quarter 0)
-    , said (quarter 3)
-    , said (twice half 20 |> Result.map String.fromInt)
-    , String.fromInt (Maybe.withDefault 0 (twice (\n -> Just (n * 3)) 2))
-    , case firstTwo [ 1, 2, 3 ] of
-        Just ( n, all ) ->
-            String.fromInt n ++ ":" ++ String.fromInt (List.length all)
-
-        Nothing ->
-            "none"
-    , names { first = "a", last = "b" }
-    , x ++ String.fromInt y ++ String.fromInt p ++ (\( _, text ) -> text) pair
-    , late ++ first "1" () ++ String.fromInt (first 1 "")
-    , (\( a, b ) -> String.fromInt (a + b)) lengths
+    [ run 5 (walk 4) |> Debug.toString
+    , run 1 (each (\n -> if modBy 2 n == 0 then fresh else succeed (n * 10)) (List.range 1 7)) |> Debug.toString
+    , List.map find [ 5, 6, 7 ] |> Debug.toString
+    , List.map (\f -> [ f 1 5, f 2 7 ]) kept |> Debug.toString
+    , ( sum, longer ) |> Debug.toString
+    , List.map named [ "a", "b" ] |> String.concat
+    , odd 3 "c"
+    , unwrap (Deep (Wrap (more { only = [ 7 ] }))) |> Debug.toString
+    , [ Wrap (Just 1), Wrap Nothing ] |> Debug.toString
+    , List.sort [ { only = 3 }, { only = 1 } ] |> Debug.toString
+    , (Wrap { only = "x" } == Wrap { only = "y" }) |> Debug.toString
     ]
-        |> List.foldl (\one before -> before ++ one ++ "\n") ""
+        |> String.join "\n"

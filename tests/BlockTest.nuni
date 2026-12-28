@@ -95,6 +95,8 @@ counting =
             \_ -> countsLent "f : Int -> List Int -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> f (n + x) rest\nmain = if f 0 [ 1 ] == 1 then \"\" else \"b\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
         , test "a record that changes stays where it is" <|
             \_ -> countsLent "type R = R Int String R | None\nf : Int -> R -> R\nf n r =\n  if n == 0 then r\n  else\n    case r of\n      R a b more -> f (n - 1) (R (a + n) b more)\n      None -> r\nmain =\n  case f 9 (R 1 \"x\" None) of\n    R _ b _ -> b\n    None -> \"\"" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".")) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
+        , test "what is read after a part was taken does not hold the whole" <|
+            \_ -> countsLent "type alias R = { list : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, g : Int }\nf : Int -> R -> R\nf n r =\n  if n == 0 then r\n  else f (n - 1) { r | list = 1 :: r.list, a = r.a + r.b }\nmain = if (f 9 { list = [], a = 0, b = 1, c = 0, d = 0, e = 0, f = 0, g = 0 }).a == 9 then \"\" else \"b\"" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".") >> List.take 4) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
         , test "what is given back is not lent" <|
             \_ -> countsLent "f : Int -> String -> String\nf n s = if n == 0 then s else f (n - 1) s\nmain = f 1 \"a\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
         ]

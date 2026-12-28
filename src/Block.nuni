@@ -1,4 +1,4 @@
-module Block exposing (Program, Function, Value, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, layoutOf, freshNumber, freshName)
+module Block exposing (Program, Function, Value, Fixed, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, withAtoms, endWithAtoms, targetsOf, layoutOf, freshNumber, freshName)
 
 {-| The last language: in which order it is done, and who holds which value.
 
@@ -16,7 +16,7 @@ This is _A-normal form_ (Cormac Flanagan and others, _The essence of compiling w
 There are two versions. The steps of the first are plain, and nobody cares about memory. In the second, which comes from `Block.Count`, each step is `Counted`: it is one of the plain ones, or it says that a value has one holder more or one fewer. No
 later part can take the one for the other.
 
-@docs Program, Function, Value, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, layoutOf, freshNumber, freshName
+@docs Program, Function, Value, Fixed, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, withAtoms, endWithAtoms, targetsOf, layoutOf, freshNumber, freshName
 
 -}
 
@@ -28,7 +28,7 @@ import Term exposing (Local, Name, Start)
 
 {-| -}
 type alias Program step =
-    { functions : List (Function step), values : List (Value step), main : Name }
+    { functions : List (Function step), values : List (Value step), constants : List Fixed, main : Name }
 
 
 {-| The first block is where it starts, and has the parameters of the function. `lent` are the places of those that the function only looks at (`Block.Lend`): who calls it goes on holding them. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
@@ -44,6 +44,12 @@ type alias Function step =
 -}
 type alias Value step =
     { name : Name, start : Start, layout : Layout, blocks : List (Block step) }
+
+
+{-| An object or a list that is there before the program starts, or a value that is a part of one (`Block.Constant`). The operation has no names, only other constants, which are before it.
+-}
+type alias Fixed =
+    { number : Int, layout : Layout, operation : Operation }
 
 
 {-| -}
@@ -104,6 +110,7 @@ type Atom
     | Fraction Float
     | Text String
     | Read Name Layout
+    | Constant Int Layout
 
 
 {-| What an operation is done with.
@@ -153,6 +160,68 @@ atomsOfEnd end =
             [ value ]
 
 
+{-| The same operation with something else in the place of each of these.
+-}
+withAtoms : (Atom -> Atom) -> Operation -> Operation
+withAtoms change operation =
+    case operation of
+        Copy value ->
+            Copy (change value)
+
+        Call name arguments ->
+            Call name (List.map change arguments)
+
+        Close name captured ->
+            Close name (List.map change captured)
+
+        Force _ ->
+            operation
+
+        Apply function arguments ->
+            Apply (change function) (List.map change arguments)
+
+        Primitive primitive arguments ->
+            Primitive primitive (List.map change arguments)
+
+        Make shape parts ->
+            Make shape (List.map change parts)
+
+        Tag value ->
+            Tag (change value)
+
+        Part projection value ->
+            Part projection (change value)
+
+
+{-| -}
+endWithAtoms : (Atom -> Atom) -> End -> End
+endWithAtoms change end =
+    case end of
+        Return value ->
+            Return (change value)
+
+        Jump target arguments ->
+            Jump target (List.map change arguments)
+
+        Branch value cases others ->
+            Branch (change value) cases others
+
+
+{-| The blocks that can come next.
+-}
+targetsOf : End -> List Int
+targetsOf end =
+    case end of
+        Return _ ->
+            []
+
+        Jump target _ ->
+            [ target ]
+
+        Branch _ cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ]
+
+
 {-| How an atom is held.
 -}
 layoutOf : Atom -> Layout
@@ -171,6 +240,9 @@ layoutOf atom =
             Reference
 
         Read _ layout ->
+            layout
+
+        Constant _ layout ->
             layout
 
 

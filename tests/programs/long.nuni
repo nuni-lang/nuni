@@ -36,6 +36,17 @@ count from to =
         from :: count (from + 1) to
 
 
+{-| The sum is needed for each name, and must be there once.
+-}
+finder : Int -> Int -> Bool
+finder most =
+    let
+        sum =
+            List.sum (List.range 1 most)
+    in
+    \n -> sum == n
+
+
 main : String
 main =
-    String.fromInt (count 1 300000 |> List.map (\n -> n * 2) |> List.filter (\n -> modBy 3 n == 0) |> List.sum) ++ " " ++ String.fromInt (layers 0 (build 300000 Zero))
+    String.fromInt (count 1 300000 |> List.map (\n -> n * 2) |> List.filter (\n -> modBy 3 n == 0) |> List.sum) ++ " " ++ String.fromInt (layers 0 (build 300000 Zero)) ++ " " ++ String.fromInt (List.range 1 20000 |> List.filter (finder 3000000) |> List.length)

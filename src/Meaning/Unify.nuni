@@ -52,8 +52,12 @@ agree left right =
                 if i == j then
                     succeed Fits
 
-                else
+                -- The younger one becomes the older one. A list has an unknown for each number in it, and the other way round each would lead to the next.
+                else if i > j then
                     learn i b
+
+                else
+                    learn j a
 
             ( Unknown i, _ ) ->
                 learn i other

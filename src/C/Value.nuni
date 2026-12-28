@@ -1,8 +1,8 @@
-module C.Value exposing (Texts, global, entranceName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords)
+module C.Value exposing (Texts, global, entranceName, constantName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, entranceName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords
+@docs Texts, global, entranceName, constantName, variable, typeOf, referencesOf, packing, wordsOf, atom, integer, assign, object, fill, field, wordAt, asWord, ofWord, ofWords
 
 -}
 
@@ -36,6 +36,13 @@ entranceName kind name count =
 global : Char -> Name -> String
 global kind { number, copyOf } =
     "nu_" ++ String.fromChar kind ++ String.fromInt number ++ "$" ++ String.replace "." "$" (copyOf.home.name ++ "$" ++ copyOf.name)
+
+
+{-| An object that is there from the start.
+-}
+constantName : Int -> String
+constantName number =
+    "nu_k" ++ String.fromInt number
 
 
 {-| -}
@@ -158,6 +165,12 @@ atom texts one =
 
         Read name _ ->
             global 'g' name
+
+        Constant number Slice ->
+            "(nuni_list){(nuni_w)" ++ constantName number ++ ", 0}"
+
+        Constant number _ ->
+            "(nuni_w)" ++ constantName number
 
 
 {-| C has no number that is written as the smallest one.

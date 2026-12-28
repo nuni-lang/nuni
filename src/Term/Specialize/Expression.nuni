@@ -13,7 +13,7 @@ No function is within another afterwards. One that needs something of the place 
 import Dict
 import Global exposing (Global)
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..), Projection(..))
+import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive(..))
@@ -24,7 +24,7 @@ import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Copy exposing (Copied, Inside, Making, Meant(..), Member, Node, chosen, concrete, demand, demandLocal, lift, made, needsOf, placeOf, stop)
-import Term.Specialize.Layout exposing (elementOf, isInteger, layoutOf, named, placeIn, recordOf, shapeOf)
+import Term.Specialize.Layout as Layout exposing (elementOf, fieldIn, isInteger, layoutOf, named, placeIn, recordOf, shapeOf)
 import Term.Specialize.Pattern exposing (wish)
 import Term.Specialize.Runtime as Runtime exposing (arity)
 
@@ -114,7 +114,7 @@ expression inside ((Expression { span, type_ } form) as whole) =
             do
                 record <- recordOf inside (typeOf value)
                 looked <- expression inside value
-                succeed (Term.Part (Field record.shape (placeIn record field.name).index) looked)
+                succeed (fieldIn record.shape (placeIn record field.name).index looked)
 
         -- What is not new is taken from the old one.
         Update value fields ->
@@ -126,7 +126,7 @@ expression inside ((Expression { span, type_ } form) as whole) =
                 given <- eachNamed (expression inside) fields
                 let
                     kept =
-                        List.indexedMap (\i name -> ( name, Kept (Term.Part (Field shape i) (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
+                        List.indexedMap (\i name -> ( name, Kept (fieldIn shape i (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
                 new <- assembled inside type_ (List.map (Tuple.mapSecond Computed) given ++ kept)
                 succeed (Term.Let old looked new)
 
@@ -177,7 +177,7 @@ assembled inside type_ fields =
                 let
                     parts =
                         List.sortBy .name held |> List.map .value
-                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Term.Make record.shape parts) (List.filterMap .before held))
+                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Layout.whole 1 record.shape parts) (List.filterMap .before held))
 
 
 typeOf : Expression Node use about -> Type
@@ -288,7 +288,7 @@ construct inside whole name given =
             else
                 do
                     shape <- shapeOf inside (typeOf whole) tag (List.map Term.layoutOf given)
-                    succeed (Term.Make shape given)
+                    succeed (Layout.whole (List.length union.constructors) shape given)
 
         MakeRecord alias_ ->
             assembled inside (typeOf whole) (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)

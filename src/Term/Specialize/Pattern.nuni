@@ -10,12 +10,13 @@ module Term.Specialize.Pattern exposing (wish)
 
 import Global
 import Impossible exposing (impossible)
+import Layout exposing (Shape)
 import Meaning exposing (..)
 import Meaning.Type exposing (Type)
 import State exposing (State, each, succeed)
 import Term.Decide exposing (Question(..), Wish(..))
 import Term.Specialize.Copy exposing (Inside, Making, Node)
-import Term.Specialize.Layout exposing (elementOf, isInteger, layout, recordOf, shapeOf)
+import Term.Specialize.Layout exposing (elementOf, isBare, isInteger, layout, recordOf, shapeOf)
 
 
 {-| What a pattern wants of its value.
@@ -70,7 +71,7 @@ wish inside (Pattern note form) =
                                         succeed Whatever
                             )
                             names
-                    succeed (Asks (IsMade { shape = shape, among = 1 } inner))
+                    succeed (made 1 shape inner)
 
         Construct { union, tag } parts ->
             if union.name == Global.list then
@@ -110,4 +111,20 @@ constructed inside whole union tag parts =
             layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
             inner <- each (wish inside) parts
             shape <- shapeOf inside whole tag layouts
-            succeed (Asks (IsMade { shape = shape, among = among } inner))
+            succeed (made among shape inner)
+
+
+{-| What is wanted of a value that is its only part is wanted of the part.
+-}
+made : Int -> Shape -> List Wish -> Wish
+made among shape inner =
+    case inner of
+        [ only ] ->
+            if isBare among shape then
+                only
+
+            else
+                Asks (IsMade { shape = shape, among = among } inner)
+
+        _ ->
+            Asks (IsMade { shape = shape, among = among } inner)

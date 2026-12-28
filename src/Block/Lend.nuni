@@ -29,7 +29,7 @@ At first every parameter is lent, and then we take back what cannot be, until al
 
 -}
 
-import Block exposing (Atom(..), End(..), Function, Operation(..), Program, Step(..))
+import Block exposing (Atom(..), End(..), Function, Operation(..), Program, Step(..), targetsOf)
 import Dict exposing (Dict)
 import Graph
 import Layout exposing (Projection(..), arranged, isCounted, isFlat)
@@ -61,11 +61,12 @@ type alias Habits =
 lend : Program Step -> Program Step
 lend program =
     let
-        { functions, values } =
+        { functions, values, constants } =
             program
 
         operations =
-            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.map (\(Set _ operation) -> operation)
+            (List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.map (\(Set _ operation) -> operation))
+                ++ List.map .operation constants
 
         asValues =
             List.filterMap
@@ -379,19 +380,7 @@ opened { kept } one =
                     ( widths, found )
 
         next end =
-            case end of
-                Return _ ->
-                    []
-
-                Jump target _ ->
-                    if Just target == start then
-                        []
-
-                    else
-                        [ target ]
-
-                Branch _ cases others ->
-                    List.map Tuple.second cases ++ List.filterMap identity [ others ]
+            List.filter (\target -> Just target /= start) (targetsOf end)
 
         block { number, steps, end } ( known, found ) =
             let

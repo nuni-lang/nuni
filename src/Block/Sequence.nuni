@@ -52,6 +52,7 @@ sequence { functions, values, main } =
     in
     { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, lent = Set.empty, result = result, blocks = blocks onRead name size (captures ++ parameters) body }) functions
     , values = List.map (\one -> { name = one.name, start = one.start, layout = one.layout, blocks = blocks onRead one.name one.size [] one.body }) values
+    , constants = []
     , main = main
     }
 
@@ -178,11 +179,16 @@ target term =
 -}
 atom : Here -> Term -> State Building Atom
 atom here term =
-    case immediate here term of
-        Just value ->
+    case ( immediate here term, term ) of
+        ( Just value, _ ) ->
             succeed value
 
-        Nothing ->
+        ( _, Term.Let local value body ) ->
+            do
+                into here local value
+                atom here body
+
+        _ ->
             do
                 new <- number
                 let
@@ -263,6 +269,11 @@ into here local term =
             do
                 found <- atom here value
                 add local (Part projection found)
+
+        ( _, Term.Let inner value body ) ->
+            do
+                into here inner value
+                into here local body
 
         -- It parts the ways, and they meet again in a block that has this name as its parameter.
         _ ->

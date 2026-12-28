@@ -30,7 +30,7 @@ This comes before `Block.Lend`. The copy takes the list, so its callers go on to
 
 -}
 
-import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, freshName, freshNumber)
+import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, freshName, freshNumber, targetsOf)
 import Dict exposing (Dict)
 import Layout exposing (Layout(..), Projection(..), references, width)
 import Primitive exposing (Numbers(..), Primitive(..))
@@ -240,19 +240,6 @@ reached blocks start waiting seen =
 
             else
                 reached blocks start ((Dict.get number blocks |> Maybe.map (.end >> targetsOf) |> Maybe.withDefault []) ++ others) (Set.insert number seen)
-
-
-targetsOf : End -> List Int
-targetsOf end =
-    case end of
-        Return _ ->
-            []
-
-        Jump target _ ->
-            [ target ]
-
-        Branch _ cases others ->
-            List.map Tuple.second cases ++ List.filterMap identity [ others ]
 
 
 atomsIn : Step -> List Atom

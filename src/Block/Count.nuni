@@ -41,16 +41,20 @@ import Term exposing (Local)
 {-| The same program, with a `Share` and a `Release` wherever one is needed.
 -}
 count : Program Step -> Program Counted
-count { functions, values, main } =
+count program =
     let
+        { functions, values, constants, main } =
+            program
+
         lent =
-            lentOf { functions = functions, values = values, main = main }
+            lentOf program
 
         blocksOf one =
             counted { lent = lent, holders = holders lent one, own = one.lent, start = List.head one.blocks |> Maybe.map .number |> Maybe.withDefault -1 } one.blocks
     in
     { functions = List.map (\one -> { name = one.name, lent = one.lent, result = one.result, blocks = blocksOf one }) functions
     , values = List.map (\one -> { name = one.name, start = one.start, layout = one.layout, blocks = blocksOf { name = one.name, lent = Set.empty, result = one.layout, blocks = one.blocks } }) values
+    , constants = constants
     , main = main
     }
 

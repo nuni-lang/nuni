@@ -1,0 +1,446 @@
+module Block.Early exposing (early)
+
+{-| Reads what is still needed of an object before somebody takes a part of it.
+
+    add x bag =
+        { bag | items = List.push x bag.items, size = bag.size + 1 }
+
+As it is written, `size` is read after the push. So the bag is needed until then, and holds its list along with `List.push`, which finds a list with two holders and has to copy it. With a thousand elements that is a thousand times more work. If the size is read first, the bag is done with, `Block.Reuse` takes it apart, and the list grows where it is:
+
+    before                              after
+        items = part 0 bag                  items = part 0 bag
+        more = push items x                 old = part 1 bag
+        old = part 1 bag                    more = push items x
+        size = old + 1                      size = old + 1
+
+Nobody can tell when a part was read, as an object never changes while somebody needs it.
+
+
+# What moves, and where to
+
+A step that takes over a reference is the reason. It can have been read of an object, and that of another one, and so on: each of them is asked. If the object is only read after the step, and not needed as a whole, those reads move.
+
+They go to the last place that is on every way to the step and to all of them. That can be in a block before that of the step:
+
+    let items = if isGood then List.push x bag.items else bag.items in { bag | items = items }
+
+There the size is read before the `if`.
+
+What only asks something of the object, such as `List.length bag.items`, moves in the same way, but not out of its block.
+
+An object of a type with several constructors has the part only if it was made by the right one. So a read does not move to where that is not known yet.
+
+@docs early
+
+-}
+
+import Block exposing (Atom(..), Block, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, endWithAtoms, targetsOf, withAtoms)
+import Block.Lend exposing (usesOf)
+import Dict exposing (Dict)
+import Layout exposing (Projection(..), isCounted)
+import Primitive exposing (Primitive(..))
+import Runtime
+import Set exposing (Set)
+import Term exposing (Local)
+
+
+{-| -}
+early : Program Step -> Program Step
+early program =
+    { program
+        | functions = List.map (\one -> { one | blocks = settled one.blocks }) program.functions
+        , values = List.map (\one -> { one | blocks = settled one.blocks }) program.values
+    }
+
+
+{-| What moved can be an object that is read as well. Each read only goes up, so there is an end.
+-}
+settled : List (Block Step) -> List (Block Step)
+settled blocks =
+    let
+        moves =
+            movesIn blocks
+    in
+    if Dict.isEmpty moves.gone then
+        blocks
+
+    else
+        settled (List.indexedMap (\i block -> moved moves i block) blocks)
+
+
+
+-- WHAT IS THERE
+
+
+{-| Before the step of this number in this block. Both grow along every way, as a block is only reached from those before it.
+-}
+type alias Place =
+    { block : Int, step : Int }
+
+
+{-| A step that reads a part of an object or asks something about it, and the name that gets.
+-}
+type alias Read =
+    { place : Place, result : Local, operation : Operation }
+
+
+{-| What a function does with an object: reads it, asks for its constructor, and all else, for which it has to be whole.
+-}
+type alias Uses =
+    { reads : List Read, asked : Bool, others : List Place }
+
+
+{-| `wholes` has the object that a name was read of. `takers` are the steps that take over references, with those.
+-}
+type alias Found =
+    { uses : Dict Int Uses, wholes : Dict Int Local, takers : List ( Place, List Local ) }
+
+
+{-| The blocks as they come. A block is here the place that it has among them, so that the later one has the higher number.
+-}
+find : List (Block Step) -> Found
+find blocks =
+    let
+        use local change found =
+            { found | uses = Dict.update local.number (Maybe.withDefault { reads = [], asked = False, others = [] } >> change >> Just) found.uses }
+
+        whole place atom found =
+            case atom of
+                Held local ->
+                    if isCounted local.layout then
+                        use local (\uses -> { uses | others = place :: uses.others }) found
+
+                    else
+                        found
+
+                _ ->
+                    found
+
+        step block i (Set local operation) found =
+            let
+                place =
+                    { block = block, step = i }
+            in
+            case operation of
+                Part _ (Held object) ->
+                    use object (\uses -> { uses | reads = { place = place, result = local, operation = operation } :: uses.reads }) { found | wholes = Dict.insert local.number object found.wholes }
+
+                Tag (Held object) ->
+                    use object (\uses -> { uses | asked = True, others = place :: uses.others }) found
+
+                _ ->
+                    case onlyAsked operation of
+                        Just object ->
+                            use object (\uses -> { uses | reads = { place = place, result = local, operation = operation } :: uses.reads }) found
+
+                        Nothing ->
+                            let
+                                after =
+                                    List.foldl (whole place) found (atomsOf operation)
+                            in
+                            case List.filterMap countedIn (usesOf Dict.empty operation).kept of
+                                [] ->
+                                    after
+
+                                taken ->
+                                    { after | takers = ( place, taken ) :: after.takers }
+
+        inBlock ( i, { steps, end } ) found =
+            List.foldl (whole { block = i, step = List.length steps })
+                (List.indexedMap Tuple.pair steps |> List.foldl (\( at, one ) -> step i at one) found)
+                (atomsOfEnd end)
+    in
+    List.foldl inBlock { uses = Dict.empty, wholes = Dict.empty, takers = [] } (List.indexedMap Tuple.pair blocks)
+
+
+{-| The object, if the operation only finds something out about it, as `List.length` does, and nobody can tell when.
+-}
+onlyAsked : Operation -> Maybe Local
+onlyAsked operation =
+    case operation of
+        Primitive primitive arguments ->
+            case List.filter isHeld arguments of
+                [ Held object ] ->
+                    if isCounted object.layout && not (Primitive.takes primitive) && not (isCounted (Primitive.result primitive)) && isStill primitive then
+                        Just object
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+isHeld : Atom -> Bool
+isHeld atom =
+    case atom of
+        Held _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether it neither does anything nor can stop the program.
+-}
+isStill : Primitive -> Bool
+isStill primitive =
+    case primitive of
+        HasFirst ->
+            True
+
+        Outside function _ ->
+            Runtime.isQuiet function
+
+        _ ->
+            False
+
+
+countedIn : Atom -> Maybe Local
+countedIn atom =
+    case atom of
+        Held local ->
+            if isCounted local.layout then
+                Just local
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+
+-- WHERE IT GOES
+
+
+{-| What changes in a function: for a name that was read too late, the one that has this part now, which can be the same, and for each block what comes before which step.
+-}
+type alias Moves =
+    { gone : Dict Int Local, come : Dict Int (List ( Int, Step )) }
+
+
+{-| Where each block goes, but for a jump back to the start, and the last block before it that is on every way to it.
+-}
+type alias Ways =
+    { next : Dict Int (List Int), above : Dict Int Int }
+
+
+movesIn : List (Block Step) -> Moves
+movesIn blocks =
+    let
+        found =
+            find blocks
+
+        ways =
+            waysThrough blocks
+
+        for ( place, taken ) moves =
+            List.concatMap (holdersOf found.wholes) taken
+                |> List.unique
+                |> List.filterMap (\number -> Dict.get number found.uses)
+                |> List.foldl (before ways place) moves
+    in
+    List.foldr for { gone = Dict.empty, come = Dict.empty } found.takers
+
+
+{-| The value, the object it was read of, the one that this was read of, and so on.
+-}
+holdersOf : Dict Int Local -> Local -> List Int
+holdersOf wholes { number } =
+    number :: (Dict.get number wholes |> Maybe.map (holdersOf wholes) |> Maybe.withDefault [])
+
+
+{-| Moves the reads of an object that come after this place, if it is not needed as a whole there.
+-}
+before : Ways -> Place -> Uses -> Moves -> Moves
+before ways place { reads, asked, others } moves =
+    let
+        -- Most have nothing after it, and then nobody has to look where the ways go.
+        isBehind other =
+            other.block > place.block || other.block == place.block && other.step > place.step
+
+        reached =
+            if List.any (.place >> isBehind) reads then
+                reachedFrom ways.next (nextOf ways.next place.block) Set.empty
+
+            else
+                Set.empty
+
+        isAfter other =
+            isBehind other && (other.block == place.block || Set.member other.block reached)
+
+        late =
+            List.filter (\read -> isAfter read.place && not (Dict.member read.result.number moves.gone)) reads |> List.reverse
+
+        to =
+            List.foldl (.place >> meeting ways.above) place late
+
+        there =
+            List.filter (\read -> meeting ways.above to read.place == read.place && read.place /= to) reads
+
+        isKnown read =
+            case read.operation of
+                Part (Field { tag } _) _ ->
+                    not asked || List.any (\other -> tagOf other.operation == Just tag) there
+
+                -- Who has read the first element, or what comes after it, knows that there is one. Who has asked how long the list is does not.
+                Part _ _ ->
+                    List.any (.operation >> isPart) there
+
+                -- It can take a while, so it only moves if it is done in any case.
+                _ ->
+                    read.place.block == place.block
+
+        move read ( names, known ) =
+            case List.find (\other -> other.operation == read.operation) names of
+                Just same ->
+                    ( names, { known | gone = Dict.insert read.result.number (Dict.get same.result.number known.gone |> Maybe.withDefault same.result) known.gone } )
+
+                Nothing ->
+                    ( read :: names
+                    , { gone = Dict.insert read.result.number read.result known.gone
+                      , come = Dict.update to.block (Maybe.withDefault [] >> (\some -> List.push ( to.step, Set read.result read.operation ) some) >> Just) known.come
+                      }
+                    )
+    in
+    if List.isEmpty late || List.any isAfter others || not (List.all isKnown late) then
+        moves
+
+    else
+        List.foldl move ( there, moves ) late |> Tuple.second
+
+
+isPart : Operation -> Bool
+isPart operation =
+    case operation of
+        Part _ _ ->
+            True
+
+        _ ->
+            False
+
+
+tagOf : Operation -> Maybe Int
+tagOf operation =
+    case operation of
+        Part (Field { tag } _) _ ->
+            Just tag
+
+        _ ->
+            Nothing
+
+
+{-| The last place that is on every way to both.
+-}
+meeting : Dict Int Int -> Place -> Place -> Place
+meeting above one other =
+    if one.block == other.block then
+        { one | step = min one.step other.step }
+
+    else if one.block > other.block then
+        meeting above (outOf above one) other
+
+    else
+        meeting above one (outOf above other)
+
+
+{-| The end of the block before this one.
+-}
+outOf : Dict Int Int -> Place -> Place
+outOf above { block } =
+    { block = Dict.get block above |> Maybe.withDefault 0, step = atEnd }
+
+
+{-| More than any block has steps.
+-}
+atEnd : Int
+atEnd =
+    1000000000
+
+
+{-| Blocks that are reached from several have the last one above all of them. As every block comes after those that lead to it, the one with the higher number can always be left first. (Keith Cooper, Timothy Harvey and Ken Kennedy, _A simple, fast dominance algorithm_, 2001.)
+-}
+waysThrough : List (Block Step) -> Ways
+waysThrough blocks =
+    let
+        places =
+            List.indexedMap (\i { number } -> ( number, i )) blocks |> Dict.fromList
+
+        targets { end } =
+            targetsOf end |> List.filterMap (\number -> Dict.get number places) |> List.filter ((/=) 0)
+
+        reach from target above =
+            Dict.update target
+                (\known ->
+                    case known of
+                        Just other ->
+                            Just (meeting above { block = other, step = 0 } { block = from, step = 0 }).block
+
+                        Nothing ->
+                            Just from
+                )
+                above
+
+        through ( i, block ) { next, above } =
+            { next = Dict.insert i (targets block) next, above = List.foldl (reach i) above (targets block) }
+    in
+    List.foldl through { next = Dict.empty, above = Dict.empty } (List.indexedMap Tuple.pair blocks)
+
+
+nextOf : Dict Int (List Int) -> Int -> List Int
+nextOf next block =
+    Dict.get block next |> Maybe.withDefault []
+
+
+reachedFrom : Dict Int (List Int) -> List Int -> Set Int -> Set Int
+reachedFrom next waiting seen =
+    case waiting of
+        [] ->
+            seen
+
+        block :: rest ->
+            if Set.member block seen then
+                reachedFrom next rest seen
+
+            else
+                reachedFrom next (nextOf next block ++ rest) (Set.insert block seen)
+
+
+{-| The block with what comes to it and without what goes.
+-}
+moved : Moves -> Int -> Block Step -> Block Step
+moved { gone, come } i block =
+    let
+        coming =
+            Dict.get i come |> Maybe.withDefault []
+
+        now atom =
+            case atom of
+                Held local ->
+                    Held (Dict.get local.number gone |> Maybe.withDefault local)
+
+                _ ->
+                    atom
+
+        named (Set local operation) =
+            Set local (withAtoms now operation)
+
+        at isMeant =
+            List.filter (Tuple.first >> isMeant) coming |> List.map (Tuple.second >> named)
+
+        step ( place, (Set local _) as same ) =
+            if Dict.member local.number gone then
+                at ((==) place)
+
+            else
+                List.push (named same) (at ((==) place))
+    in
+    if Dict.isEmpty gone then
+        block
+
+    else
+        { block | steps = List.concatMap step (List.indexedMap Tuple.pair block.steps) ++ at (\place -> place >= List.length block.steps), end = endWithAtoms now block.end }

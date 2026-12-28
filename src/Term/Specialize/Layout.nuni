@@ -1,4 +1,4 @@
-module Term.Specialize.Layout exposing (layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isInteger, named, endless, few)
+module Term.Specialize.Layout exposing (layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named, endless, few)
 
 {-| How the values in a copy are held.
 
@@ -8,11 +8,12 @@ There all types are known, so a type says how its values are held (`Layout`), an
     Maybe Int                                OneOf, with nothing or an Integer
     type Tree = Leaf | Node Tree Int Tree    a Reference
     { x : Float, y : Float }                 Several, two of Floating
+    type Meters = Meters Float               Floating, as the part that it is
     ( Color, { x : Float, y : Float } )      Several, and the second is Several itself
 
 A type whose values hold others of it is a `Reference`, and so is one that is too wide: to hand around many words costs more than to hand around one address.
 
-@docs layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isInteger, named
+@docs layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named
 
 
 # What cannot be flat
@@ -25,13 +26,13 @@ import Dict exposing (Dict)
 import Global exposing (Global)
 import Graph exposing (Group(..))
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..), Shape, references, width)
+import Layout exposing (Layout(..), Projection(..), Shape, references, width)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
 import Problem exposing (Kind(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
-import Term exposing (fresh)
+import Term exposing (Term(..), fresh)
 import Term.Specialize.Copy exposing (Inside, Making, Node, Place, concrete, made, stop)
 
 
@@ -142,11 +143,55 @@ ofUnion inside union arguments =
 
 sideBySide : List Layout -> Layout
 sideBySide parts =
-    if width (Several parts) <= widest then
-        Several parts
+    case parts of
+        [ part ] ->
+            part
+
+        _ ->
+            if width (Several parts) <= widest then
+                Several parts
+
+            else
+                Reference
+
+
+{-| Whether a value of this shape is held as its only part is, so that the one is the other. It has to be the only constructor of its type. `among` is how many there are.
+
+    type State s a = State (s -> ( a, s ))
+
+Such a type is for people and for the checker, and costs nothing when the program runs.
+
+-}
+isBare : Int -> Shape -> Bool
+isBare among { parts, held } =
+    among == 1 && parts == [ held ]
+
+
+{-| A value of these parts.
+-}
+whole : Int -> Shape -> List Term -> Term
+whole among shape parts =
+    case parts of
+        [ part ] ->
+            if isBare among shape then
+                part
+
+            else
+                Make shape parts
+
+        _ ->
+            Make shape parts
+
+
+{-| One of the fields of a record.
+-}
+fieldIn : Shape -> Int -> Term -> Term
+fieldIn shape i record =
+    if isBare 1 shape then
+        record
 
     else
-        Reference
+        Part (Field shape i) record
 
 
 {-| What a constructor is declared with, as a type. `types` are those of the parameters.

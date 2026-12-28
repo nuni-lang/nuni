@@ -22,6 +22,7 @@ looks for the text after the `$` when it says where a program stopped.
 
 import Block exposing (Atom(..), Counted(..), Operation(..), Program, Step(..))
 import C.Closure exposing (entrance)
+import C.Constant
 import C.Function exposing (function, head)
 import C.Pack exposing (packers, types)
 import C.Value exposing (global, referencesOf, typeOf)
@@ -35,7 +36,7 @@ import Term exposing (Name, Start(..))
 
 {-| -}
 print : Program Counted -> String
-print ({ functions, values, main } as program) =
+print ({ functions, values, constants, main } as program) =
     let
         read name =
             if List.any (\one -> one.name.number == name.number) onRead then
@@ -62,7 +63,10 @@ print ({ functions, values, main } as program) =
 
         -- The functions that are values somewhere, with how many values they hold there.
         closed =
-            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap (.steps >> List.filterMap closedIn) |> Set.fromList
+            (List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap (.steps >> List.filterMap operationIn))
+                ++ List.map .operation constants
+                |> List.filterMap closedIn
+                |> Set.fromList
 
         byNumber =
             List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
@@ -82,6 +86,7 @@ print ({ functions, values, main } as program) =
         , heads
         , List.concatMap reader onRead
         , List.filterMap (\( number, held ) -> Dict.get number byNumber |> Maybe.map (entrance held)) (List.sort (Set.toList closed)) |> List.concat
+        , C.Constant.constants numbers constants
         , List.concatMap (function numbers 'f') functions
         , List.concatMap (function numbers 'm') makers
         , [ "static void nuni_program(void) {" ]
@@ -103,12 +108,22 @@ print ({ functions, values, main } as program) =
         |> String.join "\n"
 
 
-{-| The number of the function that a step makes a value of.
--}
-closedIn : Counted -> Maybe ( Int, Int )
-closedIn step =
+operationIn : Counted -> Maybe Operation
+operationIn step =
     case step of
-        Do (Set _ (Close { number } held)) ->
+        Do (Set _ operation) ->
+            Just operation
+
+        _ ->
+            Nothing
+
+
+{-| The number of the function that an operation makes a value of, and how many values that holds.
+-}
+closedIn : Operation -> Maybe ( Int, Int )
+closedIn operation =
+    case operation of
+        Close { number } held ->
             Just ( number, List.length held )
 
         _ ->
@@ -246,10 +261,9 @@ reader one =
 
 
 textsOf : Program Counted -> List String
-textsOf { functions, values } =
-    List.concatMap .blocks functions
-        ++ List.concatMap .blocks values
-        |> List.concatMap (\{ steps, end } -> List.concatMap atomsIn steps ++ Block.atomsOfEnd end)
+textsOf { functions, values, constants } =
+    (List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap (\{ steps, end } -> List.concatMap atomsIn steps ++ Block.atomsOfEnd end))
+        ++ List.concatMap (.operation >> Block.atomsOf) constants
         |> List.filterMap
             (\one ->
                 case one of

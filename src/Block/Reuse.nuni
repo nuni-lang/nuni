@@ -28,7 +28,7 @@ An object that is flat has no memory of its own, and nobody else holds it, so it
 
 -}
 
-import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..), targetsOf)
 import Block.Lend exposing (Lent, lentOf, usesOf)
 import Dict exposing (Dict)
 import Layout exposing (Projection(..), Shape, arranged, isCounted, isFlat)
@@ -264,19 +264,7 @@ made step =
 -}
 nextOf : Int -> End -> List Int
 nextOf start end =
-    case end of
-        Return _ ->
-            []
-
-        Jump target _ ->
-            if target == start then
-                []
-
-            else
-                [ target ]
-
-        Branch _ cases others ->
-            List.map Tuple.second cases ++ List.filterMap identity [ others ]
+    List.filter ((/=) start) (targetsOf end)
 
 
 {-| For each block, what widths are made there or after it. Blocks are only reached from those before them, so we begin with the last.

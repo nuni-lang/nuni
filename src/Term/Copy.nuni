@@ -13,7 +13,7 @@ module Term.Copy exposing (forFunctions)
 
 In there it is known what `f` is, so the call at the end is one of `foldl₁` too, and `Term.Simplify` puts the addition in the place of `f x acc`. What is left is a loop.
 
-If the given function captures something, the copy gets that instead of the function. (This is _constructor specialization_ for functions: Simon Peyton Jones, _Call-pattern specialisation for Haskell programs_, 2007.)
+If the given function captures something, the copy gets that instead of the function. A function that waits for more arguments and holds another one gets a copy too. (This is _constructor specialization_ for functions: Simon Peyton Jones, _Call-pattern specialisation for Haskell programs_, 2007.)
 
 @docs forFunctions
 
@@ -34,17 +34,17 @@ type Given
     deriving (Ord)
 
 
-{-| The copies so far, by what they are a copy of and what each argument is. `next` is the number of the next function, and `waiting` are the copies in which nobody has looked for calls yet.
+{-| The copies so far, by what they are a copy of and what each argument is. `next` is the number of the next function, and `waiting` are the copies in which nobody has looked for calls yet, each with its generation: how many copies led to it, one from the other. `generation` is that of the function where we are.
 -}
 type alias Copies =
-    { originals : Dict Int Function, recursive : Set Int, made : Dict ( Int, List Given ) Name, times : Dict Int Int, next : Int, waiting : List Function }
+    { originals : Dict Int Function, recursive : Set Int, made : Dict ( Int, List Given ) Name, times : Dict Int Int, next : Int, waiting : List ( Int, Function ), generation : Int }
 
 
-{-| A function that gets another one inside of one at each call would need copies without an end. So this is how deep we look, and how many copies a function can have. One that calls itself gains from its copy each time, and another one only once.
+{-| A function that gets another one inside of one at each call would need copies without an end. So this is how deep we look, which is less for a function that only holds another one, and how many copies a function can have. One that calls itself gains from its copy each time, and another one only once.
 -}
-limits : { depth : Int, ofLoop : Int, ofOther : Int }
+limits : { generations : Int, depth : Int, held : Int, ofLoop : Int, ofOther : Int }
 limits =
-    { depth = 4, ofLoop = 64, ofOther = 8 }
+    { generations = 4, depth = 4, held = 1, ofLoop = 64, ofOther = 8 }
 
 
 {-| -}
@@ -74,12 +74,13 @@ forFunctions { functions, values, main } =
             , times = Dict.empty
             , next = 1 + List.foldl max 0 (List.map numberOf functions ++ List.map numberOf values)
             , waiting = []
+            , generation = 0
             }
 
         ( ( found, added, computed ), _ ) =
             State.run start
                 (do
-                    own <- each inFunction functions
+                    own <- each (Tuple.pair 0 >> inFunction) functions
                     ours <- each (\one -> State.map (\body -> { one | body = body }) (calls Dict.empty one.body)) values
                     copies <- untilNoneWaits []
                     succeed ( own, copies, ours )
@@ -103,12 +104,14 @@ untilNoneWaits done =
                     untilNoneWaits (List.foldl (::) done more)
 
 
-inFunction : Function -> State Copies Function
-inFunction one =
-    State.map (\body -> { one | body = body }) (calls Dict.empty one.body)
+inFunction : ( Int, Function ) -> State Copies Function
+inFunction ( generation, one ) =
+    do
+        change (\copies -> { copies | generation = generation })
+        State.map (\body -> { one | body = body }) (calls Dict.empty one.body)
 
 
-{-| The term with calls of copies, where a call gives a function that is known. `known` are the names of such functions.
+{-| The term with calls of copies, where a call gives a function that is known. `known` are the names of such functions, as they were written.
 -}
 calls : Dict Int Term -> Term -> State Copies Term
 calls known term =
@@ -118,9 +121,9 @@ calls known term =
                 first <- calls known value
                 State.map (Let local first)
                     (calls
-                        (case first of
+                        (case value of
                             Close _ _ ->
-                                Dict.insert local.number first known
+                                Dict.insert local.number value known
 
                             _ ->
                                 known
@@ -130,27 +133,56 @@ calls known term =
 
         Call name layout arguments ->
             do
-                values <- each (calls known) arguments
-                let
-                    given =
-                        List.map (givenBy known limits.depth) values
-                if List.all ((==) Something) given then
-                    succeed (Call name layout values)
+                ( other, needed ) <- forThese limits.depth known name arguments
+                succeed (Call other layout needed)
 
-                else
-                    do
-                        found <- copyFor name given
-                        succeed
-                            (case found of
-                                Just other ->
-                                    Call other layout (List.concat (List.map2 (needs known) given values))
+        -- It holds only some of its arguments, but what it holds is known as well. If it calls itself in the end, it could wrap what it holds each time, and every copy would need another one.
+        Close name held ->
+            do
+                { recursive } <- get
+                ( other, needed ) <-
+                    forThese
+                        (if Set.member name.number recursive then
+                            0
 
-                                Nothing ->
-                                    Call name layout values
-                            )
+                         else
+                            limits.held
+                        )
+                        known
+                        name
+                        held
+                succeed (Close other needed)
 
         _ ->
             rebuild (calls known) term
+
+
+{-| The function to use with these arguments, and what that one gets.
+
+We look at the arguments as they were written. In what we write, a function can be a copy itself, and there are no copies of those: that had no end.
+
+-}
+forThese : Int -> Dict Int Term -> Name -> List Term -> State Copies ( Name, List Term )
+forThese depth known name arguments =
+    let
+        given =
+            List.map (givenBy known depth) arguments
+
+        with other values =
+            State.map (Tuple.pair other) (each (calls known) values)
+    in
+    if List.all ((==) Something) given then
+        with name arguments
+
+    else
+        do
+            found <- copyFor name given
+            case found of
+                Just other ->
+                    with other (List.concat (List.map2 (needs known) given arguments))
+
+                Nothing ->
+                    with name arguments
 
 
 givenBy : Dict Int Term -> Int -> Term -> Given
@@ -189,11 +221,19 @@ needs known given value =
             [ value ]
 
 
+{-| The copy for these arguments, which can be fewer than the function takes. It is made if there is none yet.
+-}
 copyFor : Name -> List Given -> State Copies (Maybe Name)
-copyFor { number, copyOf } given =
+copyFor { number, copyOf } first =
     do
-        { originals, recursive, made, times, next } <- get
+        { originals, recursive, made, times, next, generation } <- get
         let
+            count =
+                Dict.get number originals |> Maybe.map (\one -> List.length one.captures + List.length one.parameters) |> Maybe.withDefault 0
+
+            given =
+                first ++ List.repeat (count - List.length first) Something
+
             before =
                 Dict.get number times |> Maybe.withDefault 0
 
@@ -208,7 +248,7 @@ copyFor { number, copyOf } given =
                 succeed (Just name)
 
             ( Nothing, Just original ) ->
-                if before >= most then
+                if before >= most || generation >= limits.generations then
                     succeed Nothing
 
                 else
@@ -223,7 +263,7 @@ copyFor { number, copyOf } given =
                                     | made = Dict.insert ( number, given ) name copies.made
                                     , times = Dict.insert number (before + 1) copies.times
                                     , next = next + 1
-                                    , waiting = copy originals name given original :: copies.waiting
+                                    , waiting = ( generation + 1, copy originals name given original ) :: copies.waiting
                                 }
                             )
                         succeed (Just name)
