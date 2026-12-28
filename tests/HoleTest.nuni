@@ -92,6 +92,8 @@ whole =
             \_ -> changing "List.update i (\\one -> List.push (List.length (Debug.log \"xs\" xs)) one) xs" |> makes 0
         , test "if it is needed afterwards" <|
             \_ -> changing "case List.get i xs of\n    Just one -> if List.length (List.set i (List.push i one) xs) == List.length xs then xs else []\n    Nothing -> xs" |> makes 0
+        , test "if it is needed after the ways have met again" <|
+            \_ -> changing "\n    let\n      ys =\n        case List.get i xs of\n          Just one -> List.set i (List.push i one) xs\n          Nothing -> []\n    in\n    if List.length ys == List.length xs then List.map (List.push 1) ys else List.map (List.push 2) xs" |> makes 0
         , test "if the new element goes to another place" <|
             \_ -> changing "case List.get i xs of\n    Just one -> List.set (i - 1) (List.push i one) xs\n    Nothing -> xs" |> makes 0
         , test "if one way puts nothing back" <|

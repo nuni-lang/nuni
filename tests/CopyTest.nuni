@@ -4,7 +4,7 @@ module CopyTest exposing (copied, computedOnce)
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (every, keeps, optimized)
+import Passes exposing (every, keeps, optimized, termsOf)
 import Term exposing (Program, Term(..))
 import Term.Copy exposing (forFunctions)
 import Term.Optimize exposing (optimize)
@@ -64,6 +64,17 @@ copied =
             \_ -> (twice ++ "main = String.fromInt (each (\\x y -> x + y) 0 [ 1, 2 ] + each (\\x y -> x * y) 1 [ 3, 4 ])") |> known
         , test "but makes no copies without an end" <|
             \_ -> "grow : Int -> (Int -> Int) -> Int\ngrow n f = if n == 0 then f 0 else grow (n - 1) (\\x -> f (x + n))\nmain = String.fromInt (grow 40 (\\x -> x))" |> same
+        , test "nor many, if it gives another function in each branch" <|
+            \_ ->
+                let
+                    source =
+                        "grow : Int -> (Int -> Int) -> Int\ngrow n f =\n  if n == 0 then f 0 else\n  if n > 9 then grow (n - 1) (\\x -> f (x + n)) else\n  if n > 5 then grow (n - 1) (\\x -> f (x * n)) else\n  grow (n - 1) (\\x -> f (x - n))\nmain = String.fromInt (grow 12 (\\x -> x))"
+                in
+                Expect.all
+                    [ \_ -> same source
+                    , \_ -> termsOf source |> Result.map (pass >> .functions >> List.filter (\one -> one.name.copyOf.name == "grow") >> List.length >> (\count -> count <= 80)) |> Expect.equal (Ok True)
+                    ]
+                    ()
         , test "as many as there may be, and more" <|
             \_ -> (twice ++ "main = String.fromInt (" ++ String.join " + " (List.map (\i -> "each (\\x y -> x + y * " ++ String.fromInt i ++ ") 0 [ 1, 2 ]") (List.range 1 70)) ++ ")") |> same
         ]
