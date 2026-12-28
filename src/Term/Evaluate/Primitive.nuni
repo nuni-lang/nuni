@@ -282,6 +282,9 @@ ofInteger name a =
         "Char.fromCode" ->
             Ok (Integer (Char.toCode (Char.fromCode a)))
 
+        "String.width" ->
+            Ok (Integer (Bytes.width (Bytes.fromString (String.fromChar (Char.fromCode a)))))
+
         "Char.toLower" ->
             Ok (Integer (Char.toCode (Char.toLower (Char.fromCode a))))
 
@@ -449,6 +452,9 @@ ofIntegers name a b =
         "Basics.or" ->
             int max
 
+        "List.outside" ->
+            Err (Stopped ("out-of-range: place " ++ String.fromInt a ++ " of a list of " ++ String.fromInt b))
+
         "Basics.xor" ->
             int Bitwise.xor
 
@@ -581,6 +587,9 @@ ofOthers name given =
     case ( name, given ) of
         ( "List.without", [ Sequence list, Integer i ] ) ->
             Ok (Sequence (List.take i list ++ List.drop (i + 1) list))
+
+        ( "Debug.toString", [ Closure _ _ ] ) ->
+            Ok (Characters "<function>")
 
         ( "String.slice", [ Integer start, Integer end, Characters whole ] ) ->
             Ok (Characters (String.slice start end whole))

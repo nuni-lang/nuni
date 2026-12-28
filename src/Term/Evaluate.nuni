@@ -1,4 +1,4 @@
-module Term.Evaluate exposing (evaluate, observe, Outcome)
+module Term.Evaluate exposing (evaluate, observe, observeWithin, Outcome)
 
 {-| What a program means.
 
@@ -7,7 +7,7 @@ give (John Reynolds, _Definitional interpreters for higher-order programming lan
 
 `Term.Evaluate.Primitive` has the values, and what a primitive makes of them.
 
-@docs evaluate, observe, Outcome
+@docs evaluate, observe, observeWithin, Outcome
 
 -}
 
@@ -25,10 +25,10 @@ type Entry
     | Ready Value
 
 
-{-| What there is besides the terms: the values of the program, and what was written with `Debug.log`, the last one first.
+{-| What there is besides the terms: the values of the program, what was written with `Debug.log`, the last one first, and how many more calls there may be.
 -}
 type alias World =
-    { values : Dict Int Entry, written : List String }
+    { values : Dict Int Entry, written : List String, calls : Int }
 
 
 {-| Computes something, and on the way perhaps values of the program that are remembered from then on. What was written stays written, also if the program is stopped.
@@ -67,6 +67,20 @@ remember number entry =
     Run (\world -> ( Ok (), { world | values = Dict.insert number entry world.values } ))
 
 
+{-| One call more.
+-}
+call : Run ()
+call =
+    Run
+        (\world ->
+            if world.calls <= 0 then
+                ( Err Endless, world )
+
+            else
+                ( Ok (), { world | calls = world.calls - 1 } )
+        )
+
+
 write : String -> Run ()
 write line =
     Run (\world -> ( Ok (), { world | written = line :: world.written } ))
@@ -94,7 +108,14 @@ type alias Outcome =
 {-| The same as `evaluate`, with what was written. Two programs that mean the same have the same outcome: nothing is left out, done twice, or done in another order.
 -}
 observe : Program -> Outcome
-observe { functions, values, main } =
+observe =
+    observeWithin 0x7FFFFFFFFFFFFFFF
+
+
+{-| The same for a program that may have no end: after so many calls it is `Endless`.
+-}
+observeWithin : Int -> Program -> Outcome
+observeWithin calls { functions, values, main } =
     let
         scope =
             { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, locals = Dict.empty, joins = Dict.empty }
@@ -108,7 +129,7 @@ observe { functions, values, main } =
                 read scope main.number
 
         ( result, { written } ) =
-            run all_ { values = waiting, written = [] }
+            run all_ { values = waiting, written = [], calls = calls }
     in
     { written = List.reverse written, result = result }
 
@@ -255,7 +276,9 @@ term scope whole =
 -}
 enter : Scope -> Function -> List Value -> Run Value
 enter scope { captures, parameters, body } given =
-    term { scope | locals = names (captures ++ parameters) given Dict.empty, joins = Dict.empty } body
+    do
+        call
+        term { scope | locals = names (captures ++ parameters) given Dict.empty, joins = Dict.empty } body
 
 
 {-| Gives a function some values more. Its body waits until it has all.
