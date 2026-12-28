@@ -22,10 +22,9 @@ import Global exposing (Global)
 import Graph
 import Meaning exposing (..)
 import Meaning.Declared exposing (Declared)
-import Problem exposing (Kind(..))
 import State exposing (State, change, each, get, succeed)
 import Term exposing (fresh)
-import Term.Specialize.Copy exposing (Copy, Known, Making, Meant(..), Wrong, demand, layoutOf, named)
+import Term.Specialize.Copy exposing (Copy, Making, Meant(..), Wrong, demand, layoutOf, named)
 import Term.Specialize.Expression exposing (choose, expression, meant, withValues)
 
 
@@ -57,16 +56,7 @@ specialize declared start { unions, groups } =
             Err reason
 
         Nothing ->
-            let
-                ordered =
-                    inOrder found
-            in
-            case List.filterMap (needsItself inside.program) ordered of
-                first :: _ ->
-                    Err first
-
-                [] ->
-                    Ok { functions = List.filterMap functionOf found, values = List.concatMap Graph.members ordered |> List.filterMap valueOf, main = main }
+            Ok { functions = List.filterMap functionOf found, values = inOrder found |> List.concatMap valuesOf, main = main }
 
 
 {-| A definition that was translated.
@@ -140,26 +130,16 @@ inOrder found =
     Graph.groups (nameOf >> .number) (bodyOf >> Term.names >> List.map .number) found
 
 
-{-| A value that can be computed only after itself. `Meaning.Resolve` tells what the names say, but which instance a method is of is known only here.
+{-| The values of a group. What needs itself is computed when it is read. `Meaning.Resolve` has refused what can never be computed, but which instance a method is of is known only here.
 -}
-needsItself : Known -> Graph.Group Made -> Maybe Wrong
-needsItself { definitions } together =
-    let
-        wrong { name } =
-            { home = name.copyOf.home
-            , problem =
-                { kind = NotYet
-                , span = Dict.get name.copyOf definitions |> Maybe.map .span |> Maybe.withDefault { from = 0, to = 0 }
-                , message = "`" ++ name.copyOf.name ++ "` needs itself through a function, and I do not know that yet"
-                }
-            }
-    in
+valuesOf : Graph.Group Made -> List Term.Value
+valuesOf together =
     case together of
         Graph.Cycle members ->
-            List.filterMap valueOf members |> List.head |> Maybe.map wrong
+            List.filterMap valueOf members |> List.map (\one -> { one | start = Term.OnRead })
 
-        Graph.Single _ ->
-            Nothing
+        Graph.Single member ->
+            List.filterMap valueOf [ member ]
 
 
 translate : Copy -> State Making Made
@@ -174,7 +154,7 @@ translate { name, inside, captures, parameters, body } =
             do
                 term <- expression here body
                 size <- used
-                succeed (OfValue { name = name, size = size, layout = result, body = term })
+                succeed (OfValue { name = name, size = size, start = Term.InOrder, layout = result, body = term })
 
         else
             do

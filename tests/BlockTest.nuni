@@ -92,6 +92,9 @@ printed result =
         Err Evaluate.DivisionByZero ->
             ""
 
+        Err Evaluate.Endless ->
+            ""
+
         Err (Evaluate.Broken message) ->
             message
 
@@ -108,7 +111,7 @@ programs =
                         Task.succeed (isRight expected source)
                     )
             )
-            [ "aliases", "characters", "classes", "closures", "dead", "derived", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "steps", "stops", "texts", "tree", "tuples" ]
+            [ "aliases", "characters", "classes", "closures", "dead", "derived", "endless", "floats", "functions", "general", "kinds", "lists", "names", "numbers", "owners", "patterns", "records", "recursive", "steps", "stops", "texts", "tree", "tuples" ]
         )
 
 

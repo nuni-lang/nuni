@@ -22,7 +22,7 @@ later part can take the one for the other.
 
 import Layout exposing (Layout(..), Projection, Shape)
 import Primitive exposing (Primitive)
-import Term exposing (Local, Name)
+import Term exposing (Local, Name, Start)
 
 
 {-| -}
@@ -42,7 +42,7 @@ type alias Function step =
 {-| How a value of the whole program is computed.
 -}
 type alias Value step =
-    { name : Name, layout : Layout, blocks : List (Block step) }
+    { name : Name, start : Start, layout : Layout, blocks : List (Block step) }
 
 
 {-| -}
@@ -77,6 +77,7 @@ type Operation
     = Copy Atom
     | Call Name (List Atom)
     | Close Name (List Atom)
+    | Force Name
     | Apply Atom (List Atom)
     | Primitive Primitive (List Atom)
     | Make Shape (List Atom)
@@ -107,6 +108,9 @@ atomsOf operation =
 
         Close _ captured ->
             captured
+
+        Force _ ->
+            []
 
         Apply function arguments ->
             function :: arguments

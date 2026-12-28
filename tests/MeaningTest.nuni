@@ -219,8 +219,7 @@ limits : Test
 limits =
     describe "what comes later is refused"
         (List.map (\( name, source ) -> test name <| \_ -> typesOf source |> Result.mapError (List.all ((==) NotYet)) |> Expect.equal (Err True))
-            [ ( "a value that needs itself through a function", "f n = if n == 0 then 0 else v\nv = f 0" )
-            , ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
+            [ ( "more constructors than a byte can number", "type T = " ++ String.join " | " (List.map (\i -> "C" ++ String.fromInt i) (List.range 0 256)) ++ "\nf = C1" )
             , ( "more parts than a byte can count", "type T = T" ++ String.repeat 256 " Int" ++ "\nf = 1" )
             , ( "an operator that comes later", "f = 2 ^ 3" )
             ]

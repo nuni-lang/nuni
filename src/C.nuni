@@ -27,13 +27,20 @@ import C.Value exposing (global, reference, typeOf)
 import Dict
 import Set
 import Layout exposing (Layout, isCounted)
-import Term exposing (Name)
+import Term exposing (Name, Start(..))
 
 
 {-| -}
 print : Program Counted -> String
 print ({ functions, values, main } as program) =
     let
+        read name =
+            if List.any (\one -> one.name.number == name.number) onRead then
+                global 'r' name ++ "()"
+
+            else
+                global 'g' name
+
         texts =
             textsOf program
 
@@ -49,19 +56,23 @@ print ({ functions, values, main } as program) =
 
         heads =
             List.map (\one -> head 'f' one ++ ";") functions ++ List.map (\one -> head 'm' one ++ ";") makers
+
+        ( onRead, inOrder ) =
+            List.partition (\one -> one.start == OnRead) values
     in
     List.concat
         [ List.map include runtime
         , List.indexedMap textConstant texts
-        , List.map (\{ name, layout } -> "static " ++ typeOf layout ++ " " ++ global 'g' name ++ ";") values
+        , List.map (\{ name, layout } -> "static " ++ typeOf layout ++ " " ++ global 'g' name ++ ";") inOrder
         , heads
+        , List.concatMap reader onRead
         , helpers
         , List.filter (\one -> Set.member one.name.number closed) functions |> List.concatMap entrance
         , List.concatMap (function numbers 'f') functions
         , List.concatMap (function numbers 'm') makers
         , [ "static void nuni_program(void) {" ]
         , List.map start values
-        , [ "    nuni_print_line(" ++ global 'g' main ++ ");", "}", "" ]
+        , [ "    nuni_print_line(" ++ read main ++ ");", "}", "" ]
         ]
         |> String.join "\n"
 
@@ -90,22 +101,51 @@ include file =
     "#include \"" ++ file ++ "\""
 
 
-{-| A value is computed before the program starts, and from then on nobody counts who holds it.
+{-| All values are computed before the program does anything. One that is computed when it is read may be there already.
 -}
-start : { value | name : Name, layout : Layout } -> String
-start { name, layout } =
-    let
-        value =
-            global 'g' name
+start : { value | name : Name, start : Start, layout : Layout } -> String
+start one =
+    case one.start of
+        InOrder ->
+            "    " ++ computed (global 'g' one.name) one
 
-        computed =
-            "    " ++ value ++ " = " ++ global 'm' name ++ "();"
+        OnRead ->
+            "    " ++ global 'r' one.name ++ "();"
+
+
+{-| Computes a value. From then on nobody counts who holds it.
+-}
+computed : String -> { value | name : Name, layout : Layout } -> String
+computed place { name, layout } =
+    let
+        made =
+            place ++ " = " ++ global 'm' name ++ "();"
     in
     if isCounted layout then
-        computed ++ " nuni_immortal(" ++ reference layout value ++ ");"
+        made ++ " nuni_immortal(" ++ reference layout place ++ ");"
 
     else
-        computed
+        made
+
+
+{-| The function that reads a value which needs itself, and computes it the first time. If it is read once more until then, there is no end to it.
+-}
+reader : { value | name : Name, layout : Layout } -> List String
+reader one =
+    [ "static " ++ typeOf one.layout ++ " " ++ global 'r' one.name ++ "(void) {"
+    , "    static int started, ready;"
+    , "    static " ++ typeOf one.layout ++ " result;"
+    , "    if (!ready) {"
+    , "        if (started) nuni_trap(\"stack\", 20);"
+    , "        started = 1;"
+    , "        nuni_circular++;"
+    , "        " ++ computed "result" one
+    , "        nuni_circular--;"
+    , "        ready = 1;"
+    , "    }"
+    , "    return result;"
+    , "}"
+    ]
 
 
 

@@ -18,8 +18,9 @@ If the last thing a function does is to call itself, it goes back to its start w
 -}
 
 import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
+import Set exposing (Set)
 import State exposing (State, change, each, get, succeed)
-import Term exposing (Local, Name, Term)
+import Term exposing (Local, Name, Start(..), Term)
 
 
 {-| Of a function: `next` is the next number of a name or a block, `open` the block that steps are added to, with the last one first, and `done` those that have an end, the last one first too.
@@ -35,28 +36,32 @@ type To
     | Next Int
 
 
-{-| The function we are in, and its first block.
+{-| The function we are in, and its first block. `onRead` are the values of the program that a read has to compute.
 -}
 type alias Here =
-    { name : Name, start : Int }
+    { name : Name, start : Int, onRead : Set Int }
 
 
 {-| Each function as a list of blocks. A block comes after all that go to it, but for the first one, to which a function goes back that calls itself.
 -}
 sequence : Term.Program -> Program Step
 sequence { functions, values, main } =
-    { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, captures = List.length captures, result = result, blocks = blocks name size (captures ++ parameters) body }) functions
-    , values = List.map (\{ name, size, layout, body } -> { name = name, layout = layout, blocks = blocks name size [] body }) values
+    let
+        onRead =
+            List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+    in
+    { functions = List.map (\{ name, size, captures, parameters, result, body } -> { name = name, captures = List.length captures, result = result, blocks = blocks onRead name size (captures ++ parameters) body }) functions
+    , values = List.map (\one -> { name = one.name, start = one.start, layout = one.layout, blocks = blocks onRead one.name one.size [] one.body }) values
     , main = main
     }
 
 
-blocks : Name -> Int -> List Local -> Term -> List (Block Step)
-blocks name size parameters body =
+blocks : Set Int -> Name -> Int -> List Local -> Term -> List (Block Step)
+blocks onRead name size parameters body =
     let
         ( _, { done } ) =
             State.run { next = size + 1, open = { number = size, parameters = parameters, steps = [] }, done = [] }
-                (deliver { name = name, start = size } Caller body)
+                (deliver { name = name, start = size, onRead = onRead } Caller body)
     in
     List.reverse done
 
@@ -173,7 +178,7 @@ target term =
 -}
 atom : Here -> Term -> State Building Atom
 atom here term =
-    case immediate term of
+    case immediate here term of
         Just value ->
             succeed value
 
@@ -187,8 +192,10 @@ atom here term =
                 succeed (Held local)
 
 
-immediate : Term -> Maybe Atom
-immediate term =
+{-| What needs no step to be there.
+-}
+immediate : Here -> Term -> Maybe Atom
+immediate here term =
     case term of
         Term.Whole n ->
             Just (Whole n)
@@ -203,7 +210,11 @@ immediate term =
             Just (Held local)
 
         Term.Read name layout ->
-            Just (Read name layout)
+            if Set.member name.number here.onRead then
+                Nothing
+
+            else
+                Just (Read name layout)
 
         _ ->
             Nothing
@@ -219,12 +230,15 @@ into here local term =
                 given <- each (atom here) arguments
                 add local (operation given)
     in
-    case ( immediate term, term ) of
+    case ( immediate here term, term ) of
         ( Just value, _ ) ->
             add local (Copy value)
 
         ( _, Term.Call name _ arguments ) ->
             with arguments (Call name)
+
+        ( _, Term.Read name _ ) ->
+            add local (Force name)
 
         ( _, Term.Close name captured ) ->
             with captured (Close name)

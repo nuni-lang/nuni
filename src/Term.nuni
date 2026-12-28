@@ -1,4 +1,4 @@
-module Term exposing (Program, Function, Value, Name, Term(..), Local, Numbering, fresh, freshNumber, names, layoutOf)
+module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, names, layoutOf)
 
 {-| The third language: what is computed.
 
@@ -16,7 +16,7 @@ right, and `Let` before its body.
 
 # Programs
 
-@docs Program, Function, Value, Name
+@docs Program, Function, Value, Start, Name
 
 
 # Terms
@@ -56,7 +56,18 @@ type alias Function =
 {-| A definition without parameters, which is computed once, before the program starts.
 -}
 type alias Value =
-    { name : Name, size : Int, layout : Layout, body : Term }
+    { name : Name, size : Int, start : Start, layout : Layout, body : Term }
+
+
+{-| When a value is computed: after those that come before it, or when something reads it. The second is for one that needs itself through a function, which may have it as a value without calling it:
+
+    parser =
+        oneOf [ number, lazy (\_ -> parser) ]
+
+-}
+type Start
+    = InOrder
+    | OnRead
 
 
 {-| A definition as it is used at some types. The number is another for each, and what it is a copy of is for people.

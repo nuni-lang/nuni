@@ -16,7 +16,7 @@ Afterwards no name has to be looked up again. The definitions are in groups, in 
 -}
 
 import Dict exposing (Dict)
-import Global exposing (Global, Home, mainOf)
+import Global exposing (Global, Home)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Exposed exposing (Exposed)
@@ -198,7 +198,7 @@ inModule home declared brought { imports, infixes, declarations } =
         let
             groups =
                 Graph.groups .name (needs identity) definitions
-        cycles home definitions groups
+        cycles definitions
         succeed
             ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) (unions ++ builtIn))
               , aliases = newAliases
@@ -342,33 +342,22 @@ definitionOf { form } =
 -- WHAT NEEDS WHAT
 
 
-{-| Values that need each other could never be computed.
+{-| Values that need each other at once could never be computed.
 
-If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. It takes a value that is computed when it is first read, which this compiler does not know. A `main` that is a text must not do it, which is told once its type is known (`Meaning.Main`).
+If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. Then it is computed when it is first read. A `main` that is a text must not do it, which is told once its type is known (`Meaning.Main`).
 
 -}
-cycles : Home -> List (Definition Global Span Name about) -> List (Group (Definition Global Span Name about)) -> State Naming ()
-cycles home definitions together =
+cycles : List (Definition Global Span Name about) -> State Naming ()
+cycles definitions =
     let
-        isValue { parameters } =
-            List.isEmpty parameters
-
-        told direct kind message found =
+        told found =
             case found of
-                Cycle members ->
-                    case List.filter (\one -> isValue one && not (List.member one.name direct)) members of
-                        first :: _ ->
-                            do
-                                tell kind first.span ("`" ++ first.name.name ++ message)
-                                succeed (List.map .name members)
+                Cycle (first :: _) ->
+                    tell CyclicValue first.span ("`" ++ first.name.name ++ "` needs itself before it can be computed")
 
-                        [] ->
-                            succeed []
-
-                Single _ ->
-                    succeed []
+                _ ->
+                    succeed ()
     in
     do
-        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name (needsAtOnce identity) (List.filter isValue definitions))
-        _ <- each (told (mainOf home :: List.concat direct) NotYet "` needs itself through a function, and I do not know that yet") together
+        _ <- each told (Graph.groups .name (needsAtOnce identity) (List.filter (.parameters >> List.isEmpty) definitions))
         succeed ()

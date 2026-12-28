@@ -36,6 +36,7 @@ ON_PURPOSE = {
     "types/pattern-list-mismatch.nuni": "the part of the pattern that is wrong is underlined, and not all of it",
     "types/import-alias-mismatch": "the field that is wrong is underlined, and not the whole record",
     "types/record-field-order.nuni": "the field that is wrong is underlined, and not the whole record",
+    "names/top-level-cycle-through-lambda.nuni": "it is only about names, and its types have no end",
     "names/instance.nuni": "it is only about names, and has an instance for a type of another kind",
     "grammar/type-context-one-in-parens.nuni": "all that stands in the parentheses is underlined",
 }

@@ -26,35 +26,99 @@ type Value
     | Closure Function (List Value)
 
 
-{-| Why a program can end without a result. `Broken` is a term that no program becomes, so then the compiler has a mistake.
+{-| Why a program can end without a result. `Endless` is a value that has to be there to be computed. `Broken` is a term that no program becomes, so then the compiler has a mistake.
 -}
 type Stop
     = DivisionByZero
+    | Endless
     | Broken String
+
+
+{-| What is known of a value of the program: how it is computed, or what came out.
+-}
+type Entry
+    = Waiting Term
+    | Started
+    | Ready Value
+
+
+{-| Computes something, and on the way perhaps values of the program that are remembered from then on.
+-}
+type Run a
+    = Run (Dict Int Entry -> Result Stop ( a, Dict Int Entry ))
+
+
+instance Chain Run where
+    andThen next first =
+        Run
+            (\known ->
+                do
+                    ( a, after ) <- run first known
+                    run (next a) after
+            )
+
+
+run : Run a -> Dict Int Entry -> Result Stop ( a, Dict Int Entry )
+run (Run step) =
+    step
+
+
+{-| What does not depend on any value of the program.
+-}
+from : Result Stop a -> Run a
+from result =
+    Run (\known -> Result.map (\a -> ( a, known )) result)
+
+
+remember : Int -> Entry -> Run ()
+remember number entry =
+    Run (\known -> Ok ( (), Dict.insert number entry known ))
 
 
 {-| What names stand for: values, and for a `Join` what is done with the values it is given.
 -}
 type alias Scope =
-    { functions : Dict Int Function, values : Dict Int Value, locals : Dict Int Value, joins : Dict Int (List Value -> Result Stop Value) }
+    { functions : Dict Int Function, locals : Dict Int Value, joins : Dict Int (List Value -> Run Value) }
 
 
-{-| The value of `main`.
+{-| The value of `main`. All others are computed before it, in their order, but one that needs itself perhaps already when another one reads it.
 -}
 evaluate : Program -> Result Stop Value
 evaluate { functions, values, main } =
     let
-        compute scope rest =
-            case rest of
-                [] ->
-                    find "main" main.number scope.values
+        scope =
+            { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, locals = Dict.empty, joins = Dict.empty }
 
-                { name, body } :: others ->
-                    do
-                        found <- term scope body
-                        compute { scope | values = Dict.insert name.number found scope.values } others
+        waiting =
+            List.map (\{ name, body } -> ( name.number, Waiting body )) values |> Dict.fromList
+
+        all_ =
+            do
+                _ <- all (.name >> .number >> read scope) values
+                read scope main.number
     in
-    compute { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, values = Dict.empty, locals = Dict.empty, joins = Dict.empty } values
+    run all_ waiting |> Result.map Tuple.first
+
+
+{-| A value of the program.
+-}
+read : Scope -> Int -> Run Value
+read scope number =
+    do
+        entry <- Run (\known -> find "value" number known |> Result.map (\found -> ( found, known )))
+        case entry of
+            Ready value ->
+                from (Ok value)
+
+            Started ->
+                from (Err Endless)
+
+            Waiting body ->
+                do
+                    remember number Started
+                    value <- term { scope | locals = Dict.empty, joins = Dict.empty } body
+                    remember number (Ready value)
+                    from (Ok value)
 
 
 find : String -> Int -> Dict Int a -> Result Stop a
@@ -62,48 +126,48 @@ find what number known =
     Dict.get number known |> Result.fromMaybe (Broken ("no " ++ what ++ " " ++ String.fromInt number))
 
 
-all : (a -> Result x b) -> List a -> Result x (List b)
+all : (a -> Run b) -> List a -> Run (List b)
 all f list =
     case list of
         [] ->
-            Ok []
+            from (Ok [])
 
         a :: rest ->
             do
                 b <- f a
                 others <- all f rest
-                Ok (b :: others)
+                from (Ok (b :: others))
 
 
-term : Scope -> Term -> Result Stop Value
+term : Scope -> Term -> Run Value
 term scope whole =
     case whole of
         Whole n ->
-            Ok (Integer n)
+            from (Ok (Integer n))
 
         Fraction x ->
-            Ok (Floating x)
+            from (Ok (Floating x))
 
         Text text ->
-            Ok (Characters text)
+            from (Ok (Characters text))
 
         Get { number } ->
-            find "name" number scope.locals
+            from (find "name" number scope.locals)
 
         Read { number } _ ->
-            find "value" number scope.values
+            read scope number
 
         Call { number } _ arguments ->
             do
-                function <- find "function" number scope.functions
+                function <- from (find "function" number scope.functions)
                 given <- all (term scope) arguments
                 enter scope function given
 
         Close { number } captured ->
             do
-                function <- find "function" number scope.functions
+                function <- from (find "function" number scope.functions)
                 given <- all (term scope) captured
-                Ok (Closure function given)
+                from (Ok (Closure function given))
 
         Apply function _ arguments ->
             do
@@ -114,27 +178,27 @@ term scope whole =
         Primitive primitive arguments ->
             do
                 given <- all (term scope) arguments
-                apply primitive given
+                from (apply primitive given)
 
         Make { tag } parts ->
             do
                 given <- all (term scope) parts
-                Ok (Made tag given)
+                from (Ok (Made tag given))
 
         Tag value ->
             do
                 found <- term scope value
                 case found of
                     Made tag _ ->
-                        Ok (Integer tag)
+                        from (Ok (Integer tag))
 
                     _ ->
-                        Err (Broken "a tag of what has none")
+                        from (Err (Broken "a tag of what has none"))
 
         Part projection value ->
             do
                 found <- term scope value
-                part projection found
+                from (part projection found)
 
         Let local value body ->
             do
@@ -149,28 +213,30 @@ term scope whole =
                         term scope next
 
                     Nothing ->
-                        others |> Result.fromMaybe (Broken "a switch without its number") |> Result.andThen (term scope)
+                        do
+                            next <- from (Result.fromMaybe (Broken "a switch without its number") others)
+                            term scope next
 
         Join number parameters body rest ->
             term { scope | joins = Dict.insert number (\given -> term { scope | locals = names parameters given scope.locals } body) scope.joins } rest
 
         Go number arguments ->
             do
-                join <- find "join" number scope.joins
+                join <- from (find "join" number scope.joins)
                 given <- all (term scope) arguments
                 join given
 
 
 {-| The result of a function for all its values.
 -}
-enter : Scope -> Function -> List Value -> Result Stop Value
+enter : Scope -> Function -> List Value -> Run Value
 enter scope { captures, parameters, body } given =
     term { scope | locals = names (captures ++ parameters) given Dict.empty, joins = Dict.empty } body
 
 
 {-| Gives a function some values more. Its body waits until it has all.
 -}
-supply : Scope -> Value -> List Value -> Result Stop Value
+supply : Scope -> Value -> List Value -> Run Value
 supply scope called given =
     case called of
         Closure function before ->
@@ -182,20 +248,20 @@ supply scope called given =
                     before ++ given
             in
             if List.length values < wanted then
-                Ok (Closure function values)
+                from (Ok (Closure function values))
 
             else
                 do
                     result <- enter scope function (List.take wanted values)
                     case List.drop wanted values of
                         [] ->
-                            Ok result
+                            from (Ok result)
 
                         rest ->
                             supply scope result rest
 
         _ ->
-            Err (Broken "a call of what is no function")
+            from (Err (Broken "a call of what is no function"))
 
 
 part : Projection -> Value -> Result Stop Value

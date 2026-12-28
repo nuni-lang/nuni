@@ -24,7 +24,7 @@ type alias Texts =
     Dict String Int
 
 
-{-| `f` is for functions, `g` for the values of the program, and `m` for the functions that make those. `C.Closure` has more.
+{-| `f` is for functions, `g` for the values of the program, `m` for the functions that make those, and `r` for those that read one which may have to be made. `C.Closure` has more.
 -}
 global : Char -> Name -> String
 global kind { number, copyOf } =
@@ -174,6 +174,9 @@ assign texts local operation =
 
         Call function arguments ->
             is (global 'f' function ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")")
+
+        Force value ->
+            is (global 'r' value ++ "()")
 
         -- A function that captures nothing is there from the start.
         Close function [] ->

@@ -192,7 +192,7 @@ endless =
         , test "a class that uses its own method for the same type" <|
             \_ -> codes "class D a where\n  d : a -> Bool -> String\n  d x b = if b then d x False else \"\"\n  e : a -> Int\ntype T = T\ninstance D T where\n  e _ = 1\nmain = d T True" |> Expect.equal []
         , test "a value that needs itself through an instance" <|
-            \_ -> codes "class D a where\n  d : a -> String\ntype T = T\ninstance D T where\n  d _ = main\nmain = d T" |> Expect.equal [ 0 ]
+            \_ -> codes "class D a where\n  d : a -> String\ntype T = T\ninstance D T where\n  d _ = main\nmain = d T" |> Expect.equal []
         , test "a general value in many places is made once" <|
             \_ -> codes ("type P a b = P a b\nmain =\n  let\n    x0 = Nothing\n" ++ String.concat (List.map (\i -> "    x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 12)) ++ "  in\n  case x12 of\n    P _ _ -> \"\"") |> Expect.equal []
         , test "nobody minds if the program does not use it" <|

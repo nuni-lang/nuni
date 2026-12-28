@@ -1,0 +1,105 @@
+module Main exposing (main)
+
+{-| Values that need themselves through a function. They are computed when they are first read. -}
+
+
+type Rule
+    = Digit
+    | Either Rule Rule
+    | Later (Int -> Rule)
+
+
+{-| The function is made and not called, so nothing here is read too early. -}
+rule : Rule
+rule =
+    Either Digit (Later (\_ -> rule))
+
+
+depth : Int -> Rule -> Int
+depth most one =
+    case one of
+        Digit ->
+            1
+
+        Either left right ->
+            depth most left + depth most right
+
+        Later make ->
+            if most == 0 then
+                0
+
+            else
+                1 + depth (most - 1) (make 0)
+
+
+{-| Two of a group: who is read first computes the other. -}
+first : Int
+first =
+    pick False
+
+
+second : Int
+second =
+    other True + 1
+
+
+pick : Bool -> Int
+pick useSecond =
+    if useSecond then
+        second
+
+    else
+        20
+
+
+other : Bool -> Int
+other useFirst =
+    if useFirst then
+        first * 2
+
+    else
+        0
+
+
+{-| A list, whose elements are held by it. -}
+names : List String
+names =
+    "a" :: more 0
+
+
+more : Int -> List String
+more n =
+    if n == 0 then
+        [ "b" ++ String.fromInt n, "c" ]
+
+    else
+        names
+
+
+half : Float
+half =
+    halved 0
+
+
+halved : Int -> Float
+halved n =
+    if n == 0 then
+        0.5
+
+    else
+        half
+
+
+text : List String -> String
+text list =
+    case list of
+        [] ->
+            ""
+
+        one :: rest ->
+            one ++ text rest
+
+
+main : String
+main =
+    String.fromInt (depth 3 rule) ++ " " ++ String.fromInt first ++ " " ++ String.fromInt second ++ " " ++ text (more 1) ++ text names ++ " " ++ String.fromFloat (half + halved 1)
