@@ -61,7 +61,6 @@ import Block.Early
 import Block.Refill
 import Block.Reuse
 import Block.Sequence
-import C
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (Typed)
@@ -82,7 +81,6 @@ import Problem exposing (Kind(..), Problem, problem)
 import Project exposing (Project)
 import Project.Check exposing (Learned, Outcome(..), beginning)
 import Project.Modules exposing (Import, Module)
-import Runtime exposing (Part)
 import State exposing (State(..))
 import Term
 import Term.Optimize exposing (optimize)
@@ -275,11 +273,11 @@ unused { root } { modules } =
 -- TRANSLATING
 
 
-{-| The program in C that starts with this definition, with the parts of the runtime that it needs, or what is wrong with it.
+{-| The program that starts with this definition, or what is wrong with it. `C` writes it down, as one file or as several.
 -}
-compile : Global -> Report -> Result (List ( Module, List Problem )) { program : String, parts : List Part }
+compile : Global -> Report -> Result (List ( Module, List Problem )) (Block.Program Block.Counted)
 compile start report =
-    stages start report |> Result.map (\{ block } -> { program = C.print block, parts = C.partsOf block })
+    Result.map .block (stages start report)
 
 
 {-| A program without mistakes in each of the later languages. `simple` is `term` after `Term.Optimize`.
@@ -350,8 +348,8 @@ stages start report =
                     in
                     Ok { term = term, simple = simple, block = inBlocks simple }
 
-                Err { home, problem } ->
-                    Err (at home problem)
+                Err all ->
+                    Err (List.concatMap (\wrong -> at wrong.home wrong.problem) all)
 
         ( [], Nothing ) ->
             Err noStart

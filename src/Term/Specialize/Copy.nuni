@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
-    ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
-    , Inside, Meant(..), Member, needsOf, concrete, made
+    ( Making, Known, Copy, Copied, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
+    , Inside, Meant(..), Member, needsOf, concrete, exchanged, made
     )
 
 {-| Which copies there are, and what the types in one of them are. `Term.Specialize.Layout` says how its values are held.
@@ -8,18 +8,17 @@ module Term.Specialize.Copy exposing
 
 # The copies of a program
 
-@docs Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
+@docs Making, Known, Copy, Copied, Place, Wrong, Node, demand, demandLocal, lift, chosen, withInstances, placeOf, stop
 
 
 # The types in a copy
 
-@docs Inside, Meant, Member, needsOf, concrete, made
+@docs Inside, Meant, Member, needsOf, concrete, exchanged, made
 
 -}
 
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
-import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Class as Class
@@ -45,12 +44,6 @@ type alias Making =
 -}
 type alias Key =
     ( Global, ( Int, Int ), List Int )
-
-
-{-| The definitions that led to a copy, one using the next: how deep the types were that each had, and how often it had deeper ones than before.
--}
-type alias Line =
-    Dict Global { depth : Int, grown : Int }
 
 
 {-| A general value of a `let` at some types: the number of its name, the numbers of the types, and what became of it.
@@ -89,10 +82,7 @@ type alias Node =
     { span : Span, type_ : Type }
 
 
-{-| The name of a definition at these types. The first time, it is put on the list.
-
-If a definition uses itself at a larger type each time, as with `size (Pair a a)` in `size a`, there would be a copy for each of endlessly many types. Of types up to some depth there are only so many, so such a line gets deeper again and again, and no program that was written for a purpose does that so often. The last one on the
-list is translated first, which follows one line to its end and does not begin many.
+{-| The name of a definition at these types. The first time, it is put on the list. There is an end to that, as `Term.Specialize.Growing` has looked at the program before.
 
 -}
 demand : Inside -> Span -> Definition Global Node Used (Scheme Type) -> List Type -> State Making Term.Name
@@ -135,21 +125,6 @@ demandLocal inside span { owner, definition, needs } at =
 copyOf : Inside -> Span -> Key -> List Type -> (Inside -> Copy) -> State Making Term.Name
 copyOf inside span (( global, _, _ ) as key) at make =
     let
-        deep =
-            List.map Type.depth at |> List.maximum |> Maybe.withDefault 0
-
-        reached =
-            case Dict.get global inside.line of
-                Just before ->
-                    if deep > before.depth then
-                        { depth = deep, grown = before.grown + 1 }
-
-                    else
-                        before
-
-                Nothing ->
-                    { depth = deep, grown = 0 }
-
         place =
             placeOf inside span
     in
@@ -162,12 +137,7 @@ copyOf inside span (( global, _, _ ) as key) at make =
             Nothing ->
                 do
                     name <- newName global
-                    change (\making -> { making | names = Dict.insert key name making.names, waiting = make { inside | owner = name, line = Dict.insert global reached inside.line, place = place } :: making.waiting })
-                    if reached.grown > often then
-                        stop place GrowingType "This is used at a larger type each time, so there would be no end of types to compile it for"
-
-                    else
-                        succeed ()
+                    change (\making -> { making | names = Dict.insert key name making.names, waiting = make { inside | owner = name, place = place } :: making.waiting })
                     succeed name
 
 
@@ -221,17 +191,10 @@ stop { home, span } kind message =
     change (\making -> { making | wrong = Just { home = home, problem = problem kind span message } })
 
 
-{-| How often the same definition may be met again with deeper types than before.
--}
-often : Int
-often =
-    32
-
-
 {-| Which definition a name of the program is, and the types for its variables. For a method that is what the instance for its first type says, or else what the class says.
 -}
-chosen : Inside -> Name -> List Type -> Maybe { definition : Definition Global Node Used (Scheme Type), types : List Type }
-chosen { program } name at =
+chosen : Known -> Name -> List Type -> Maybe { definition : Definition Global Node Used (Scheme Type), types : List Type }
+chosen program name at =
     let
         definitionOf global types =
             Dict.get global program.definitions |> Maybe.map (\definition -> { definition = definition, types = types })
@@ -272,10 +235,10 @@ withInstances type_ =
 -- THE TYPES IN A COPY
 
 
-{-| What does not change within a function: its name, the types in the place of the variables, what the names stand for, and how and from where we came here.
+{-| What does not change within a function: its name, the types in the place of the variables, what the names stand for, and where the program asked for it.
 -}
 type alias Inside =
-    { program : Known, owner : Term.Name, types : Dict Int Type, locals : Dict Int Meant, line : Line, place : Place }
+    { program : Known, owner : Term.Name, types : Dict Int Type, locals : Dict Int Meant, place : Place }
 
 
 {-| What a name within a definition is: something that is held, or a definition of a `let` that has a copy for each of the types it is used at, as one of a module does.
@@ -339,6 +302,13 @@ held { locals } numbers =
 -}
 concrete : Inside -> Type -> State Making Type
 concrete inside type_ =
+    ofTypes (exchanged inside.types type_)
+
+
+{-| A type with others in the place of some of its variables.
+-}
+exchanged : Dict Int Type -> Type -> State Types Type
+exchanged images type_ =
     let
         walk part =
             do
@@ -355,32 +325,27 @@ concrete inside type_ =
                             found <-
                                 case Type.shape part of
                                     Type.Variable n ->
-                                        case Dict.get n inside.types of
-                                            Just is ->
-                                                succeed is
+                                        succeed (Dict.get n images |> Maybe.withDefault part)
 
-                                            Nothing ->
-                                                impossible "a copy has a type for each variable"
-
-                                    shape ->
+                                    outside ->
                                         do
-                                            outside <- Type.eachPart walk shape
+                                            new <- Type.eachPart walk outside
                                             ( _, types ) <- get
                                             let
-                                                ( new, after ) =
-                                                    State.run types (Type.make outside)
+                                                ( whole, after ) =
+                                                    State.run types (Type.make new)
                                             change (\( known, _ ) -> ( known, after ))
-                                            succeed new
+                                            succeed whole
                             change (\( known, types ) -> ( Dict.insert (Type.number part) found known, types ))
                             succeed found
     in
     do
-        { types } <- get
+        types <- get
         let
             -- The same part can be in many places, so what was found is kept.
             ( found, ( _, after ) ) =
                 State.run ( Dict.empty, types ) (walk type_)
-        change (\making -> { making | types = after })
+        change (\_ -> after)
         succeed found
 
 
@@ -388,10 +353,17 @@ concrete inside type_ =
 -}
 made : Type.Shape Type -> State Making Type
 made shape =
+    ofTypes (Type.make shape)
+
+
+{-| A step with the table of types.
+-}
+ofTypes : State Types a -> State Making a
+ofTypes step =
     do
         { types } <- get
         let
-            ( type_, after ) =
-                State.run types (Type.make shape)
+            ( result, after ) =
+                State.run types step
         change (\making -> { making | types = after })
-        succeed type_
+        succeed result

@@ -10,11 +10,9 @@ One is compiled once, and its objects are kept in the user's cache. They are fou
 
 import Bytes
 import Command.Cc as Cc exposing (Mode(..))
-import Command.Own
+import Command.Own exposing (hashOf)
 import Command.Places exposing (Places)
 import Command.Read
-import Crypto
-import File
 import Path exposing (Path)
 import Runtime exposing (Part(..))
 import Task exposing (Task)
@@ -179,53 +177,10 @@ built places wanted { name, options, forFile } =
                 String.replace "/" "-" file ++ ".o"
 
             -- What each file is called counts too, and where it ends, so its own hash stands for what is in it.
-            made =
-                text :: List.map (\file -> String.join " " (file :: optionsFor file)) sources ++ List.map2 (\file content -> inside file ++ hash content) files contents
-
-            kept =
-                places.built |> Path.join (name ++ "-" ++ String.left 16 (hash (Bytes.fromString (String.join "\n" made))))
+            all =
+                text :: List.map (\file -> String.join " " (file :: optionsFor file)) sources ++ List.map2 (\file content -> inside file ++ hashOf content) files contents
 
             compile to file =
                 Cc.run mode (optionsFor file ++ [ "-w", "-I", Path.toString source, "-c", Path.toString (Path.join file source), "-o", Path.toString (Path.join (objectOf file) to) ])
-        isThere <- Command.Read.exists kept
-        if isThere then
-            Task.succeed ()
-
-        else
-            do
-                Command.Own.within places.built <|
-                    \own ->
-                        do
-                            fourAtOnce (List.map (compile own) sources)
-                            moved <- Task.attempt (File.rename { from = own, to = kept })
-                            isKept <- Command.Read.exists kept
-                            case moved of
-                                Err problem ->
-                                    -- If another program was faster, its objects are as good.
-                                    if isKept then
-                                        Task.succeed ()
-
-                                    else
-                                        Task.fail (File.errorToString problem)
-
-                                Ok () ->
-                                    Task.succeed ()
+        kept <- Command.Own.once (Path.join (name ++ "-" ++ hashOf (Bytes.fromString (String.join "\n" all))) places.built) (\own -> Cc.fewAtOnce (compile own) sources)
         Task.succeed (List.map (\file -> Path.toString (Path.join (objectOf file) kept)) sources)
-
-
-hash : Bytes.Bytes -> String
-hash content =
-    Bytes.toHex (Crypto.hash Crypto.sha256 content)
-
-
-{-| A compiler of C needs much memory, so there are never more than four.
--}
-fourAtOnce : List (Task x ()) -> Task x ()
-fourAtOnce tasks =
-    if List.isEmpty tasks then
-        Task.succeed ()
-
-    else
-        do
-            _ <- Task.concurrent (List.take 4 tasks)
-            fourAtOnce (List.drop 4 tasks)

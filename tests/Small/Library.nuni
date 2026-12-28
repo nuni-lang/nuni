@@ -257,6 +257,16 @@ head list =
         [] -> Nothing
 """
 
+        "Debug" ->
+            """module Debug exposing (toString)
+
+import String exposing (String)
+import Nuni.Kernel.Debug
+
+toString : a -> String
+toString = Nuni.Kernel.Debug.toString
+"""
+
         _ ->
             "module " ++ name ++ " exposing (..)\n\n\nnothingYet = \"\"\n"
 

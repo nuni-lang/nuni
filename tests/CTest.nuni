@@ -31,7 +31,7 @@ jumps =
                 name =
                     { number = 0, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }
             in
-            C.Function.function Dict.empty
+            C.Function.function "static " { texts = Dict.empty, constants = Dict.empty }
                 'f'
                 { name = name, lent = Set.empty, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
                 |> List.filter (String.contains "goto")

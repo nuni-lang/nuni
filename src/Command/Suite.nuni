@@ -133,7 +133,7 @@ built suite mode paths use =
                                 Path.toString (Path.join suite.program own)
                         in
                         do
-                            Command.Build.make known mode (Suite.start suite project) whole program
+                            Command.Build.make known mode (Command.Build.objectsFor project root suite.program) (Suite.start suite project) whole program
                             use program
 
             ( [], _, _ ) ->

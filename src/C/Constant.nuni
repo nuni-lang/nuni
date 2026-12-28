@@ -13,7 +13,7 @@ A value without an object, such as a pair, is only there as the words of what it
 -}
 
 import Block exposing (Atom(..), Fixed, Operation(..))
-import C.Value exposing (Texts, atom, constantName, entranceName, integer)
+import C.Value exposing (Data, atom, constantName, entranceName, integer)
 import Dict exposing (Dict)
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..), Shape, arranged, isFlat, placed)
@@ -22,14 +22,14 @@ import Primitive exposing (Primitive(..))
 
 {-| The lines for all of them. Each comes after those that are a part of it.
 -}
-constants : Texts -> List Fixed -> List String
-constants texts all =
+constants : Data -> List Fixed -> List String
+constants data all =
     let
         known =
             List.map (\one -> ( one.number, one )) all |> Dict.fromList
 
         line one =
-            objectOf texts known one.operation |> Maybe.map (\words -> "static nu_word " ++ constantName one.number ++ "[] = {" ++ String.join ", " words ++ "};")
+            objectOf data known one.operation |> Maybe.map (\words -> "static nu_word " ++ constantName data one.number ++ "[] = {" ++ String.join ", " words ++ "};")
     in
     if List.isEmpty all then
         []
@@ -40,15 +40,15 @@ constants texts all =
 
 {-| The words of the object, with its header, if there is one.
 -}
-objectOf : Texts -> Dict Int Fixed -> Operation -> Maybe (List String)
-objectOf texts known operation =
+objectOf : Data -> Dict Int Fixed -> Operation -> Maybe (List String)
+objectOf data known operation =
     case operation of
         Make shape ((_ :: _) as parts) ->
             if isFlat shape then
                 Nothing
 
             else
-                Just (("NUNI_STATIC_HDR(NUNI_CON, " ++ String.fromInt shape.tag ++ ", " ++ String.fromInt (placed shape).counted ++ ")") :: ofParts texts known shape parts)
+                Just (("NUNI_STATIC_HDR(NUNI_CON, " ++ String.fromInt shape.tag ++ ", " ++ String.fromInt (placed shape).counted ++ ")") :: ofParts data known shape parts)
 
         Primitive (MakeList element) ((_ :: _) as elements) ->
             let
@@ -60,7 +60,7 @@ objectOf texts known operation =
             in
             Just
                 (("NUNI_STATIC_LIST(" ++ String.join ", " (List.map String.fromInt [ width, counted, count ] ++ [ "NUNI_EMPTY" ]) ++ ")")
-                    :: List.concatMap (wordsIn texts known) elements
+                    :: List.concatMap (wordsIn data known) elements
                 )
 
         _ ->
@@ -69,14 +69,14 @@ objectOf texts known operation =
 
 {-| The words of these parts, each where it belongs.
 -}
-ofParts : Texts -> Dict Int Fixed -> Shape -> List Atom -> List String
-ofParts texts known shape parts =
+ofParts : Data -> Dict Int Fixed -> Shape -> List Atom -> List String
+ofParts data known shape parts =
     let
         { places, counted, width } =
             placed shape
 
         there =
-            List.concat (List.map2 (\at part -> List.map2 Tuple.pair at (wordsIn texts known part)) places parts) |> Dict.fromList
+            List.concat (List.map2 (\at part -> List.map2 Tuple.pair at (wordsIn data known part)) places parts) |> Dict.fromList
 
         -- A constructor of several has its number after the references. What it has no use for has to be there all the same.
         word place =
@@ -96,17 +96,17 @@ ofParts texts known shape parts =
 
 {-| The words of a value that is part of a constant.
 -}
-wordsIn : Texts -> Dict Int Fixed -> Atom -> List String
-wordsIn texts known one =
+wordsIn : Data -> Dict Int Fixed -> Atom -> List String
+wordsIn data known one =
     case one of
         Whole n ->
             [ integer n ]
 
         Fraction _ ->
-            [ "{.d = " ++ atom texts one ++ "}" ]
+            [ "{.d = " ++ atom data one ++ "}" ]
 
         Text _ ->
-            [ atom texts one ]
+            [ atom data one ]
 
         Constant number layout ->
             case ( Dict.get number known |> Maybe.map .operation, layout ) of
@@ -117,17 +117,17 @@ wordsIn texts known one =
                     [ "NUNI_EMPTY", "0" ]
 
                 ( Just (Primitive _ _), _ ) ->
-                    [ "(nuni_w)" ++ constantName number, "0" ]
+                    [ "(nuni_w)" ++ constantName data number, "0" ]
 
                 ( Just (Close name _), _ ) ->
                     [ "(nuni_w)&" ++ entranceName 'c' name 0 ]
 
                 ( Just (Make shape parts), _ ) ->
                     if isFlat shape then
-                        ofParts texts known shape parts
+                        ofParts data known shape parts
 
                     else
-                        [ "(nuni_w)" ++ constantName number ]
+                        [ "(nuni_w)" ++ constantName data number ]
 
                 _ ->
                     impossible "each constant is in the program"

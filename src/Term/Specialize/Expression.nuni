@@ -480,7 +480,7 @@ meant inside =
         follow seen name at =
             do
                 types <- each (concrete inside) at
-                case chosen inside name types of
+                case chosen inside.program name types of
                     Just ({ definition } as found) ->
                         case ( definition.parameters, definition.body ) of
                             ( [], Expression _ (Use used) ) ->

@@ -7,7 +7,7 @@ module C.Function exposing (Function, parametersOf, function, head)
 -}
 
 import Block exposing (Block, Counted(..), End(..), Step(..))
-import C.Value exposing (Texts, assign, atom, global, integer, referencesOf, typeOf, variable, wordAt)
+import C.Value exposing (Data, assign, atom, global, integer, referencesOf, typeOf, variable, wordAt)
 import Dict exposing (Dict)
 import Layout exposing (Layout, Shape, isFlat, placed, references)
 import Set exposing (Set)
@@ -27,15 +27,15 @@ parametersOf { blocks } =
     List.head blocks |> Maybe.map .parameters |> Maybe.withDefault []
 
 
-{-| -}
+{-| How it is declared. Before that stands whether other files can use it.
+-}
 head : Char -> Function -> String
 head kind one =
     let
         parameters =
             parametersOf one |> List.map (\local -> typeOf local.layout ++ " " ++ variable local)
     in
-    "static "
-        ++ typeOf one.result
+    typeOf one.result
         ++ " "
         ++ global kind one.name
         ++ "("
@@ -51,8 +51,8 @@ head kind one =
 
 {-| All variables are at the top, as a `goto` may not jump over one.
 -}
-function : Texts -> Char -> Function -> List String
-function texts kind one =
+function : String -> Data -> Char -> Function -> List String
+function own data kind one =
     let
         made step =
             case step of
@@ -72,20 +72,20 @@ function texts kind one =
             List.map (\{ number, parameters } -> ( number, parameters )) one.blocks |> Dict.fromList
     in
     List.concat
-        [ [ head kind one ++ " {" ]
+        [ [ own ++ head kind one ++ " {" ]
         , List.map (\local -> "    " ++ typeOf local.layout ++ " " ++ variable local ++ ";") locals
-        , List.concatMap (block texts targets) one.blocks
+        , List.concatMap (block data targets) one.blocks
         , [ "}" ]
         ]
 
 
-block : Texts -> Dict Int (List Local) -> Block Counted -> List String
-block texts targets { number, steps, end } =
-    (label number ++ ":;") :: List.map (\line -> "    " ++ line) (List.concatMap (counted texts) steps ++ [ ending texts targets end ])
+block : Data -> Dict Int (List Local) -> Block Counted -> List String
+block data targets { number, steps, end } =
+    (label number ++ ":;") :: List.map (\line -> "    " ++ line) (List.concatMap (counted data) steps ++ [ ending data targets end ])
 
 
-counted : Texts -> Counted -> List String
-counted texts step =
+counted : Data -> Counted -> List String
+counted data step =
     case step of
         Share local ->
             [ shared local ]
@@ -94,7 +94,7 @@ counted texts step =
             referencesOf local.layout (variable local) |> List.map (\one -> "nuni_drop(" ++ one ++ ");")
 
         Do (Set local operation) ->
-            assign texts local operation
+            assign data local operation
 
         Open whole shape parts ->
             [ open (variable whole) shape parts ]
@@ -103,7 +103,7 @@ counted texts step =
             [ pass (variable list) first isPlain rest ]
 
         Reuse local memory shape parts ->
-            C.Value.object texts (variable local) (Just (variable memory)) shape parts
+            C.Value.object data (variable local) (Just (variable memory)) shape parts
 
         Free memory ->
             [ "nuni_free_token(" ++ variable memory ++ ");" ]
@@ -159,11 +159,11 @@ shared local =
 
 {-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.
 -}
-ending : Texts -> Dict Int (List Local) -> End -> String
-ending texts targets end =
+ending : Data -> Dict Int (List Local) -> End -> String
+ending data targets end =
     case end of
         Return result ->
-            "return " ++ atom texts result ++ ";"
+            "return " ++ atom data result ++ ";"
 
         Jump target arguments ->
             let
@@ -175,12 +175,12 @@ ending texts targets end =
             in
             case pairs of
                 [ ( parameter, given ) ] ->
-                    variable parameter ++ " = " ++ atom texts given ++ "; " ++ go
+                    variable parameter ++ " = " ++ atom data given ++ "; " ++ go
 
                 _ ->
                     let
                         read ( parameter, given ) =
-                            typeOf parameter.layout ++ " n" ++ String.fromInt parameter.number ++ " = " ++ atom texts given ++ "; "
+                            typeOf parameter.layout ++ " n" ++ String.fromInt parameter.number ++ " = " ++ atom data given ++ "; "
 
                         write ( parameter, _ ) =
                             variable parameter ++ " = n" ++ String.fromInt parameter.number ++ "; "
@@ -193,7 +193,7 @@ ending texts targets end =
                     "case " ++ integer n ++ ": goto " ++ label target ++ "; "
             in
             "switch ("
-                ++ atom texts asked
+                ++ atom data asked
                 ++ ") { "
                 ++ String.concat (List.map branch cases)
                 ++ "default: "

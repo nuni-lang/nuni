@@ -1,14 +1,16 @@
-module Command.Own exposing (within)
+module Command.Own exposing (within, once, hashOf)
 
 {-| A directory that nobody else uses, for as long as something is made in it.
 
 Two of these commands can run at the same time, so none may write where the other reads. What is worth keeping is given its real name with `File.rename` when it is done, and so nobody finds half of it.
 
-@docs within
+@docs within, once, hashOf
 
 -}
 
-import Bytes
+import Bytes exposing (Bytes)
+import Command.Read
+import Crypto
 import File
 import Path exposing (Path)
 import Random
@@ -35,3 +37,40 @@ within place use =
             File.makeDirectory own |> Task.mapError File.errorToString
             use own
         )
+
+
+{-| Makes a directory with what this puts into it, if it is not there yet. If its name has a hash of all that it is made of, it is never out of date.
+-}
+once : Path -> (Path -> Task String ()) -> Task String Path
+once kept make =
+    do
+        isThere <- Command.Read.exists kept
+        if isThere then
+            Task.succeed ()
+
+        else
+            within (Path.parent kept) <|
+                \own ->
+                    do
+                        make own
+                        moved <- Task.attempt (File.rename { from = own, to = kept })
+                        isKept <- Command.Read.exists kept
+                        case moved of
+                            Err problem ->
+                                -- If another program was faster, what it made is as good.
+                                if isKept then
+                                    Task.succeed ()
+
+                                else
+                                    Task.fail (File.errorToString problem)
+
+                            Ok () ->
+                                Task.succeed ()
+        Task.succeed kept
+
+
+{-| A name for what is made of this. Others have another name.
+-}
+hashOf : Bytes -> String
+hashOf content =
+    Bytes.toHex (Crypto.hash Crypto.sha256 content) |> String.left 24

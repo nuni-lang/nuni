@@ -1,0 +1,259 @@
+module C.Runtime exposing (signs, files, headerName, Split, split)
+
+{-| How does a program get the runtime?
+
+The runtime is C, in files that are written to be read one after the other as a single one, where everything is `static`: the compiler of C sees the program and the runtime together, copies small functions to where they are called and drops what is not used. That is how a program becomes fast, and a small one needs no more.
+
+A large program is several files, which are compiled side by side (`C.Part`). They share one runtime, so its functions and variables can be `static` no longer, and each file has to know what there is. `split` makes both of the same text:
+
+    static int64_t nuni_mod_by(int64_t m, int64_t x) {      source      int64_t nuni_mod_by(int64_t m, int64_t x) {
+        …                                                                   …
+    }                                                                   }
+                                                            header      int64_t nuni_mod_by(int64_t m, int64_t x);
+
+@docs signs, files, headerName, Split, split
+
+-}
+
+import Runtime exposing (Part(..))
+
+
+{-| The words that turn these parts on in the rest of the runtime.
+-}
+signs : List Part -> List String
+signs parts =
+    List.sort parts |> List.filterMap (partOf >> .sign)
+
+
+{-| The files of the runtime in the order they have to be in. The parts that not every program has come last.
+-}
+files : List Part -> List String
+files parts =
+    [ "include/nuni.h", "src/trap.c", "src/where.c", "src/memory.c", "src/alloc.c", "src/rc.c", "src/list.c", "src/double.c", "src/runtime.c", "src/host.c", "src/text.c", "src/transfer.c", "src/process.c", "src/json.c", "src/copy.c", "src/cells.c", "src/cores.c", "src/streams.c" ]
+        ++ List.unique (List.sort parts |> List.filterMap (partOf >> .file))
+
+
+{-| The text that turns a part on, and the file that it is in. What is in no file of its own has only the first.
+-}
+partOf : Part -> { sign : Maybe String, file : Maybe String }
+partOf part =
+    let
+        is sign file =
+            { sign = Just ("NUNI_" ++ sign), file = Just ("src/" ++ file ++ ".c") }
+    in
+    case part of
+        Always ->
+            { sign = Nothing, file = Nothing }
+
+        Team ->
+            is "TEAM" "parallel"
+
+        Compute ->
+            is "COMPUTE" "compute"
+
+        Udp ->
+            is "UDP" "udp"
+
+        Sqlite ->
+            is "SQLITE" "sqlite"
+
+        Crypto ->
+            is "CRYPTO" "crypto"
+
+        Tls ->
+            is "TLS" "tls"
+
+        Deflate ->
+            is "DEFLATE" "compress"
+
+        Zstd ->
+            is "ZSTD" "compress"
+
+
+{-| By this name the files of a program include it.
+-}
+headerName : String
+headerName =
+    "nuni_runtime.h"
+
+
+{-| The runtime for a program of several files: what they include, and what is compiled once.
+-}
+type alias Split =
+    { header : String, source : String }
+
+
+{-| What a piece of the runtime is to the files of a program.
+-}
+type Item
+    = Both String
+    | OnlySource String
+    | Shared { source : String, declared : Maybe String }
+
+
+{-| The runtime with these signs, made of the texts of its files.
+-}
+split : List String -> List String -> Split
+split defined texts =
+    let
+        all =
+            items (List.map (\sign -> "#define " ++ sign) defined ++ List.concatMap String.lines texts) []
+
+        inHeader item =
+            case item of
+                Both text ->
+                    Just text
+
+                OnlySource _ ->
+                    Nothing
+
+                Shared { declared } ->
+                    declared
+
+        inSource item =
+            case item of
+                Both text ->
+                    text
+
+                OnlySource text ->
+                    text
+
+                Shared { source } ->
+                    source
+    in
+    { header = String.join "\n" (List.filterMap inHeader all), source = String.join "\n" (List.map inSource all) }
+
+
+{-| Goes through the lines. A function or a variable is a line that begins with `static`, or another way to say so, and all up to a brace at the start of a line.
+-}
+items : List String -> List Item -> List Item
+items lines done =
+    case lines of
+        [] ->
+            List.reverse done
+
+        first :: others ->
+            if String.startsWith "#include <openssl/" first then
+                -- They are large, and only the runtime needs them.
+                items others (OnlySource first :: done)
+
+            else if isDefinition first then
+                let
+                    ( text, rest ) =
+                        definition first others first
+                in
+                items rest (itemOf text :: done)
+
+            else
+                items others (Both first :: done)
+
+
+isDefinition : String -> Bool
+isDefinition line =
+    String.startsWith "NUNI_OWN " line
+        || String.startsWith "int main(" line
+        || (String.contains "static " line && not (List.any (\start -> String.startsWith start line) [ " ", "#", "/", "\t" ]))
+
+
+{-| All of a definition, of which `text` is there already with `last` as its last line, and the lines after it.
+-}
+definition : String -> List String -> String -> ( String, List String )
+definition text others last =
+    let
+        isEnd =
+            List.any (\end -> String.endsWith end last) [ ";", "}" ] || String.contains "; /*" last || String.contains "} /*" last
+
+        isOpen =
+            String.contains "{\n" text || String.endsWith "{" text
+    in
+    case others of
+        next :: rest ->
+            if isEnd && (String.startsWith "}" last || not isOpen) then
+                ( text, others )
+
+            else
+                definition (text ++ "\n" ++ next) rest next
+
+        [] ->
+            ( text, [] )
+
+
+itemOf : String -> Item
+itemOf text =
+    let
+        -- One of these is a variable that each thread has for itself.
+        ( isOwn, isMain ) =
+            ( String.startsWith "NUNI_OWN " text, String.startsWith "int main(" text )
+
+        shared =
+            if isOwn then
+                "_Thread_local" ++ String.dropLeft (String.length "NUNI_OWN") text
+
+            else
+                without "static " text
+    in
+    if String.startsWith "static inline" text || String.contains "always_inline" text then
+        Both text
+
+    else if isMain then
+        OnlySource text
+
+    else
+        Shared { source = shared, declared = declarationOf shared }
+
+
+{-| What another file has to know of this function or variable. A function has its arguments first, a variable its `=` or its `;`.
+-}
+declarationOf : String -> Maybe String
+declarationOf text =
+    let
+        end =
+            String.length text
+
+        first part =
+            String.indexes part text |> List.head |> Maybe.withDefault end
+
+        ( assigned, braced, parenthesis ) =
+            ( first " = ", first " {", first "(" )
+
+        until place =
+            String.trimRight (String.left place text)
+
+        -- `struct { … } name = …;` has the first brace before its name.
+        ofVariable =
+            if braced < assigned then
+                String.indexes "\n}" text
+                    |> List.last
+                    |> Maybe.andThen (\brace -> firstOf [ ";", "=" ] (String.dropLeft brace text) |> Maybe.map ((+) brace))
+
+            else
+                firstOf [ ";", "=" ] text
+    in
+    if parenthesis < min end (min assigned braced) then
+        Just (without ";" (until (min (first " {\n") (first " { "))) ++ ";")
+
+    else if String.startsWith "const struct {" text then
+        -- Its type has no name, so only its own file uses it.
+        Nothing
+
+    else
+        Maybe.map (\place -> "extern " ++ until place ++ ";") ofVariable
+
+
+{-| Where the first of these is.
+-}
+firstOf : List String -> String -> Maybe Int
+firstOf parts text =
+    List.filterMap (\part -> String.indexes part text |> List.head) parts |> List.minimum
+
+
+{-| The text without the first place that has this.
+-}
+without : String -> String -> String
+without part text =
+    case String.indexes part text of
+        at :: _ ->
+            String.left at text ++ String.dropLeft (at + String.length part) text
+
+        [] ->
+            text

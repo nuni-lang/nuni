@@ -1,0 +1,106 @@
+module Command.Objects exposing (made)
+
+{-| Compiles a program that is several files of C (`C.Part`), and only those that say something new.
+
+The object of a file is kept under a hash of its text and of all else that it is made of. So an object that is there is right, whoever made it and when.
+
+@docs made
+
+-}
+
+import Bytes
+import C.Runtime
+import Command.Cc as Cc exposing (Mode(..))
+import Command.Own exposing (hashOf)
+import Command.Places exposing (Places)
+import Command.Read
+import Duration
+import File
+import Instant
+import Path exposing (Path)
+import Runtime exposing (Part)
+import Set
+import Task exposing (Task)
+
+
+{-| The objects of these files, and that of the runtime. They are kept in this directory, which has to be of this program alone: what it does not need any more is removed. `includes` says where the headers are of the libraries that it uses.
+-}
+made : Places -> Mode -> Path -> List Part -> List String -> List String -> Task String (List String)
+made places mode directory parts includes files =
+    do
+        ( runtime, headers ) <- runtimeFor places parts includes
+        { text } <- Cc.identity mode
+        File.makeDirectory directory |> Task.mapError File.errorToString
+        let
+            nameOf file =
+                hashOf (Bytes.fromString (String.join "\n" [ text, Path.toString headers, file ])) ++ ".o"
+
+            named =
+                List.map (\file -> ( nameOf file, file )) files
+
+            compile own ( name, file ) =
+                let
+                    ( source, object ) =
+                        ( Path.join (name ++ ".c") own, Path.join name own )
+                in
+                do
+                    File.write source file |> Task.mapError File.errorToString
+                    Cc.run mode ([ "-I", Path.toString headers ] ++ includes ++ [ "-c", Path.toString source, "-o", Path.toString object ])
+                    File.rename { from = object, to = Path.join name directory } |> Task.mapError File.errorToString
+        there <- Task.sequence (List.map (\( name, _ ) -> Command.Read.exists (Path.join name directory)) named)
+        case List.map2 Tuple.pair named there |> List.filter (not << Tuple.second) of
+            [] ->
+                Task.succeed ()
+
+            new ->
+                Command.Own.within directory (\own -> Cc.fewAtOnce (Tuple.first >> compile own) new)
+        removeOld directory (List.map Tuple.first named)
+        Task.succeed (runtime :: List.map (\( name, _ ) -> Path.toString (Path.join name directory)) named)
+
+
+{-| The object of the runtime with these parts, and the directory of the header for it. Nobody tries out the runtime, so it is always compiled to be fast.
+-}
+runtimeFor : Places -> List Part -> List String -> Task String ( String, Path )
+runtimeFor places parts includes =
+    let
+        file name =
+            Path.toString places.runtime ++ "/" ++ name |> Path.from |> File.read |> Task.mapError File.errorToString
+    in
+    do
+        texts <- Task.sequence (List.map file (C.Runtime.files parts))
+        { text } <- Cc.identity Release
+        let
+            { header, source } =
+                C.Runtime.split (C.Runtime.signs parts) texts
+
+            compile own =
+                do
+                    File.write (Path.join C.Runtime.headerName own) header |> Task.mapError File.errorToString
+                    File.write (Path.join "runtime.c" own) source |> Task.mapError File.errorToString
+                    Cc.run Release ([ "-w" ] ++ includes ++ [ "-c", Path.toString (Path.join "runtime.c" own), "-o", Path.toString (Path.join "runtime.o" own) ])
+        kept <- Command.Own.once (Path.join ("runtime-" ++ hashOf (Bytes.fromString (String.join "\n" [ text, header, source ]))) places.built) compile
+        Task.succeed ( Path.toString (Path.join "runtime.o" kept), kept )
+
+
+{-| Removes the objects that are not among these. Those of the last hour stay, as another build of the program may be about to link them.
+-}
+removeOld : Path -> List String -> Task String ()
+removeOld directory names =
+    let
+        needed =
+            Set.fromList names
+
+        remove now path =
+            do
+                { kind, modified } <- File.info path
+                if kind == File.RegularFile && Duration.inHours (Instant.since modified now) > 1 then
+                    File.remove path
+
+                else
+                    Task.succeed ()
+    in
+    do
+        let now = Instant.now ()
+        all <- File.list directory |> Task.mapError File.errorToString
+        -- Another build may have been faster.
+        Task.forEach (\path -> remove now path |> Task.attempt |> Task.map (\_ -> ())) (List.filter (\path -> not (Set.member (Path.name path) needed)) all)

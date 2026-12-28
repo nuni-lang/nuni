@@ -1,13 +1,16 @@
-module Command.Build exposing (run, make, translate)
+module Command.Build exposing (run, make, objectsFor, translate)
 
 {-| Makes a program of a project, or of a file that is one by itself.
 
-@docs run, make, translate
+@docs run, make, objectsFor, translate
 
 -}
 
-import Command.Cc as Cc exposing (Mode)
+import Block
+import C
+import Command.Cc as Cc exposing (Mode(..))
 import Command.Check
+import Command.Objects
 import Command.Places exposing (Places, places)
 import Command.Project
 import Command.Vendor
@@ -16,7 +19,6 @@ import File
 import Global exposing (Global)
 import Path exposing (Path)
 import Project exposing (Project)
-import Runtime exposing (Part)
 import Task exposing (Task)
 
 
@@ -28,22 +30,35 @@ run mode path out =
         known <- places
         project <- Command.Project.read known path
         start <- startOf project
-        make known mode start (Compile.check project) out
+        make known mode (objectsFor project path "Main") start (Compile.check project) out
 
 
-{-| The same for a project that was checked, and a program that begins with this definition.
+{-| The same for a project that was checked, and a program that begins with this definition. The objects of a large one are kept for the next time in the first directory, if there is one.
 -}
-make : Places -> Mode -> Global -> Report -> String -> Task String ()
-make known mode start report out =
-    let
-        source =
-            out ++ ".c"
-    in
+make : Places -> Mode -> Maybe Path -> Global -> Report -> String -> Task String ()
+make known mode keep start report out =
     do
-        { program, parts } <- compiled start report
-        write source program
-        { includes, objects } <- Command.Vendor.forParts known mode parts
-        Cc.run mode ([ "-I", Path.toString known.runtime ] ++ includes ++ [ source, "-o", out, "-static-libgcc" ] ++ objects ++ [ "-lm" ])
+        program <- compiled start report
+        let
+            parts =
+                C.partsOf program
+
+            source =
+                out ++ ".c"
+
+            link { includes, objects } first =
+                Cc.run mode (first ++ includes ++ [ "-o", out, "-static-libgcc" ] ++ objects ++ [ "-lm" ])
+        linked <- Command.Vendor.forParts known mode parts
+        case ( mode, keep, C.isLarge program ) of
+            ( Development, Just directory, True ) ->
+                do
+                    objects <- Command.Objects.made known mode directory parts linked.includes (C.printParts program)
+                    link linked objects
+
+            ( _, _, isLarge ) ->
+                do
+                    write source (C.print program)
+                    link linked ([ "-I", Path.toString known.runtime, source ] ++ (if isLarge && mode == Release then Cc.forLarge else []))
 
 
 {-| Only writes it in C, for our own tests.
@@ -54,8 +69,8 @@ translate path out =
         known <- places
         project <- Command.Project.read known path
         start <- startOf project
-        { program } <- compiled start (Compile.check project)
-        write out program
+        program <- compiled start (Compile.check project)
+        write out (C.print program)
 
 
 write : String -> String -> Task String ()
@@ -63,7 +78,7 @@ write path text =
     File.write (Path.from path) text |> Task.mapError File.errorToString
 
 
-compiled : Global -> Report -> Task String { program : String, parts : List Part }
+compiled : Global -> Report -> Task String (Block.Program Block.Counted)
 compiled start report =
     case Compile.compile start report of
         Ok result ->
@@ -71,6 +86,17 @@ compiled start report =
 
         Err wrong ->
             Command.Check.refuse wrong
+
+
+{-| Where the objects are of a program of this project, which is in this directory. A file that is a program by itself has none.
+-}
+objectsFor : Project -> Path -> String -> Maybe Path
+objectsFor { root } directory program =
+    if List.any (not << .needsHeader) root.sources then
+        Nothing
+
+    else
+        Just (Path.join (".nuni/objects/" ++ program) directory)
 
 
 startOf : Project -> Task String Global

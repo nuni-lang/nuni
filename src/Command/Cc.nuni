@@ -1,13 +1,14 @@
-module Command.Cc exposing (Mode(..), modeFrom, run, identity)
+module Command.Cc exposing (Mode(..), modeFrom, run, fewAtOnce, forLarge, identity)
 
 {-| Runs the compiler of C: the one that `NUNI_CC` names, or `cc`.
 
-@docs Mode, modeFrom, run, identity
+@docs Mode, modeFrom, run, fewAtOnce, forLarge, identity
 
 -}
 
 import Env
 import Process
+import Stream
 import Task exposing (Task)
 
 
@@ -47,6 +48,13 @@ run mode arguments =
             Task.fail stderr
 
 
+{-| Runs this for each, four of them at the same time and never more, as a compiler of C needs much memory.
+-}
+fewAtOnce : (a -> Task String ()) -> List a -> Task String ()
+fewAtOnce compile files =
+    Stream.fromList files |> Stream.mapTask 4 compile |> Stream.forEach Task.succeed
+
+
 program : String
 program =
     Env.get "NUNI_CC" |> Maybe.withDefault "cc"
@@ -68,6 +76,13 @@ flags mode =
             [ "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DNUNI_CHECK" ]
     )
         ++ [ "-std=c11", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
+
+
+{-| For a large program that is one file. Its functions are then compiled by four processes after they were seen together. Without that, a program as large as this compiler takes more than eight minutes, and with it less than two.
+-}
+forLarge : List String
+forLarge =
+    [ "-flto=4" ]
 
 
 {-| For which processor it compiles, and all else that decides what comes out: another version or another flag may give another object.

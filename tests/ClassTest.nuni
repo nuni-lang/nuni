@@ -187,6 +187,18 @@ endless =
         [ test "in an instance" <| \_ -> codes (withSize "size (C r N)") |> Expect.equal [ 8005 ]
         , test "in two ways at once" <| \_ -> codes (withSize "size (C r N) + size (C (C a N) N)") |> Expect.equal [ 8005 ]
         , test "smaller ones are no such uses" <| \_ -> codes (withSize "size a + size r") |> Expect.equal []
+        , test "even if it would end by itself" <|
+            \_ -> codes "class Size a where\n  size : a -> Int -> Int\ntype L a = N | C a (L a)\ninstance Size Int where\n  size n _ = n\ninstance Size a => Size (L a) where\n  size l n = if n == 0 then 0 else size (C l N) (n - 1)\nmain = String.fromInt (size (C 1 N) 2)" |> Expect.equal [ 8005 ]
+        , test "through another definition" <|
+            \_ -> codes "class Size a where\n  size : a -> Int\ntype M a = M a\ninstance Size Int where\n  size n = n\ninstance Size a => Size (M a) where\n  size m = deeper m\ndeeper : Size a => M a -> Int\ndeeper m = size (M m)\nmain = String.fromInt (size (M 1))" |> Expect.equal [ 8005 ]
+        , test "through what is derived for a type that has itself at a larger one" <|
+            \_ -> codes "type P a = P a a deriving (Eq)\ntype Nested a = Flat a | Deep (Nested (P a)) deriving (Eq)\nmain = if Flat 1 == Flat 2 then \"\" else \"no\"" |> Expect.equal [ 8005 ]
+        , test "through how a value is shown" <|
+            \_ -> codes "type P a = P a a\ntype Nested a = Flat a | Deep (Nested (P a))\nmain = Debug.toString (Flat 1)" |> Expect.equal [ 8005 ]
+        , test "through a number" <|
+            \_ -> codes "type W a = W a\ninstance Num a => Num (W a) where\n  fromInt n = case 1 of\n    W (W x) -> W x\n  add a b = a\n  sub a b = a\n  mul a b = a\nmain = case 1 of\n  W n -> String.fromInt n" |> Expect.equal [ 8005 ]
+        , test "a method is only of the instances whose types get there" <|
+            \_ -> codes "class Say a where\n  say : a -> String\ntype L a = N | C a (L a)\ntype P a b = P a b\ntype D k v = D k v\ninstance Say Int where\n  say n = String.fromInt n\ninstance (Say a, Say b) => Say (P a b) where\n  say p = case p of\n    P a b -> say a ++ say b\ninstance Say a => Say (L a) where\n  say l = case l of\n    N -> \"\"\n    C a r -> say a ++ say r\ninstance (Say k, Say v) => Say (D k v) where\n  say d = case d of\n    D k v -> say (C (P k v) N)\nmain = say (D 1 2)" |> Expect.equal []
         , test "in a definition that says its type" <|
             \_ -> codes "type L a = N | C a (L a)\nf : a -> Int -> Int\nf x n = if n == 0 then 0 else g (C x N) (n - 1)\ng : a -> Int -> Int\ng x n = f x n\nmain = String.fromInt (f 1 2)" |> Expect.equal [ 8005 ]
         , test "a class that uses its own method for the same type" <|

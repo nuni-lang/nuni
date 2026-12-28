@@ -1,0 +1,105 @@
+module PartTest exposing (runtime, names, files)
+
+{-| Does a large program stay the same where nobody changed it?
+-}
+
+import Block exposing (Counted(..), Operation(..), Program, Step(..))
+import C
+import C.Part
+import C.Runtime
+import Compile
+import Expect
+import Set
+import Small
+import Test exposing (Test, describe, test)
+
+
+runtime : Test
+runtime =
+    let
+        split lines =
+            C.Runtime.split [] [ String.join "\n" lines ]
+
+        both name lines { header, source } =
+            test name <| \_ -> split lines |> Expect.equal { header = String.join "\n" header, source = String.join "\n" source }
+    in
+    describe "the runtime as a header and a source"
+        [ both "a function is declared in one and is in the other"
+            [ "static int64_t twice(int64_t n) {", "    return 2 * n;", "}", "#define ONE 1" ]
+            { header = [ "int64_t twice(int64_t n);", "#define ONE 1" ], source = [ "int64_t twice(int64_t n) {", "    return 2 * n;", "}", "#define ONE 1" ] }
+        , both "a small function that is copied to where it is called is in both"
+            [ "static inline int one(void) { return 1; }" ]
+            { header = [ "static inline int one(void) { return 1; }" ], source = [ "static inline int one(void) { return 1; }" ] }
+        , both "a variable has its value only once"
+            [ "static int count = 3;", "NUNI_OWN int mine;" ]
+            { header = [ "extern int count;", "extern _Thread_local int mine;" ], source = [ "int count = 3;", "_Thread_local int mine;" ] }
+        , both "a table over several lines"
+            [ "static const int table[] = {", "    1, 2,", "};" ]
+            { header = [ "extern const int table[];" ], source = [ "const int table[] = {", "    1, 2,", "};" ] }
+        , test "the signs come first" <| \_ -> C.Runtime.split [ "NUNI_TLS" ] [ "int x;" ] |> .header |> Expect.equal "#define NUNI_TLS\nint x;"
+        ]
+
+
+{-| `each` calls itself, so there is a copy of it for each function that it is given. The copies are held alike, and only what they call tells them apart. The first number takes too long to be computed by the compiler, so all of it is there when the program runs.
+-}
+textOf : List String -> String
+textOf uses =
+    String.join "\n"
+        ([ "main = String.fromInt (all [ less 1000000000, 2 ])"
+         , "each f xs = case xs of"
+         , "    [] -> []"
+         , "    x :: rest -> f x :: each f rest"
+         , "sum xs = case xs of"
+         , "    [] -> 0"
+         , "    x :: rest -> x + sum rest"
+         , "count n = if n > 100 then n else count (n * 3)"
+         , "less n = if n < 100 then n else less (n - 7)"
+         , "more n = if n > 50 then n else more (n + 9)"
+         ]
+            ++ uses
+        )
+
+
+program : List String -> Result String (Program Counted)
+program uses =
+    Compile.compile { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone (textOf uses))) |> Result.mapError (List.concatMap Tuple.second >> List.map .message >> String.join "\n")
+
+
+names : Test
+names =
+    let
+        -- Each function with those that it calls, as a number alone does not say that it is still that of the same one.
+        numbersIn uses =
+            program uses |> Result.map (C.Part.named >> .functions >> List.map (\one -> ( one.name.number, List.concatMap callsIn one.blocks )) >> Set.fromList)
+
+        callsIn { steps } =
+            List.filterMap
+                (\step ->
+                    case step of
+                        Do (Set _ (Call name _)) ->
+                            Just name.number
+
+                        _ ->
+                            Nothing
+                )
+                steps
+
+        before =
+            numbersIn [ "all xs = sum (each more xs) + sum (each count xs)" ]
+
+        after =
+            numbersIn [ "all xs = sum (each more xs) + sum (each less xs) + sum (each count xs)" ]
+    in
+    describe "the names of functions"
+        [ test "are all different" <|
+            \_ ->
+                Result.map2 (\{ functions } numbers -> (Set.toList numbers |> List.map Tuple.first |> Set.fromList |> Set.size) == List.length functions) (program [ "all xs = sum (each more xs) + sum (each less xs) + sum (each count xs)" ]) after |> Expect.equal (Ok True)
+        , test "stay when there is another copy of a function" <|
+            \_ -> Result.map2 (\old new -> Set.toList (Set.diff old new) |> List.length) before after |> Expect.equal (Ok 0)
+        , test "and there is one" <| \_ -> Result.map2 (\old new -> Set.size new > Set.size old) before after |> Expect.equal (Ok True)
+        ]
+
+
+files : Test
+files =
+    test "a small program is one file" <| \_ -> program [ "all xs = sum (each count xs)" ] |> Result.map C.isLarge |> Expect.equal (Ok False)
