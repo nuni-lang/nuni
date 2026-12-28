@@ -1,0 +1,902 @@
+# annotation-colon-at-column-1.nuni
+1001 8:1-8:2
+
+# annotation-comments-between.nuni
+Header 123 148
+  ModuleName 130 134
+  Everything 144 148
+Definition 151 199
+  Annotation 151 158
+    Named 155 158
+  Equation 190 199
+    Literal 198 199
+
+# annotation-doc-between.nuni
+1003 10:1-10:18
+
+# annotation-name-mismatch.nuni
+1003 7:1-7:2
+
+# annotation-without-definition.nuni
+1003 11:8-11:8
+
+# class-empty-where.nuni
+1001 10:1-10:2
+
+# class-method-without-annotation.nuni
+1001 8:5-8:7
+
+# class.nuni
+Header 78 103
+  ModuleName 85 89
+  Everything 99 103
+Class 106 152
+  Method 130 152
+    Annotation 130 152
+      Arrows 138 152
+        TypeVariable 138 139
+        TypeVariable 143 144
+        Named 148 152
+Class 155 281
+  Constraint 161 168
+    TypeVariable 167 168
+  Method 192 217
+    Annotation 192 217
+      Arrows 202 217
+        TypeVariable 202 203
+        TypeVariable 207 208
+        Named 212 217
+  Definition 223 281
+    Annotation 223 242
+      Arrows 228 242
+        TypeVariable 228 229
+        TypeVariable 233 234
+        Named 238 242
+    Equation 247 281
+      Bind 250 251
+      Bind 252 253
+      Operators 264 281
+        Call 264 275
+          Variable 264 271
+          Variable 272 273
+          Variable 274 275
+        Operator 276 278
+        Variable 279 281
+
+# deriving-without-parentheses.nuni
+1001 7:35-7:37
+
+# deriving.nuni
+Header 70 95
+  ModuleName 77 81
+  Everything 91 95
+Class 98 108
+Class 111 122
+Class 125 137
+Union 140 212
+  Constructor 157 160
+  Constructor 167 172
+  Constructor 179 183
+  Deriving 188 212
+Definition 215 234
+  Equation 215 234
+    Literal 226 234
+
+# doc-comment-dangling.nuni
+1001 11:24-11:24
+
+# doc-comment-same-line-after-declaration.nuni
+1001 10:10-10:11
+
+# doc-comment-same-line.nuni
+1001 6:10-6:11
+
+# doc-comments-on-declarations.nuni
+Header 136 161
+  ModuleName 143 147
+  Everything 157 161
+  Documentation 163 181
+TypeAlias 201 224
+  Documentation 184 200
+  Named 221 224
+Union 242 256
+  Documentation 227 241
+  Constructor 255 256
+Definition 275 292
+  Documentation 259 274
+  Annotation 275 282
+    Named 279 282
+  Equation 283 292
+    Literal 291 292
+
+# expr-access-space-after-dot.nuni
+1001 11:8-11:9
+
+# expr-access.nuni
+Header 284 309
+  ModuleName 291 295
+  Everything 305 309
+Definition 312 337
+  Equation 312 337
+    Record 320 337
+      Field 322 335
+        Record 326 335
+          Field 328 333
+            Literal 332 333
+Definition 340 353
+  Equation 340 353
+    Access 348 353
+      Access 348 351
+        Variable 348 349
+Definition 356 381
+  Equation 356 381
+    Call 364 381
+      Variable 364 372
+      Accessor 373 375
+      List 376 381
+        Variable 378 379
+
+# expr-accessor-reserved.nuni
+Header 68 93
+  ModuleName 75 79
+  Everything 89 93
+Definition 96 107
+  Equation 96 107
+    Accessor 104 107
+
+# expr-do-definition.nuni
+1001 9:11-9:12
+
+# expr-do-last-bind.nuni
+1001 9:9-9:20
+
+# expr-do-last-let.nuni
+1001 9:9-11:18
+
+# expr-do.nuni
+Header 59 84
+  ModuleName 66 70
+  Everything 80 84
+Definition 87 390
+  Equation 87 390
+    Do 95 390
+      BindStep 106 117
+        Bind 106 107
+        Call 111 117
+          Variable 111 115
+          Literal 116 117
+      BindStep 126 163
+        TuplePattern 126 134
+          Bind 128 129
+          Anything 131 132
+        Call 150 163
+          Variable 150 154
+          Tuple 155 163
+            Variable 157 158
+            Literal 160 161
+      LetStep 172 250
+        Definition 188 209
+          Equation 188 209
+            Variable 208 209
+        Definition 223 250
+          Equation 223 250
+            Bind 225 226
+            Operators 245 250
+              Variable 245 246
+              Operator 247 248
+              Variable 249 250
+      BindStep 259 298
+        Anything 259 260
+        If 264 298
+          Operators 267 273
+            Variable 267 268
+            Operator 269 271
+            Literal 272 273
+          Call 279 285
+            Variable 279 283
+            Literal 284 285
+          Variable 291 298
+      Call 307 314
+        Variable 307 311
+        Unit 312 314
+      Let 323 390
+        Definition 339 360
+          Equation 339 360
+            Variable 359 360
+        Call 380 390
+          Variable 380 384
+          Parentheses 385 390
+            Call 386 389
+              Variable 386 387
+              Variable 388 389
+Definition 393 433
+  Equation 393 433
+    List 401 433
+      Do 403 412
+        Call 406 412
+          Variable 406 410
+          Literal 411 412
+      Do 414 431
+        Call 425 431
+          Variable 425 429
+          Literal 430 431
+| -- nuni-test: grammar.expr.do, layout.do
+| -- expect: accept
+| module Main exposing (..)
+| 
+| 
+| x =
+|     do
+|         a <- Just 1
+|         ( b, _ ) <-
+|             Just ( a, 2 )
+|         let
+|             c =
+|                 b
+| 
+|             d z =
+|                 z + c
+|         _ <- if c == 1 then Just 1 else Nothing
+|         Just ()
+|         let
+|             e =
+|                 d
+|         in
+|         Just (e a)
+| 
+| 
+| y =
+|     [ do
+|         Just 1
+|     , do
+|         Just 2
+|     ]
+
+# expr-dot-dot-reference.nuni
+Header 106 131
+  ModuleName 113 117
+  Everything 127 131
+Definition 134 146
+  Equation 134 146
+    OperatorName 142 146
+
+# expr-dot-operator-new-line.nuni
+1001 10:9-10:11
+
+# expr-dot-operator.nuni
+1001 10:7-10:9
+
+# expr-negated-argument-cr.nuni
+Header 267 292
+  ModuleName 274 278
+  Everything 288 292
+Definition 295 310
+  Equation 295 310
+    Bind 297 298
+    Operators 305 310
+      Variable 305 306
+      Operator 307 308
+      Literal 309 310
+Definition 313 326
+  Equation 313 326
+    Call 321 326
+      Variable 321 322
+      Negate 323 326
+        Literal 325 326
+| -- nuni-test: grammar.expr.negation
+| -- expect: accept
+| -- expect-type: f : t0 -> t0
+| -- expect-type: x : t0
+| -- expect-resolved: f = nuni/core:Basics.add ; nuni/core:Basics.add(_,_)
+| -- expect-resolved: x = app:Main.f,nuni/core:Basics.negate ; nuni/core:Basics.negate(_)
+| module Main exposing (..)
+| 
+| 
+| f a =
+|     a + 1
+| 
+| 
+| x =
+|     f -1
+
+# expr-negated-argument-needs-term.nuni
+1001 12:8-12:10
+
+# expr-negation-needs-touching.nuni
+1001 7:5-7:6
+
+# expr-negation.nuni
+Header 485 510
+  ModuleName 492 496
+  Everything 506 510
+Definition 513 524
+  Equation 513 524
+    Bind 515 516
+    Variable 523 524
+Definition 527 539
+  Equation 527 539
+    Call 535 539
+      Variable 535 536
+      Negate 537 539
+        Literal 538 539
+Definition 542 579
+  Equation 542 579
+    Bind 544 545
+    Bind 546 547
+    Tuple 554 579
+      Operators 556 561
+        Variable 556 557
+        Operator 558 559
+        Variable 560 561
+      Operators 563 566
+        Variable 563 564
+        Operator 564 565
+        Variable 565 566
+      Operators 568 577
+        Negate 568 570
+          Variable 569 570
+        Operator 571 572
+        Parentheses 573 577
+          Negate 574 576
+            Variable 575 576
+| -- nuni-test: grammar.expr.negation
+| -- expect: accept
+| -- expect-type: f : t0 -> t0
+| -- expect-type: x : t0
+| -- expect-type: y : t0 -> t0 -> (t0, t0, t0)
+| -- expect-resolved: f = ;
+| -- expect-resolved: x = app:Main.f,nuni/core:Basics.negate ; nuni/core:Basics.negate(_)
+| -- expect-resolved: y = nuni/core:Basics.add,nuni/core:Basics.negate,nuni/core:Basics.sub ; nuni/core:Basics.add(nuni/core:Basics.negate(_),nuni/core:Basics.negate(_)) nuni/core:Basics.sub(_,_) nuni/core:Basics.sub(_,_)
+| module Main exposing (..)
+| 
+| 
+| f a =
+|     a
+| 
+| 
+| x =
+|     f -1
+| 
+| 
+| y a b =
+|     ( a - b, a - b, -a + (-b) )
+
+# expr-operator-with-comment-chars.nuni
+Header 80 105
+  ModuleName 87 91
+  Everything 101 105
+Definition 108 135
+  Equation 108 135
+    Operators 116 135
+      Literal 116 117
+      Operator 118 122
+      Call 123 135
+        Variable 123 124
+        List 133 135
+| -- nuni-test: grammar.expr.operator
+| -- expect: reject names
+| -- regress: c63b718
+| module Main exposing (..)
+| 
+| 
+| x =
+|     1
+|         ::-- c
+|             []
+
+# expr-paren-cr.nuni
+Header 272 297
+  ModuleName 279 283
+  Everything 293 297
+Definition 300 311
+  Equation 300 311
+    Unit 308 311
+Definition 314 328
+  Equation 314 328
+    OperatorName 324 328
+Definition 331 345
+  Equation 331 345
+    OperatorName 341 345
+| -- nuni-test: grammar.expr.paren
+| -- expect: accept
+| -- expect-type: add : t0 -> t0 -> t0
+| -- expect-type: sub : t0 -> t0 -> t0
+| -- expect-type: u : ()
+| -- expect-resolved: add = nuni/core:Basics.add ;
+| -- expect-resolved: sub = nuni/core:Basics.sub ;
+| -- expect-resolved: u = ;
+| module Main exposing (..)
+| 
+| 
+| u =
+|     ()
+| 
+| 
+| add =
+|     (+)
+| 
+| 
+| sub =
+|     (-)
+
+# expr-paren-forms.nuni
+Header 520 545
+  ModuleName 527 531
+  Everything 541 545
+Definition 548 558
+  Equation 548 558
+    Unit 556 558
+Definition 561 574
+  Equation 561 574
+    OperatorName 571 574
+Definition 577 590
+  Equation 577 590
+    OperatorName 587 590
+Definition 593 611
+  Equation 593 611
+    Tuple 601 611
+      Literal 603 604
+      Literal 606 609
+Definition 614 626
+  Equation 614 626
+    Parentheses 622 626
+      Negate 623 625
+        Literal 624 625
+Definition 629 643
+  Equation 629 643
+    Parentheses 639 643
+      Accessor 640 642
+
+# expr-paren-negation-cr.nuni
+Header 81 106
+  ModuleName 88 92
+  Everything 102 106
+Definition 109 122
+  Equation 109 122
+    Parentheses 117 122
+      Negate 118 121
+        Literal 120 121
+| -- nuni-test: grammar.expr.negation, grammar.expr.paren
+| -- expect: reject syntax
+| module Main exposing (..)
+| 
+| 
+| x =
+|     (-1)
+
+# expr-paren-operator-cr-close.nuni
+Header 58 83
+  ModuleName 65 69
+  Everything 79 83
+Definition 86 100
+  Equation 86 100
+    OperatorName 96 100
+| -- nuni-test: grammar.expr.paren
+| -- expect: reject syntax
+| module Main exposing (..)
+| 
+| 
+| add =
+|     (+)
+
+# expr-paren-operator-space.nuni
+1001 7:7-7:8
+
+# expr-paren-unit-space.nuni
+1001 7:7-7:8
+
+# expr-prefix-negation-cr.nuni
+Header 61 86
+  ModuleName 68 72
+  Everything 82 86
+Definition 89 100
+  Equation 89 100
+    Negate 97 100
+      Literal 99 100
+| -- nuni-test: grammar.expr.negation
+| -- expect: reject syntax
+| module Main exposing (..)
+| 
+| 
+| x =
+|     -1
+
+# expr-punctuation-then-term.nuni
+Header 354 379
+  ModuleName 361 365
+  Everything 375 379
+Definition 382 386
+  Equation 382 386
+    Negate 384 386
+      Literal 385 386
+Definition 389 403
+  Equation 389 403
+    Lambda 397 403
+      Bind 398 399
+      Negate 401 403
+        Variable 402 403
+Definition 406 413
+  Equation 406 413
+    Accessor 408 413
+| -- nuni-test: grammar.expr.operator, grammar.expr.negation
+| -- expect: accept
+| -- expect-type: f : t0 -> t0
+| -- expect-type: g : { t0 | name : t1 } -> t1
+| -- expect-type: x : t0
+| -- expect-resolved: f = nuni/core:Basics.negate ; nuni/core:Basics.negate(_)
+| -- expect-resolved: g = ;
+| -- expect-resolved: x = nuni/core:Basics.negate ; nuni/core:Basics.negate(_)
+| module Main exposing (..)
+| 
+| 
+| x = -1
+| 
+| 
+| f =
+|     \y -> -y
+| 
+| 
+| g = .name
+
+# expr-unknown-operator.nuni
+Header 86 111
+  ModuleName 93 97
+  Everything 107 111
+Definition 114 132
+  Equation 114 132
+    Bind 116 117
+    Bind 118 119
+    Operators 126 132
+      Variable 126 127
+      Operator 128 130
+      Variable 131 132
+
+# header-exposes-dot-dot-operator.nuni
+Header 108 138
+  ModuleName 115 119
+  Only 129 138
+    ExposedValue 130 131
+    ExposedOperator 134 136
+Definition 141 150
+  Equation 141 150
+    Literal 149 150
+
+# header-exposing-forms.nuni
+Header 166 213
+  ModuleName 173 177
+  Only 187 213
+    ExposedUnion 188 193
+    ExposedType 202 206
+    ExposedValue 208 212
+Union 216 264
+  Constructor 233 245
+    Named 240 245
+  Constructor 252 264
+    Named 259 264
+TypeAlias 267 322
+  RecordType 289 322
+    TypeField 291 304
+      Named 299 304
+    TypeField 306 320
+      Named 315 320
+Definition 325 365
+  Annotation 325 346
+    Arrows 332 346
+      Named 332 337
+      Named 341 346
+  Equation 347 365
+    Bind 352 357
+    Literal 364 365
+| -- nuni-test: grammar.module.header, grammar.decl.type
+| -- expect: accept
+| -- expect-type: area : app:Main.Shape -> nuni/core:Basics.Float
+| -- expect-resolved: area = ;
+| module Main exposing (Shape(..), Size, area)
+| 
+| 
+| type Shape
+|     = Circle Float
+|     | Square Float
+| 
+| 
+| type alias Size =
+|     { width : Float, height : Float }
+| 
+| 
+| area : Shape -> Float
+| area shape =
+|     0
+
+# header-only-imports.nuni
+1001 7:12-7:12
+
+# import-after-declaration.nuni
+1001 11:1-11:7
+
+# import-exposes-dot-dot-operator.nuni
+Header 108 133
+  ModuleName 115 119
+  Everything 129 133
+Import 135 174
+  ModuleName 142 147
+  Only 157 174
+    ExposedUnion 158 163
+    ExposedOperator 170 172
+Definition 177 186
+  Equation 177 186
+    Literal 185 186
+
+# imports.nuni
+Header 186 210
+  ModuleName 193 197
+  Only 207 210
+    ExposedValue 208 209
+Import 212 239
+  ModuleName 219 223
+  Only 233 239
+    ExposedType 234 238
+Import 240 256
+  ModuleName 247 251
+  Alias 255 256
+Import 257 303
+  ModuleName 264 269
+  Only 279 303
+    ExposedUnion 280 285
+    ExposedValue 291 302
+Definition 306 344
+  Annotation 306 325
+    Named 310 325
+      Named 315 321
+      Named 322 325
+  Equation 326 344
+    Variable 334 344
+
+# infix-outside-kernel.nuni
+Header 58 83
+  ModuleName 65 69
+  Everything 79 83
+Infix 86 111
+Definition 114 130
+  Equation 114 130
+    Bind 119 120
+    Bind 121 122
+    Variable 129 130
+
+# instance-annotated-method.nuni
+1001 8:5-8:7
+
+# instance.nuni
+Header 75 100
+  ModuleName 82 86
+  Everything 96 100
+Class 103 143
+  Method 124 143
+    Annotation 124 143
+      Arrows 129 143
+        TypeVariable 129 130
+        TypeVariable 134 135
+        Named 139 143
+Instance 146 379
+  Constraint 156 160
+    TypeVariable 159 160
+  Constraint 162 166
+    TypeVariable 165 166
+  Constraint 171 186
+    ParenthesesType 174 186
+      Named 175 185
+        TypeVariable 182 183
+        TypeVariable 184 185
+  Definition 197 379
+    Equation 197 379
+      Bind 200 201
+      Bind 202 203
+      Case 214 379
+        Tuple 219 227
+          Variable 221 222
+          Variable 224 225
+        TuplePattern 243 257
+          Construct 245 249
+            Bind 248 249
+          Construct 251 255
+            Bind 254 255
+        Call 277 283
+          Variable 277 279
+          Variable 280 281
+          Variable 282 283
+        TuplePattern 297 313
+          Construct 299 304
+            Bind 303 304
+          Construct 306 311
+            Bind 310 311
+        Call 333 339
+          Variable 333 335
+          Variable 336 337
+          Variable 338 339
+        Anything 353 354
+        Variable 374 379
+
+# module-header-missing.nuni
+Definition 105 114
+  Equation 105 114
+    Literal 113 114
+
+# module-name-mismatch.nuni
+Header 86 112
+  ModuleName 93 98
+  Everything 108 112
+Definition 115 124
+  Equation 115 124
+    Literal 123 124
+
+# pattern-float.nuni
+1001 7:3-7:6
+
+# pattern-forms.nuni
+Header 234 259
+  ModuleName 241 245
+  Everything 255 259
+Union 262 286
+  Constructor 278 286
+    Named 283 286
+Definition 289 330
+  Equation 289 330
+    UnitPattern 291 294
+    ParenthesesPattern 295 313
+      As 296 312
+        TuplePattern 296 304
+          Bind 298 299
+          Anything 301 302
+    RecordPattern 314 322
+    Variable 329 330
+Definition 333 351
+  Equation 333 351
+    ParenthesesPattern 335 343
+      Construct 336 342
+        Bind 341 342
+    Variable 350 351
+| -- nuni-test: grammar.pattern.literal
+| -- expect: accept
+| -- expect-type: f : () -> (t0, t1) -> { t2 | x : t3, y : t4 } -> t0
+| -- expect-type: g : app:Main.Wrap -> nuni/core:Basics.Int
+| -- expect-resolved: f = ;
+| -- expect-resolved: g = ;
+| module Main exposing (..)
+| 
+| 
+| type Wrap
+|     = Wrap Int
+| 
+| 
+| f () (( a, _ ) as pair) { x, y } =
+|     a
+| 
+| 
+| g (Wrap w) =
+|     w
+
+# record-bar-at-column-1.nuni
+1001 9:1-9:2
+
+# type-application.nuni
+Header 125 150
+  ModuleName 132 136
+  Everything 146 150
+Definition 153 203
+  Annotation 153 183
+    Arrows 161 183
+      ParenthesesType 161 171
+        Arrows 162 170
+          TypeVariable 162 163
+          TypeVariable 167 170
+            TypeVariable 169 170
+      TypeVariable 175 176
+      TypeVariable 180 183
+        TypeVariable 182 183
+  Equation 184 203
+    Bind 190 191
+    Bind 192 193
+    Call 200 203
+      Variable 200 201
+      Variable 202 203
+
+# type-context-one-in-parens.nuni
+1001 7:10-7:16
+
+# type-context-several.nuni
+Header 68 93
+  ModuleName 75 79
+  Everything 89 93
+Class 96 106
+Class 109 121
+Definition 124 226
+  Equation 124 226
+    Bind 126 127
+    Let 134 226
+      Definition 146 209
+        Annotation 146 179
+          Constraint 151 155
+            TypeVariable 154 155
+          Constraint 157 163
+            TypeVariable 162 163
+          Arrows 168 179
+            TypeVariable 168 169
+            TypeVariable 173 174
+            TypeVariable 178 179
+        Equation 188 209
+          Bind 190 191
+          Anything 192 193
+          Variable 208 209
+      Call 221 226
+        Variable 221 222
+        Variable 223 224
+        Variable 225 226
+
+# type-context.nuni
+Header 68 93
+  ModuleName 75 79
+  Everything 89 93
+Class 96 136
+  Method 117 136
+    Annotation 117 136
+      Arrows 122 136
+        TypeVariable 122 123
+        TypeVariable 127 128
+        Named 132 136
+Definition 139 220
+  Annotation 139 175
+    Constraint 148 152
+      TypeVariable 151 152
+    Arrows 156 175
+      TypeVariable 156 157
+      Named 161 167
+        TypeVariable 166 167
+      Named 171 175
+  Equation 176 220
+    Bind 183 184
+    Bind 185 187
+    Call 194 220
+      Variable 194 202
+      Parentheses 203 217
+        Lambda 204 216
+          Bind 205 206
+          Call 210 216
+            Variable 210 212
+            Variable 213 214
+            Variable 215 216
+      Variable 218 220
+
+# type-forms.nuni
+Header 290 315
+  ModuleName 297 301
+  Everything 311 315
+TypeAlias 318 384
+  RecordType 339 384
+    TypeField 345 358
+      Named 352 358
+    TypeField 360 382
+      Arrows 364 382
+        Named 364 367
+        TupleType 371 382
+          Named 373 376
+          UnitType 378 380
+TypeAlias 387 408
+  RecordType 406 408
+Definition 411 469
+  Annotation 411 454
+    Arrows 415 454
+      Named 415 430
+        RecordType 417 430
+          TypeField 419 428
+            Named 425 428
+      Named 434 448
+        ParenthesesType 440 448
+          Named 441 447
+            TypeVariable 446 447
+      UnitType 452 454
+  Equation 455 469
+    Bind 457 458
+    Bind 459 460
+    Unit 467 469
+
+# type-unit-with-space.nuni
+1001 6:7-6:8

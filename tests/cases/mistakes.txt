@@ -1,0 +1,896 @@
+# ann
+module Main exposing (main)
+
+
+f : Int -> String
+f x =
+    if x == 1 then
+        x
+
+    else
+        "a"
+
+
+main : String
+main =
+    "a"
+=> 4001 7:9-7:10 This does not match the annotation of `f`: It is: Int But the annotation says: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# annotated
+module Main exposing (main)
+
+
+f : a -> b
+f x =
+    x
+
+
+g : a -> a
+g x =
+    "a"
+
+
+main : String
+main =
+    "a"
+=> 4001 6:5-6:6 This does not match the annotation of `f`: It is: a But the annotation says: b Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+=> 4001 11:5-11:8 This does not match the annotation of `g`: It is: String But the annotation says: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# ar
+module Main exposing (main)
+
+
+type T a
+    = A (T a a)
+
+
+f x =
+    case x of
+        A ->
+            1
+
+
+main : String
+main =
+    "a"
+=> 3016 5:10-5:15 `T` has 1 parameter, and here are 2
+=> 3028 10:9-10:10 `A` has 1 part, and here are 0
+
+# argument
+module Main exposing (main)
+
+
+f : Int -> Int
+f x =
+    x
+
+
+g =
+    f (f "a") + f "b"
+
+
+h =
+    1 2
+
+
+k x =
+    if x == "a" then
+        x == 1
+
+    else
+        True
+
+
+main : String
+main =
+    "a"
+=> 4001 10:10-10:13 The argument of `f` has the wrong type: It is: String But `f` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+=> 4001 10:19-10:22 The argument of `f` has the wrong type: It is: String But `f` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+=> 4001 14:5-14:6 `1` is no function, but it is given 1 argument: It is: Int Hint: A comma, an operator or parentheses may be missing before what follows it.
+=> 4001 19:14-19:15 The right side of `==` has the wrong type: It is: Int But with this left side it must be: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# arrows
+module Main exposing (main)
+
+
+-- The other compiler also tells that the body does not fit to a type that is wrong already.
+-- instead: 3030 9:1
+
+
+h : Int
+h x =
+    1
+
+
+main : String
+main =
+    "a"
+=> 3030 9:1-9:2 The type of `h` has fewer parameters than the 1 it is defined with
+
+# branches
+module Main exposing (main)
+
+
+type M a
+    = N
+    | J a
+
+
+f x =
+    case x of
+        N ->
+            1
+
+        N ->
+            2
+
+
+g x =
+    case x of
+        J (J 1) ->
+            1
+
+
+h (J x) =
+    x
+
+
+main : String
+main =
+    "a"
+=> 5001 14:9-14:10 This branch is never reached, as those before it handle all that it matches
+=> 5002 19:5-21:14 This `case` has no branch for `N`
+=> 5003 24:4-24:7 This parameter does not match `N`
+
+# broken
+module Main exposing (main)
+
+
+-- The other compiler stops at the first mistake of a definition. The one in the second branch is another.
+-- instead: 1001 16:1
+-- instead: 1001 19:13
+-- instead: 1001 25:1
+-- instead: 1001 29:1
+
+
+f x =
+    if x then
+        1
+
+
+g y =
+    case y of
+        1 ->
+            )
+
+        _ ->
+            2 +
+
+
+h =
+    (1
+
+
+main : String
+main =
+    "a"
+=> 1001 16:1-16:2 Expected `else`, which every `if` has
+=> 1001 19:13-19:14 Expected an expression
+=> 1001 25:1-25:2 Expected an expression
+=> 1001 29:1-29:5 Expected `)`, or an operator
+
+# condition
+module Main exposing (main)
+
+
+f x =
+    if x + 1 then
+        x
+
+    else
+        2
+
+
+main : String
+main =
+    "a"
+=> 4001 5:8-5:13 This condition must be a `Bool`: It is: Int
+
+# consequences
+module Main exposing (main)
+
+-- A mistake is told once, and not again where the definition with it is used, or where a type is wrong.
+
+
+type Row a
+    = Empty
+    | Cons a (Row a)
+
+
+numbers =
+    upTwo 3
+
+
+upTo n =
+    if n == 0 then
+        Empti
+
+    else
+        Cons n (upTo (n - 1))
+
+
+sum : Row Int -> Int
+sum list =
+    case list of
+        Empty ->
+            0
+
+        Cons n rest ->
+            n + sum rest
+
+
+wrong : Lisst Int -> Int -> Int
+wrong a b =
+    b
+
+
+main : String
+main =
+    String.fromInt (sum numbers + sum (upTo 3) + wrong Empty (sum (Cons "a" Empty)) + wrong 1 2)
+=> 3001 12:5-12:10 I cannot find a value `upTwo`: Hint: Did you mean `upTo`?
+=> 3026 17:9-17:14 I cannot find a constructor `Empti`: Hint: Did you mean `Empty`?
+=> 3008 33:9-33:14 I cannot find a type `Lisst`: Hint: Did you mean `List`?
+=> 4001 40:68-40:82 The argument of `sum` has the wrong type: It is: Row String But `sum` needs: Row Int Hint: `String` should be `Int`. `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# constructors
+module Main exposing (main)
+
+
+type T
+    = A Int
+
+
+f =
+    A "x"
+
+
+g x =
+    case x of
+        A y z ->
+            1
+
+        B ->
+            2
+
+
+h : U
+h =
+    1
+
+
+main : String
+main =
+    "a"
+=> 4001 9:7-9:10 The argument of `A` has the wrong type: It is: String But `A` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+=> 3028 14:9-14:14 `A` has 1 part, and here are 2
+=> 3026 17:9-17:10 I cannot find a constructor `B`
+=> 3008 21:5-21:6 I cannot find a type `U`
+
+# cyc
+module Main exposing (main)
+
+
+a =
+    b
+
+
+b =
+    a + 1
+
+
+main : String
+main =
+    "a"
+=> 3004 4:1-4:2 `a` needs itself before it can be computed
+
+# deriving
+module Main exposing (main)
+
+
+deriving x =
+    x
+
+
+main : String
+main =
+    "a"
+=> 1001 4:1-4:9 `deriving` belongs to the type before it, and so has to be further to the right
+
+# documentation
+module Main exposing (main)
+
+
+f =
+    {-| nothing to describe -} 1
+
+
+main : String
+main =
+    "a"
+=> 1001 5:5-5:31 Expected an expression
+
+# dup
+module Main exposing (main)
+
+
+f =
+    1
+
+
+f =
+    2
+
+
+main : String
+main =
+    "a"
+=> 3005 8:1-8:2 There is another value `f`
+
+# gen
+module Main exposing (main)
+
+
+f : a -> Int
+f x =
+    x
+
+
+main : String
+main =
+    "a"
+=> 4001 6:5-6:6 This does not match the annotation of `f`: It is: a But the annotation says: Int Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# gone
+module Main exposing (main)
+
+
+f : Gone
+f x =
+    x
+
+
+g : Int -> Gone
+g x y =
+    y
+
+
+main : String
+main =
+    "a"
+=> 3008 4:5-4:9 I cannot find a type `Gone`
+=> 3008 9:12-9:16 I cannot find a type `Gone`
+
+# header
+module Main exposing (main)
+
+
+f =
+    1
+
+
+module Main exposing (main)
+
+
+main : String
+main =
+    "a"
+=> 1001 8:1-8:7 The header has to be the first in a file
+
+# ifs
+module Main exposing (main)
+
+
+f x =
+    if x then
+        1
+
+    else
+        "a"
+
+
+main : String
+main =
+    "a"
+=> 4001 9:9-9:12 This branch of the `if` has another type than those before it: It is: String But those before it are: Int The branches of an `if` all have one type.
+
+# ifs2
+module Main exposing (main)
+
+
+f =
+    if 1 then
+        2
+
+    else
+        3
+
+
+g x =
+    (x + 1) && True
+
+
+main : String
+main =
+    "a"
+=> 4001 5:8-5:9 This condition must be a `Bool`: It is: Int
+=> 4001 13:6-13:11 The left side of `&&` has the wrong type: It is: Int But `&&` needs: Bool
+
+# late
+module Main exposing (main)
+
+
+ f =
+    1
+
+
+main : String
+main =
+    "a"
+=> 1001 4:2-4:3 I got stuck here: this does not belong to the line
+
+# letcycle
+module Main exposing (main)
+
+
+f =
+    let
+        a =
+            b
+
+        b =
+            a
+    in
+    a
+
+
+main : String
+main =
+    "a"
+=> 3004 6:9-6:10 `a` needs itself before it can be computed
+
+# lexical
+module Main exposing (main)
+
+
+f =
+    12ab
+
+
+g =
+    "a
+
+
+h =
+    "\q"
+
+
+main : String
+main =
+    "a"
+=> 1012 5:5-5:9 This is no number, and a name cannot begin with a digit
+=> 1005 9:5-9:7 This text has no end: `"` is missing
+=> 1013 13:6-13:8 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# lists
+module Main exposing (..)
+a xs = case xs of
+    [] -> 1
+    [ _ ] -> 2
+b xs = case xs of
+    [] -> 1
+    True :: _ -> 2
+c xs = case xs of
+    Just [ 1 ] -> 1
+    Nothing -> 2
+d xs = case xs of
+    _ :: _ -> 1
+    [ x ] -> 2
+    [] -> 3
+e xs = case xs of
+    [] :: _ -> 1
+    [] -> 2
+f m = case m of
+    Nothing -> 0
+    Just [] -> 1
+    Just ((_ :: _) :: _) -> 2
+main = ""
+=> 5002 2:8-4:15 This `case` has no branch for `_ :: _ :: _`
+=> 5002 5:8-7:19 This `case` has no branch for `False :: _`
+=> 5002 8:8-10:17 This `case` has no branch for `Just []`
+=> 5001 13:5-13:10 This branch is never reached, as those before it handle all that it matches
+=> 5002 15:8-17:12 This `case` has no branch for `(_ :: _) :: _`
+=> 5002 18:7-21:30 This `case` has no branch for `Just ([] :: _)`
+
+# main
+module Main exposing (main)
+
+
+main =
+    1
+=> 6001 4:1-4:5 `main` has to be a `Task String ()` or a `String`, and this is `Num a => a`
+
+# many
+module Main exposing (main)
+
+
+g x =
+    x + 1
+
+
+f =
+    g 1 2
+
+
+main : String
+main =
+    "a"
+=> 4001 9:5-9:6 `g` takes 1 argument, but it is given 2: Hint: A comma, an operator or parentheses may be missing, or a line is too far to the right and goes on with this one.
+
+# name
+module Main exposing (main)
+
+
+f : Int
+g =
+    1
+
+
+main : String
+main =
+    "a"
+=> 1003 5:1-5:2 The definition of `f` has to come right after its type
+
+# names
+module Main exposing (main)
+
+
+-- What a wrong constructor names is not missing.
+
+
+type T
+    = T Int
+
+
+f t =
+    case t of
+        Foo x (T y) ->
+            x + y
+
+
+g (T a b) =
+    a + b
+
+
+main : String
+main =
+    "a"
+=> 3026 13:9-13:12 I cannot find a constructor `Foo`
+=> 3028 17:4-17:9 `T` has 1 part, and here are 2
+
+# number
+module Main exposing (main)
+
+
+f =
+    9223372036854775808
+
+
+main : String
+main =
+    "a"
+=> 1012 5:5-5:24 This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`
+
+# occ
+module Main exposing (main)
+
+
+f x =
+    x x
+
+
+main : String
+main =
+    "a"
+=> 4002 5:7-5:8 The type of this would be a part of itself, and so have no end
+
+# once
+module Main exposing (main)
+
+
+type M a
+    = N
+    | J a
+
+
+i x =
+    x
+
+
+f =
+    let
+        n =
+            i N
+    in
+    case n of
+        J 1 ->
+            n
+
+        _ ->
+            J "a"
+
+
+main : String
+main =
+    "a"
+=> 4001 23:13-23:18 This branch of the `case` has another type than those before it: It is: M String But those before it are: M Int The branches of a `case` all have one type.
+
+# op
+module Main exposing (main)
+
+
+f a b c =
+    a == b == c
+
+
+main : String
+main =
+    "a"
+=> 3031 5:5-5:16 I do not know which `==` comes first here: Hint: Parentheses say it.
+
+# operator
+module Main exposing (main)
+
+
+f =
+    1 +++ 2
+
+
+main : String
+main =
+    "a"
+=> 3027 5:7-5:10 I cannot find an operator `+++`: Hint: Did you mean `++`?
+
+# parens
+module Main exposing (main)
+
+
+f x =
+    1 + (x ++ "a") * 3
+
+
+main : String
+main =
+    "a"
+=> 4001 5:10-5:18 The left side of `*` has the wrong type: It is: String But `*` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# sameline
+module Main exposing (main)
+
+
+{-| One. -} f =
+    1
+
+
+main : String
+main =
+    "a"
+=> 1001 4:13-4:14 I got stuck here: this does not belong to the line
+
+# several
+module Main exposing (main)
+
+
+f x =
+    y x
+
+
+g : Int -> String
+g x =
+    x
+
+
+h =
+    f 1 ++ g "2"
+
+
+k =
+    g (g 1)
+
+
+main : String
+main =
+    "a"
+=> 3001 5:5-5:6 I cannot find a value `y`
+=> 4001 10:5-10:6 This does not match the annotation of `g`: It is: Int But the annotation says: String Hint: `String.fromInt` turns an `Int` into a `String`.
+=> 4001 14:14-14:17 The argument of `g` has the wrong type: It is: String But `g` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+=> 4001 18:8-18:11 The argument of `g` has the wrong type: It is: String But `g` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# shadow
+module Main exposing (main)
+
+
+f x =
+    case x of
+        x ->
+            1
+
+
+g f =
+    1
+
+
+h a a =
+    2
+
+
+main : String
+main =
+    "a"
+=> 3002 6:9-6:10 There is a `x` here already
+=> 3002 10:3-10:4 There is a `f` here already
+=> 3003 14:5-14:6 There is another name `a`
+
+# sign
+module Main exposing (main)
+
+
+-- The other compiler tells of the sign twice.
+-- instead: 1006 9:7
+
+
+k =
+    1 # 2
+
+
+main : String
+main =
+    "a"
+=> 1006 9:7-9:8 `#` means nothing here
+
+# tab
+module Main exposing (main)
+
+
+f =
+	1
+
+
+main : String
+main =
+    "a"
+=> 1002 5:1-5:2 This is a tab, and I only know spaces
+
+# thirdbranch
+module Main exposing (main)
+
+-- Three branches, and the first one says what is expected. The second one is wrong, and what the third one has is not told as well.
+
+
+f n =
+    let
+        x =
+            case n of
+                0 ->
+                    1
+
+                1 ->
+                    "a"
+
+                _ ->
+                    "b"
+    in
+    x
+
+
+main : String
+main =
+    "a"
+=> 4001 14:21-14:24 This branch of the `case` has another type than those before it: It is: String But those before it are: Int The branches of a `case` all have one type.
+
+# tv
+module Main exposing (main)
+
+
+type T a
+    = A b
+    | A a
+
+
+main : String
+main =
+    "a"
+=> 3017 5:9-5:10 The type has no parameter `b`
+=> 3015 6:7-6:8 There is another constructor `A`
+
+# typeends
+module Main exposing (main)
+
+
+f : a -> b
+ f x =
+    x
+
+
+main : String
+main =
+    "a"
+=> 1001 5:6-5:7 I got stuck in this type
+
+# undecided
+module Main exposing (main)
+
+-- To tell a mistake does not decide what is not known yet.
+
+
+type Box a
+    = Box a
+
+
+f x =
+    case x of
+        Box _ ->
+            if x then
+                x
+
+            else
+                Box 1
+
+
+main : String
+main =
+    "a"
+=> 4001 13:16-13:17 This condition must be a `Bool`: It is: Box _
+
+# underscore
+module Main exposing (main)
+
+-- The other compiler also expects a `->` here.
+-- instead: 1011 9:9
+
+
+f x =
+    case x of
+        _y ->
+            1
+
+
+main : String
+main =
+    "a"
+=> 1011 9:9-9:11 A name cannot begin with `_`
+
+# unknown
+module Main exposing (main)
+
+
+f x =
+    1 == x +++ 2 == 3
+
+
+main : String
+main =
+    "a"
+=> 3027 5:12-5:15 I cannot find an operator `+++`: Hint: Did you mean `++`?
+
+# where
+module Main exposing (main)
+
+
+type T where
+    = T where
+
+
+main : String
+main =
+    "a"
+=> 1001 4:8-4:13 Expected `=` and the constructors of the type

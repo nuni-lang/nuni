@@ -61,9 +61,9 @@ For an editor, the language server of nuni is the absolute path of `.nuni/Main` 
 ```sh
 nuni test                                       # each part by itself, and the cases of the specification
 nuni run long/src/Itself.nuni .nuni/Main        # it compiles itself, twice, and both have to be the same: more than a minute
-nuni run long/src/Library.nuni .nuni/Main       # the programs in `nuni/tests`, which use all of the library, with checks for memory: some minutes
+nuni run long/src/Library.nuni .nuni/Main       # the programs in `nuni/tests`, which use all of the library, and those in `tests/programs`, with checks for memory: some minutes
 
-# Against the compiler in Rust, and gone with it:
+# Against the compiler in Rust, and gone with it. What they compare is recorded in files, too:
 python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module
 python3 tests/compare.py NUNI .nuni/Main            # programs, and programs with mistakes
 python3 tests/trees.py NUNI .nuni/Main FILE…        # the tree of each file, or its first mistake
@@ -71,6 +71,8 @@ python3 tests/formats.py NUNI .nuni/Main FILE…      # how it lays out each fil
 ```
 
 `trees.py` and `formats.py` take any files of nuni, such as those in the repository `nuni` and in the packages. `tests/on_purpose.py` lists the few that differ, and why.
+
+`tests/cases` has a small program for each rule of the specification that is broken, and for each that is just kept, with everything that is said about it and where. `tests/CasesTest.nuni` checks them, and also that each kind of mistake has a case. A new case is written without its messages; `RECORD=1 nuni test tests/CasesTest.nuni` adds what is said now, and who does that reads all that has changed. `tests/recorded` has the trees and the layout of the files of the specification, and `tests/RecordedTest.nuni` records them in the same way. `tests/DamageTest.nuni` damages real files at random.
 
 `tests/programs` are programs, some of several modules, which have to print what is in the file `.txt` beside them, and to end as when the compiler in Rust makes them; they also run once with checks for memory that is used too late or never freed. `tests/mistakes` are programs with mistakes, where both have to
 find the same ones. If they differ and this one is right, the file says why.

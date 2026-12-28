@@ -1,6 +1,6 @@
 module Library exposing (main)
 
-{-| Builds the programs in `nuni/tests`, which use all of the library, and looks whether each prints what is in the file `.out` beside it.
+{-| Builds the programs in `nuni/tests`, which use all of the library, and looks whether each prints what is in the file `.out` beside it. Those in `tests/programs` have a file `.txt`, and are built without the checks, too.
 
     nuni run long/src/Library.nuni .nuni/Main [NAME…]
 
@@ -34,6 +34,20 @@ cases =
 onPurpose : Set String
 onPurpose =
     Set.fromList [ "eval_order" ]
+
+
+{-| Our own programs that say something on the standard error or stop: the first line of that, and how they end.
+-}
+endings : Dict String String
+endings =
+    Dict.fromList
+        [ ( "dead", "nuni: trap division-by-zero\nexit 11\n" )
+        , ( "endless", "nuni: trap stack\nexit 20\n" )
+        , ( "order", "adder: 1\n" )
+        , ( "outside", "nuni: trap out-of-range: place -1 of a list of 0\nexit 10\n" )
+        , ( "spoken", "first: 1\n" )
+        , ( "stops", "nuni: trap division-by-zero\nexit 11\n" )
+        ]
 
 
 needMore : Set String
@@ -78,7 +92,8 @@ main =
         compiler :: names ->
             do
                 here <- Process.run "realpath" [ compiler ] |> Task.mapError Process.errorToString
-                files <- Task.sequence (List.map casesIn [ "run", "core", "host" ]) |> Task.map List.concat
+                others <- Task.sequence (List.map (\part -> casesIn (Path.join part cases)) [ "run", "core", "host" ]) |> Task.map List.concat
+                own <- casesIn (Path.from "tests/programs")
                 let
                     isAsked file =
                         if List.isEmpty names then
@@ -88,13 +103,16 @@ main =
                             List.member (nameOf file) names
 
                     asked =
-                        List.filter isAsked files
+                        List.concat
+                            [ List.filter isAsked others |> List.map (\file -> judged ("checked/" ++ Path.name (Path.parent file)) (not (Set.member (nameOf file) unchecked)) file)
+                            , List.filter isAsked own |> List.concatMap (\file -> [ judged "own" False file, judged "own/checked" True file ])
+                            ]
 
                     directory =
                         Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-library-" ++ String.fromInt (Random.int 0 1000000000))
                 wrong <-
                     Task.finally (Process.run "rm" [ "-rf", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
-                        (Stream.fromList asked |> Stream.mapTask 4 (judged (String.trim here.stdout) directory) |> Stream.filterMap identity |> Stream.toList)
+                        (Stream.fromList asked |> Stream.mapTask 4 (\judge -> judge (String.trim here.stdout) directory) |> Stream.filterMap identity |> Stream.toList)
                 Task.forEach Console.print wrong
                 Console.print (String.fromInt (List.length asked - List.length wrong) ++ " of " ++ String.fromInt (List.length asked) ++ " right")
                 if List.isEmpty wrong then
@@ -114,46 +132,50 @@ nameOf file =
 
 {-| The programs in a directory that say what they print.
 -}
-casesIn : String -> Task String (List Path)
-casesIn part =
+casesIn : Path -> Task String (List Path)
+casesIn place =
     do
-        found <- File.list (Path.join part cases) |> Task.mapError File.errorToString
+        found <- File.list place |> Task.mapError File.errorToString
         let
             isExpected file =
-                Path.extension file == Just "nuni" && List.member (expectedOf file) found
+                (Path.extension file == Just "nuni" || Path.extension file == Nothing) && List.member (expectedOf file) found
         Task.succeed (List.filter isExpected found)
 
 
 expectedOf : Path -> Path
 expectedOf file =
-    Path.toString file |> String.replace ".nuni" ".out" |> Path.from
+    Path.join (nameOf file ++ (if isOwn file then ".txt" else ".out")) (Path.parent file)
+
+
+isOwn : Path -> Bool
+isOwn file =
+    Path.name (Path.parent file) == "programs"
 
 
 
 -- ONE PROGRAM
 
 
-{-| What is wrong with this one.
+{-| What is wrong with this one, if it is built with or without the checks. Each has a directory of its own in the one for all, as some have the same name.
 -}
-judged : String -> Path -> Path -> Task String (Maybe String)
-judged compiler directory file =
+judged : String -> Bool -> Path -> String -> Path -> Task String (Maybe String)
+judged place isChecked file compiler directory =
     let
         name =
             nameOf file
 
-        -- Two directories have programs of the same name.
         here =
-            Path.join (Path.name (Path.parent file) ++ "/" ++ name) directory
+            Path.join (place ++ "/" ++ name) directory
 
         out =
             Path.toString (Path.join name here)
 
         checks =
-            if Set.member name unchecked then
-                []
+            if isChecked then
+                [ "--checked" ]
 
             else
-                [ "--checked" ]
+                []
 
         arguments =
             if name == "Files" then
@@ -181,7 +203,7 @@ judged compiler directory file =
 
             else
                 Task.succeed (Dict.get name inputs |> Maybe.withDefault Bytes.empty)
-        expected <- File.readBytes (expectedOf file) |> Task.mapError File.errorToString
+        printed <- File.readBytes (expectedOf file) |> Task.mapError File.errorToString
         if built.exit /= Exited 0 then
             Task.succeed (Just ("-- " ++ name ++ " is not built: " ++ Bytes.toStringLossy (Bytes.append built.stdout built.stderr)))
 
@@ -195,7 +217,11 @@ judged compiler directory file =
                         Task.succeed (Just ("-- " ++ name ++ " does not end"))
 
                     Just result ->
-                        Task.succeed (difference name expected (saidBy name (Path.name (Path.parent file) == "host") result) result.stderr)
+                        if isOwn file then
+                            Task.succeed (difference name (Bytes.append printed (Dict.get name endings |> Maybe.withDefault "" |> Bytes.fromString)) (Bytes.append result.stdout (endOf result)) result.stderr)
+
+                        else
+                            Task.succeed (difference name printed (saidBy name (Path.name (Path.parent file) == "host") result) result.stderr)
 
 
 type alias Ended =
@@ -258,6 +284,28 @@ saidBy name isHost { exit, stdout, stderr } =
                     [ "killed by " ++ String.fromInt signal ]
     in
     Bytes.append stdout (told ++ ending |> List.map (\line -> line ++ "\n") |> String.concat |> Bytes.fromString)
+
+
+{-| The first line on the standard error, as those after it say where that was, which depends on the optimizations. And how it ended, if that was not well.
+-}
+endOf : Ended -> Bytes
+endOf { exit, stderr } =
+    let
+        first =
+            String.lines (Bytes.toStringLossy stderr) |> List.take 1 |> List.filter ((/=) "")
+
+        ending =
+            case exit of
+                Exited 0 ->
+                    []
+
+                Exited code ->
+                    [ "exit " ++ String.fromInt code ]
+
+                Killed signal ->
+                    [ "killed by " ++ String.fromInt signal ]
+    in
+    first ++ ending |> List.map (\line -> line ++ "\n") |> String.concat |> Bytes.fromString
 
 
 {-| Where the two begin to differ.
