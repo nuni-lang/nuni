@@ -160,16 +160,16 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 6 | One optimization after the other, each with its measurement | programs as fast as today |
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
-Steps 1 to 3 are done (2026-12-27). Of step 4, two of its five parts are there: projects, imports and the order of modules; and programs of several modules, with one table of types for all and an interface for each module. What comes next,
-in this order: classes (types that take types are there); aliases, records, tuples, lists and numbers; functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
+Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. What comes next,
+in this order: aliases, records, tuples, lists and numbers; functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
 
-For the classes it is decided:
+For the classes it was decided:
 
 - A scheme has a context, and what a use needs of a type is collected and solved where a definition becomes general. A use keeps only its types: instances are global, so `Term.Specialize` can find the instance from them.
 - What an instance defines is an ordinary definition with a name of its own, and the default of a method is the definition of the method's name.
-- `Meaning.Library`, a table by hand, is replaced by a short library in nuni, which is read as any module is. So `infix`, the names of the kernel and classes from another module are built once and for good, and the real library can take its place module by module.
+- `Meaning.Library` is a short library in nuni, which is read as any module is. So `infix`, the names of the kernel and classes from another module are built once and for good, and the real library can take its place module by module.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 160 are right, 250 use something it does not know yet, 8 differ on purpose and 4 are wrong, which need classes or the real library.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 211 are right, 200 use something it does not know yet, 11 differ on purpose and none is wrong.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
