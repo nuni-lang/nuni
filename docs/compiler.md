@@ -161,7 +161,7 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. What comes next,
-in this order: fractions (aliases, tuples, records, lists and `Char` are there); functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
+in this order (aliases, tuples, records, lists, `Char` and `Float` are there): functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
 
 For the classes it was decided:
 
@@ -185,7 +185,7 @@ For what comes next it is decided, after a review by Codex:
 - To do with the optimizations: a long list of constants becomes a line of C for each element. With 20,000 of them the C compiler takes 10 seconds, and the Rust compiler, which has them made before the program starts, 1 second in all.
 - The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 308 are right, 99 use something it does not know yet, 15 differ on purpose and none is wrong.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 321 are right, 86 use something it does not know yet, 15 differ on purpose and none is wrong.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
