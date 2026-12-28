@@ -288,7 +288,7 @@ type Given
     | AsResultOf Int
 
 
-{-| All uses in a term, before those that were found already. `whose` is the function that this is the result of.
+{-| All uses in a term, before those that were found already. `whose` is the function that this is the result of. `Term.Simplify` gave a name to all that is applied, so `applicationOf` finds each place where that happens.
 -}
 usesIn : Here -> Maybe Int -> Term -> List Use -> List Use
 usesIn here whose term found =
@@ -316,13 +316,6 @@ usesIn here whose term found =
 
         Join _ _ body rest ->
             usesIn here whose body found |> usesIn here whose rest
-
-        Apply (Call { number } _ arguments) _ values ->
-            if List.all (isStill here.late) values then
-                add number (Exactly (List.length values)) (arguments ++ values)
-
-            else
-                add number (Exactly 0) (arguments ++ values)
 
         Call { number } _ arguments ->
             add number (Maybe.map AsResultOf whose |> Maybe.withDefault (Exactly 0)) arguments
