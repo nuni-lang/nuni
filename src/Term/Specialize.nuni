@@ -19,7 +19,7 @@ What this relies on: names have their meaning and types fit, every `case` covers
 
 -}
 
-import Dict exposing (Dict)
+import Dict
 import Global exposing (Global)
 import Graph
 import Impossible exposing (impossible)
@@ -27,13 +27,13 @@ import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Type)
-import Primitive exposing (Primitive(..), Relation(..))
+import Primitive exposing (Primitive(..))
 import Problem exposing (Kind(..))
-import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
+import Term.Specialize.Runtime as Runtime exposing (asksOnly)
 import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, stop)
 
 
@@ -54,7 +54,8 @@ specialize declared start { unions, groups } =
         ( ( main, found ), { wrong } ) =
             State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, values = [], wrong = Nothing }
                 (do
-                    name <- demand inside { from = 0, to = 0 } start []
+                    { definition } <- meant inside (Top start) []
+                    name <- demand inside { from = 0, to = 0 } definition []
                     copies <- translateWaiting inside []
                     succeed ( name, copies )
                 )
@@ -64,12 +65,16 @@ specialize declared start { unions, groups } =
             Err reason
 
         Nothing ->
-            case List.filterMap (needsItself inside.program) (inOrder found) of
+            let
+                ordered =
+                    inOrder found
+            in
+            case List.filterMap (needsItself inside.program) ordered of
                 first :: _ ->
                     Err first
 
                 [] ->
-                    Ok { functions = List.filterMap functionOf found, values = List.concatMap Graph.members (inOrder found) |> List.filterMap valueOf, main = main }
+                    Ok { functions = List.filterMap functionOf found, values = List.concatMap Graph.members ordered |> List.filterMap valueOf, main = main }
 
 
 {-| A definition that was translated.
@@ -263,7 +268,8 @@ use inside whole name at =
     let
         readCopy =
             do
-                ( found, held ) <- copyFor inside whole name at
+                { definition, types } <- meant inside name at
+                ( found, held ) <- copyFor inside whole definition types
                 succeed (Term.Read found held)
     in
     case name of
@@ -314,14 +320,14 @@ call inside whole name at given arguments =
     let
         callCopy =
             do
-                types <- each (concrete inside) at
-                case chosen inside name types |> Maybe.andThen (Tuple.first >> isRuntime inside) of
+                { definition, types } <- meant inside name at
+                case asksOnly definition of
                     Just kernel ->
                         runtime inside whole kernel given arguments
 
                     Nothing ->
                         do
-                            ( found, held ) <- copyFor inside whole name at
+                            ( found, held ) <- copyFor inside whole definition types
                             succeed (Term.Call found held given)
     in
     case name of
@@ -347,167 +353,52 @@ call inside whole name at given arguments =
             impossible "`Meaning.Limits` refuses functions within a definition"
 
 
-{-| What the runtime does, if the definition does nothing but ask for it. So `1 + 2` is an addition, and not a call of `add` for `Int`, which then adds.
-
-    add a b = Nuni.Kernel.Basics.add a b
-
--}
-isRuntime : Inside -> Global -> Maybe String
-isRuntime inside global =
-    let
-        numberOf (Expression _ form) =
-            case form of
-                Use { name } ->
-                    case name of
-                        Here { number } ->
-                            Just number
-
-                        _ ->
-                            Nothing
-
-                _ ->
-                    Nothing
-
-        parameterOf (Pattern _ form) =
-            case form of
-                Bind { number } ->
-                    Just number
-
-                _ ->
-                    Nothing
-    in
-    case Dict.get global inside.program.definitions of
-        Just { parameters, body } ->
-            case body of
-                Expression _ (Call (Expression _ (Use { name })) arguments) ->
-                    case name of
-                        Kernel kernel ->
-                            if List.all ((/=) Nothing) (List.map parameterOf parameters) && List.map parameterOf parameters == List.map numberOf arguments then
-                                Just kernel
-
-                            else
-                                Nothing
-
-                        _ ->
-                            Nothing
-
-                _ ->
-                    Nothing
-
-        Nothing ->
-            Nothing
-
-
-{-| What the runtime does under this name for the type of the first argument.
-
-It compares only whole numbers and texts. For other types, `/=`, `<` and the like ask what the instance says.
-
--}
 runtime : Inside -> Expression Node Used (Scheme Type) -> String -> List Term -> List (Expression Node Used (Scheme Type)) -> State Making Term
 runtime inside ((Expression { span } _) as whole) kernel given arguments =
-    let
-        does primitive =
-            succeed (Term.Primitive primitive given)
-
-        -- The result of a method, compared with this number.
-        asked type_ class method relation number =
-            do
-                ( found, held ) <- copyFor inside whole (OfClass class method) [ type_ ]
-                succeed (Term.Primitive (CompareInt relation) [ Term.Call found held given, Term.Whole number ])
-    in
     do
-        types <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
-        case ( kernel, given, List.head types |> Maybe.map (\type_ -> ( type_, Type.applied type_ |> Maybe.map Tuple.first )) ) of
-            ( "Basics.tag", [ value ], _ ) ->
+        ofArguments <- each (\(Expression { type_ } _) -> concrete inside type_) arguments
+        case ( Runtime.answer kernel (List.head ofArguments |> Maybe.andThen Type.applied |> Maybe.map Tuple.first), given ) of
+            ( Runtime.Does primitive, _ ) ->
+                succeed (Term.Primitive primitive given)
+
+            ( Runtime.Unchanged, value :: _ ) ->
                 succeed value
 
-            ( _, _, Just ( type_, name ) ) ->
-                case ( Dict.get kernel relations, name == Just Global.int, name == Just Global.string ) of
-                    ( Just { relation }, True, _ ) ->
-                        does (CompareInt relation)
-
-                    ( Just { relation }, _, True ) ->
-                        does (CompareText relation)
-
-                    ( Just { otherwise }, _, _ ) ->
-                        case otherwise of
-                            Just { class, method, is, number } ->
-                                asked type_ class method is number
-
-                            Nothing ->
-                                later inside span kernel
-
-                    ( Nothing, isInt, _ ) ->
-                        case Dict.get kernel primitives of
-                            Just primitive ->
-                                if isInt || primitive == Append then
-                                    does primitive
-
-                                else
-                                    later inside span kernel
-
-                            Nothing ->
-                                later inside span kernel
+            ( Runtime.Asks { class, method, is, number }, _ ) ->
+                do
+                    { definition, types } <- meant inside (OfClass class method) (List.take 1 ofArguments)
+                    ( found, _ ) <- copyFor inside whole definition types
+                    succeed (Term.Primitive (CompareInt is) [ Term.Call found Integer given, Term.Whole number ])
 
             _ ->
-                later inside span kernel
+                do
+                    -- Only a program that needs it is refused, and not one whose library has it.
+                    stop (placeOf inside span) NotYet ("This needs `Nuni.Kernel." ++ kernel ++ "` for a type for which I do not know it yet")
+                    succeed (Term.Whole 0)
 
 
-{-| The comparisons, and what they are for a type of the program: `a /= b` if `eq a b` is 0, which is `False`, and `a < b` if `compare a b` is 0, which is `LT`.
+{-| The definition that a name is at these types, and the types for its variables.
 -}
-relations : Dict String { relation : Relation, otherwise : Maybe { class : Global, method : String, is : Relation, number : Int } }
-relations =
-    let
-        byOrder relation is number =
-            { relation = relation, otherwise = Just { class = Global.ord, method = "compare", is = is, number = number } }
-    in
-    Dict.fromList
-        [ ( "Basics.eq", { relation = Equal, otherwise = Nothing } )
-        , ( "Basics.neq", { relation = Unequal, otherwise = Just { class = Global.eq, method = "eq", is = Equal, number = 0 } } )
-        , ( "Basics.lt", byOrder Less Equal 0 )
-        , ( "Basics.le", byOrder AtMost Unequal 2 )
-        , ( "Basics.gt", byOrder Greater Equal 2 )
-        , ( "Basics.ge", byOrder AtLeast Unequal 0 )
-        ]
-
-
-primitives : Dict String Primitive
-primitives =
-    Dict.fromList
-        [ ( "Basics.add", Add )
-        , ( "Basics.sub", Subtract )
-        , ( "Basics.mul", Multiply )
-        , ( "Basics.idiv", Quotient )
-        , ( "Basics.negate", Negate )
-        , ( "String.fromInt", TextOfInt )
-        , ( "String.append", Append )
-        ]
-
-
-{-| Only a program that needs it is refused, and not one whose library has it.
--}
-later : Inside -> Span -> String -> State Making Term
-later inside span kernel =
-    do
-        stop (placeOf inside span) NotYet ("This needs `Nuni.Kernel." ++ kernel ++ "` for a type for which I do not know it yet")
-        succeed (Term.Whole 0)
-
-
-{-| The copy of what this name is at these types, and how the result of the expression is held.
--}
-copyFor : Inside -> Expression Node Used (Scheme Type) -> Name -> List Type -> State Making ( Term.Name, Layout )
-copyFor inside ((Expression { span } _) as whole) name at =
+meant : Inside -> Name -> List Type -> State Making { definition : Definition Global Node Used (Scheme Type), types : List Type }
+meant inside name at =
     do
         types <- each (concrete inside) at
         case chosen inside name types of
-            Just ( global, own ) ->
-                do
-                    found <- demand inside span global own
-                    held <- layoutOf inside whole
-                    succeed ( found, held )
+            Just found ->
+                succeed found
 
             Nothing ->
                 impossible "`Meaning.Infer` has seen that there is an instance"
+
+
+{-| The copy of a definition at these types, and how the result of the expression is held.
+-}
+copyFor : Inside -> Expression Node Used (Scheme Type) -> Definition Global Node Used (Scheme Type) -> List Type -> State Making ( Term.Name, Layout )
+copyFor inside ((Expression { span } _) as whole) definition types =
+    do
+        found <- demand inside span definition types
+        held <- layoutOf inside whole
+        succeed ( found, held )
 
 
 {-| The definitions of a `let` one after the other, and then its body.

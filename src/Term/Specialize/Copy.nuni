@@ -88,9 +88,12 @@ If a definition uses itself at a larger type each time, as with `size (Pair a a)
 list is translated first, which follows one line to its end and does not begin many.
 
 -}
-demand : Inside -> Span -> Global -> List Type -> State Making Term.Name
-demand inside span global at =
+demand : Inside -> Span -> Definition Global Node Used (Scheme Type) -> List Type -> State Making Term.Name
+demand inside span definition at =
     let
+        global =
+            definition.name
+
         key =
             ( global, List.map Type.number at )
 
@@ -114,11 +117,11 @@ demand inside span global at =
         let
             place =
                 placeOf inside span
-        case ( Dict.get key names, Dict.get global inside.program.definitions ) of
-            ( Just name, _ ) ->
+        case Dict.get key names of
+            Just name ->
                 succeed name
 
-            ( Nothing, Just definition ) ->
+            Nothing ->
                 let
                     name =
                         { number = Dict.size names, copyOf = global }
@@ -138,10 +141,9 @@ demand inside span global at =
                         succeed ()
                     succeed name
 
-            ( Nothing, Nothing ) ->
-                impossible "each name of a module is defined"
 
-
+{-| Where a person can do something about this use: here, or where the program asked for the part of the library that we are in.
+-}
 placeOf : Inside -> Span -> Place
 placeOf inside span =
     if inside.home.package == Project.core then
@@ -158,6 +160,8 @@ stop { home, span } kind message =
     change (\making -> { making | wrong = Just { home = home, problem = { kind = kind, span = span, message = message } } })
 
 
+{-| How often the same definition may be met again with deeper types than before.
+-}
 often : Int
 often =
     32
@@ -165,22 +169,26 @@ often =
 
 {-| Which definition a name of the program is, and the types for its variables. For a method that is what the instance for its first type says, or else what the class says.
 -}
-chosen : Inside -> Name -> List Type -> Maybe ( Global, List Type )
+chosen : Inside -> Name -> List Type -> Maybe { definition : Definition Global Node Used (Scheme Type), types : List Type }
 chosen { program } name at =
+    let
+        definitionOf global types =
+            Dict.get global program.definitions |> Maybe.map (\definition -> { definition = definition, types = types })
+    in
     case ( name, at ) of
         ( Top global, _ ) ->
-            Just ( global, at )
+            definitionOf global at
 
         ( OfClass class method, first :: others ) ->
             Type.applied first
                 |> Maybe.andThen (\( type_, arguments ) -> Dict.get ( class, type_ ) program.instances |> Maybe.map (Tuple.pair arguments))
-                |> Maybe.map
+                |> Maybe.andThen
                     (\( arguments, instance ) ->
                         if List.member method instance.methods then
-                            ( Class.implementation instance method, arguments ++ others )
+                            definitionOf (Class.implementation instance method) (arguments ++ others)
 
                         else
-                            ( Class.valueOf class method, at )
+                            definitionOf (Class.valueOf class method) at
                     )
 
         _ ->
@@ -224,7 +232,12 @@ concrete inside type_ =
                             found <-
                                 case Type.shape part of
                                     Type.Variable n ->
-                                        succeed (Dict.get n inside.types |> Maybe.withDefault part)
+                                        case Dict.get n inside.types of
+                                            Just is ->
+                                                succeed is
+
+                                            Nothing ->
+                                                impossible "a copy has a type for each variable"
 
                                     shape ->
                                         do

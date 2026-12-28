@@ -1,4 +1,4 @@
-module Meaning.Infer.Needs exposing (Given, given, Left, look, tellLeft, waitingFor, headOf, shortened)
+module Meaning.Infer.Needs exposing (Given, given, Left, look, needing, decide)
 
 {-| Looks for the instances that a definition needs.
 
@@ -11,7 +11,7 @@ module Meaning.Infer.Needs exposing (Given, given, Left, look, tellLeft, waiting
 
 Which instance it is does not matter here, but only that there is one. There is never a second one, so `Term.Specialize` can find it again when all types are known. (Philip Wadler and Stephen Blott, _How to make ad-hoc polymorphism less ad hoc_, 1989, and Mark P. Jones, _Typing Haskell in Haskell_, 1999.)
 
-@docs Given, given, Left, look, tellLeft, waitingFor, headOf, shortened
+@docs Given, given, Left, look, needing, decide
 
 -}
 
@@ -21,10 +21,11 @@ import Impossible exposing (impossible)
 import Meaning exposing (Predicate, variablesOf)
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
-import Meaning.Unknown exposing (Learning, Need, Type(..), describe, known, opened, tell)
+import Meaning.Unify exposing (unify)
+import Meaning.Unknown as Unknown exposing (Learning, Need, Type(..), describe, known, last, levelOf, opened, tell)
 import Problem exposing (Kind(..))
 import Set exposing (Set)
-import State exposing (each, get, succeed)
+import State exposing (change, each, get, succeed)
 
 
 {-| What a definition can rely on, as its signature says so: the classes and the numbers of the variables.
@@ -70,9 +71,55 @@ type Left
 
 
 {-| Follows a need through the instances, until nothing is left of it or nobody can go on.
+
+A type can have the same part in many places, and thirty steps can lead to a billion of them. So each part is asked about once.
+
 -}
 look : Given -> Need -> Learning (List Left)
 look relied need =
+    follow relied need ( Set.empty, [] ) |> State.map (Tuple.second >> List.reverse)
+
+
+{-| Which class was asked of which part.
+-}
+type alias Asked =
+    ( Global, Part )
+
+
+type Part
+    = OfType Int
+    | OfUnknown Int
+    deriving (Ord)
+
+
+follow : Given -> Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+follow relied need ( asked, found ) =
+    do
+        end <- last need.type_
+        let
+            part =
+                case end of
+                    Unknown i ->
+                        Just ( need.class, OfUnknown i )
+
+                    Settled type_ ->
+                        Just ( need.class, OfType (Type.number type_) )
+
+                    Shaped _ ->
+                        Nothing
+        if Maybe.map (\one -> Set.member one asked) part |> Maybe.withDefault False then
+            succeed ( asked, found )
+
+        else
+            step relied need ( Maybe.map (\one -> Set.insert one asked) part |> Maybe.withDefault asked, found )
+
+
+step : Given -> Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+step relied need ( asked, found ) =
+    let
+        and left =
+            succeed ( asked, left :: found )
+    in
     do
         spine <- applied need.type_ []
         { declared } <- get
@@ -80,16 +127,14 @@ look relied need =
             ( Unknown _, _ ) ->
                 do
                     type_ <- known need.type_
-                    succeed [ Waiting { need | type_ = type_ } ]
+                    and (Waiting { need | type_ = type_ })
 
             ( Shaped (Type.Variable n), [] ) ->
-                succeed
-                    (if Set.member ( need.class, n ) relied then
-                        []
+                if Set.member ( need.class, n ) relied then
+                    succeed ( asked, found )
 
-                     else
-                        [ Unsaid need ]
-                    )
+                else
+                    and (Unsaid need)
 
             ( Shaped (Type.Constructor name), arguments ) ->
                 case Dict.get ( need.class, name ) declared.instances of
@@ -97,20 +142,34 @@ look relied need =
                         let
                             images =
                                 Dict.fromList (List.map2 Tuple.pair (variablesOf head) arguments)
-
-                            next constraint =
-                                Dict.get constraint.variable images |> Maybe.map (\type_ -> look relied { need | class = constraint.class, type_ = type_ }) |> Maybe.withDefault (succeed [])
                         in
-                        each next context |> State.map List.concat
+                        case Maybe.sequence (List.map (\constraint -> Dict.get constraint.variable images |> Maybe.map (\type_ -> { need | class = constraint.class, type_ = type_ })) context) of
+                            Just parts ->
+                                followAll relied parts ( asked, found )
+
+                            Nothing ->
+                                and (Without need)
 
                     Nothing ->
-                        succeed [ Without need ]
+                        and (Without need)
 
             ( Shaped Type.Mistaken, _ ) ->
-                succeed []
+                succeed ( asked, found )
 
             _ ->
-                succeed [ Without need ]
+                and (Without need)
+
+
+followAll : Given -> List Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+followAll relied parts before =
+    case parts of
+        [] ->
+            succeed before
+
+        first :: others ->
+            do
+                after <- follow relied first before
+                followAll relied others after
 
 
 {-| A type and what it is applied to: `Result String Int` is `Result` with `String` and `Int`.
@@ -204,3 +263,116 @@ shortened needs =
                 else
                     ( Set.insert key seen, need :: kept )
         succeed (List.foldl keep ( fromOthers, [] ) (List.map2 Tuple.pair needs all) |> Tuple.second |> List.reverse)
+
+
+
+-- WHERE A DEFINITION BECOMES GENERAL
+
+
+{-| Does these steps, and gives back what they need and nobody can say yet. What is known not to be there is told.
+-}
+needing : Given -> Learning a -> Learning ( a, List Need )
+needing relied steps =
+    do
+        { needs } <- get
+        change (\learned -> { learned | needs = [] })
+        a <- steps
+        found <- get
+        change (\learned -> { learned | needs = needs })
+        left <- each (look relied) (List.reverse found.needs) |> State.map List.concat
+        _ <- each tellLeft left
+        succeed ( a, List.filterMap waitingFor left )
+
+
+{-| What becomes of the needs of a definition when all is known of it. The unknowns are those in its type.
+
+  - If one speaks of an unknown from outside, it is for the definition around it to look again.
+  - If it speaks of one in the type, it becomes part of the context.
+  - And if of none of these, nothing will ever say which instance is meant. That is told once for each unknown. Only a number is then an `Int`.
+
+-}
+decide : Int -> List Int -> List Need -> Learning (List Need)
+decide level open all =
+    let
+        go told rest context =
+            case rest of
+                [] ->
+                    shortened (List.reverse context)
+
+                need :: others ->
+                    do
+                        ( head, isApplied ) <- headOf need.type_
+                        deep <- levelOf head
+                        if deep <= level then
+                            do
+                                Unknown.need need
+                                go told others context
+
+                        else if isApplied then
+                            do
+                                shown <- describe need.type_
+                                tell NoInstance need.span ("This needs an instance of `" ++ need.class.name ++ "` for `" ++ shown ++ "`, and nothing says what type that is. A type annotation can")
+                                go (Set.insert head told) others context
+
+                        else if List.member head open then
+                            go told others (need :: context)
+
+                        else if Set.member head told then
+                            go told others context
+
+                        else
+                            do
+                                tell AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here. A type annotation can")
+                                go (Set.insert head told) others context
+    in
+    do
+        waiting <- withDefaults level open all
+        go Set.empty waiting []
+
+
+{-| In `show 1` nothing says what type of number 1 is. Where a need waits for such an unknown, this gives it a type if one will do. What is still needed after that comes back.
+-}
+withDefaults : Int -> List Int -> List Need -> Learning (List Need)
+withDefaults level open waiting =
+    do
+        { declared } <- get
+        about <-
+            each
+                (\need ->
+                    do
+                        ( head, isApplied ) <- headOf need.type_
+                        deep <- levelOf head
+                        succeed ( head, { need = need, isFree = not isApplied && deep > level && not (List.member head open) } )
+                )
+                waiting
+        let
+            together =
+                List.foldl (\( head, one ) -> Dict.update head (Maybe.withDefault [] >> (::) one >> Just)) Dict.empty about
+
+            chosen =
+                Dict.values together
+                    |> List.filter (List.all .isFree)
+                    |> List.filterMap (\several -> default declared (List.map (.need >> .class) several) |> Maybe.map (\type_ -> List.map (\{ need } -> ( need.type_, type_ )) several))
+                    |> List.concat
+        if List.isEmpty chosen then
+            succeed waiting
+
+        else
+            do
+                _ <- each (\( type_, is ) -> unify (Unknown.applied is []) type_) chosen
+                each (look Set.empty) waiting |> State.map (List.concat >> List.filterMap waitingFor)
+
+
+{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and the specification says `()`, which we do not know yet.
+-}
+default : Declared -> List Global -> Maybe Global
+default declared classes =
+    let
+        isNumber_ =
+            List.member Global.num classes && List.all (\class -> Dict.member ( class, Global.int ) declared.instances) classes
+    in
+    if isNumber_ || List.all (\class -> List.member class [ Global.eq, Global.ord ]) classes then
+        Just Global.int
+
+    else
+        Nothing

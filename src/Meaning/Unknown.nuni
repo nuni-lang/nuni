@@ -198,8 +198,8 @@ last type_ =
             do
                 next <- behind i
                 case next of
-                    Unknown _ ->
-                        last next
+                    Just ((Unknown _) as other) ->
+                        last other
 
                     _ ->
                         succeed type_
@@ -210,23 +210,23 @@ last type_ =
 
 {-| What an unknown was found to be, one step further. There is nothing behind an open one.
 -}
-behind : Int -> Learning Type
+behind : Int -> Learning (Maybe Type)
 behind i =
     do
         cell <- cellOf i
         case cell of
             Is other ->
-                succeed other
+                succeed (Just other)
 
             Open _ ->
-                succeed (Shaped Mistaken)
+                succeed Nothing
 
 
 {-| A settled type with its outside to see.
 -}
 opened : Type.Type -> Shape Type
 opened type_ =
-    State.run () (Type.eachPart (Settled >> succeed) (Type.shape type_)) |> Tuple.first
+    Type.mapParts Settled (Type.shape type_)
 
 
 set : Int -> Cell -> Learning ()
@@ -346,7 +346,7 @@ within types =
 
 {-| The type that was found, once all is known that will be.
 
-An unknown that is still open can be any type, as nothing depends on it: in `Nothing == Nothing`, nobody asks of what. It becomes `Unasked`.
+An unknown that is still open can be any type, as nothing depends on it: a program that looks whether `Nothing` is `Nothing` never asks of what. It becomes `Unasked`.
 
 -}
 settle : Type -> Learning Type.Type

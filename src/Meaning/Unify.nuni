@@ -108,22 +108,39 @@ unifyShapes left right =
             succeed Differs
 
 
-{-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`).
+{-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`). It is the same for each argument of `f a b`.
 -}
 canBeApplied : Type -> Type -> Learning Bool
 canBeApplied left right =
-    case ( left, right ) of
-        ( Unknown _, Unknown _ ) ->
-            succeed True
+    do
+        isLeftOpen <- startsOpen left
+        isRightOpen <- startsOpen right
+        case ( isLeftOpen, isRightOpen ) of
+            ( True, False ) ->
+                takesValues 0 right
 
-        ( Unknown _, _ ) ->
-            takesValues 0 right
+            ( False, True ) ->
+                takesValues 0 left
 
-        ( _, Unknown _ ) ->
-            takesValues 0 left
+            _ ->
+                succeed True
 
-        _ ->
-            succeed True
+
+{-| Whether nobody knows yet what the arguments of this type are for: it is an unknown, or one with other arguments.
+-}
+startsOpen : Type -> Learning Bool
+startsOpen type_ =
+    do
+        outside <- known type_
+        case outside of
+            Unknown _ ->
+                succeed True
+
+            Shaped (Apply function _) ->
+                startsOpen function
+
+            _ ->
+                succeed False
 
 
 {-| Whether the next argument of this type is a type of values, if it has this many more already.
@@ -257,7 +274,7 @@ poison type_ =
             do
                 next <- behind i
                 bind i (Shaped Mistaken)
-                poison next
+                Maybe.map poison next |> Maybe.withDefault (succeed ())
 
         _ ->
             succeed ()

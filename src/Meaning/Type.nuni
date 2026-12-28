@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, eachPart, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, Types, none, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -22,7 +22,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # The parts of a shape
 
-@docs parts, eachPart
+@docs parts, mapParts, eachPart
 
 
 # Making types
@@ -52,7 +52,7 @@ type Type
 A type is applied to one other at a time: `Result String Int` is `Result String`, applied to `Int`. So a variable can stand for the first part of it, as `f` does in `f Int`, and nothing has to be said about that anywhere (Mark P. Jones, _A system of constructor classes_, 1993). A function is
 no such type, and a `Function` takes one parameter after the other.
 
-The number of a `Variable` is unique within a definition of the module. `Unasked` is what nobody ever asked for: in `Nothing == Nothing` it is a `Maybe` of what? Any type would do. `Mistaken` is where a mistake is that was told.
+The number of a `Variable` is unique within a definition of the module. `Unasked` is what nobody ever asked for: if a program only looks whether `Nothing` is `Nothing`, it is a `Maybe` of what? Any type would do. `Mistaken` is where a mistake is that was told.
 
 -}
 type Shape part
@@ -125,8 +125,24 @@ parts outside =
         Function from to ->
             [ from, to ]
 
-        _ ->
+        Constructor _ ->
             []
+
+        Variable _ ->
+            []
+
+        Unasked ->
+            []
+
+        Mistaken ->
+            []
+
+
+{-| The shape with other parts.
+-}
+mapParts : (a -> b) -> Shape a -> Shape b
+mapParts change outside =
+    State.run () (eachPart (change >> succeed) outside) |> Tuple.first
 
 
 {-| Does a step for each part, from left to right, and puts the results in their places.
@@ -184,7 +200,7 @@ make outside =
         (\(Types known) ->
             let
                 key =
-                    State.run () (eachPart (number >> succeed) outside) |> Tuple.first
+                    mapParts number outside
             in
             case Dict.get key known of
                 Just type_ ->
@@ -218,7 +234,7 @@ closes outside =
 
 {-| As a person writes it. The variables are `a`, `b` and so on, and after `z` comes `a1`.
 
-What is more than five types deep is only `…`. Nobody reads that, and it could have a billion parts.
+What is in more than five parentheses is only `…`. Nobody reads that, and it could have a billion parts.
 
 -}
 toString : Type -> String

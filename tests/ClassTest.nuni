@@ -95,6 +95,11 @@ types =
         , test "parentheses around a variable say nothing" <| wrong [] "class D a where\n  d : a -> String\ninstance D (L (a)) where\n  d _ = \"\""
         , test "a variable takes types of values only" <| wrong [ ( 4011, "a Int" ) ] "class D f where\n  d : f a -> a Int -> String"
         , test "what a class says changes no type" <| wrong [ ( 4011, "f Int" ) ] "type P a = P\nclass D f where\n  d : P f -> f Int -> String\ng : P Int -> P Int\ng x = x"
+        , test "every argument of a variable is a type of values" <| wrong [ ( 4001, "V T (Just T)" ) ] "type V a h = V a (h T)\ng : Eq b => f a b -> Int\ng _ = 1\nf = g (V T (Just T))"
+        , test "of a group, only who needs it" <|
+            typesAre [ "f : Show a => a -> String" ] "f x = if True then show x else h (show x)\ng x = h x\nh : String -> String\nh s = if True then f T else g s"
+        , test "a type with a billion parts is asked about once" <|
+            wrong [] ("type P a b = P a b\nx0 = T\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)) ++ "f = x30 == x30")
         , test "names of an instance and a method can be the same" <|
             wrong [] "class Two f where\n  two : f a -> b -> a -> b\ntype P b a = P b a\ninstance Two (P b) where\n  two (P _ _) x _ = x"
         , test "a value in a `let` has one instance" <|

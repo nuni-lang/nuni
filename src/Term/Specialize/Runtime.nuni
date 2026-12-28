@@ -1,0 +1,143 @@
+module Term.Specialize.Runtime exposing (Answer(..), answer, asksOnly)
+
+{-| What the runtime does for a program, by the names that only the library uses: `Nuni.Kernel.Basics.add` is an addition.
+
+Such a name has no type of its own, and what it does can depend on what it is used for. `Basics.lt` compares two whole numbers or two texts by itself, and for any other type it has to ask what the instance of `Ord` says. So the library has one name for all of them, and which it is gets decided here, once all types are known.
+
+@docs Answer, answer, asksOnly
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning exposing (..)
+import Primitive exposing (Primitive(..), Relation(..))
+
+
+{-| What a name of the runtime is for some type:
+
+  - something it `Does`,
+  - the first argument `Unchanged`,
+  - the result of a method that it `Asks`, compared with a number: `a /= b` if `eq a b` is 0, which is `False`, and `a < b` if `compare a b` is 0, which is `LT`,
+  - or what this compiler has `NoAnswer` to yet.
+
+-}
+type Answer
+    = Does Primitive
+    | Unchanged
+    | Asks { class : Global, method : String, is : Relation, number : Int }
+    | NoAnswer
+
+
+{-| The answer for this name, if its first argument has a type of this name.
+-}
+answer : String -> Maybe Global -> Answer
+answer name type_ =
+    case ( Dict.get name relations, Dict.get name primitives ) of
+        ( Just { relation, otherwise }, _ ) ->
+            if type_ == Just Global.int then
+                Does (CompareInt relation)
+
+            else if type_ == Just Global.string then
+                Does (CompareText relation)
+
+            else
+                otherwise
+
+        ( Nothing, Just { does, for } ) ->
+            if type_ == Just for then
+                Does does
+
+            else
+                NoAnswer
+
+        ( Nothing, Nothing ) ->
+            if name == "Basics.tag" then
+                Unchanged
+
+            else
+                NoAnswer
+
+
+relations : Dict String { relation : Relation, otherwise : Answer }
+relations =
+    let
+        byOrder relation is number =
+            { relation = relation, otherwise = Asks { class = Global.ord, method = "compare", is = is, number = number } }
+    in
+    Dict.fromList
+        [ ( "Basics.eq", { relation = Equal, otherwise = NoAnswer } )
+        , ( "Basics.neq", { relation = Unequal, otherwise = Asks { class = Global.eq, method = "eq", is = Equal, number = 0 } } )
+        , ( "Basics.lt", byOrder Less Equal 0 )
+        , ( "Basics.le", byOrder AtMost Unequal 2 )
+        , ( "Basics.gt", byOrder Greater Equal 2 )
+        , ( "Basics.ge", byOrder AtLeast Unequal 0 )
+        ]
+
+
+primitives : Dict String { does : Primitive, for : Global }
+primitives =
+    let
+        forInt name primitive =
+            ( name, { does = primitive, for = Global.int } )
+    in
+    Dict.fromList
+        [ forInt "Basics.add" Add
+        , forInt "Basics.sub" Subtract
+        , forInt "Basics.mul" Multiply
+        , forInt "Basics.idiv" Quotient
+        , forInt "Basics.negate" Negate
+        , forInt "String.fromInt" TextOfInt
+        , ( "String.append", { does = Append, for = Global.string } )
+        ]
+
+
+{-| The name of the runtime that a definition is another name for, as here `add` is:
+
+    add a b = Nuni.Kernel.Basics.add a b
+
+Who calls it can ask the runtime at once. So `1 + 2` is an addition, and not a call of a function that adds.
+
+-}
+asksOnly : Definition name note Used about -> Maybe String
+asksOnly { parameters, body } =
+    case body of
+        Expression _ (Call (Expression _ (Use { name })) arguments) ->
+            case ( name, Maybe.sequence (List.map parameterOf parameters), Maybe.sequence (List.map numberOf arguments) ) of
+                ( Kernel kernel, Just taken, Just given ) ->
+                    if taken == given then
+                        Just kernel
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+parameterOf : Pattern note -> Maybe Int
+parameterOf (Pattern _ form) =
+    case form of
+        Bind { number } ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+numberOf : Expression note Used about -> Maybe Int
+numberOf (Expression _ form) =
+    case form of
+        Use used ->
+            case used.name of
+                Here { number } ->
+                    Just number
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
