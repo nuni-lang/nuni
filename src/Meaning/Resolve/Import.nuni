@@ -190,6 +190,13 @@ near own (Names known) qualifier name =
         elsewhere other =
             List.filter (\( before, one ) -> before /= "" && one == other) all |> List.map (\( before, one ) -> before ++ "." ++ one)
 
+        -- With `import File as F`, `File.read` is `F.read`.
+        called module_ =
+            Dict.toList known
+                |> List.filter (\( ( before, one ), { found } ) -> before /= "" && one == name && List.any (\{ home } -> home.name == module_) found)
+                |> List.map (\( ( before, one ), _ ) -> before ++ "." ++ one)
+                |> List.sort
+
         places =
             case qualifier of
                 Nothing ->
@@ -199,7 +206,8 @@ near own (Names known) qualifier name =
                     ]
 
                 Just before ->
-                    [ \_ -> similar name (with before) |> List.map (\other -> before ++ "." ++ other)
+                    [ \_ -> called before
+                    , \_ -> similar name (with before) |> List.map (\other -> before ++ "." ++ other)
 
                     -- The name of the module may be the slip.
                     , \_ -> similar before (List.map Tuple.first all) |> List.filter (\other -> List.member name (with other)) |> List.map (\other -> other ++ "." ++ name)

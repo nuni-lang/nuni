@@ -70,7 +70,7 @@ grammar =
             , ( "infix infix 3 (+) = add\nf = 1", "1:7" )
             , ( "infix left 0x5 (+) = add\nf = 1", "1:12" )
             , ( "infix left 10 (+) = add\nf = 1", "1:12" )
-            , ( "f : { where | x : Int }\nf = 1", "1:13" )
+            , ( "f : { where | x : Int }\nf = 1", "1:7" )
             , ( "f = a => b", "1:7" )
             , ( "g = (=>)", "1:6" )
             , ( "import A exposing ((=>))\nf = 1", "1:21" )

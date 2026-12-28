@@ -248,15 +248,22 @@ remove places directory arguments =
                 known here name
                 text <- Edit.without name here.text |> Task.fromResult
                 found <- write places here text
+                let
+                    others =
+                        List.map .manifest found |> List.filter (.dependencies >> List.any (\one -> one.name == name)) |> List.map .name
                 Task.succeed
                     ("Removed "
                         ++ name
                         ++
-                            (if List.any (\{ manifest } -> manifest.name == name) found then
-                                ", and another package still needs it"
+                            (case others of
+                                [] ->
+                                    ""
 
-                             else
-                                ""
+                                [ one ] ->
+                                    ", and " ++ one ++ " still needs it"
+
+                                _ ->
+                                    ", and these still need it: " ++ String.join ", " others
                             )
                         ++ ".\n"
                     )

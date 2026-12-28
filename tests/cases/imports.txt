@@ -533,3 +533,13 @@ x = 1
 module Main exposing (..)
 import Shape
 y = Shape.x + 1
+
+# imports.resolve: the module's own name, though it has another here
+@ A
+module A exposing (x)
+x = 1
+@ Main
+module Main exposing (..)
+import A as B
+y = A.x + 1
+=> Main 3001 3:5-3:8 I cannot find a value `A.x`: Hint: Did you mean `B.x`?

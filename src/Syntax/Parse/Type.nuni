@@ -234,7 +234,7 @@ record =
     in
     do
         take
-        ( base, fields ) <- recordFields isVariable field
+        ( base, fields ) <- recordFields isVariable "expected a type variable before this `|`, such as `r`, as the fields of another type have to be written out" field
         succeed (RecordType base fields)
 
 

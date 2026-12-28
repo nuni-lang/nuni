@@ -267,7 +267,7 @@ inParentheses expression =
 record : Reader Expression -> Reader Form
 record expression =
     do
-        found <- recordFields isLower (field expression)
+        found <- recordFields isLower "expected the name of a record before this `|`, which begins with a small letter" (field expression)
         succeed
             (case found of
                 ( Just name, fields ) ->

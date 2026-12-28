@@ -636,7 +636,7 @@ f = 1
 # grammar.type: an extension of a type
 f : { R | x : Int }
 f = 1
-=> 1001 1:7-1:8 Expected the name of a field
+=> 1001 1:7-1:8 Expected a type variable before this `|`, such as `r`, as the fields of another type have to be written out
 
 # grammar.type: a list with brackets
 f : [Int]
@@ -765,7 +765,7 @@ f r = { r | }
 
 # grammar.expr: a change of something in a module
 f = { List.x | a = 1 }
-=> 1001 1:7-1:13 Expected the name of a field
+=> 1001 1:7-1:13 Expected the name of a record before this `|`, which begins with a small letter
 
 # grammar.expr: parentheses without an end
 f = (1 + 2
@@ -1291,3 +1291,14 @@ f = { List.a = 1 }
 # grammar.expr.access: a space between
 f r = r .
 => 1001 1:9-1:10 Expected an expression
+
+# grammar.type.record: the fields of an alias are not added to
+type alias Point = { x : Int }
+type alias Named = { Point | name : String }
+f : Named -> Int
+f p = 1
+=> 1001 2:22-2:27 Expected a type variable before this `|`, such as `r`, as the fields of another type have to be written out
+
+# grammar.expression.record: a constructor is no record
+f = { Point | x = 1 }
+=> 1001 1:7-1:12 Expected the name of a record before this `|`, which begins with a small letter

@@ -290,7 +290,7 @@ damageStory ({ at } as room) =
             , has "nothing needs me/more" (Debug.toString more)
             , has "Added me/hello 1.0.0, which is 1.1.0 here" higher
             , shown |> Expect.equal "app\n  me/hello 1.1.0\n  me/other ../other\n    me/hello 1.1.0\n"
-            , stays |> Expect.equal "Removed me/hello, and another package still needs it.\n"
+            , stays |> Expect.equal "Removed me/hello, and me/other still needs it.\n"
             ]
 
 
