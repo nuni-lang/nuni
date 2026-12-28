@@ -20,7 +20,7 @@ For the example of `Block.Count`:
 
 Without the `Share`, `h` takes the only one, and `g` finds that nobody holds `x`.
 
-C would not tell if a jump forgets one of the parameters of a block, as that one only keeps its old value. So all jumps, calls and results are compared with what is expected there (`fitting`).
+C would not tell if a jump forgets one of the parameters of a block, as that one only keeps its old value. So all jumps, calls and results are compared with what is expected there (`fitting`). And no part may be read before it is known to be there (`Block.Check.Parts`).
 
 It is for tests: the compiler does not run it for each program.
 
@@ -29,6 +29,7 @@ It is for tests: the compiler does not run it for each program.
 -}
 
 import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..), layoutOf)
+import Block.Check.Parts exposing (unasked)
 import Block.Lend exposing (Lent, lentOf)
 import Dict exposing (Dict)
 import Layout exposing (isCounted, isFlat)
@@ -51,7 +52,18 @@ check ({ functions, values } as program) =
         lent =
             lentOf program
     in
-    fitting program ++ List.concatMap (\one -> function lent one.lent one.name.copyOf.name one.blocks) functions ++ List.concatMap (\{ name, blocks } -> function lent Set.empty name.copyOf.name blocks) values
+    fitting program ++ tooEarly program ++ List.concatMap (\one -> function lent one.lent one.name.copyOf.name one.blocks) functions ++ List.concatMap (\{ name, blocks } -> function lent Set.empty name.copyOf.name blocks) values
+
+
+{-| The places where a part is read that may not be there.
+-}
+tooEarly : Program Counted -> List String
+tooEarly { functions, values } =
+    let
+        inFunction name blocks =
+            unasked blocks |> List.map (\number -> name ++ ", block " ++ String.fromInt number ++ ": reads a part before it is known to be there")
+    in
+    List.concatMap (\one -> inFunction one.name.copyOf.name one.blocks) functions ++ List.concatMap (\one -> inFunction one.name.copyOf.name one.blocks) values
 
 
 {-| The places where somebody gets other values than it takes.

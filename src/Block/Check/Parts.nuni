@@ -1,0 +1,167 @@
+module Block.Check.Parts exposing (unasked)
+
+{-| Is a part of a value only read where it is there?
+
+A `Nothing` has no parts, and an empty list has no first element. So a function asks before it reads. A pass that moves a read must not move it before that question, and nothing but memory that is not ours would tell if it did.
+
+This goes through a function from its start and keeps what is known of each name on every way to a block:
+
+    a = tag x           nothing is known of x
+    switch a
+        1 -> b = part 0 x           x is of the constructor 1
+        0 -> c = part 0 x           wrong: x is of the constructor 0
+
+If a function never asks what a name is, it can only be of a type with one constructor, or somebody else has asked.
+
+@docs unasked
+
+-}
+
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Step(..))
+import Dict exposing (Dict)
+import Layout exposing (Projection(..))
+import Primitive exposing (Primitive(..))
+import Set exposing (Set)
+
+
+{-| `constructors` has the number of the constructor of each name that is known, which is 1 for a list with a first element. `answers` has what a name is the answer about.
+-}
+type alias Known =
+    { constructors : Dict Int Int, answers : Dict Int Int }
+
+
+{-| The numbers of the blocks that read a part too early.
+-}
+unasked : List (Block Counted) -> List Int
+unasked blocks =
+    let
+        asked =
+            List.concatMap .steps blocks |> List.filterMap (question >> Maybe.map Tuple.second) |> Set.fromList
+
+        first =
+            List.head blocks |> Maybe.map .number |> Maybe.withDefault -1
+
+        follow { number, steps, end } ( known, wrong ) =
+            let
+                before =
+                    Dict.get number known |> Maybe.withDefault nothing
+
+                ( after, isRight ) =
+                    List.foldl (step asked) ( before, True ) steps
+            in
+            ( List.foldl arrive known (leave after end)
+            , if isRight then
+                wrong
+
+              else
+                number :: wrong
+            )
+
+        -- The start begins anew each time, with other values.
+        arrive ( target, now ) known =
+            if target == first then
+                known
+
+            else
+                Dict.update target (Maybe.map (both now) >> Maybe.withDefault now >> Just) known
+    in
+    List.foldl follow ( Dict.singleton first nothing, [] ) blocks |> Tuple.second |> List.reverse
+
+
+nothing : Known
+nothing =
+    { constructors = Dict.empty, answers = Dict.empty }
+
+
+{-| What is known whichever of two ways somebody came.
+-}
+both : Known -> Known -> Known
+both one other =
+    let
+        same of_ =
+            Dict.filter (\number value -> Dict.get number (of_ other) == Just value) (of_ one)
+    in
+    { constructors = same .constructors, answers = same .answers }
+
+
+{-| The name of the answer, and the name that is asked about.
+-}
+question : Counted -> Maybe ( Int, Int )
+question counted =
+    case counted of
+        Do (Set local (Tag (Held { number }))) ->
+            Just ( local.number, number )
+
+        Do (Set local (Primitive HasFirst [ Held { number } ])) ->
+            Just ( local.number, number )
+
+        _ ->
+            Nothing
+
+
+step : Set Int -> Counted -> ( Known, Bool ) -> ( Known, Bool )
+step asked counted ( known, isRight ) =
+    case counted of
+        Do (Set _ (Part projection (Held { number }))) ->
+            let
+                needed =
+                    constructorOf projection
+
+                isThere =
+                    Dict.get number known.constructors == Just needed || not (Set.member number asked)
+            in
+            -- Who has read one part can read the others.
+            ( { known | constructors = Dict.insert number needed known.constructors }, isRight && isThere )
+
+        _ ->
+            case question counted of
+                Just ( answer, number ) ->
+                    ( { known | answers = Dict.insert answer number known.answers }, isRight )
+
+                Nothing ->
+                    ( known, isRight )
+
+
+constructorOf : Projection -> Int
+constructorOf projection =
+    case projection of
+        Field { tag } _ ->
+            tag
+
+        _ ->
+            1
+
+
+{-| Where it goes from here, and what is known there.
+-}
+leave : Known -> End -> List ( Int, Known )
+leave known end =
+    case end of
+        Return _ ->
+            []
+
+        Jump target _ ->
+            [ ( target, known ) ]
+
+        Branch asked cases others ->
+            let
+                about =
+                    case asked of
+                        Held { number } ->
+                            Dict.get number known.answers
+
+                        _ ->
+                            Nothing
+
+                with n =
+                    Maybe.map (\number -> { known | constructors = Dict.insert number n known.constructors }) about |> Maybe.withDefault known
+
+                -- If the answer is not 0, a list has a first element.
+                left =
+                    if List.map Tuple.first cases == [ 0 ] then
+                        with 1
+
+                    else
+                        known
+            in
+            List.map (\( n, target ) -> ( target, with n )) cases ++ (Maybe.map (\target -> [ ( target, left ) ]) others |> Maybe.withDefault [])
