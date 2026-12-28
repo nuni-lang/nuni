@@ -1,8 +1,8 @@
-module Process exposing (exit, run, Exit(..), pipe, Running, start, wait, stop, Error(..), errorToString)
+module Process exposing (exit, become, run, Exit(..), pipe, Running, start, wait, stop, Error(..), errorToString)
 
 {-| This program and others.
 
-@docs exit, run, Exit
+@docs exit, become, run, Exit
 
 
 # Programs and streams
@@ -66,6 +66,34 @@ run program arguments =
     withArguments program arguments (\all -> Host.ask (Host.job Host.Process program all) (errorOf program) result)
 
 
+{-| Go on as another program, which gets these variables besides our own, or in their place. It has our input and output and our number, so
+signals reach it, and nobody sees a difference. Cleanups are not run.
+
+    Process.become
+        { program = "server", arguments = [ "--port", "80" ], environment = [ ( "MODE", "test" ) ] }
+
+There is only something after this if it fails.
+
+-}
+become : { program : String, arguments : List String, environment : List ( String, String ) } -> Task Error a
+become { program, arguments, environment } =
+    let
+        isName name =
+            name /= "" && not (String.contains "=" name)
+    in
+    if not (List.all (\( name, _ ) -> isName name) environment) then
+        Host.Task (\_ err -> err (Failed program "a variable needs a name, which has no `=`"))
+
+    else
+        withArguments program
+            arguments
+            (\all ->
+                withArguments program
+                    (List.map (\( name, value ) -> name ++ "=" ++ value) environment)
+                    (\variables -> Host.Task (\_ err -> err (errorOf program (0 - Host.become program all variables))))
+            )
+
+
 {-| How a program ended: with a code, which is 0 if all went well, or by a signal, such as 9 for `kill -9`.
 -}
 type Exit
@@ -87,7 +115,7 @@ exitOf code =
 withArguments : String -> List String -> (String -> Task Error a) -> Task Error a
 withArguments program arguments next =
     if List.any (String.contains "\u{0000}") arguments then
-        Host.Task (\_ err -> err (Failed program "an argument has a zero byte"))
+        Host.Task (\_ err -> err (Failed program "an argument or a variable has a zero byte"))
 
     else
         next (String.concat (List.map (\a -> a ++ "\u{0000}") arguments))

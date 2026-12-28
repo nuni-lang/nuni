@@ -113,6 +113,48 @@ static int64_t nuni_host_signal(int64_t number, int64_t sig) {
     return 0;
 }
 
+/* This process goes on as another program. `args` and `more` have their texts one after the other,
+ * each with a zero byte behind it; `more` are variables, `NAME=value`, that it gets besides ours or in
+ * their place. Returns only if there is no such program. All our descriptors but the first three close
+ * by themselves. */
+static int64_t nuni_host_become(nuni_w path, nuni_w args, nuni_w more) {
+    const char *from[2] = {nuni_str_bytes(args), nuni_str_bytes(more)};
+    size_t len[2] = {(size_t)nuni_str_len(args), (size_t)nuni_str_len(more)}, count[2] = {0, 0}, old = 0;
+    if (memchr(nuni_str_bytes(path), 0, (size_t)nuni_str_len(path))) return -EINVAL;
+    for (int i = 0; i < 2; i++)
+        for (size_t k = 0; k < len[i]; k++) count[i] += from[i][k] == 0;
+    while (environ[old]) old++;
+    char *name = nuni_need(strndup(nuni_str_bytes(path), (size_t)nuni_str_len(path)));
+    char **argv = nuni_need(malloc((count[0] + 2) * sizeof *argv));
+    char **envp = nuni_need(malloc((old + count[1] + 1) * sizeof *envp));
+    argv[0] = name;
+    const char *at = from[0];
+    for (size_t i = 1; i <= count[0]; i++, at += strlen(at) + 1) argv[i] = (char *)at;
+    argv[count[0] + 1] = NULL;
+    size_t n = 0;
+    at = from[1];
+    for (size_t i = 0; i < count[1]; i++, at += strlen(at) + 1) envp[n++] = (char *)at;
+    for (size_t i = 0; i < old; i++) {
+        size_t until = strcspn(environ[i], "=") + 1, k = 0;
+        while (k < count[1] && strncmp(envp[k], environ[i], until) != 0) k++;
+        if (k == count[1]) envp[n++] = environ[i];
+    }
+    envp[n] = NULL;
+    nuni_turn();
+    nuni_show();
+    nuni_flush();
+    sigset_t none, before;
+    sigemptyset(&none);
+    pthread_sigmask(SIG_SETMASK, &none, &before);
+    void (*pipes)(int) = signal(SIGPIPE, SIG_DFL);
+    execvpe(name, argv, envp);
+    int error = errno;
+    signal(SIGPIPE, pipes);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    free(name), free(argv), free(envp);
+    return -(int64_t)error;
+}
+
 static int64_t nuni_host_start(nuni_w path, nuni_w args, nuni_w then) {
     return nuni_host_job(NUNI_START, path, args, then);
 }

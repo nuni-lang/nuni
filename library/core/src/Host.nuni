@@ -1206,6 +1206,13 @@ start =
     Nuni.Kernel.Host.start
 
 
+{-| Goes on as another program, with arguments and variables that each end in a zero byte. Gives why it could not.
+-}
+become : String -> String -> String -> Int
+become =
+    Nuni.Kernel.Host.become
+
+
 {-| How the program of a number has ended, once it has.
 -}
 exited : Int -> (Int -> String -> Int) -> Int

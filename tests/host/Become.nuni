@@ -1,0 +1,33 @@
+module Main exposing (main)
+
+{-| A program that goes on as another one. -}
+
+import Console
+import Process
+import Task exposing (Task)
+
+
+try : String -> List String -> List ( String, String ) -> Task x ()
+try program arguments environment =
+    Process.become { program = program, arguments = arguments, environment = environment }
+        |> Task.attempt
+        |> Task.andThen (\result -> Console.print (Debug.toString (Result.mapError Process.errorToString (Result.map (\_ -> ()) result))))
+
+
+main : Task String ()
+main =
+    do
+        try "no-such-program" [] []
+        try "sh" [ "a\u{0000}b" ] []
+        try "sh" [] [ ( "", "x" ) ]
+        try "sh" [] [ ( "A=B", "x" ) ]
+        Console.print "still here"
+
+        -- What is not written yet must not be lost, and `PATH` is there already.
+        Process.become
+            { program = "/bin/sh"
+            , arguments = [ "-c", "echo \"$1|$2|$MODE|$PATH|${HOME:+home}\"", "sh", "one two", "" ]
+            , environment = [ ( "MODE", "a=b c" ), ( "PATH", "/nowhere" ) ]
+            }
+            |> Task.mapError Process.errorToString
+        Console.print "never"

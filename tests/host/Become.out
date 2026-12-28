@@ -1,0 +1,6 @@
+Err "no-such-program: there is no such program"
+Err "sh: an argument or a variable has a zero byte"
+Err "sh: a variable needs a name, which has no `=`"
+Err "sh: a variable needs a name, which has no `=`"
+still here
+one two||a=b c|/nowhere|home

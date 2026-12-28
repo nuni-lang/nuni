@@ -600,6 +600,8 @@ prims! {
     HostReceiveInto: "Host.receiveInto" (Int, String, Int, Float, Then) -> Int, "nuni_host_receive_into";
     /// Start an interactive process.
     HostStart: "Host.start" (String, String, Then) -> Int, "nuni_host_start";
+    /// Go on as another program.
+    HostBecome: "Host.become" (String, String, String) -> Int, "nuni_host_become";
     /// Await the exit status of a child.
     HostExited: "Host.exited" (Int, Then) -> Int, "nuni_host_exited";
     /// Forget a child that has ended.

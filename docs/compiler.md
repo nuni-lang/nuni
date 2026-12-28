@@ -161,12 +161,22 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. The rest of
-the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. Messages say why a type is needed and what may have been meant, and imports without a use are told and removed by `check --fix`. What comes next: step 6, the optimizations, and only then the server for editors. Today's server works, and slow programs are what keeps this compiler from taking over.
+the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. Messages say why a type is needed and what may have been meant, and imports without a use are told and removed by `check --fix`. The server for editors is there as well.
 Of step 6 there are (2026-12-28), on terms (`Term.Optimize`): simplifying and copying small functions, a copy of a function for each function it is given, taking the arguments of a function and of the function it gives at once (`Term.Arity`), which steps with a state need, joining a function that makes a list with the one that takes it apart, asking a list
 for its size, taking an element out of its list while it is changed, making lists in a loop, sorting by numbers (`Term.Sort`), and one loop for functions that call each other last (`Term.Merge`). On blocks: lending what a function only looks at (`Block.Lend`),
 taking objects apart and using their memory again (`Block.Reuse`), reading what is still needed of an object before a part of it changes (`Block.Early`), building a list in the memory of the one that is walked (`Block.Refill`), and making an object before one of its parts is there, so that a function that copies a tree or a stack is a loop (`Block.Ahead`), and writing objects that are always the same into the program (`Block.Constant`).
 Small records, tuples, `Maybe`, `Result` and other small choices are held as their bare parts (`Layout`).
 Against the Rust compiler, the programs of `bench/programs` take 0.7 to 1.25 times as long; before all this it was up to 73 times. The slowest are `Parse`, `Lookup` and `Words`. All programs of `tests` that need no server or terminal of their own are right.
+
+Of step 7 there are `test`, `bench`, `new`, `run`, `doc`, `explain`, `licenses`, and building a large program in parts. What comes next: the commands for packages, `--watch`, and messages for other programs (`--message-format`).
+
+**A large program is several files of C** (`C.Part`), which are compiled side by side, and only those that say something new. This compiler is 30 MB of C with 12,000 functions. As one file, a development build of it did not end within two minutes.
+As 128 files it takes about 70 seconds the first time, and about 16 after a small change, of which 10 are for making the C. What was decided:
+
+- A function is called by where it comes from, how its values are held and, if there are several such copies, what it does, and not by its place in the program. That is most of the gain: a new use of `List.filter` had all files compiled again when copies that are alike were counted, and now 5.
+- Only functions and values are shared between files. Texts, constants and types are in each file that needs them, with numbers of its own.
+- The runtime stays as it is written, one text where everything is `static`. `C.Runtime.split` makes a header and a source of it.
+- A release build stays one file, as the compiler of C then sees everything at once. Large ones are compiled by four processes (`-flto=4`).
 
 For the classes it was decided:
 
@@ -174,8 +184,7 @@ For the classes it was decided:
 - What an instance defines is an ordinary definition with a name of its own, and the default of a method is the definition of the method's name.
 - A short library in nuni stood in for the real one until all of that could be read. It is now only in the tests, where a small library makes small examples.
 - `Debug.toString` and the hash of a key of a `Dict` are definitions that `Meaning.Derive` writes for each type, as it does for `Eq` and `Ord`. The runtime needs to know no types for them.
-- A definition that needs copies at larger and larger types is found by following each line of uses: 32 times deeper is too often. The specification (types.termination) looks at the uses alone, and also refuses such a line that
-  ends by itself, as the Rust compiler does. So a few programs are accepted here that it refuses. That is to be made the same before this compiler takes over.
+- A definition that needs copies at larger and larger types is found before the first copy is made (`Term.Specialize.Growing`), as the specification says (types.termination): by how types go from one variable to another, and whether one grows on a way that leads back to it.
 - Two things about the rest of a record are as in the Rust compiler, and could be stricter. A definition whose parameter has to be a record, but whose type does not show it, can be called with another type. And if an alias extends a record that has the same field, whether
   a call is accepted can depend on the order of the arguments. Neither lets a program do something wrong.
 
@@ -195,25 +204,34 @@ For what comes next it is decided, after a review by Codex:
 - What is always the same is written into the program as data (`Block.Constant`), and not made by it. A table with 4,000 records takes 1 second to compile, and took 39 when each was a few lines of C.
 - The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 403 are right, 19 differ on purpose, and none is wrong or unknown.
+`ConformanceTest` counts how far it is: of the 422 cases of the specification 403 are right, 19 differ on purpose, and none is wrong or unknown.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
 
 ## The server for editors
 
-`check : Project -> Report` stays as it is, and the server is one more reader of the report. A check of everything takes less than a second, so nothing is kept from one check to the next.
+It is there, as `compiler lsp`. `check : Project -> Report` stayed as it was, and the server is one more reader of the report.
 
 | Module | What it does |
 | --- | --- |
-| `Meaning.Facts` | which names are written where, what each means, and where it can be seen. Noted while names are resolved, as a later tree no longer has imports, aliases or annotations |
-| `Editor` | pure: what can be said about a place: its type, its definition, its uses, what can be written there |
-| `Editor.Change` | pure: the changes of the text that rename, format or remove something |
-| `Command.Server` | which project and which open files, and when to check them |
-| `Command.Lsp` | the only one that knows of JSON, of the protocol and of its way to count characters |
+| `Meaning.Facts` | which names are written where, and what each means. Noted while names are resolved, as a later tree no longer has imports, aliases or annotations |
+| `Editor`, `Editor.Describe` | pure: what can be said about a place: its type, its documentation, its definition, its uses |
+| `Editor.Complete` | pure: what can be written at the cursor |
+| `Editor.Change` | pure: the changes of the text that rename, format or mend something |
+| `Editor.Protocol`, `Editor.Answer` | pure: the messages of the protocol in JSON, and how it counts characters |
+| `Command.Server` | which files are open, and when to check their projects |
 
-The report has to keep what was learned of a module with mistakes too, or the editor knows nothing just while somebody types. The first step is going to a definition in a program with a mistake.
-The tests of today's server (`crates/nuni/tests/lsp.rs`) say what the new one has to do at least.
+What was decided:
+
+- **The report has facts about every module,** also those with mistakes and those that need them. A check goes on behind a mistake, and only does not tell what may come from it. `BrokenTest` takes each word out of a program in turn, so nothing later may take for granted that
+  what is before it was right.
+- **Completion needs no rules of its own about what is visible.** A name that nobody has is put at the cursor, and that one module is checked again. The search for it fails, and knows what it would have found. That takes 2 to 25 ms.
+- **Renaming is tried out:** the project is checked with the new name, and every name has to mean what it did.
+- **A check begins at the first module that is new,** with what was known there. So the last mistake shows after 0.4 to 0.9 s in this compiler with its 174 modules, and 1.1 s the first time. The server waits 0.1 s of that for the next key. This was measured with a development build.
+  What depends on what is not looked at, so it cannot be wrong either.
+
+It does not know yet what is named in a comment, nor the places of a field: a field is defined nowhere, and can be in many types.
 
 Still open from the review of the messages (Astra, 2026-12-28):
 
