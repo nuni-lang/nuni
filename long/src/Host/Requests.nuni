@@ -1,0 +1,181 @@
+module Host.Requests exposing (requests)
+
+{-| Does a server understand each request, whatever its size and the pieces it comes in, and refuse what it cannot understand?
+
+@docs requests
+
+-}
+
+import Asking
+import Bitwise
+import Bytes exposing (Bytes)
+import Duration
+import Expecting
+import Making exposing (Place, Way(..))
+import Process
+import Running
+import Serving
+import Task exposing (Task)
+
+
+{-| The status and the body of what is answered to these pieces.
+-}
+answered : Int -> List Bytes -> Task String ( String, Bytes )
+answered port pieces =
+    do
+        all <- Asking.ask port pieces
+        { status, body } <- Task.fromResult (Asking.parted all)
+        Task.succeed ( status, body )
+
+
+{-| It answers requests in any pieces and of any size, refuses those without a clear meaning, serves many at once, and ends when it is told to, with a request that takes too long.
+-}
+requests : Place -> Task String ()
+requests place =
+    let
+        inOne way =
+            do
+                program <- Making.program place way "Server"
+                port <- Serving.freePort
+                ( _, ended ) <-
+                    Serving.served (Running.command program [])
+                        port
+                        (\running ->
+                            do
+                                small port
+                                large port
+                                following port
+                                refused port
+                                overlapping port
+                                Task.concurrent
+                                    [ Asking.ask port [ Asking.get "/sleep/60000" ] |> Task.map (\_ -> ())
+                                    , do
+                                        Task.sleep (Duration.milliseconds 300)
+                                        Process.stop running
+                                    ]
+                        )
+                Expecting.equal ("what the server says, " ++ Debug.toString way) "" (Bytes.toStringLossy ended.stderr)
+    in
+    Task.forEach inOne [ Release, Checked ]
+
+
+small : Int -> Task String ()
+small port =
+    let
+        named =
+            Asking.get "/hello/J%C3%BCrgen?x=1&q=a+b%21"
+
+        greeting =
+            ( "200", Bytes.fromString "Hello, Jürgen! a b!" )
+    in
+    do
+        first <- answered port [ Asking.get "/" ]
+        Expecting.equal "the answer to /" ( "200", Bytes.fromString "Hello, World!" ) first
+        whole <- answered port [ named ]
+        Expecting.equal "the answer to a name" greeting whole
+        ( status, _ ) <- answered port [ Asking.get "/nope" ]
+        Expecting.equal "the answer to a path that is not there" "404" status
+        -- They end anywhere, also inside of `%C3`.
+        inPieces <- answered port (piecesOf 7 named)
+        Expecting.equal "the answer to a request in pieces" greeting inPieces
+
+
+piecesOf : Int -> Bytes -> List Bytes
+piecesOf size bytes =
+    List.range 0 ((Bytes.width bytes - 1) // size) |> List.map (\i -> Bytes.slice (i * size) ((i + 1) * size) bytes)
+
+
+{-| Bodies larger than any buffer, with their size before them, and in chunks.
+-}
+large : Int -> Task String ()
+large port =
+    let
+        body =
+            List.range 0 999999 |> List.map (\i -> Bitwise.and 255 (Bitwise.shiftRightBy 7 (i * i))) |> Bytes.fromList
+
+        head framing =
+            Bytes.fromString ("POST /echo HTTP/1.1\r\nHost: a\r\nConnection: close\r\n" ++ framing ++ "\r\n\r\n")
+
+        chunk piece =
+            Bytes.concat [ Bytes.fromString (hexadecimal (Bytes.width piece) ++ "\r\n"), piece, Bytes.fromString "\r\n" ]
+
+        chunks =
+            Bytes.append (piecesOf 77777 body |> List.map chunk |> Bytes.concat) (Bytes.fromString "0\r\n\r\n")
+    in
+    do
+        sized <- answered port [ head ("Content-Length: " ++ String.fromInt (Bytes.width body)), body ]
+        Expecting.that "A body with its size does not come back" (sized == ( "200", body ))
+        chunked <- answered port [ head "Transfer-Encoding: chunked", chunks ]
+        Expecting.that "A body in chunks does not come back" (chunked == ( "200", body ))
+
+
+hexadecimal : Int -> String
+hexadecimal n =
+    let
+        digit =
+            String.slice (modBy 16 n) (modBy 16 n + 1) "0123456789abcdef"
+    in
+    if n < 16 then
+        digit
+
+    else
+        hexadecimal (n // 16) ++ digit
+
+
+{-| Several requests on one connection. What is read with the end of a large body, and belongs to the next request, is not lost; and answers come in the order of the requests.
+-}
+following : Int -> Task String ()
+following port =
+    let
+        afterBody size =
+            let
+                body =
+                    Bytes.fromList (List.repeat size 165)
+
+                post =
+                    Bytes.fromString ("POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: " ++ String.fromInt size ++ "\r\n\r\n")
+            in
+            do
+                ( status, rest ) <- answered port [ Bytes.concat [ post, body, Asking.get "/" ] ]
+                Expecting.that ("A body of " ++ String.fromInt size ++ " bytes does not come back") (status == "200" && Bytes.slice 0 size rest == body)
+                next <- Task.fromResult (Asking.parted (Bytes.slice size (Bytes.width rest) rest))
+                Expecting.equal ("the answer after " ++ String.fromInt size ++ " bytes") ( "200", Bytes.fromString "Hello, World!" ) ( next.status, next.body )
+    in
+    do
+        Task.forEach afterBody [ 65535, 65536, 65537, 1048577 ]
+        both <- Asking.ask port [ Bytes.append (Bytes.fromString "GET /sum/100 HTTP/1.1\r\nHost: a\r\n\r\n") (Asking.get "/") ]
+        first <- Task.fromResult (Asking.parted both)
+        Expecting.that "The first of two answers is not the sum" (first.status == "200" && String.startsWith "5050" (Bytes.toStringLossy first.body))
+        second <- Task.fromResult (Asking.parted (Bytes.slice 4 (Bytes.width first.body) first.body))
+        Expecting.equal "the second answer" ( "200", Bytes.fromString "Hello, World!" ) ( second.status, second.body )
+
+
+{-| What has no clear length, or no meaning. A server before this one may have understood it in another way, and so it is dangerous to guess.
+-}
+refused : Int -> Task String ()
+refused port =
+    let
+        one request =
+            do
+                ( status, _ ) <- answered port [ Bytes.fromString request ]
+                Expecting.equal ("the answer to " ++ Debug.toString request) "400" status
+    in
+    Task.forEach one
+        [ "GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n"
+        , "GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+        , "GET / HTTP/1.1\r\n\r\n"
+        , "\u{0000}\u{007F}\r\n\r\n"
+        ]
+
+
+{-| Fifty requests that take 300 milliseconds each would take 15 seconds one after the other.
+-}
+overlapping : Int -> Task String ()
+overlapping port =
+    do
+        let
+            watch =
+                Duration.start ()
+        all <- Task.concurrent (List.repeat 50 (answered port [ Asking.get "/sleep/300" ]))
+        Expecting.equal "the answers to fifty at once" (List.repeat 50 ( "200", Bytes.fromString "slept" )) all
+        Expecting.that ("Fifty at once take " ++ Duration.toString (Duration.elapsed watch)) (Duration.elapsed watch < Duration.seconds 8)

@@ -1,0 +1,280 @@
+module Host.Servers exposing (stop, lanes, shared, cores)
+
+{-| Is a server right for many clients at once, on several cores, and when it is told to stop?
+
+What it answers to one client is in `Host.Requests`.
+
+@docs stop, lanes, shared, cores
+
+-}
+
+import Asking exposing (Answer)
+import Bytes
+import Cell
+import Duration
+import Expecting
+import File
+import Making exposing (Place, Way(..))
+import Net
+import Path
+import Process exposing (Exit(..))
+import Running exposing (Command)
+import Serving
+import Stream
+import Task exposing (Task)
+import Tcp exposing (Connection)
+
+
+{-| A server that is started in the directory of the test, as it may write files there.
+-}
+inside : Place -> List ( String, String ) -> String -> Command
+inside place variables program =
+    Running.command program [] |> Running.at place.directory |> Running.with variables
+
+
+{-| A server that is told to stop answers what it has begun, also where the request is not all there yet, says that the connection ends, and waits for nobody who is idle.
+-}
+stop : Place -> Task String ()
+stop place =
+    let
+        inOne ( way, coreCount ) =
+            do
+                program <- Making.program place way "Server"
+                port <- Serving.freePort
+                ( watch, ended ) <- Serving.served (inside place [ ( "NUNI_CORES", coreCount ) ] program) port (stopAmongClients port)
+                Serving.endedWell ("the server, " ++ Debug.toString way ++ " on " ++ coreCount ++ " cores") ended
+                Expecting.that ("It takes " ++ Duration.toString (Duration.elapsed watch) ++ " to stop") (Duration.elapsed watch < Duration.seconds 5)
+    in
+    Task.forEach inOne [ ( Release, "1" ), ( Release, "4" ), ( Checked, "1" ), ( Checked, "4" ) ]
+
+
+{-| Gives a watch that was started when the server was told to stop.
+-}
+stopAmongClients : Int -> Process.Running -> Task String Duration.Stopwatch
+stopAmongClients port running =
+    do
+        ready <- Cell.new 0
+        told <- Cell.new Nothing
+        let
+            connected use =
+                Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString use
+
+            isReady =
+                Cell.update (\n -> ( n + 1, () )) ready
+
+            idle =
+                connected
+                    (\connection ->
+                        do
+                            isReady
+                            rest <- Tcp.input connection |> Stream.collect |> Task.mapError Stream.errorToString
+                            Expecting.equal "what comes to a client that is idle" Bytes.empty rest
+                    )
+
+            slept connection =
+                do
+                    all <- Tcp.input connection |> Stream.collect |> Task.mapError Stream.errorToString
+                    { status, head, body } <- Task.fromResult (Asking.parted all)
+                    Expecting.equal "the answer to what was begun" ( "200", Bytes.fromString "slept" ) ( status, body )
+                    Expecting.that ("It does not say that the connection ends: " ++ head) (String.contains "connection: close" (String.toLower head))
+
+            begun =
+                connected
+                    (\connection ->
+                        do
+                            Asking.send (Bytes.fromString "GET /sleep/600 HTTP/1.1\r\nHost: a\r\n\r\n") connection
+                            isReady
+                            slept connection
+                    )
+
+            half =
+                connected
+                    (\connection ->
+                        do
+                            Asking.send (Bytes.fromString "GET /sleep/1 HTTP/1.1\r\n") connection
+                            isReady
+                            _ <- Cell.wait (Maybe.map (\watch -> ( Just watch, watch ))) told
+                            Task.sleep (Duration.milliseconds 100)
+                            Asking.send (Bytes.fromString "Host: a\r\n\r\n") connection
+                            slept connection
+                    )
+
+            control =
+                do
+                    Cell.wait
+                        (\n ->
+                            if n == 11 then
+                                Just ( n, () )
+
+                            else
+                                Nothing
+                        )
+                        ready
+                    -- It has to have seen them all.
+                    Task.sleep (Duration.milliseconds 200)
+                    let
+                        watch =
+                            Duration.start ()
+                    Process.stop running
+                    Cell.update (\_ -> ( Just watch, () )) told
+        _ <- Task.concurrent (control :: half :: List.repeat 5 idle ++ List.repeat 5 begun)
+        Cell.wait (Maybe.map (\watch -> ( Just watch, watch ))) told
+
+
+{-| A database that tasks on four cores use at once. Each of 24 clients has a row of its own, and is answered as if it were alone.
+-}
+lanes : Place -> Task String ()
+lanes place =
+    let
+        inOne way =
+            do
+                program <- Making.program place way "Lanes"
+                let
+                    -- A server of this run alone, as the database is a file.
+                    home =
+                        { place | directory = Path.join (Debug.toString way ++ "-database") place.directory }
+                File.makeDirectory home.directory |> Task.mapError File.errorToString
+                port <- Serving.freePort
+                ( _, ended ) <-
+                    Serving.served (inside home [ ( "NUNI_CORES", "4" ) ] program)
+                        port
+                        (\running ->
+                            do
+                                _ <- Task.concurrent (List.map (lane port) (List.range 0 23))
+                                Process.stop running
+                        )
+                Serving.endedWell ("the database, " ++ Debug.toString way) ended
+                files <- File.list home.directory |> Task.mapError File.errorToString
+                Expecting.equal "the files of a database that is closed" [ "model.db" ] (List.map Path.name files)
+    in
+    Task.forEach inOne [ Release, Checked ]
+
+
+{-| What a client asks for, by how much that changes its row, and what is answered, when the row is this afterwards.
+-}
+operations : List ( String, Int, Int -> Int )
+operations =
+    [ ( "get", 0, identity )
+    , ( "add", 1, always 1 )
+    , ( "handoff", 1, identity )
+    , ( "fail", 0, always 0 )
+    , ( "tx", 2, always 1 )
+    , ( "undo", 0, always 0 )
+    , ( "nest", 1, identity )
+    , ( "cancel", 0, always 0 )
+    , ( "scan", 0, always 0 )
+    ]
+
+
+{-| One client, which asks 60 times on one connection. What for looks random, and is the same each time.
+-}
+lane : Int -> Int -> Task String ()
+lane port key =
+    let
+        next random =
+            modBy 2147483647 (random * 48271)
+
+        steps connection count random row =
+            if count == 60 then
+                Task.succeed ()
+
+            else
+                case List.get (modBy 9 (random // 16)) operations of
+                    Just ( name, change, answerFor ) ->
+                        do
+                            Asking.send (Bytes.fromString ("GET /" ++ name ++ "/" ++ String.fromInt key ++ " HTTP/1.1\r\nHost: a\r\n\r\n")) connection
+                            { status, body } <- oneAnswer connection
+                            Expecting.equal
+                                ("the answer to " ++ name ++ " of client " ++ String.fromInt key ++ ", step " ++ String.fromInt count)
+                                ( "200", String.fromInt (answerFor (row + change)) )
+                                ( status, Bytes.toStringLossy body )
+                            steps connection (count + 1) (next random) (row + change)
+
+                    Nothing ->
+                        Task.fail "There are nine operations"
+    in
+    Tcp.connect { host = "127.0.0.1", port = port }
+        Net.errorToString
+        (\connection -> steps connection 0 (next (key + 1)) 0)
+
+
+{-| The next answer on a connection that stays open. It is small, and comes in one piece.
+-}
+oneAnswer : Connection -> Task String Answer
+oneAnswer connection =
+    do
+        piece <- Stream.first (Tcp.input connection) |> Task.mapError Stream.errorToString |> Task.timeout (Duration.seconds 20)
+        Maybe.andThen identity piece |> Maybe.withDefault Bytes.empty |> Asking.parted |> Task.fromResult
+
+
+{-| A server on five cores whose requests read values of the program of every shape, a dictionary, functions, a piece of a text and an open file. It answers 24 clients as it answers one on one core, and nothing is found by what looks for two
+threads at the same memory, nor by what looks for errors and leaks.
+-}
+shared : Place -> Task String ()
+shared place =
+    let
+        paths =
+            List.map (\i -> "/all/" ++ String.fromInt i) (List.range 0 59) ++ [ "/file", "/print" ]
+
+        client port =
+            Task.sequence (List.map (\path -> Asking.ask port [ Asking.get path ]) paths)
+
+        run port coreCount clients way program =
+            do
+                ( all, ended ) <-
+                    Serving.served (inside place [ ( "NUNI_CORES", coreCount ) ] program)
+                        port
+                        (\running ->
+                            do
+                                answers <- Task.concurrent (List.repeat clients (client port))
+                                Process.stop running
+                                Task.succeed answers
+                        )
+                Expecting.equal ("what the server says, " ++ Debug.toString way) "" (Bytes.toStringLossy ended.stderr)
+                Task.succeed all
+    in
+    do
+        -- The answers depend on it, so it is the same for all.
+        port <- Serving.freePort
+        release <- Making.program place Release "Shared"
+        alone <- run port "1" 1 Release release |> Task.map List.concat
+        Expecting.equal "how many are answered" (List.length paths) (List.length (List.filter (\answer -> Bytes.slice 0 12 answer == Bytes.fromString "HTTP/1.1 200") alone))
+        Task.forEach
+            (\way ->
+                do
+                    program <- Making.program place way "Shared"
+                    all <- run port "5" 24 way program
+                    Expecting.that ("On five cores the answers differ, " ++ Debug.toString way) (List.length all == 24 && List.all ((==) alone) all)
+            )
+            [ Release, Races, Checked ]
+
+
+{-| Eight cores that each have made a large value, and need it no more, keep little of its memory. They print whole lines. And with so few files that not every core can have the server for itself, none closes one of the core that has it.
+-}
+cores : Place -> Task String ()
+cores place =
+    do
+        program <- Making.program place Release "Cores"
+        let
+            withFiles count =
+                do
+                    port <- Serving.freePort
+                    { exit, stdout, stderr } <-
+                        Running.command "sh" [ "-c", "ulimit -n $1; exec \"$0\" \"$2\"", program, count, String.fromInt port ]
+                            |> Running.at place.directory
+                            |> Running.with [ ( "NUNI_CORES", "8" ), ( "NUNI_MEMORY", "400M" ) ]
+                            |> Running.ended (Duration.seconds 100)
+                    Expecting.equal ("the end with " ++ count ++ " files") ( Exited 0, "" ) ( exit, Bytes.toStringLossy stderr )
+                    let
+                        printed =
+                            Bytes.toStringLossy stdout |> String.lines |> List.filter ((/=) "")
+
+                        ( numbers, others ) =
+                            List.partition ((==) "0123456789") printed
+
+                        peak =
+                            List.head others |> Maybe.andThen (String.replace "open " "" >> String.toInt)
+                    Expecting.equal "how many lines are whole" (8 * 2000) (List.length numbers)
+                    Expecting.that ("The memory it needed at most, in KB: " ++ Debug.toString others)
+                        (List.length others == 1 && (Maybe.map (\kilobytes -> kilobytes < 300000) peak |> Maybe.withDefault False))
+        Task.forEach withFiles [ "1024", "36" ]

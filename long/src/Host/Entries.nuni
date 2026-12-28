@@ -1,0 +1,54 @@
+module Host.Entries exposing (entries)
+
+{-| Do checking and building agree on which types `main` may have, also where the type of a task is left open?
+
+@docs entries
+
+-}
+
+import Bytes
+import Duration
+import Expecting
+import File
+import Making exposing (Place)
+import Path
+import Process exposing (Exit(..))
+import Running
+import Task exposing (Task)
+
+
+{-| Whatever a type leaves open may be anything, so also what a program needs. A type class is no such thing, as nobody chooses the instance, and neither are two types that have to be the same.
+-}
+entries : Place -> Task String ()
+entries place =
+    let
+        path =
+            Path.join "Entry.nuni" place.directory
+
+        said options =
+            Running.command place.compiler (options ++ [ Path.toString path ])
+                |> Running.ended (Duration.seconds 100)
+                |> Task.map (\{ exit, stdout, stderr } -> ( exit, String.contains "-- BAD MAIN --" (Bytes.toStringLossy (Bytes.append stdout stderr)) ))
+
+        one ( body, expected ) =
+            do
+                File.write path ("module Main exposing (main)\nimport Task exposing (Task)\n" ++ body ++ "\n") |> Task.mapError File.errorToString
+                checked <- said [ "check" ]
+                Expecting.equal ("checking of\n" ++ body ++ "\n") expected checked
+                built <- said [ "build", "-o", Path.toString (Path.join "Entry" place.directory) ]
+                Expecting.equal ("building of\n" ++ body ++ "\n") expected built
+
+        isRight =
+            ( Exited 0, False )
+
+        isWrong =
+            ( Exited 1, True )
+    in
+    Task.forEach one
+        [ ( "main = Task.fail \"error\"", isRight )
+        , ( "main : Task x ()\nmain = Task.succeed ()", isRight )
+        , ( "main : Task comparable ()\nmain = Task.succeed ()", isRight )
+        , ( "main : Num n => Task n ()\nmain = Task.fail 1", isWrong )
+        , ( "main : Num n => Task x n\nmain = Task.succeed 1", isWrong )
+        , ( "main : Task a a\nmain = Task.defer (\\_ -> main)", isWrong )
+        ]

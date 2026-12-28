@@ -1,0 +1,137 @@
+module Host exposing (main)
+
+{-| Is a program right with what surrounds it: servers with many clients, TLS, signals, a terminal, several cores?
+
+    nuni run long/src/Host.nuni .nuni/Main [NAME…]
+
+Each test makes programs of `nuni/tests/host` with the compiler that is given, in several ways, and asks them, tells them to stop or looks at what they write. Without a name all are run, four at the same time, which takes some minutes. The programs that need nothing beside them are run by `Library`.
+
+It needs OpenSSL with its headers and the compiler of C, also with its `-fsanitize=thread`. Servers listen at 127.0.0.1 only.
+
+-}
+
+import Console
+import Duration
+import Env
+import File
+import Host.Agreeing as Agreeing
+import Host.Entries as Entries
+import Host.Requests as Requests
+import Host.Servers as Servers
+import Host.Signals as Signals
+import Host.Surroundings as Surroundings
+import Making exposing (Place)
+import Path
+import Process
+import Random
+import Stream
+import Task exposing (Task)
+
+
+{-| Most are named as their program. What takes longest is first, so that nothing long is left for the end.
+-}
+tests : List ( String, Place -> Task String () )
+tests =
+    [ ( "Client", Agreeing.client )
+    , ( "Shared", Servers.shared )
+    , ( "Server", Requests.requests )
+    , ( "Stop", Servers.stop )
+    , ( "Lanes", Servers.lanes )
+    , ( "Tls", Agreeing.tls )
+    , ( "TlsShared", Agreeing.tlsOnSixCores )
+    , six "ComputeServer"
+    , six "TcpShared"
+    , six "Contended"
+    , six "Again"
+    , six "Channels"
+    , six "Cells"
+    , six "Compute"
+    , six "ParallelValues"
+    , six "ParallelSharing"
+    , six "ParallelPages"
+    , ( "Signal", Signals.cleanup )
+    , ( "Silent", Surroundings.silent )
+    , ordered "ParallelLog"
+    , ordered "ParallelTodo"
+    , ordered "ParallelExit"
+    , ordered "ParallelForever"
+    , ( "Ending", Signals.ending )
+    , ( "Cores", Servers.cores )
+    , ( "Terminal", Surroundings.terminal )
+    , ( "Input", Surroundings.input )
+    , ( "Busy", Signals.busy )
+    , ( "Entries", Entries.entries )
+    , ( "ParallelLimits", Agreeing.limits )
+    ]
+
+
+six : String -> ( String, Place -> Task String () )
+six name =
+    ( name, Agreeing.onSixCores name )
+
+
+ordered : String -> ( String, Place -> Task String () )
+ordered name =
+    ( name, Agreeing.inOrder name )
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        compiler :: names ->
+            do
+                let
+                    unknown =
+                        List.filter (\name -> not (List.member name (List.map Tuple.first tests))) names
+
+                    asked =
+                        List.filter (\( name, _ ) -> List.isEmpty names || List.member name names) tests
+
+                    directory =
+                        Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-host-" ++ String.fromInt (Random.int 0 1000000000))
+                if List.isEmpty unknown then
+                    Task.succeed ()
+
+                else
+                    Task.fail ("There is no test " ++ String.join ", " unknown ++ ". There are: " ++ String.join " " (List.map Tuple.first tests))
+                here <- Process.run "realpath" [ compiler ] |> Task.mapError Process.errorToString
+                results <-
+                    Stream.fromList asked
+                        |> Stream.mapTask 4 (\( name, test ) -> judged name test { compiler = String.trim here.stdout, directory = Path.join name directory })
+                        |> Stream.toList
+                        |> Task.finally (Process.run "rm" [ "-rf", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
+                let
+                    right =
+                        List.length (List.filter identity results)
+                Console.print (String.fromInt right ++ " of " ++ String.fromInt (List.length asked) ++ " right")
+                if right == List.length asked then
+                    Task.succeed ()
+
+                else
+                    Process.exit 1
+
+        [] ->
+            Task.fail "nuni run long/src/Host.nuni COMPILER [NAME…]"
+
+
+{-| Runs one test in a directory of its own, and says at once what is wrong, as others may take long.
+-}
+judged : String -> (Place -> Task String ()) -> Place -> Task String Bool
+judged name test place =
+    do
+        let
+            watch =
+                Duration.start ()
+        result <-
+            Task.attempt
+                (do
+                    File.makeDirectory place.directory |> Task.mapError File.errorToString
+                    test place
+                )
+        case result of
+            Ok _ ->
+                Console.print (name ++ ": right, " ++ Duration.toString (Duration.elapsed watch))
+
+            Err problem ->
+                Console.print ("-- " ++ name ++ "\n" ++ problem)
+        Task.succeed (result == Ok ())

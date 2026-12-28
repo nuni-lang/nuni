@@ -1,0 +1,98 @@
+module Host.Surroundings exposing (terminal, input, silent)
+
+{-| Is a program right in unusual surroundings: at a terminal, without its standard input and output, among servers that never answer?
+
+@docs terminal, input, silent
+
+-}
+
+import Bytes
+import Duration
+import Expecting
+import File
+import Making exposing (Place, Way(..))
+import Path
+import Process exposing (Exit(..))
+import Running exposing (Command)
+import Task exposing (Task)
+
+
+{-| What is typed is hidden only while the program asks for it, however that ends: with a line, Ctrl-C, the end of the input, `Process.exit`, a time that is over, or a mistake.
+-}
+terminal : Place -> Task String ()
+terminal place =
+    let
+        begins =
+            "typing is hidden\nJust { columns = 91, rows = 33 }\r\nPassword: "
+
+        run shows program typed arguments isRight =
+            do
+                { stdout } <- Running.command shows (typed :: program :: arguments) |> Running.ended (Duration.seconds 10)
+                let
+                    said =
+                        Bytes.toStringLossy stdout
+                Expecting.that ("After " ++ Debug.toString ( typed, arguments ) ++ " the terminal shows " ++ Debug.toString said)
+                    (String.startsWith begins said && isRight (String.dropLeft (String.length begins) said))
+    in
+    do
+        program <- Making.program place Release "Terminal"
+        shows <- Making.helper place [] "terminal"
+        run shows program "secret\n" [] ((==) "\r\nJust \"secret\"\r\nthen it is shown\nexit 0\n")
+        run shows program "\u{0003}" [] ((==) "then it is shown\nsignal 2\n")
+        run shows program "\u{0004}" [] ((==) "Nothing\r\nthen it is shown\nexit 0\n")
+        run shows program "half" [ "exit" ] ((==) "then it is shown\nexit 3\n")
+        run shows program "half" [ "timeout" ] ((==) "then it is shown\nexit 0\n")
+        run shows program "half" [ "todo" ] (\rest -> String.contains "nuni: trap todo" rest && String.endsWith "then it is shown\nexit 12\n" rest)
+
+
+{-| Input that cannot be read is not at its end, and a file that is opened does not take the place of an output that was closed.
+-}
+input : Place -> Task String ()
+input place =
+    do
+        program <- Making.program place Release "Input"
+        expected <- Expecting.file "Input.out"
+        let
+            run how with =
+                inShell place ("exec \"$0\" " ++ how ++ " " ++ with) [ program ] |> Running.ended (Duration.seconds 10) |> Task.map texts
+
+            each how =
+                do
+                    refused <- run how "</"
+                    Expecting.equal (how ++ " of a directory") ( "begins\n", "nuni: cannot read standard input: Is a directory\n", Exited 1 ) refused
+                    closed <- run how "<&-"
+                    Expecting.equal (how ++ " of nothing") ( expected, "", Exited 0 ) closed
+        Task.forEach each [ "all", "line", "copy" ]
+        without <- run "write" "<&- >&- 2>&-"
+        Expecting.equal "write without any output" ( "", "", Exited 0 ) without
+        written <- File.read (Path.join "written" place.directory) |> Task.mapError File.errorToString
+        Expecting.equal "the file" "all of it\n" written
+
+
+inShell : Place -> String -> List String -> Command
+inShell place script arguments =
+    Running.command "sh" ("-c" :: script :: arguments) |> Running.at place.directory
+
+
+texts : Running.Ended -> ( String, String, Exit )
+texts { stdout, stderr, exit } =
+    ( Bytes.toStringLossy stdout, Bytes.toStringLossy stderr, exit )
+
+
+{-| A task that connects ends when it is cancelled, though nobody answers: at a port, at the file of a socket, and while a name is looked up.
+-}
+silent : Place -> Task String ()
+silent place =
+    do
+        program <- Making.program place Release "Silent"
+        expected <- Expecting.file "Silent.out"
+        servers <- Making.helper place [] "silent"
+        names <- Making.helper place [ "-shared", "-fPIC", "-DNAMES" ] "silent"
+        found <-
+            -- The path of a socket has to be short, and so it is a name in the directory.
+            Running.command servers [ program, "socket" ]
+                |> Running.at place.directory
+                |> Running.with [ ( "LD_PRELOAD", names ) ]
+                |> Running.ended (Duration.seconds 20)
+                |> Task.map texts
+        Expecting.equal "Silent" ( expected, "", Exited 0 ) found

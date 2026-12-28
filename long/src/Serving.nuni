@@ -1,0 +1,108 @@
+module Serving exposing (freePort, served, helped, endedWell)
+
+{-| How does a test have a server, and be sure that it is gone afterwards?
+
+@docs freePort, served, helped, endedWell
+
+-}
+
+import Bytes
+import Duration
+import Expecting
+import Making exposing (Place)
+import Net
+import Path
+import Process exposing (Exit(..), Running)
+import Random
+import Running exposing (Command, Ended)
+import Stream
+import Task exposing (Task)
+import Tcp
+
+
+{-| A port of this computer that nobody listens at now. All are below those that Linux gives to clients, and have five digits.
+-}
+freePort : Task String Int
+freePort =
+    -- Without `defer` the number would be drawn once, when the program starts, and all servers would get the same port.
+    Task.defer (\_ -> tried (Random.int 20000 32000))
+
+
+tried : Int -> Task String Int
+tried port =
+    do
+        isTaken <- answers port
+        if isTaken then
+            freePort
+
+        else
+            Task.succeed port
+
+
+answers : Int -> Task x Bool
+answers port =
+    Tcp.connect { host = "127.0.0.1", port = port } Net.errorToString (\_ -> Task.succeed True) |> Task.onError (\_ -> Task.succeed False)
+
+
+{-| Starts a server at this port, does something once it listens, and gives how the server ended. What is done has to stop it.
+-}
+served : Command -> Int -> (Running -> Task String a) -> Task String ( a, Ended )
+served what port use =
+    Running.during (Duration.seconds 100)
+        { what | arguments = what.arguments ++ [ String.fromInt port ] }
+        (\running ->
+            do
+                listens port 500
+                use running
+        )
+
+
+{-| Waits until somebody listens there, but not longer than so many hundredths of a second.
+-}
+listens : Int -> Int -> Task String ()
+listens port tries =
+    do
+        isThere <- answers port
+        if isThere then
+            Task.succeed ()
+
+        else if tries == 0 then
+            Task.fail "The server does not listen"
+
+        else
+            do
+                Task.sleep (Duration.milliseconds 10)
+                listens port (tries - 1)
+
+
+{-| Runs a server in C from `nuni/tests/host` meanwhile. It writes the certificate to trust into a file, which is given with its ports.
+-}
+helped : Place -> String -> ({ ports : List String, root : String } -> Task String a) -> Task String a
+helped place name use =
+    let
+        root =
+            Path.toString (Path.join (name ++ ".pem") place.directory)
+    in
+    do
+        server <- Making.helper place [] name
+        Process.start server [ root ] Process.errorToString
+            (\running ->
+                Stream.lines running.stdout
+                    |> Stream.mapError Stream.errorToString
+                    |> Stream.splitAt 1
+                        (\first _ ->
+                            case List.map String.words first of
+                                [ ports ] ->
+                                    use { ports = ports, root = root }
+
+                                _ ->
+                                    Task.fail (name ++ " does not say its ports")
+                        )
+            )
+
+
+{-| It ended by itself, and had nothing to say.
+-}
+endedWell : String -> Ended -> Task String ()
+endedWell what { exit, stderr } =
+    Expecting.equal (what ++ ": the end") ( Exited 0, "" ) ( exit, Bytes.toStringLossy stderr )

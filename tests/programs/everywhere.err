@@ -1,0 +1,120 @@
+a: Ok 1
+b: Ok 2
+c: 3
+d: Err "stop"
+r.c: "x"
+r.a: 1
+r.b: 2
+u.b: 3
+u.a: 4
+t1: 1
+t2: 2
+t3a: 1
+t3b: 2
+t3: (1,2)
+x: 5
+y: 1
+z: 2
+a1: 1
+a2: 2
+a3: 3
+f: 2
+p made: 1
+p1: 1
+p2: 2
+p one: 1
+fn: <function>
+q1: 1
+q2: 2
+q3: 3
+m1: 1
+m2: 2
+m3: 3
+m4: 2
+e1: 1
+n1: [1]
+e2: 2
+n2: [2]
+c1: 1
+c2: 2
+c3: []
+i1: False
+i3: True
+i4: 2
+k1: 1
+k2: 2
+k3: 3
+yes: 2
+s1: "a"
+s2: "b"
+s3: 1
+s4: 2
+s5: True
+rx: 1
+ry: 2
+rec: { x = 1, y = 2 }
+mapped: <function>
+list: [1,2]
+each: 1
+each: 2
+g: <function>
+h: <function>
+arg: -3
+comp: <function>
+less: 1
+more: 2
+cmp1: 1
+cmp2: 2
+max1: 1
+max2: 2
+cl1: 1
+cl2: 2
+clampy: 3
+sep: ","
+j1: "a"
+j2: "b"
+base: { a = 1, b = 2, c = "c" }
+base: { a = 1, b = 2, c = "c" }
+pa: 1
+partial made: 1
+partial one: 1
+zero: 0
+foldr: 3
+foldr: 5
+foldr: 6
+key: -1
+key: -2
+fm: 1
+fm: 2
+just: 2
+after: 2
+ta: 2
+tb: 3
+tc: 3
+td: 7
+negated: 2
+neg: -2
+za: 1
+Uy: 1
+Ux: 2
+show2 Int: "125"
+show2 Int: "123"
+show2 Int: "4"
+show2 Int: "123"
+show2 Int: "-2"
+show2 Int: "2"
+show2 Int: "2"
+show2 Int: "2"
+show2 Int: "3"
+show2 Int: "2"
+show2 Int: "3"
+show2 Int: "3"
+show2 Int: "7"
+show2 Int: "6"
+show2 Int: "9"
+show2 Int: "-2"
+show2 Int: "1"
+show2 Int: "1"
+show2 Int: "2"
+show2 Int: "1"
+last: " "

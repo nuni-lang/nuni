@@ -1,0 +1,89 @@
+module Asking exposing (Answer, get, ask, send, everything, parted)
+
+{-| What does a server answer, to the byte?
+
+`Http.Client` hides what a test of a server is about: where a request is cut into pieces, a request that is wrong, two requests at once. So requests are written by hand here, and an answer is only cut into its parts.
+
+@docs Answer, get, ask, send, everything, parted
+
+-}
+
+import Bytes exposing (Bytes)
+import Duration
+import Net
+import Sink
+import Stream
+import Task exposing (Task)
+import Tcp exposing (Connection)
+
+
+{-| What comes before the empty line, and what comes after it. If there are several answers, the others are in the body of the first.
+-}
+type alias Answer =
+    { status : String, head : String, body : Bytes }
+
+
+{-| A request for this path, after which the server is to close the connection.
+-}
+get : String -> Bytes
+get path =
+    Bytes.fromString ("GET " ++ path ++ " HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+
+
+{-| All that comes from the server at this port until it closes the connection, when it is sent these pieces one after the other.
+-}
+ask : Int -> List Bytes -> Task String Bytes
+ask port pieces =
+    let
+        sendOne connection piece =
+            do
+                send piece connection
+                Task.sleep (Duration.milliseconds 5)
+
+        asked =
+            Tcp.connect { host = "127.0.0.1", port = port }
+                Net.errorToString
+                (\connection ->
+                    do
+                        -- The server may have refused the request already.
+                        Task.forEach (sendOne connection) pieces |> Task.onError (\_ -> Task.succeed ())
+                        Tcp.finish connection
+                        everything connection
+                )
+    in
+    do
+        result <- Task.timeout (Duration.seconds 40) asked
+        case result of
+            Just answer ->
+                Task.succeed answer
+
+            Nothing ->
+                Task.fail "The server does not answer"
+
+
+send : Bytes -> Connection -> Task String ()
+send bytes connection =
+    Sink.write bytes (Tcp.output connection) |> Task.mapError Stream.errorToString
+
+
+{-| What still comes, also if the connection is then cut.
+-}
+everything : Connection -> Task x Bytes
+everything connection =
+    Tcp.input connection |> Stream.onError (\_ -> Stream.empty) |> Stream.collect
+
+
+{-| The parts of an answer.
+-}
+parted : Bytes -> Result String Answer
+parted answer =
+    case Bytes.indexOf (Bytes.fromString "\r\n\r\n") 0 answer of
+        Just at ->
+            Ok
+                { status = Bytes.slice 9 12 answer |> Bytes.toStringLossy
+                , head = Bytes.slice 0 at answer |> Bytes.toStringLossy
+                , body = Bytes.slice (at + 4) (Bytes.width answer) answer
+                }
+
+        Nothing ->
+            Err ("This is no answer: " ++ String.left 1500 (Debug.toString (Bytes.toStringLossy answer)))

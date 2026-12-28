@@ -1,0 +1,156 @@
+module Running exposing (Command, command, at, with, reading, line, Ended, ended, during, beginning)
+
+{-| How does a test run a program, and what is left of it?
+
+    Running.command "/tmp/x/Files" [ "files" ]
+        |> Running.ended (Duration.seconds 60)
+
+gives all that the program wrote and how it ended. `during` is for a program that has to be asked something, or told to stop, while it runs.
+
+No program is left behind: one that takes too long, or whose test has failed, is killed.
+
+@docs Command, command, at, with, reading, line, Ended, ended, during, beginning
+
+-}
+
+import Bytes exposing (Bytes)
+import Duration exposing (Duration)
+import Path exposing (Path)
+import Process exposing (Exit)
+import Stream
+import Task exposing (Task)
+
+
+{-| A program and all that it gets. Without a directory it runs in ours.
+-}
+type alias Command =
+    { program : String
+    , arguments : List String
+    , directory : Maybe String
+    , variables : List ( String, String )
+    , input : Bytes
+    }
+
+
+{-| One with these arguments, and nothing else.
+-}
+command : String -> List String -> Command
+command program arguments =
+    { program = program, arguments = arguments, directory = Nothing, variables = [], input = Bytes.empty }
+
+
+{-| The same in this directory.
+-}
+at : Path -> Command -> Command
+at directory what =
+    { what | directory = Just (Path.toString directory) }
+
+
+{-| The same with these variables besides our own.
+-}
+with : List ( String, String ) -> Command -> Command
+with variables what =
+    { what | variables = variables }
+
+
+{-| The same with this as its input. Otherwise that is empty.
+-}
+reading : Bytes -> Command -> Command
+reading input what =
+    { what | input = input }
+
+
+{-| The arguments of `env` that run it. `env` becomes the program, so what is sent to the process reaches the program itself.
+-}
+line : Command -> List String
+line { program, arguments, directory, variables } =
+    (case directory of
+        Just path ->
+            [ "-C", path ]
+
+        Nothing ->
+            []
+    )
+        ++ List.map (\( name, value ) -> name ++ "=" ++ value) variables
+        ++ (program :: arguments)
+
+
+{-| What a program wrote, and how it ended.
+-}
+type alias Ended =
+    { exit : Exit, stdout : Bytes, stderr : Bytes }
+
+
+{-| Runs it to its end, which has to come in this time.
+-}
+ended : Duration -> Command -> Task String Ended
+ended time what =
+    during time what (\_ -> Task.succeed ()) |> Task.map Tuple.second
+
+
+{-| What came of each task beside a program: of those that read what it writes, of the one that gives it its input, and of the test.
+-}
+type Beside a
+    = Wrote Bytes
+    | Gave
+    | Did (Result String a)
+
+
+{-| Does this while the program runs, and waits for the program's end. Nobody stops it but the test, with `Process.stop`.
+
+If the test fails, the message has what the program said, as that is often the reason.
+
+-}
+during : Duration -> Command -> (Process.Running -> Task String a) -> Task String ( a, Ended )
+during time what use =
+    let
+        collect stream =
+            Stream.collect stream |> Task.mapError Stream.errorToString |> Task.map Wrote
+
+        -- Not everybody reads all of its input, and that is no mistake.
+        give stdin =
+            Stream.fromList [ what.input ] |> Stream.into stdin |> Task.attempt |> Task.map (\_ -> Gave)
+
+        test running =
+            do
+                result <- Task.attempt (use running)
+                case result of
+                    Ok _ ->
+                        Task.succeed ()
+
+                    Err _ ->
+                        Process.stop running
+                Task.succeed (Did result)
+
+        whole =
+            Process.start "env" (line what) Process.errorToString
+                (\running ->
+                    do
+                        all <- Task.concurrent [ test running, collect running.stdout, collect running.stderr, give running.stdin ]
+                        exit <- Process.wait running
+                        case all of
+                            [ Did (Ok value), Wrote stdout, Wrote stderr, Gave ] ->
+                                Task.succeed ( value, { exit = exit, stdout = stdout, stderr = stderr } )
+
+                            [ Did (Err problem), _, Wrote stderr, _ ] ->
+                                Task.fail (problem ++ "\n" ++ beginning stderr)
+
+                            _ ->
+                                Task.fail "What ran beside the program is not what was started"
+                )
+    in
+    do
+        result <- Task.timeout time whole
+        case result of
+            Just value ->
+                Task.succeed value
+
+            Nothing ->
+                Task.fail (what.program ++ " does not end")
+
+
+{-| The beginning of what a program said, which is enough to see what is wrong.
+-}
+beginning : Bytes -> String
+beginning bytes =
+    String.left 1500 (Bytes.toStringLossy bytes)

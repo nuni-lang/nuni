@@ -1,0 +1,110 @@
+module Making exposing (Place, Way(..), ways, program, programFrom, helper)
+
+{-| How does a test make the programs it runs?
+
+A program of `nuni/tests/host` comes from the compiler that is tested, in one of four ways, and a server or a terminal in C from the compiler of C. All of them are put into the directory of the test.
+
+@docs Place, Way, ways, program, programFrom, helper
+
+-}
+
+import Bytes
+import Duration
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Running
+import Task exposing (Task)
+
+
+{-| The compiler that is tested, and a directory for one test alone. Both paths begin at the root, as programs run in directories of their own.
+-}
+type alias Place =
+    { compiler : String, directory : Path }
+
+
+{-| How a program is made. `Checked` stops at an object that is used after it is freed, or never freed. `Races` stops at two threads that use the same memory without waiting for each other.
+-}
+type Way
+    = Development
+    | Release
+    | Checked
+    | Races
+
+
+{-| Those that `build` knows.
+-}
+ways : List Way
+ways =
+    [ Release, Development, Checked ]
+
+
+{-| Makes the program of this name in `nuni/tests/host`, and gives its path.
+-}
+program : Place -> Way -> String -> Task String String
+program place way name =
+    programFrom place way (Path.from ("../nuni/tests/host/" ++ name ++ ".nuni"))
+
+
+{-| Makes the program in this file, or that of the project in this directory.
+-}
+programFrom : Place -> Way -> Path -> Task String String
+programFrom place way source =
+    let
+        out =
+            Path.toString (Path.join (String.replace ".nuni" "" (Path.name source) ++ Debug.toString way) place.directory)
+
+        build options =
+            done place.compiler ("build" :: options ++ [ Path.toString source, "-o", out ])
+    in
+    do
+        case way of
+            Development ->
+                build []
+
+            Release ->
+                build [ "--release" ]
+
+            Checked ->
+                build [ "--checked" ]
+
+            Races ->
+                do
+                    done place.compiler [ "translate", Path.toString source, out ++ ".c" ]
+                    cc ([ "-g", "-w", "-pthread", "-fno-strict-aliasing", "-fsanitize=thread", "-I", "../nuni/runtime", "-o", out, out ++ ".c", "-lm" ] ++ openSsl)
+        Task.succeed out
+
+
+{-| Makes the program of this name in C, which a test needs beside those in nuni, and gives its path.
+-}
+helper : Place -> List String -> String -> Task String String
+helper place options name =
+    let
+        out =
+            Path.toString (Path.join (String.join "" (name :: options)) place.directory)
+    in
+    do
+        cc ([ "-pthread", "-o", out ] ++ options ++ [ "../nuni/tests/host/" ++ name ++ ".c", "-lutil" ] ++ openSsl)
+        Task.succeed out
+
+
+{-| Linked only into what uses it.
+-}
+openSsl : List String
+openSsl =
+    [ "-Wl,--as-needed", "-lssl", "-lcrypto" ]
+
+
+cc : List String -> Task String ()
+cc arguments =
+    done "cc" ("-O1" :: arguments)
+
+
+done : String -> List String -> Task String ()
+done name arguments =
+    do
+        { exit, stdout, stderr } <- Running.command name arguments |> Running.ended (Duration.minutes 10)
+        if exit == Exited 0 then
+            Task.succeed ()
+
+        else
+            Task.fail (String.join " " (name :: arguments) ++ "\n" ++ Running.beginning (Bytes.append stdout stderr))

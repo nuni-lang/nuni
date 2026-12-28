@@ -1,0 +1,133 @@
+module Host.Signals exposing (ending, cleanup, busy)
+
+{-| How does a program end when it is told to, with SIGTERM?
+
+@docs ending, cleanup, busy
+
+-}
+
+import Duration exposing (Duration)
+import Expecting
+import File
+import Making exposing (Place, Way(..))
+import Path
+import Process exposing (Exit(..))
+import Running exposing (Ended)
+import Serving
+import Stream
+import Task exposing (Task)
+
+
+{-| A server of connections ends at once, and well, as it ends in no other way. Any other program was interrupted, and ends by the signal.
+-}
+ending : Place -> Task String ()
+ending place =
+    let
+        source body =
+            String.join "\n"
+                [ "module Main exposing (main)"
+                , "import Duration"
+                , "import Env"
+                , "import Net"
+                , "import Task exposing (Task)"
+                , "import Tcp"
+                , "main : Task String ()"
+                , "main ="
+                , "    let"
+                , "        port ="
+                , "            List.head Env.arguments |> Maybe.andThen String.toInt"
+                , "    in"
+                , body
+                , ""
+                ]
+
+        made name body =
+            do
+                let
+                    path =
+                        Path.join (name ++ ".nuni") place.directory
+                File.write path (source body) |> Task.mapError File.errorToString
+                Making.programFrom place Release path
+
+        listens program cores =
+            do
+                port <- Serving.freePort
+                ( _, ended ) <- Serving.served (Running.command program [] |> Running.with [ ( "NUNI_CORES", cores ) ]) port Process.stop
+                Serving.endedWell ("a server on " ++ cores ++ " cores") ended
+
+        waits program cores =
+            do
+                ( _, { exit } ) <-
+                    Running.command program [ "1" ]
+                        |> Running.with [ ( "NUNI_CORES", cores ) ]
+                        |> stoppedAfter (Duration.milliseconds 300)
+                Expecting.equal ("a program that waits, on " ++ cores ++ " cores") (Killed 15) exit
+    in
+    do
+        server <- made "Listen" "    Tcp.listen (Tcp.config { host = \"127.0.0.1\", port = Maybe.withDefault 0 port }) (\\_ -> Task.sleep (Duration.minutes 1)) |> Task.mapError Net.errorToString"
+        other <- made "Wait" "    if port == Nothing then Task.succeed () else Task.sleep (Duration.minutes 1)"
+        Task.forEach (listens server) [ "1", "4" ]
+        Task.forEach (waits other) [ "1", "4" ]
+
+
+{-| Runs it, and tells it to stop after this time.
+-}
+stoppedAfter : Duration -> Running.Command -> Task String ( (), Ended )
+stoppedAfter time what =
+    Running.during (Duration.seconds 20)
+        what
+        (\running ->
+            do
+                Task.sleep time
+                Process.stop running
+        )
+
+
+{-| A signal that comes while the last task of `Task.finally` runs lets it end.
+-}
+cleanup : Place -> Task String ()
+cleanup place =
+    let
+        inOne way =
+            do
+                program <- Making.program place way "Signal"
+                ( first, rest, _ ) <- toldAfterItsFirstLine program Duration.zero
+                Expecting.equal ("what it prints, " ++ Debug.toString way) ( "started", "finished\n" ) ( first, rest )
+    in
+    Task.forEach inOne [ Release, Checked ]
+
+
+{-| A signal ends a program that computes without end, which cannot be told of it.
+-}
+busy : Place -> Task String ()
+busy place =
+    do
+        program <- Making.program place Release "Busy"
+        ( first, _, exit ) <- toldAfterItsFirstLine program (Duration.milliseconds 100)
+        Expecting.equal "what it prints, and its end" ( "busy", Killed 15 ) ( first, exit )
+
+
+{-| The first line of a program, the rest of what it prints, and how it ends when it is told to stop so long after that line.
+-}
+toldAfterItsFirstLine : String -> Duration -> Task String ( String, String, Exit )
+toldAfterItsFirstLine program time =
+    let
+        tell running first others =
+            do
+                Task.sleep time
+                Process.stop running
+                rest <- Stream.toList others
+                exit <- Process.wait running
+                Task.succeed ( String.concat first, List.map (\text -> text ++ "\n") rest |> String.concat, exit )
+    in
+    do
+        result <-
+            Process.start program [] Process.errorToString
+                (\running -> Stream.lines running.stdout |> Stream.mapError Stream.errorToString |> Stream.splitAt 1 (tell running))
+                |> Task.timeout (Duration.seconds 20)
+        case result of
+            Just found ->
+                Task.succeed found
+
+            Nothing ->
+                Task.fail (program ++ " does not end")
