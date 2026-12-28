@@ -1,8 +1,8 @@
-module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, value, object, list)
+module C.Value exposing (Texts, global, variable, typeOf, reference, atom, integer, assign)
 
 {-| Texts, types and values as C has them.
 
-@docs Texts, global, variable, typeOf, reference, atom, integer, value, object, list
+@docs Texts, global, variable, typeOf, reference, atom, integer, assign
 
 -}
 
@@ -157,28 +157,45 @@ fraction x =
         text ++ ".0"
 
 
-{-| What an operation gives.
+{-| The lines that do an operation and give its result this name.
 -}
-value : Texts -> Operation -> String
-value texts operation =
+assign : Texts -> String -> Operation -> List String
+assign texts name operation =
+    let
+        is value =
+            [ name ++ " = " ++ value ++ ";" ]
+    in
     case operation of
         Copy one ->
-            atom texts one
+            is (atom texts one)
 
-        Call name arguments ->
-            global 'f' name ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")"
+        Call function arguments ->
+            is (global 'f' function ++ "(" ++ String.join ", " (List.map (atom texts) arguments) ++ ")")
+
+        Primitive (MakeList _) [] ->
+            is "NUNI_NO_LIST"
+
+        Primitive (MakeList element) elements ->
+            list texts name element elements "NUNI_NO_LIST"
+
+        Primitive (Cons element) [ first, rest ] ->
+            list texts name element [ first ] (atom texts rest)
 
         Primitive one arguments ->
-            primitive one (List.map (atom texts) arguments)
+            is (primitive one (List.map (atom texts) arguments))
 
         Tag one ->
-            "nuni_tag(" ++ atom texts one ++ ")"
+            is ("nuni_tag(" ++ atom texts one ++ ")")
 
         Part projection one ->
-            part projection (atom texts one)
+            is (part projection (atom texts one))
 
-        Make shape _ ->
-            "(nuni_w)" ++ String.fromInt (2 * shape.tag + 1)
+        -- A constructor without parts is no object, but a number that is no address: these are odd.
+        Make { tag } [] ->
+            is ("(nuni_w)" ++ String.fromInt (2 * tag + 1))
+
+        Make shape parts ->
+            object texts name shape parts
 
 
 part : Projection -> String -> String
@@ -265,10 +282,10 @@ primitive one arguments =
             "!" ++ call "nuni_list_empty"
 
         MakeList _ ->
-            "NUNI_NO_LIST"
+            impossible "`assign` writes it"
 
         Cons _ ->
-            impossible "`list` writes it"
+            impossible "`assign` writes it"
 
         Compare (Numbers Ints) relation ->
             "nuni_bool(" ++ String.join (" " ++ sign relation ++ " ") arguments ++ ")"
@@ -306,20 +323,16 @@ sign relation =
 -- OBJECTS AND LISTS
 
 
-{-| A constructor without parts is no object, but a number that is no address: these are odd.
+{-| A constructor with its parts.
 -}
 object : Texts -> String -> Shape -> List Atom -> List String
 object texts name shape parts =
-    if List.isEmpty parts then
-        [ name ++ " = " ++ value texts (Make shape parts) ++ ";" ]
-
-    else
-        let
-            { places, counted, width } =
-                arranged shape.parts
-        in
-        (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");")
-            :: List.concat (List.map3 (fill texts (field name)) places shape.parts parts)
+    let
+        { places, counted, width } =
+            arranged shape.parts
+    in
+    (name ++ " = nuni_con(" ++ String.join ", " (List.map String.fromInt [ shape.tag, counted, width ]) ++ ");")
+        :: List.concat (List.map3 (fill texts (field name)) places shape.parts parts)
 
 
 {-| A list with these elements before those of `rest`. The runtime makes room for all at once.

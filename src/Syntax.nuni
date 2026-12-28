@@ -198,11 +198,14 @@ type Expression
 
 `Operators` has the first operand, and then each operator with the operand after it. Which of them belong together is a question of what the operators mean. A `Tuple` has two parts or more.
 
+`Smallest` is 9223372036854775808, and only stands in a `Negate`. An `Int` can be that number with a `-`, and not without.
+
 What a `do` comes to is its last line, which is an expression, and so it stands apart from the others.
 
 -}
 type Form
     = Whole Int
+    | Smallest
     | Fraction Float
     | Text String
     | Character Char

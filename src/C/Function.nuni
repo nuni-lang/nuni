@@ -6,11 +6,10 @@ module C.Function exposing (Function, function, head)
 
 -}
 
-import Block exposing (Block, Counted(..), End(..), Operation(..), Step(..))
-import C.Value exposing (Texts, atom, global, integer, list, object, reference, typeOf, value, variable)
+import Block exposing (Block, Counted(..), End(..), Step(..))
+import C.Value exposing (Texts, assign, atom, global, integer, reference, typeOf, variable)
 import Dict exposing (Dict)
 import Layout exposing (Layout)
-import Primitive exposing (Primitive(..))
 import Term exposing (Local, Name)
 
 
@@ -88,17 +87,8 @@ counted texts step =
         Release local ->
             [ "nuni_drop(" ++ reference local.layout (variable local) ++ ");" ]
 
-        Do (Set local (Make shape parts)) ->
-            object texts (variable local) shape parts
-
-        Do (Set local (Primitive (MakeList element) ((_ :: _) as elements))) ->
-            list texts (variable local) element elements "NUNI_NO_LIST"
-
-        Do (Set local (Primitive (Cons element) [ first, rest ])) ->
-            list texts (variable local) element [ first ] (atom texts rest)
-
         Do (Set local operation) ->
-            [ variable local ++ " = " ++ value texts operation ++ ";" ]
+            assign texts (variable local) operation
 
 
 {-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.

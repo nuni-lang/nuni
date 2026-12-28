@@ -24,7 +24,7 @@ import Meaning.Comparison as Comparison
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
 import Meaning.Unify exposing (unify)
-import Meaning.Unknown as Unknown exposing (Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, row, sortOf, tell)
+import Meaning.Unknown as Unknown exposing (Part, partOf, Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, row, sortOf, tell)
 import Problem exposing (Kind(..))
 import Set exposing (Set)
 import State exposing (change, each, get, succeed)
@@ -88,27 +88,13 @@ type alias Asked =
     ( Global, Part )
 
 
-type Part
-    = OfType Int
-    | OfUnknown Int
-    deriving (Ord)
-
-
 follow : Given -> Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
 follow relied need ( asked, found ) =
     do
         end <- last need.type_
         let
             part =
-                case end of
-                    Unknown i ->
-                        Just ( need.class, OfUnknown i )
-
-                    Settled type_ ->
-                        Just ( need.class, OfType (Type.number type_) )
-
-                    Shaped _ ->
-                        Nothing
+                partOf end |> Maybe.map (Tuple.pair need.class)
         if Maybe.map (\one -> Set.member one asked) part |> Maybe.withDefault False then
             succeed ( asked, found )
 

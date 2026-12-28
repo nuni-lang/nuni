@@ -155,6 +155,12 @@ records =
         , test "the outer field is the one that is there" <| \_ -> typesOf "type alias N r = { r | n : String }\nf : N { n : Int } -> String\nf r = r.n\nx = f { n = \"\" }" |> Expect.ok
         , test "also where it is compared" <|
             \_ -> typesOf "type alias N r = { r | n : String }\ntype T = T (N { n : Int -> Int }) deriving (Ord)\nf : N { n : Int -> Int } -> Bool\nf r = r == r" |> Expect.equal (Ok [ "f : { n : String } -> Bool" ])
+        , test "two that fit are not made one" <|
+            \_ -> typesOf "s : a -> a -> a\ns a b = a\nm : r -> { r | x : Int }\nm r = m r\nf : { x : Int } -> { x : Int }\nf a = s a (m a)" |> Expect.equal (Ok [ "s : a -> a -> a", "m : a -> { a | x : Int }", "f : { x : Int } -> { x : Int }" ])
+        , test "so a mistake with one says nothing of the other" <|
+            \_ -> typesOf "f : Bool -> Bool -> Int\nf a b =\n  let\n    t = [ a, b ]\n    u = [ a, \"\" ]\n    v = [ b, \"\" ]\n  in\n  1" |> Expect.equal (Err [ TypeMismatch, TypeMismatch ])
+        , test "what stood in the way of an instance is told" <|
+            \_ -> typesOf "type T f a = Leaf a | More (T f (f Int)) deriving (Ord)" |> Expect.equal (Err [ BadDeriving ])
         , test "an alias of a parameter does not hide what is extended" <|
             \_ -> typesOf "type alias I a = a\ntype alias N r = { r | n : Int }\ntype alias M a = N (I a)\nf : M Int -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
         , test "nobody guesses a rest for other classes" <|
@@ -177,6 +183,10 @@ shared =
     describe "a billion places for one type"
         [ test "in aliases with a parameter" <|
             \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = A" ++ before ++ " (A" ++ before ++ " a)") ++ "x : A30 Int\nx = 1") |> Expect.equal (Ok [ "x : Int" ])
+        , test "in aliases of one another's arguments" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = A" ++ before ++ " ( a, a )") ++ "x = 1") |> Expect.ok
+        , test "in a type that is known and one that is written" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = ( A" ++ before ++ " a, A" ++ before ++ " a )") ++ "f : A30 String -> Int\nf _ = 1\ng : A30 String -> Int\ng x = f x") |> Expect.ok
         , test "in a type that is compared" <|
             \_ -> typesOf (lines "type alias A0 = String" (\i before -> "type alias A" ++ i ++ " = ( A" ++ before ++ ", A" ++ before ++ " )") ++ "type T = T A30\nf : T -> Bool\nf x = x == x") |> Expect.equal (Ok [ "f : T -> Bool" ])
         , test "in two that have to be one" <|

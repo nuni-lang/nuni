@@ -1,5 +1,5 @@
 module Meaning exposing
-    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, long, Union, Derived, Constructor, Constructed
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, View(..), view, outside, Union, Derived, Constructor, Constructed
     , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString
@@ -18,7 +18,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Programs
 
-@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, fieldsOf, long, Union, Derived, Constructor, Constructed
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, fieldsOf, View, view, outside, Union, Derived, Constructor, Constructed
 
 
 # Classes
@@ -76,7 +76,7 @@ type Annotation
 
 A `RecordType` has its fields in the order in which they are written, and what it extends.
 
-`Short` is the name of an alias with all its arguments. It stands for another type and is none itself, but what it stands for can be large and written in many places. So it is kept as it is, and `long` says what it is.
+`Short` is the name of an alias with all its arguments. It stands for another type and is none itself, but what it stands for can be large and written in many places. So it is kept as it is, and `outside` says what it is.
 
 -}
 type AnnotationForm
@@ -151,10 +151,10 @@ replace images ((Annotation span form) as annotation) =
             annotation
 
 
-{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`. `outside` is the same type, and never the name of another alias, so that `long` does not follow a line of them again and again.
+{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`. `only` is the parameter that is all of the type, if one is, as in `type alias Same a = a`.
 -}
 type alias Alias =
-    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation, outside : Annotation }
+    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation, only : Maybe String }
 
 
 {-| The fields of an alias of a record without a rest, in the order in which they are written. Such an alias is a constructor too: `Point 1 2` is `{ x = 1, y = 2 }`.
@@ -169,21 +169,47 @@ fieldsOf { type_ } =
             Nothing
 
 
-{-| What a type is on its outside, if it is the name of an alias, perhaps of another one.
+{-| A type as it is written, and what its variables stand for. To put those in their places would need a copy of the type for each alias it goes through, and it can double each time.
 -}
-long : Dict Global Alias -> Annotation -> Annotation
-long aliases ((Annotation _ form) as annotation) =
+type View
+    = View (Dict String View) Annotation
+
+
+{-| A type whose variables stand for themselves.
+-}
+view : Annotation -> View
+view =
+    View Dict.empty
+
+
+{-| The same type, seen so that its outside is not the name of an alias.
+-}
+outside : Dict Global Alias -> View -> View
+outside aliases ((View variables (Annotation _ form)) as whole) =
     case form of
+        Variable name ->
+            Dict.get name variables |> Maybe.map (outside aliases) |> Maybe.withDefault whole
+
         Short name arguments ->
             case Dict.get name aliases of
-                Just { parameters, outside } ->
-                    long aliases (replace (Dict.fromList (List.map2 Tuple.pair parameters arguments)) outside)
+                Just { parameters, only, type_ } ->
+                    let
+                        given =
+                            List.map2 (\parameter argument -> ( parameter, View variables argument )) parameters arguments |> Dict.fromList
+                    in
+                    -- Without this short cut, `type alias B a = A (A a)` would go through `A` twice, and thirty such lines a billion times.
+                    case Maybe.andThen (\parameter -> Dict.get parameter given) only of
+                        Just argument ->
+                            outside aliases argument
+
+                        Nothing ->
+                            outside aliases (View given type_)
 
                 Nothing ->
-                    annotation
+                    whole
 
         _ ->
-            annotation
+            whole
 
 
 {-| A type with its constructors, in the order in which they are declared. One that the runtime knows, such as `Int`, has none.

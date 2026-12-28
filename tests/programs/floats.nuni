@@ -121,4 +121,5 @@ main =
         ++ line "shapes" (showAll [ area (Circle 2), area (Box 1.5 2 0.5), area (Named "n" 9.75) ] ++ yes (Circle 1 < Circle 1.5) ++ yes (Box 1 2 3 == Box 1 2 3.5) ++ yes (Named "a" 2 > Named "a" 1))
         ++ line "record" (show larger.x ++ " " ++ larger.name ++ " " ++ show larger.y ++ " " ++ yes (point == larger) ++ yes ({ point | x = 1.5 } == point))
         ++ line "pair" (yes (( 1.5, "a" ) < ( 1.5, "b" )) ++ yes ([ 0.5, 1 ] < [ 0.5, 0.75 ]))
+        ++ line "negated" (showAll [ -0x8000000000000000, 1 / -0, -9223372036854775808, -(-1) ] ++ String.fromInt -0x8000000000000000)
         ++ line "sum" (show (sum 0 [ 0.1, 0.2, 0.3, 0.4 ]))

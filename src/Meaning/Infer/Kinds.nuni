@@ -356,14 +356,14 @@ extending : Global -> List Annotation -> Learning ()
 extending name arguments =
     let
         isRecord aliases type_ =
-            case long aliases type_ of
-                Annotation _ (RecordType _ _) ->
+            case outside aliases (view type_) of
+                View _ (Annotation _ (RecordType _ _)) ->
                     True
 
-                Annotation _ (Variable _) ->
+                View _ (Annotation _ (Variable _)) ->
                     True
 
-                Annotation _ Unclear ->
+                View _ (Annotation _ Unclear) ->
                     True
 
                 _ ->

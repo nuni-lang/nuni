@@ -207,22 +207,20 @@ type Place
 inside : Place -> Exhaustive.Pattern -> String
 inside place pattern =
     let
-        text =
-            toString pattern
+        needs =
+            case pattern of
+                Exhaustive.Constructed _ { name } (_ :: _) ->
+                    if isMadeOf cons pattern then
+                        not (isMadeOf nil (Tuple.second (elementsOf [] pattern)))
 
-        first =
-            String.left 1 text
+                    else
+                        place == IsPart && not (List.member name [ Global.pair.name, Global.triple.name ])
 
-        isOpen =
-            isMadeOf cons pattern && first /= "["
+                _ ->
+                    False
     in
-    case pattern of
-        Exhaustive.Constructed _ _ (_ :: _) ->
-            if isOpen || (place == IsPart && not (List.member first [ "(", "[" ])) then
-                "(" ++ text ++ ")"
+    if needs then
+        "(" ++ toString pattern ++ ")"
 
-            else
-                text
-
-        _ ->
-            text
+    else
+        toString pattern

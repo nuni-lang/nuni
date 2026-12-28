@@ -61,8 +61,8 @@ derive home declared program =
         implied =
             List.map (\union -> ( Global.eq, union.name )) unions |> List.filter (\key -> not (Dict.member key declared.instances) && Dict.member Global.eq declared.classes)
 
-        contexts =
-            solve home declared program.unions (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList)
+        { contexts, failed } =
+            solve home declared program.unions (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList) Dict.empty
 
         complete =
             assuming home declared program.unions contexts
@@ -76,11 +76,7 @@ derive home declared program =
         missing =
             List.filterMap
                 (\( key, span ) ->
-                    if Dict.member key contexts then
-                        Nothing
-
-                    else
-                        Just (whyNot complete program.unions key span)
+                    Dict.get key failed |> Maybe.map (whyNot key span)
                 )
                 possible
     in
@@ -102,33 +98,28 @@ type alias Context =
 
 {-| What each of these instances needs, by its class and its type.
 
-They can need each other, as in `type Tree a = Tree a (Forest a)` and `type Forest a = Forest (List (Tree a))`. So we begin as if none needed anything, look what that means for each, and go on until nothing new comes out. One that turns out not to be possible is left out, and then perhaps others are not either.
+They can need each other, as in `type Tree a = Tree a (Forest a)` and `type Forest a = Forest (List (Tree a))`. So we begin as if none needed anything, look what that means for each, and go on until nothing new comes out. One that turns out not to be possible is left out, and then perhaps others are not either. `failed` has those, with what stood in the way when it was seen.
 
 -}
-solve : Home -> Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Dict ( Global, Global ) Context
-solve home declared unions before =
+solve : Home -> Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Dict ( Global, Global ) (List Missing) -> { contexts : Dict ( Global, Global ) Context, failed : Dict ( Global, Global ) (List Missing) }
+solve home declared unions before failed =
     let
         with =
             assuming home declared unions before
 
-        next =
-            Dict.toList before
-                |> List.filterMap
-                    (\( ( class, type_ ) as key, _ ) ->
-                        case missingFor with unions class type_ |> List.partition isOfParameter of
-                            ( found, [] ) ->
-                                Just ( key, List.filterMap parameterOf found |> Set.fromList )
+        ( possible, impossible ) =
+            Dict.keys before
+                |> List.map (\( class, type_ ) -> ( ( class, type_ ), missingFor with unions class type_ ))
+                |> List.partition (Tuple.second >> List.all isOfParameter)
 
-                            _ ->
-                                Nothing
-                    )
-                |> Dict.fromList
+        next =
+            List.map (Tuple.mapSecond (List.filterMap parameterOf >> Set.fromList)) possible |> Dict.fromList
     in
     if next == before then
-        before
+        { contexts = before, failed = failed }
 
     else
-        solve home declared unions next
+        solve home declared unions next (Dict.union (Dict.fromList impossible) failed)
 
 
 {-| As if there were these instances already.
@@ -212,9 +203,9 @@ missingFor declared unions class type_ =
             []
 
 
-whyNot : Declared -> Dict Global Union -> ( Global, Global ) -> Span -> Problem
-whyNot declared unions ( class, type_ ) span =
-    if List.member OfApplied (missingFor declared unions class type_) then
+whyNot : ( Global, Global ) -> Span -> List Missing -> Problem
+whyNot ( class, type_ ) span missing =
+    if List.member OfApplied missing then
         { kind = BadDeriving, span = span, message = "Whether `" ++ type_.name ++ "` can have this depends on more than its parameters. An `instance` can say it" }
 
     else

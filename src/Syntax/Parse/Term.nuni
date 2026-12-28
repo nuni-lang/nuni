@@ -79,10 +79,9 @@ negated expression =
                         (do
                             take
                             number <- look
-                            if number == Just Smallest then
-                                -- The number that is its own negation.
+                            if number == Just Syntax.Token.Smallest then
                                 do
-                                    ( place, form ) <- spanned (taking (Whole 0x8000000000000000))
+                                    ( place, form ) <- spanned (taking Syntax.Smallest)
                                     succeed (Expression place form)
 
                             else
@@ -188,7 +187,7 @@ simple expression =
             Just (Syntax.Token.Fraction float) ->
                 taking (Syntax.Fraction float)
 
-            Just Smallest ->
+            Just Syntax.Token.Smallest ->
                 broken BadNumber "This number is too large for an `Int`, which has 64 bits" Broken
 
             Just (Quoted text) ->
@@ -309,7 +308,7 @@ startsTerm token =
         Number _ ->
             True
 
-        Smallest ->
+        Syntax.Token.Smallest ->
             True
 
         Syntax.Token.Fraction _ ->

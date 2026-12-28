@@ -9,5 +9,6 @@ largest: 2.5 0
 shapes: 12.56636 1.5 9.75 yes no yes 
 record: 3 p -4.5 no yes 
 pair: yes no 
+negated: 9223372036854776000 -Infinity -9223372036854776000 1 -9223372036854775808
 sum: 1
 

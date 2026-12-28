@@ -187,6 +187,9 @@ expressionOf (Expression span form) =
         Whole _ ->
             node "Literal" []
 
+        Smallest ->
+            node "Literal" []
+
         Fraction _ ->
             node "Literal" []
 

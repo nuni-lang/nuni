@@ -109,7 +109,7 @@ ask value question rows =
     let
         answer known =
             do
-                parts <- each (Layout.given >> fresh value.text) (partsOf known)
+                parts <- each (Tuple.first >> Layout.given >> fresh value.text) (partsOf known)
                 found <- decide (List.filterMap (assume value known parts) rows)
                 succeed (Maybe.map (\term -> ( numberOf known, withParts value known parts term )) found)
 
@@ -172,7 +172,7 @@ assume value known parts before =
 
         Just question ->
             if isSame known question then
-                Just (wanting (List.map2 Tuple.pair parts (wishesOf question)) after)
+                Just (wanting (List.map2 Tuple.pair parts (List.map Tuple.second (partsOf question))) after)
 
             else
                 Nothing
@@ -227,31 +227,16 @@ numberOf question =
             1
 
 
-{-| The parts that a value has if this is the answer.
+{-| The parts that a value has if this is the answer, and what is wanted of each.
 -}
-partsOf : Question -> List Projection
+partsOf : Question -> List ( Projection, Wish )
 partsOf question =
     case question of
-        IsMade { shape } _ ->
-            List.indexedMap (\i _ -> Field shape i) shape.parts
+        IsMade { shape } wishes ->
+            List.indexedMap (\i wish -> ( Field shape i, wish )) wishes
 
-        IsCons element _ _ ->
-            [ Head element, Tail ]
-
-        _ ->
-            []
-
-
-{-| What is wanted of each of these parts.
--}
-wishesOf : Question -> List Wish
-wishesOf question =
-    case question of
-        IsMade _ wishes ->
-            wishes
-
-        IsCons _ first rest ->
-            [ first, rest ]
+        IsCons element first rest ->
+            [ ( Head element, first ), ( Tail, rest ) ]
 
         _ ->
             []
@@ -261,4 +246,4 @@ wishesOf question =
 -}
 withParts : Local -> Question -> List Local -> Term -> Term
 withParts value question names body =
-    List.map2 (\name part -> Let name (Part part (Get value))) names (partsOf question) |> List.foldr identity body
+    List.map2 (\name ( part, _ ) -> Let name (Part part (Get value))) names (partsOf question) |> List.foldr identity body

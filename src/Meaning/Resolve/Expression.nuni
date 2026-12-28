@@ -12,6 +12,7 @@ Some of the language ends here, as it is only another way to write something: `a
 import Dict
 import Global exposing (Global)
 import Graph exposing (Group(..))
+import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Operator, Tree(..))
 import Meaning.Known exposing (boolean, tuple)
@@ -176,8 +177,12 @@ expression scope (Syntax.Expression span form) =
                     _ ->
                         make (Call called given)
 
-        Syntax.Negate (Syntax.Expression _ (Syntax.Whole n)) ->
-            make (Literal (Whole (negate n)))
+        Syntax.Smallest ->
+            impossible "it stands in a `Negate`"
+
+        -- One number, of whatever type.
+        Syntax.Negate (Syntax.Expression _ Syntax.Smallest) ->
+            make (Literal (Whole 0x8000000000000000))
 
         Syntax.Negate inner ->
             do

@@ -11,11 +11,13 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 
 import Dict
 import Global
+import Impossible exposing (impossible)
 import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
 import Meaning.Row as Row
-import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, behind, bind, known, last, levelOf, lower, opened, restrict, row, sortOf, unknown, within)
-import State exposing (each, get, succeed)
+import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, Part, behind, bind, known, last, levelOf, lower, opened, partOf, restrict, row, sortOf, unknown, within)
+import Set
+import State exposing (change, each, get, succeed)
 
 
 {-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end.
@@ -31,35 +33,19 @@ type Match
 unify : Type -> Type -> Learning Match
 unify left right =
     do
+        change (\learned -> { learned | agreed = Set.empty })
+        agree left right
+
+
+{-| The same, for the parts of two types that are compared. Two that are both known stay two, even if they fit: `{ r | x : Int }` is the same type as `r` if that has such an `x`, and would be its own rest if they were made one. So the pairs that fit are remembered instead.
+-}
+agree : Type -> Type -> Learning Match
+agree left right =
+    do
         one <- last left
         other <- last right
-        case ( one, other ) of
-            ( Unknown i, Unknown j ) ->
-                if i == j then
-                    succeed Fits
-
-                else
-                    do
-                        behindOne <- behind i
-                        behindOther <- behind j
-                        match <- unifyKnown one other
-                        -- If both were known, they are one from here on, and whoever meets the two again has nothing to do. The same part can be in many places.
-                        if match == Fits && behindOne /= Nothing && behindOther /= Nothing then
-                            bind i other
-
-                        else
-                            succeed ()
-                        succeed match
-
-            _ ->
-                unifyKnown one other
-
-
-unifyKnown : Type -> Type -> Learning Match
-unifyKnown left right =
-    do
-        a <- known left
-        b <- known right
+        a <- known one
+        b <- known other
         case ( a, b ) of
             ( Unknown i, Unknown j ) ->
                 if i == j then
@@ -69,33 +55,67 @@ unifyKnown left right =
                     learn i b
 
             ( Unknown i, _ ) ->
-                do
-                    same <- last right
-                    learn i same
+                learn i other
 
             ( _, Unknown i ) ->
-                do
-                    same <- last left
-                    learn i same
+                learn i one
 
-            ( Settled x, Settled y ) ->
-                if Type.number x == Type.number y then
-                    succeed Fits
+            _ ->
+                case ( partOf one, partOf other ) of
+                    ( Just part, Just same ) ->
+                        if part == same then
+                            succeed Fits
 
-                else if Type.isClosed x && Type.isClosed y then
-                    succeed Differs
+                        else
+                            remembered ( part, same ) (agreeOutside a b)
+
+                    _ ->
+                        agreeOutside a b
+
+
+{-| Compares these two only if they did not fit already.
+-}
+remembered : ( Part, Part ) -> Learning Match -> Learning Match
+remembered pair compare_ =
+    do
+        isDone <- State.map (\{ agreed } -> Set.member pair agreed) get
+        if isDone then
+            succeed Fits
+
+        else
+            do
+                match <- compare_
+                if match == Fits then
+                    change (\learned -> { learned | agreed = Set.insert pair learned.agreed })
 
                 else
-                    unifyShapes (opened x) (opened y)
+                    succeed ()
+                succeed match
 
-            ( Settled x, Shaped y ) ->
-                unifyShapes (opened x) y
 
-            ( Shaped x, Settled y ) ->
-                unifyShapes x (opened y)
+{-| Two types of which the outside is known.
+-}
+agreeOutside : Type -> Type -> Learning Match
+agreeOutside left right =
+    case ( left, right ) of
+        ( Settled x, Settled y ) ->
+            if Type.isClosed x && Type.isClosed y then
+                succeed (fitsIf (Type.number x == Type.number y))
 
-            ( Shaped x, Shaped y ) ->
-                unifyShapes x y
+            else
+                unifyShapes (opened x) (opened y)
+
+        ( Settled x, Shaped y ) ->
+            unifyShapes (opened x) y
+
+        ( Shaped x, Settled y ) ->
+            unifyShapes x (opened y)
+
+        ( Shaped x, Shaped y ) ->
+            unifyShapes x y
+
+        _ ->
+            impossible "an unknown has been learned"
 
 
 {-| Two shapes fit if they are of one kind and their parts fit. What has no parts has to be the same.
@@ -158,13 +178,13 @@ unifyRows left right =
         -- The rest of one side is what only the other has, and something more.
         isRest rest fields more =
             if List.isEmpty fields then
-                unify rest more
+                agree rest more
 
             else
-                unify rest (Shaped (Record fields (Just more)))
+                agree rest (Shaped (Record fields (Just more)))
     in
     do
-        matches <- each (\( one, other ) -> unify one other) shared
+        matches <- each (\( one, other ) -> agree one other) shared
         rests <-
             case ( left.rest, right.rest ) of
                 ( Nothing, Nothing ) ->
@@ -172,14 +192,14 @@ unifyRows left right =
 
                 ( Just rest, Nothing ) ->
                     if List.isEmpty onlyLeft then
-                        unify rest (Shaped (Record onlyRight Nothing))
+                        agree rest (Shaped (Record onlyRight Nothing))
 
                     else
                         succeed Differs
 
                 ( Nothing, Just rest ) ->
                     if List.isEmpty onlyRight then
-                        unify rest (Shaped (Record onlyLeft Nothing))
+                        agree rest (Shaped (Record onlyLeft Nothing))
 
                     else
                         succeed Differs
@@ -312,9 +332,9 @@ takesValues count type_ =
 both : ( Type, Type ) -> ( Type, Type ) -> Learning Match
 both ( first, other ) ( second, another ) =
     do
-        match <- unify first other
+        match <- agree first other
         if match == Fits then
-            unify second another
+            agree second another
 
         else
             succeed match

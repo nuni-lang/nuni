@@ -2,7 +2,7 @@ module Meaning.Unknown exposing
     ( Type(..), function, applied, record
     , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
-    , known, last, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
+    , known, last, Part, partOf, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
     , settle, describe
     )
 
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, last, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
+@docs known, last, Part, partOf, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
 
 
 # What was found
@@ -92,10 +92,10 @@ type alias Learning a =
     State Learned a
 
 
-{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
+{-| `cells` has what is known of each unknown, at the place of its number. `variables` is how many variables there are, and `level` how many definitions deep we are. `agreed` are the pairs of types that `Meaning.Unify` has compared already in one go. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
 -}
 type alias Learned =
-    { cells : List Cell, level : Int, variables : Int, declared : Declared, types : Types, needs : List Need, problems : List Problem }
+    { cells : List Cell, level : Int, variables : Int, declared : Declared, types : Types, agreed : Set ( Part, Part ), needs : List Need, problems : List Problem }
 
 
 {-| What is used here needs an instance of the class for this type. While the type is unknown, nobody can say whether there is one.
@@ -108,7 +108,7 @@ type alias Need =
 -}
 start : Declared -> List Problem -> Learned
 start declared problems =
-    { cells = [], level = 0, variables = 0, declared = declared, types = declared.types, needs = [], problems = problems }
+    { cells = [], level = 0, variables = 0, declared = declared, types = declared.types, agreed = Set.empty, needs = [], problems = problems }
 
 
 {-| Notes a problem, and goes on.
@@ -227,6 +227,29 @@ last type_ =
 
         _ ->
             succeed type_
+
+
+{-| A type by its number, where it has one. The same part can be in very many places, and who has seen it in one need not look at it in the others.
+-}
+type Part
+    = OfType Int
+    | OfUnknown Int
+    deriving (Ord)
+
+
+{-| The number of a type, if it is the `last` one.
+-}
+partOf : Type -> Maybe Part
+partOf type_ =
+    case type_ of
+        Unknown i ->
+            Just (OfUnknown i)
+
+        Settled settled ->
+            Just (OfType (Type.number settled))
+
+        Shaped _ ->
+            Nothing
 
 
 {-| What an unknown was found to be, one step further. There is nothing behind an open one.

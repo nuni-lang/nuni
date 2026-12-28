@@ -36,7 +36,7 @@ check aliases whole { groups } =
             List.concat groups
 
         known =
-            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows aliases signature.type_ )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
+            { methods = List.concatMap (\class -> List.map (\{ name, signature } -> ( Class.valueOf class.name name, arrows aliases (view signature.type_) )) class.methods) whole.classes |> Dict.fromList, parameters = List.concat whole.groups |> List.map (\one -> ( one.name, List.length one.parameters )) |> Dict.fromList }
     in
     List.concatMap (\{ parameters, body } -> List.concatMap pattern parameters ++ expression known body) definitions
 
@@ -178,11 +178,11 @@ isFunction type_ =
 
 {-| An instance is never for a type of functions, so a method takes as many arguments as its type has arrows.
 -}
-arrows : Dict Global Alias -> Annotation -> Int
+arrows : Dict Global Alias -> View -> Int
 arrows aliases type_ =
-    case long aliases type_ of
-        Annotation _ (Arrow _ to) ->
-            1 + arrows aliases to
+    case outside aliases type_ of
+        View variables (Annotation _ (Arrow _ to)) ->
+            1 + arrows aliases (View variables to)
 
         _ ->
             0

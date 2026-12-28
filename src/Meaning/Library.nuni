@@ -120,7 +120,7 @@ instance Ord Char where
 """
 
         "List" ->
-            """module List exposing (..)
+            """module List exposing ((::))
 
 import Basics exposing (..)
 import Nuni.Kernel.List
