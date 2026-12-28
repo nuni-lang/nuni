@@ -17,7 +17,7 @@ import Meaning.Kind exposing (Kind)
 import Meaning.Type as Type exposing (Type, Types)
 
 
-{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `synonyms` has the types that the aliases without parameters stand for, each made once, however many places write its name. `instances` are found by their class and their type.
+{-| `types` are all that occur. `kinds` has the types that are declared, and also the classes, with the kind of the types they are for: a module cannot call a type and a class the same. `synonyms` has the types that the aliases stand for, whose variables 0, 1 and so on are the parameters. `instances` are found by their class and their type.
 -}
 type alias Declared =
     { types : Types

@@ -25,6 +25,7 @@ import Graph
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
+import Meaning.Comparison as Comparison exposing (Comparison)
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive(..))
@@ -33,9 +34,9 @@ import State exposing (State, change, each, eachNamed, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
-import Term.Specialize.Record exposing (comparison)
+import Term.Specialize.Record exposing (compareRecords)
 import Term.Specialize.Runtime as Runtime exposing (asksOnly)
-import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, recordOf, stop)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeIn, placeOf, recordOf, stop)
 
 
 {-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
@@ -267,9 +268,9 @@ expression inside ((Expression { type_ } form) as whole) =
 
         Access value field ->
             do
-                { names, shape } <- recordOf inside (typeOf value)
+                record <- recordOf inside (typeOf value)
                 looked <- expression inside value
-                succeed (Term.Part shape (placeOfField field.name names) looked)
+                succeed (Term.Part record.shape (placeIn record field.name).index looked)
 
         -- What is not new is taken from the old one.
         Update value fields ->
@@ -307,41 +308,28 @@ type Part
 assembled : Inside -> Type -> List ( String, Part ) -> State Making Term
 assembled inside type_ fields =
     let
-        hold known ( name, field ) =
+        hold record ( name, field ) =
             case field of
                 Computed term ->
                     do
-                        local <- fresh name (known name)
+                        local <- fresh name (placeIn record name).layout
                         succeed { name = name, value = Term.Get local, before = Just ( local, term ) }
 
                 Kept term ->
                     succeed { name = name, value = term, before = Nothing }
     in
     do
-        { names, shape } <- recordOf inside type_
-        let
-            layouts =
-                Dict.fromList (List.map2 Tuple.pair names shape.parts)
-        if List.isEmpty names then
+        record <- recordOf inside type_
+        if List.isEmpty record.names then
             succeed (Term.Whole 0)
 
         else
             do
-                held <- each (hold (\name -> Dict.get name layouts |> Maybe.withDefault Reference)) fields
+                held <- each (hold record) fields
                 let
                     parts =
                         List.sortBy .name held |> List.map .value
-                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Term.Make shape parts) (List.filterMap .before held))
-
-
-{-| The number of a field among the fields of its record.
--}
-placeOfField : String -> List String -> Int
-placeOfField name names =
-    List.indexedMap Tuple.pair names
-        |> List.find (\( _, other ) -> other == name)
-        |> Maybe.map Tuple.first
-        |> Maybe.withDefault 0
+                succeed (List.foldr (\( local, term ) rest -> Term.Let local term rest) (Term.Make record.shape parts) (List.filterMap .before held))
 
 
 typeOf : Expression Node use about -> Type
@@ -472,17 +460,29 @@ meant : Inside -> Name -> List Type -> State Making { definition : Definition Gl
 meant inside name at =
     do
         types <- each (concrete inside) at
-        case ( chosen inside name types, name, types ) of
+        case ( chosen inside name types, comparisonOf name, types ) of
             ( Just found, _, _ ) ->
                 succeed found
 
-            ( Nothing, OfClass class method, [ record ] ) ->
+            ( Nothing, Just comparison, [ record ] ) ->
                 do
-                    definition <- comparison class method record
+                    definition <- compareRecords comparison record
                     succeed { definition = definition, types = types }
 
             _ ->
                 impossible "`Meaning.Infer` has seen that there is an instance"
+
+
+{-| Which of the two comparisons a method is, if it is one.
+-}
+comparisonOf : Name -> Maybe Comparison
+comparisonOf name =
+    case name of
+        OfClass class method ->
+            Comparison.ofClass class |> Maybe.andThen (\one -> if Comparison.methodOf one == method then Just one else Nothing)
+
+        _ ->
+            Nothing
 
 
 {-| The copy of a definition at these types, and how the result of the expression is held.

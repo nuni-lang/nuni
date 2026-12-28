@@ -17,7 +17,7 @@ import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning,
 import Meaning.Resolve.Naming exposing (Naming, largeTuple, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
-import State exposing (State, each, eachNamed, succeed)
+import State exposing (State, each, eachNamed, optional, succeed)
 import Syntax
 
 
@@ -82,7 +82,7 @@ alias_ known global { name, parameters, type_ } =
                         tell UnusedVariable parameter.span ("`" ++ name.text ++ "` says nothing of `" ++ parameter.text ++ "`")
                 )
                 parameters
-        succeed { name = global, span = name.span, parameters = own, extended = [], type_ = found }
+        succeed { name = global, span = name.span, parameters = own, extended = [], type_ = found, outside = found }
 
 
 isUnclear : Annotation -> Bool
@@ -105,13 +105,13 @@ withoutCycles known aliases =
                         _ <- each (\one -> tell EndlessAlias one.span ("`" ++ one.name.name ++ "` would stand for a type that has `" ++ one.name.name ++ "` in it")) (List.sortBy (\one -> one.span.from) several |> List.take 1)
                         succeed (List.map (\one -> { one | type_ = Annotation one.span Unclear }) several)
     in
-    each clear (Graph.groups .name (.type_ >> shortIn) aliases) |> State.map (List.concat >> withExtended known.aliases)
+    each clear (Graph.groups .name (.type_ >> shortIn) aliases) |> State.map (List.concat >> completed known.aliases)
 
 
-{-| Notes in each alias which of its parameters stand for a record. A parameter can be one because another alias, which comes before this one, takes it as one.
+{-| Notes in each alias which of its parameters stand for a record. A parameter can be one because another alias, which comes before this one, takes it as one. What each is on its outside is found here too.
 -}
-withExtended : Dict Global Alias -> List Alias -> List Alias
-withExtended before aliases =
+completed : Dict Global Alias -> List Alias -> List Alias
+completed before aliases =
     let
         add one ( known, done ) =
             let
@@ -119,7 +119,7 @@ withExtended before aliases =
                     extendedIn known one.type_
 
                 new =
-                    { one | extended = List.filter (\parameter -> List.member parameter stands) one.parameters }
+                    { one | extended = List.filter (\parameter -> List.member parameter stands) one.parameters, outside = long known one.type_ }
             in
             ( Dict.insert one.name new known, new :: done )
     in
@@ -135,7 +135,7 @@ extendedIn aliases (Annotation _ form) =
             extendedIn aliases
 
         name part =
-            case part of
+            case long aliases part of
                 Annotation _ (Variable variable) ->
                     Just variable
 
@@ -311,9 +311,9 @@ inPlace known variables place (Syntax.Type span form) =
         Syntax.RecordType extended fields ->
             do
                 once FieldTwice "field" (List.map Tuple.first fields)
-                rest <- each (\variable -> again (Syntax.Type variable.span (Syntax.TypeVariable variable.text []))) (List.filterMap identity [ extended ])
+                rest <- optional (\variable -> again (Syntax.Type variable.span (Syntax.TypeVariable variable.text []))) extended
                 found <- eachNamed again (List.map (Tuple.mapFirst .text) fields)
-                make (RecordType found (List.head rest))
+                make (RecordType found rest)
 
 
 spanOf : Annotation -> Span

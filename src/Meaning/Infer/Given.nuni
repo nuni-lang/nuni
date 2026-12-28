@@ -1,18 +1,19 @@
-module Meaning.Infer.Given exposing (literalType, made, madeRecord, promise, synonyms, wrong)
+module Meaning.Infer.Given exposing (literalType, made, madeRecord, promise, synonyms, written, wrong)
 
 {-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
 
-@docs literalType, made, madeRecord, promise, synonyms, wrong
+@docs literalType, made, madeRecord, promise, synonyms, written, wrong
 
 -}
 
 import Dict exposing (Dict)
 import Global
 import Meaning exposing (..)
-import Meaning.Scheme exposing (Scheme)
+import Meaning.Declared exposing (Declared)
+import Meaning.Scheme as Scheme exposing (Scheme)
 import Meaning.Type as Type
 import Meaning.Unknown as Unknown exposing (Learning, Type(..), asRest, unknown)
-import State exposing (change, each, eachNamed, get, succeed)
+import State exposing (change, each, eachNamed, get, optional, succeed)
 
 
 
@@ -111,46 +112,48 @@ written images (Annotation _ form) =
         RecordType fields rest ->
             do
                 found <- eachNamed again fields
-                extended <- each again (List.filterMap identity [ rest ])
-                _ <- each asRest extended
-                succeed (Unknown.record found (List.head extended))
+                extended <- optional again rest
+                _ <- optional asRest extended
+                succeed (Unknown.record found extended)
 
         Short name arguments ->
             do
                 { declared } <- get
-                case ( Dict.get name declared.synonyms, Dict.get name declared.aliases ) of
-                    ( Just type_, _ ) ->
-                        succeed (Settled type_)
-
-                    ( Nothing, Just { parameters, type_ } ) ->
+                case Dict.get name declared.synonyms of
+                    Just type_ ->
                         do
                             given <- each again arguments
-                            written (Dict.fromList (List.map2 Tuple.pair parameters given)) type_
+                            Scheme.with (Dict.fromList (List.indexedMap Tuple.pair given)) (Settled type_)
 
-                    ( Nothing, Nothing ) ->
+                    Nothing ->
                         succeed wrong
 
 
-{-| Makes the types that these aliases stand for, each after those it speaks of. One with parameters stands for another type at each use, and is not among them.
--}
-synonyms : List Alias -> Learning ()
-synonyms aliases =
-    do
-        _ <-
-            each
-                (\{ name, parameters, type_ } ->
-                    if List.isEmpty parameters then
-                        do
-                            { declared } <- get
-                            is <- written Dict.empty type_
-                            found <- Unknown.settle is
-                            change (\learned -> { learned | declared = { declared | synonyms = Dict.insert name found declared.synonyms } })
+{-| With the types that these aliases stand for, each made after those it speaks of. The parameters are the variables 0, 1 and so on.
 
-                    else
-                        succeed ()
-                )
-                aliases
-        succeed ()
+One alias can use another twice, and that a third one twice. So each is made once, and who writes its name gets that with other types in the place of the variables.
+
+-}
+synonyms : List Alias -> Declared -> Declared
+synonyms aliases before =
+    let
+        add { name, parameters, type_ } =
+            do
+                is <- written (Dict.fromList (List.indexedMap (\n parameter -> ( parameter, Shaped (Type.Variable n) )) parameters)) type_
+                found <- Unknown.settle is
+                change
+                    (\learned ->
+                        let
+                            known =
+                                learned.declared
+                        in
+                        { learned | declared = { known | synonyms = Dict.insert name found known.synonyms } }
+                    )
+
+        ( _, { declared, types } ) =
+            State.run (Unknown.start before []) (each add aliases)
+    in
+    { declared | types = types }
 
 
 {-| The type of what has a mistake.

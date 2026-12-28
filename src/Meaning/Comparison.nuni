@@ -1,0 +1,109 @@
+module Meaning.Comparison exposing (Comparison(..), ofClass, classOf, methodOf, resultOf, inOrder)
+
+{-| `Eq` and `Ord`, which the compiler knows better than other classes.
+
+A type can have them without anybody saying how: two values are compared by their parts. That is so for types with constructors (`Meaning.Derive`) and for records (`Term.Specialize.Record`), and what they have in common is here.
+
+@docs Comparison, ofClass, classOf, methodOf, resultOf, inOrder
+
+-}
+
+import Global exposing (Global)
+import Meaning exposing (..)
+import Meaning.Known exposing (boolean, ordering)
+import State exposing (State, change, get, succeed)
+
+
+{-| -}
+type Comparison
+    = Equality
+    | Ordering
+    deriving (Eq)
+
+
+{-| -}
+ofClass : Global -> Maybe Comparison
+ofClass class =
+    List.find (\comparison -> classOf comparison == class) [ Equality, Ordering ]
+
+
+{-| -}
+classOf : Comparison -> Global
+classOf comparison =
+    case comparison of
+        Equality ->
+            Global.eq
+
+        Ordering ->
+            Global.ord
+
+
+{-| The one method that says all the others.
+-}
+methodOf : Comparison -> String
+methodOf comparison =
+    case comparison of
+        Equality ->
+            "eq"
+
+        Ordering ->
+            "compare"
+
+
+{-| The type of what comes out.
+-}
+resultOf : Comparison -> Global
+resultOf comparison =
+    case comparison of
+        Equality ->
+            Global.bool
+
+        Ordering ->
+            Global.order
+
+
+{-| What comes out for two values from what comes out for each pair of their parts: they are equal if all parts are, and the first pair that is not says which is smaller.
+
+All of this has one note, and `use` makes of a name what a program has at this step.
+
+-}
+inOrder : note -> (Name -> use) -> Comparison -> List (Expression note use about) -> State Int (Expression note use about)
+inOrder note use comparison pairs =
+    let
+        at =
+            Expression note
+
+        constant constructed =
+            at (Use (use (Make constructed)))
+    in
+    case ( comparison, pairs ) of
+        ( Equality, [] ) ->
+            succeed (constant (boolean True))
+
+        ( Ordering, [] ) ->
+            succeed (constant (ordering 1))
+
+        ( _, [ last ] ) ->
+            succeed last
+
+        ( Equality, first :: others ) ->
+            do
+                rest <- inOrder note use comparison others
+                succeed (at (If first rest (constant (boolean False))))
+
+        ( Ordering, first :: others ) ->
+            do
+                number <- get
+                change ((+) 1)
+                let
+                    other =
+                        { number = number, name = "other" }
+                rest <- inOrder note use comparison others
+                succeed
+                    (at
+                        (Choose first
+                            [ ( Pattern note (Construct (ordering 1) []), rest )
+                            , ( Pattern note (Bind other), at (Use (use (Here other))) )
+                            ]
+                        )
+                    )

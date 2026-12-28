@@ -1,4 +1,4 @@
-module Term.Specialize.Record exposing (comparison)
+module Term.Specialize.Record exposing (compareRecords)
 
 {-| How two records are compared.
 
@@ -12,24 +12,27 @@ An instance belongs to a type with a name, and a record has none. There are as m
 
 Each field is compared as its own type says. The fields are looked at in the order of their names, for `compare` too.
 
-@docs comparison
+@docs compareRecords
 
 -}
 
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
-import Meaning.Derive exposing (inOrder)
+import Meaning.Comparison as Comparison exposing (Comparison)
 import Meaning.Type as Type exposing (Type)
-import State exposing (State)
+import State exposing (State, eachNamed)
 import Term.Specialize.Copy exposing (Making, Node, made)
 
 
 {-| `eq` or `compare` for this type of records. It is a definition for one type only. That type is given as its variable all the same, as copies are told apart by the types they are used at.
 -}
-comparison : Global -> String -> Type -> State Making (Definition Global Node Used (Scheme Type))
-comparison class method record =
+compareRecords : Comparison -> Type -> State Making (Definition Global Node Used (Scheme Type))
+compareRecords comparison record =
     let
+        class =
+            Comparison.classOf comparison
+
         fields =
             case Type.shape record of
                 Type.Record known _ ->
@@ -51,16 +54,9 @@ comparison class method record =
             Pattern { span = nowhere, type_ = record } (Bind local)
     in
     do
-        result <-
-            made
-                (Type.Constructor
-                    (if method == "eq" then
-                        Global.bool
-
-                     else
-                        Global.order
-                    )
-                )
+        result <- made (Type.Constructor (Comparison.resultOf comparison))
+        ofMethods <- eachNamed (\type_ -> compares type_ result) fields
+        ofRecords <- compares record result
         let
             at type_ =
                 Expression { span = nowhere, type_ = type_ }
@@ -71,15 +67,24 @@ comparison class method record =
             part local ( name, type_ ) =
                 at type_ (Access (at record (Use (plain (Here local)))) { name = name, span = nowhere })
 
-            ask (( _, type_ ) as field) =
-                at result (Call (at result (Use { name = OfClass class method, at = [ type_ ] })) [ part a field, part b field ])
+            ask ( ( _, type_ ) as field, ( _, method ) ) =
+                at result (Call (at method (Use { name = OfClass class (Comparison.methodOf comparison), at = [ type_ ] })) [ part a field, part b field ])
 
             ( body, _ ) =
-                State.run 2 (inOrder { span = nowhere, type_ = result } plain method (List.map ask fields))
+                State.run 2 (Comparison.inOrder { span = nowhere, type_ = result } plain comparison (List.map ask (List.map2 Tuple.pair fields ofMethods)))
         State.succeed
-            { name = { class | name = method ++ ".record" }
+            { name = { class | name = Comparison.methodOf comparison ++ ".record" }
             , span = nowhere
-            , about = { variables = [ 0 ], context = [], type_ = record }
+            , about = { variables = [ 0 ], context = [], type_ = ofRecords }
             , parameters = [ parameter a, parameter b ]
             , body = body
             }
+
+
+{-| The type of a function that compares two of these.
+-}
+compares : Type -> Type -> State Making Type
+compares type_ result =
+    do
+        rest <- made (Type.Function type_ result)
+        made (Type.Function type_ rest)

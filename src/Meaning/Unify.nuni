@@ -13,7 +13,8 @@ import Dict
 import Global
 import Meaning.Kind as Kind exposing (Kind(..))
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learning, Sort(..), Type(..), asRest, behind, bind, known, last, levelOf, lower, opened, restrict, sortOf, unknown, within)
+import Meaning.Row as Row
+import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, behind, bind, known, last, levelOf, lower, opened, restrict, row, sortOf, unknown, within)
 import State exposing (each, get, succeed)
 
 
@@ -29,6 +30,33 @@ type Match
 -}
 unify : Type -> Type -> Learning Match
 unify left right =
+    do
+        one <- last left
+        other <- last right
+        case ( one, other ) of
+            ( Unknown i, Unknown j ) ->
+                if i == j then
+                    succeed Fits
+
+                else
+                    do
+                        behindOne <- behind i
+                        behindOther <- behind j
+                        match <- unifyKnown one other
+                        -- If both were known, they are one from here on, and whoever meets the two again has nothing to do. The same part can be in many places.
+                        if match == Fits && behindOne /= Nothing && behindOther /= Nothing then
+                            bind i other
+
+                        else
+                            succeed ()
+                        succeed match
+
+            _ ->
+                unifyKnown one other
+
+
+unifyKnown : Type -> Type -> Learning Match
+unifyKnown left right =
     do
         a <- known left
         b <- known right
@@ -114,37 +142,6 @@ unifyShapes left right =
             succeed Differs
 
 
-{-| The fields of a record and its rest, which is no record that is known already.
--}
-type alias Row =
-    { fields : List ( String, Type ), rest : Maybe Type }
-
-
-row : List ( String, Type ) -> Maybe Type -> Learning Row
-row fields rest =
-    case rest of
-        Nothing ->
-            succeed { fields = fields, rest = Nothing }
-
-        Just type_ ->
-            do
-                outside <- known type_
-                case outside of
-                    Shaped (Record others further) ->
-                        row (Type.joined fields others) further
-
-                    Settled found ->
-                        case opened found of
-                            Record others further ->
-                                row (Type.joined fields others) further
-
-                            _ ->
-                                succeed { fields = fields, rest = rest }
-
-                    _ ->
-                        succeed { fields = fields, rest = rest }
-
-
 {-| Two records are the same if the fields that both have are, and if what only one has is in the rest of the other:
 
     { r | x : Int }     { s | y : String }
@@ -152,11 +149,11 @@ row fields rest =
 These are the same if `r` is `{ t | y : String }` and `s` is `{ t | x : Int }`, for some `t` that nobody knows yet. All fields of both are looked at even after one was different, as each says something about what others are.
 
 -}
-unifyRows : Row -> Row -> Learning Match
+unifyRows : Unknown.Row -> Unknown.Row -> Learning Match
 unifyRows left right =
     let
         { shared, onlyLeft, onlyRight } =
-            compared left.fields right.fields
+            Row.compared left.fields right.fields
 
         -- The rest of one side is what only the other has, and something more.
         isRest rest fields more =
@@ -232,30 +229,6 @@ isOneRest left right =
 worst : List Match -> Match
 worst matches =
     List.find ((/=) Fits) matches |> Maybe.withDefault Fits
-
-
-{-| The fields that both have, and those that only one has. Both are in the order of the names.
--}
-compared : List ( String, a ) -> List ( String, a ) -> { shared : List ( a, a ), onlyLeft : List ( String, a ), onlyRight : List ( String, a ) }
-compared left right =
-    let
-        go shared onlyLeft onlyRight lefts rights =
-            case ( lefts, rights ) of
-                ( (( name, a ) as one) :: others, (( other, b ) as two) :: rest ) ->
-                    case compare name other of
-                        LT ->
-                            go shared (one :: onlyLeft) onlyRight others rights
-
-                        GT ->
-                            go shared onlyLeft (two :: onlyRight) lefts rest
-
-                        EQ ->
-                            go (( a, b ) :: shared) onlyLeft onlyRight others rest
-
-                _ ->
-                    { shared = List.reverse shared, onlyLeft = List.reverse onlyLeft ++ lefts, onlyRight = List.reverse onlyRight ++ rights }
-    in
-    go [] [] [] left right
 
 
 {-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`). It is the same for each argument of `f a b`.

@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, joined, field, Types, none, make, number, toString)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, number, toString)
 
 {-| Types, once they are known.
 
@@ -27,7 +27,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # Records
 
-@docs joined, field
+@docs field
 
 
 # Making types
@@ -43,7 +43,8 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 import Dict exposing (Dict)
 import Global exposing (Global)
-import State exposing (State, each, eachNamed, succeed)
+import Meaning.Row as Row
+import State exposing (State, eachNamed, optional, succeed)
 
 
 {-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
@@ -190,8 +191,8 @@ eachPart step outside =
         Record fields rest ->
             do
                 newFields <- eachNamed step fields
-                newRest <- each step (List.filterMap identity [ rest ])
-                succeed (Record newFields (List.head newRest))
+                newRest <- optional step rest
+                succeed (Record newFields newRest)
 
         Constructor name ->
             succeed (Constructor name)
@@ -222,13 +223,6 @@ none =
     Types Dict.empty
 
 
-{-| All fields of a record whose rest is another one. They are in the order of their names, so that a record is one type however it came together. If both have a field of one name, it is that of the outer one, as the inner one could never be asked for.
--}
-joined : List ( String, part ) -> List ( String, part ) -> List ( String, part )
-joined outer inner =
-    List.sortBy Tuple.first (outer ++ List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) outer)) inner)
-
-
 {-| A record without a record as its rest.
 -}
 flat : Shape Type -> Shape Type
@@ -237,7 +231,7 @@ flat outside =
         Record fields (Just rest) ->
             case shape rest of
                 Record others further ->
-                    Record (joined fields others) further
+                    Record (Row.inOrder (fields ++ others)) further
 
                 _ ->
                     outside

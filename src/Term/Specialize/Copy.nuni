@@ -1,6 +1,6 @@
 module Term.Specialize.Copy exposing
     ( Making, Known, Copy, Copied, Line, Place, Wrong, Node, demand, chosen, placeOf, stop
-    , Inside, Meant(..), concrete, made, layout, layoutOf, recordOf, isInteger, named
+    , Inside, Meant(..), concrete, made, layout, layoutOf, Record, recordOf, placeIn, isInteger, named
     )
 
 {-| Which copies there are, and how the values in one of them are held.
@@ -13,7 +13,7 @@ module Term.Specialize.Copy exposing
 
 # The types in a copy
 
-@docs Inside, Meant, concrete, made, layout, layoutOf, recordOf, isInteger, named
+@docs Inside, Meant, concrete, made, layout, layoutOf, Record, recordOf, placeIn, isInteger, named
 
 -}
 
@@ -300,7 +300,12 @@ layout inside type_ =
 
 {-| A record as an object: its fields are the parts, in the order of their names. `{}` has none, and there it is the number 0.
 -}
-recordOf : Inside -> Type -> State Making { names : List String, types : List Type, shape : Shape }
+type alias Record =
+    { names : List String, shape : Shape, places : Dict String { index : Int, layout : Layout } }
+
+
+{-| -}
+recordOf : Inside -> Type -> State Making Record
 recordOf inside type_ =
     do
         found <- concrete inside type_
@@ -313,7 +318,26 @@ recordOf inside type_ =
                     _ ->
                         impossible "`Meaning.Infer` has seen that it is a record"
         layouts <- each (Tuple.second >> layout inside) fields
-        succeed { names = List.map Tuple.first fields, types = List.map Tuple.second fields, shape = { tag = 0, parts = layouts } }
+        let
+            names =
+                List.map Tuple.first fields
+        succeed
+            { names = names
+            , shape = { tag = 0, parts = layouts }
+            , places = List.map2 Tuple.pair names (List.indexedMap (\i held -> { index = i, layout = held }) layouts) |> Dict.fromList
+            }
+
+
+{-| Where a field is in its record, and how it is held.
+-}
+placeIn : Record -> String -> { index : Int, layout : Layout }
+placeIn { places } name =
+    case Dict.get name places of
+        Just place ->
+            place
+
+        Nothing ->
+            impossible "`Meaning.Infer` has seen that the record has this field"
 
 
 {-| -}

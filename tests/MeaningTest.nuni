@@ -1,4 +1,4 @@
-module MeaningTest exposing (levels, limits, operators, records, types)
+module MeaningTest exposing (levels, limits, operators, records, shared, types)
 
 import Compile
 import Expect
@@ -153,10 +153,36 @@ records =
         , test "but not if it has a rest" <| \_ -> typesOf "type alias N r = { r | n : Int }\nx = N 1" |> Expect.equal (Err [ UnknownConstructor ])
         , test "only a record can be extended" <| \_ -> typesOf "type alias N r = { r | n : Int }\ntype alias M r = List (N r)\nf : M (Maybe Int) -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
         , test "the outer field is the one that is there" <| \_ -> typesOf "type alias N r = { r | n : String }\nf : N { n : Int } -> String\nf r = r.n\nx = f { n = \"\" }" |> Expect.ok
+        , test "also where it is compared" <|
+            \_ -> typesOf "type alias N r = { r | n : String }\ntype T = T (N { n : Int -> Int }) deriving (Ord)\nf : N { n : Int -> Int } -> Bool\nf r = r == r" |> Expect.equal (Ok [ "f : { n : String } -> Bool" ])
+        , test "an alias of a parameter does not hide what is extended" <|
+            \_ -> typesOf "type alias I a = a\ntype alias N r = { r | n : Int }\ntype alias M a = N (I a)\nf : M Int -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
+        , test "nobody guesses a rest for other classes" <|
+            \_ -> typesOf "class D a where\n  d : Maybe a -> String\nf : D r => Maybe { r | x : Int } -> Maybe r -> String\nf _ v = d v\ny = f Nothing Nothing" |> Expect.equal (Err [ AmbiguousType ])
         , test "with a billion parts" <|
             \_ ->
                 typesOf ("x0 = \"\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = { a = x" ++ String.fromInt (i - 1) ++ ", b = x" ++ String.fromInt (i - 1) ++ " }\n") (List.range 1 30)) ++ "y = x30 == x30")
                     |> Expect.ok
+        ]
+
+
+{-| Each line uses the one before twice, thirty times.
+-}
+shared : Test
+shared =
+    let
+        lines first next =
+            first ++ "\n" ++ String.concat (List.map (\i -> next (String.fromInt i) (String.fromInt (i - 1)) ++ "\n") (List.range 1 30))
+    in
+    describe "a billion places for one type"
+        [ test "in aliases with a parameter" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = A" ++ before ++ " (A" ++ before ++ " a)") ++ "x : A30 Int\nx = 1") |> Expect.equal (Ok [ "x : Int" ])
+        , test "in a type that is compared" <|
+            \_ -> typesOf (lines "type alias A0 = String" (\i before -> "type alias A" ++ i ++ " = ( A" ++ before ++ ", A" ++ before ++ " )") ++ "type T = T A30\nf : T -> Bool\nf x = x == x") |> Expect.equal (Ok [ "f : T -> Bool" ])
+        , test "in two that have to be one" <|
+            \_ -> typesOf ("s : a -> a -> a\ns a b = a\nf x =\n  let\n" ++ lines "    a0 = ( x, x )" (\i before -> "    a" ++ i ++ " = ( a" ++ before ++ ", a" ++ before ++ " )") ++ "  in\n  case s a30 a30 of\n    _ -> x\n") |> Expect.equal (Ok [ "s : a -> a -> a", "f : a -> a" ])
+        , test "in two copies that have to be one" <|
+            \_ -> typesOf ("s : a -> a -> a\ns a b = a\n" ++ lines "a0 x = ( x, x )" (\i before -> "a" ++ i ++ " x = ( a" ++ before ++ " x, a" ++ before ++ " x )") ++ "f x y = case s (a30 x) (a30 y) of\n  _ -> x\n") |> Expect.ok
         ]
 
 

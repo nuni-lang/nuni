@@ -49,6 +49,7 @@ import Meaning exposing (Typed)
 import Meaning.Cover
 import Meaning.Declared exposing (Declared, none)
 import Meaning.Derive
+import Meaning.Infer.Given exposing (synonyms)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Infer
 import Meaning.Infer.Kinds
@@ -109,7 +110,7 @@ one { home, file } imports =
                     Meaning.Infer.Kinds.check before resolved.program
 
                 derived =
-                    Meaning.Derive.derive home kinds.declared kinds.program
+                    Meaning.Derive.derive home (synonyms kinds.program.aliases kinds.declared) kinds.program
 
                 { program, declared, problems } =
                     Meaning.Infer.infer derived.declared derived.program

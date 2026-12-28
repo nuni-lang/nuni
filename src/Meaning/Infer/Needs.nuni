@@ -1,4 +1,4 @@
-module Meaning.Infer.Needs exposing (Given, given, Left, look, needing, decide)
+module Meaning.Infer.Needs exposing (Given, given, Left(..), needOf, applied, look, needing, decide)
 
 {-| Looks for the instances that a definition needs.
 
@@ -12,7 +12,7 @@ module Meaning.Infer.Needs exposing (Given, given, Left, look, needing, decide)
 
 Which instance it is does not matter here, but only that there is one. There is never a second one, so `Term.Specialize` can find it again when all types are known. (Philip Wadler and Stephen Blott, _How to make ad-hoc polymorphism less ad hoc_, 1989, and Mark P. Jones, _Typing Haskell in Haskell_, 1999.)
 
-@docs Given, given, Left, look, needing, decide
+@docs Given, given, Left, needOf, applied, look, needing, decide
 
 -}
 
@@ -20,10 +20,11 @@ import Dict
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (Predicate, variablesOf)
+import Meaning.Comparison as Comparison
 import Meaning.Declared exposing (Declared)
 import Meaning.Type as Type
 import Meaning.Unify exposing (unify)
-import Meaning.Unknown as Unknown exposing (Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, sortOf, tell)
+import Meaning.Unknown as Unknown exposing (Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, row, sortOf, tell)
 import Problem exposing (Kind(..))
 import Set exposing (Set)
 import State exposing (change, each, get, succeed)
@@ -159,11 +160,13 @@ step relied need ( asked, found ) =
 
             -- Of a record, each field and the rest need what it needs.
             ( Shaped (Type.Record fields rest), _ ) ->
-                if List.member need.class [ Global.eq, Global.ord ] then
-                    followAll relied (List.map (\type_ -> { need | type_ = type_ }) (List.map Tuple.second fields ++ List.filterMap identity [ rest ])) ( asked, found )
+                if Comparison.ofClass need.class == Nothing then
+                    and (Without need)
 
                 else
-                    and (Without need)
+                    do
+                        whole <- row fields rest
+                        followAll relied (List.map (\type_ -> { need | type_ = type_ }) (Type.parts (Type.Record whole.fields whole.rest))) ( asked, found )
 
             _ ->
                 and (Without need)
@@ -220,6 +223,20 @@ tellLeft left =
             do
                 shown <- describe type_
                 tell MissingContext span ("This works only if there is an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and the type annotation does not say so")
+
+
+{-| -}
+needOf : Left -> Need
+needOf left =
+    case left of
+        Waiting need ->
+            need
+
+        Without need ->
+            need
+
+        Unsaid need ->
+            need
 
 
 {-| -}
@@ -370,7 +387,9 @@ withDefaults level open waiting =
         else
             do
                 _ <- each (\( type_, is ) -> unify is type_) chosen
-                each (look Set.empty) waiting |> State.map (List.concat >> List.filterMap waitingFor)
+                left <- each (look Set.empty) waiting |> State.map List.concat
+                _ <- each tellLeft left
+                succeed (List.filterMap waitingFor left)
 
 
 {-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and `()` is the simplest type there is. The rest of a record is `{}`.
@@ -381,14 +400,17 @@ default declared isRecord classes =
         isNumber_ =
             List.member Global.num classes && List.all (\class -> Dict.member ( class, Global.int ) declared.instances) classes
     in
-    if isRecord then
-        Just (Unknown.record [] Nothing)
-
-    else if isNumber_ then
+    if isNumber_ then
         Just (Unknown.applied Global.int [])
 
-    else if List.all (\class -> List.member class [ Global.eq, Global.ord ]) classes then
-        Just (Unknown.applied Global.unit [])
+    else if List.all (\class -> Comparison.ofClass class /= Nothing) classes then
+        Just
+            (if isRecord then
+                Unknown.record [] Nothing
+
+             else
+                Unknown.applied Global.unit []
+            )
 
     else
         Nothing

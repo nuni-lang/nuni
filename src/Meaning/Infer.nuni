@@ -57,17 +57,8 @@ If there are mistakes, the types are what could be found all the same.
 
 -}
 infer : Declared -> Resolved -> { program : Typed, declared : Declared, problems : List Problem }
-infer kinded { unions, aliases, classes, instances, groups } =
+infer before { unions, aliases, classes, instances, groups } =
     let
-        ( _, named ) =
-            State.run (Unknown.start kinded []) (Given.synonyms aliases)
-
-        declared_ =
-            named.declared
-
-        before =
-            { declared_ | types = named.types }
-
         next members done =
             let
                 ( ( found, scope ), learned ) =
@@ -105,7 +96,14 @@ infer kinded { unions, aliases, classes, instances, groups } =
 methodSchemes : List Class -> Learning (List ( Global, Scheme ))
 methodSchemes classes =
     List.concatMap (\class -> List.map (Tuple.pair class) class.methods) classes
-        |> each (\( class, method ) -> Given.promise (Class.signature class method) |> State.map (Tuple.pair (Class.valueOf class.name method.name)))
+        |> each
+            (\( class, method ) ->
+                do
+                    scheme <- Given.promise (Class.signature class method)
+                    -- Each group has unknowns of its own, so there can be none in what all of them see.
+                    type_ <- Unknown.settle scheme.type_
+                    succeed ( Class.valueOf class.name method.name, { scheme | type_ = Settled type_ } )
+            )
 
 
 {-| Who has an instance of `Ord` has one of `Eq`, if that is above it. So `Ord a` says `Eq a` too, and it can be relied on.

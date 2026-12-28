@@ -1,4 +1,4 @@
-module Meaning.Derive exposing (derive, inOrder)
+module Meaning.Derive exposing (derive)
 
 {-| Instances that nobody writes.
 
@@ -23,7 +23,7 @@ What comes out is what a person would write, an instance with its definitions, a
                         other -> other
                     _ -> …
 
-@docs derive, inOrder
+@docs derive
 
 -}
 
@@ -31,8 +31,13 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (..)
 import Meaning.Class as Class
+import Meaning.Comparison as Comparison exposing (Comparison(..))
 import Meaning.Declared exposing (Declared)
+import Meaning.Infer.Given as Given
+import Meaning.Infer.Needs as Needs
 import Meaning.Known exposing (boolean, ordering)
+import Meaning.Type as Type
+import Meaning.Unknown as Unknown exposing (Type(..))
 import Problem exposing (Kind(..), Problem)
 import Set exposing (Set)
 import Source exposing (Span)
@@ -51,16 +56,19 @@ derive home declared program =
             List.concatMap (\union -> List.map (\one -> ( ( one.class, union.name ), one.span )) union.derived) unions
 
         ( possible, impossible ) =
-            List.partition (\( ( class, _ ), _ ) -> List.member class [ Global.eq, Global.ord ]) asked
+            List.partition (\( ( class, _ ), _ ) -> Comparison.ofClass class /= Nothing) asked
 
         implied =
             List.map (\union -> ( Global.eq, union.name )) unions |> List.filter (\key -> not (Dict.member key declared.instances) && Dict.member Global.eq declared.classes)
 
         contexts =
-            solve declared program.unions (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList)
+            solve home declared program.unions (List.map (\key -> ( key, Set.empty )) (implied ++ List.map Tuple.first possible) |> Dict.fromList)
+
+        complete =
+            assuming home declared program.unions contexts
 
         instances =
-            Dict.toList contexts |> List.filterMap (\( ( class, type_ ), context ) -> Dict.get type_ program.unions |> Maybe.map (instanceOf home class context))
+            List.filterMap (\key -> Dict.get key complete.instances) (Dict.keys contexts)
 
         definitions =
             List.concatMap (definitionsOf declared program.unions) instances
@@ -72,11 +80,11 @@ derive home declared program =
                         Nothing
 
                     else
-                        Just (whyNot declared program.unions contexts key span)
+                        Just (whyNot complete program.unions key span)
                 )
                 possible
     in
-    { declared = { declared | instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) instances)) declared.instances }
+    { declared = complete
     , program = { program | instances = program.instances ++ instances, groups = program.groups ++ List.map (\one -> [ one ]) definitions }
     , problems = missing ++ List.map (\( ( class, _ ), span ) -> { kind = BadDeriving, span = span, message = "`" ++ class.name ++ "` cannot be derived. An `instance` can say what it is for this type" }) impossible
     }
@@ -92,110 +100,125 @@ type alias Context =
     Set ( Global, String )
 
 
-{-| What stands in the way: a part whose type has no instance, or one where that depends on more than a parameter.
--}
-type Obstacle
-    = NoneFor Annotation
-    | OpenIn Annotation
-
-
 {-| What each of these instances needs, by its class and its type.
 
 They can need each other, as in `type Tree a = Tree a (Forest a)` and `type Forest a = Forest (List (Tree a))`. So we begin as if none needed anything, look what that means for each, and go on until nothing new comes out. One that turns out not to be possible is left out, and then perhaps others are not either.
 
 -}
-solve : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Dict ( Global, Global ) Context
-solve declared unions before =
+solve : Home -> Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Dict ( Global, Global ) Context
+solve home declared unions before =
     let
+        with =
+            assuming home declared unions before
+
         next =
             Dict.toList before
-                |> List.filterMap (\( ( class, type_ ) as key, _ ) -> ofUnion declared unions before class type_ |> Result.toMaybe |> Maybe.map (Tuple.pair key))
+                |> List.filterMap
+                    (\( ( class, type_ ) as key, _ ) ->
+                        case missingFor with unions class type_ |> List.partition isOfParameter of
+                            ( found, [] ) ->
+                                Just ( key, List.filterMap parameterOf found |> Set.fromList )
+
+                            _ ->
+                                Nothing
+                    )
                 |> Dict.fromList
     in
     if next == before then
         before
 
     else
-        solve declared unions next
+        solve home declared unions next
 
 
-ofUnion : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Global -> Global -> Result Obstacle Context
-ofUnion declared unions known class type_ =
-    Dict.get type_ unions
-        |> Maybe.map (.constructors >> List.concatMap .fields)
-        |> Maybe.withDefault []
-        |> List.map (ofType declared unions known class)
-        |> Result.sequence
-        |> Result.map (List.foldl Set.union Set.empty)
-
-
-{-| What has to be so for this type to have an instance.
+{-| As if there were these instances already.
 -}
-ofType : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Global -> Annotation -> Result Obstacle Context
-ofType declared unions known class annotation =
+assuming : Home -> Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> Declared
+assuming home declared unions contexts =
     let
-        together =
-            Result.sequence >> Result.map (List.foldl Set.union Set.empty)
-
-        needsOf parameters arguments context =
-            let
-                images =
-                    Dict.fromList (List.map2 Tuple.pair parameters arguments)
-            in
-            together (List.filterMap (\( needed, variable ) -> Dict.get variable images |> Maybe.map (ofType declared unions known needed)) context)
+        made =
+            Dict.toList contexts |> List.filterMap (\( ( class, type_ ) as key, context ) -> Dict.get type_ unions |> Maybe.map (\union -> ( key, instanceOf home class context union )))
     in
-    case spine declared.aliases annotation [] of
-        ( Annotation _ (Variable name), [] ) ->
-            Ok (Set.singleton ( class, name ))
-
-        ( Annotation _ (Variable _), _ ) ->
-            Err (OpenIn annotation)
-
-        ( Annotation _ (Named name), arguments ) ->
-            case ( Dict.get ( class, name ) known, Dict.get name unions, Dict.get ( class, name ) declared.instances ) of
-                ( Just context, Just { parameters }, _ ) ->
-                    needsOf parameters arguments (Set.toList context)
-
-                ( _, _, Just { head, context } ) ->
-                    needsOf (variablesOf head) arguments (List.map (\one -> ( one.class, one.variable )) context)
-
-                _ ->
-                    Err (NoneFor annotation)
-
-        ( Annotation _ (RecordType fields rest), _ ) ->
-            if List.member class [ Global.eq, Global.ord ] then
-                together (List.map (ofType declared unions known class) (List.map Tuple.second fields ++ List.filterMap identity [ rest ]))
-
-            else
-                Err (NoneFor annotation)
-
-        ( Annotation _ Unclear, _ ) ->
-            Ok Set.empty
-
-        _ ->
-            Err (NoneFor annotation)
+    { declared | instances = Dict.union (Dict.fromList made) declared.instances }
 
 
-{-| A type and what it is applied to.
+{-| What stands in the way of an instance for a type: an instance that a parameter would have to have, or one that is not there at all.
 -}
-spine : Dict Global Alias -> Annotation -> List Annotation -> ( Annotation, List Annotation )
-spine aliases annotation arguments =
-    case long aliases annotation of
-        Annotation _ (Applied function argument) ->
-            spine aliases function (argument :: arguments)
-
-        outside ->
-            ( outside, arguments )
+type Missing
+    = OfParameter ( Global, String )
+    | OfApplied
+    | OfType
 
 
-whyNot : Declared -> Dict Global Union -> Dict ( Global, Global ) Context -> ( Global, Global ) -> Span -> Problem
-whyNot declared unions known ( class, type_ ) span =
-    case ofUnion declared unions known class type_ of
-        Err (OpenIn _) ->
-            { kind = BadDeriving, span = span, message = "Whether `" ++ type_.name ++ "` can have this depends on more than its parameters. An `instance` can say it" }
+isOfParameter : Missing -> Bool
+isOfParameter missing =
+    parameterOf missing /= Nothing
+
+
+parameterOf : Missing -> Maybe ( Global, String )
+parameterOf missing =
+    case missing of
+        OfParameter one ->
+            Just one
 
         _ ->
-            { kind = NoInstance, span = span, message = "A part of `" ++ type_.name ++ "` has a type without an instance of `" ++ class.name ++ "`" }
+            Nothing
+
+
+{-| Looks for the instances that the parts of a type need, as anybody does who compares two of its values, while nothing is known of its parameters.
+-}
+missingFor : Declared -> Dict Global Union -> Global -> Global -> List Missing
+missingFor declared unions class type_ =
+    let
+        about { span, parameters, constructors } =
+            let
+                numbered =
+                    List.indexedMap Tuple.pair parameters
+
+                names =
+                    Dict.fromList numbered
+
+                images =
+                    List.map (\( n, name ) -> ( name, Shaped (Type.Variable n) )) numbered |> Dict.fromList
+
+                part field =
+                    do
+                        is <- Given.written images field
+                        left <- Needs.look Set.empty { span = span, class = class, type_ = is }
+                        each (missing names) left
+            in
+            each part (List.concatMap .fields constructors) |> State.map List.concat
+
+        missing names left =
+            do
+                ( head, _ ) <- Needs.applied (Needs.needOf left).type_ []
+                succeed
+                    (case ( left, head ) of
+                        ( Needs.Unsaid need, Shaped (Type.Variable n) ) ->
+                            Dict.get n names |> Maybe.map (\name -> OfParameter ( need.class, name )) |> Maybe.withDefault OfType
+
+                        ( _, Shaped (Type.Variable _) ) ->
+                            OfApplied
+
+                        _ ->
+                            OfType
+                    )
+    in
+    case Dict.get type_ unions of
+        Just union ->
+            State.run (Unknown.start declared []) (about union) |> Tuple.first
+
+        Nothing ->
+            []
+
+
+whyNot : Declared -> Dict Global Union -> ( Global, Global ) -> Span -> Problem
+whyNot declared unions ( class, type_ ) span =
+    if List.member OfApplied (missingFor declared unions class type_) then
+        { kind = BadDeriving, span = span, message = "Whether `" ++ type_.name ++ "` can have this depends on more than its parameters. An `instance` can say it" }
+
+    else
+        { kind = NoInstance, span = span, message = "A part of `" ++ type_.name ++ "` has a type without an instance of `" ++ class.name ++ "`" }
 
 
 
@@ -214,21 +237,15 @@ instanceOf home class context union =
     , head = List.foldl (\name before -> at (Applied before (at (Variable name)))) (at (Named union.name)) union.parameters
     , span = union.span
     , context = Set.toList context |> List.map (\( needed, variable ) -> { class = needed, variable = variable, span = union.span })
-    , methods =
-        [ if class == Global.eq then
-            "eq"
-
-          else
-            "compare"
-        ]
+    , methods = Comparison.ofClass class |> Maybe.map (Comparison.methodOf >> List.singleton) |> Maybe.withDefault []
     }
 
 
 definitionsOf : Declared -> Dict Global Union -> Instance -> List (Definition Global Span Name (Maybe Signature))
 definitionsOf declared unions instance =
     let
-        define union class method =
-            State.run 0 (body union method.name)
+        define union class comparison method =
+            State.run 0 (body union comparison)
                 |> Tuple.first
                 |>
                     (\( parameters, found ) ->
@@ -240,9 +257,9 @@ definitionsOf declared unions instance =
                         }
                     )
     in
-    case ( Dict.get instance.type_ unions, Dict.get instance.class declared.classes ) of
-        ( Just union, Just class ) ->
-            List.filterMap (Class.methodOf class) instance.methods |> List.map (define union class)
+    case ( Dict.get instance.type_ unions, Dict.get instance.class declared.classes, Comparison.ofClass instance.class ) of
+        ( Just union, Just class, Just comparison ) ->
+            List.filterMap (Class.methodOf class) instance.methods |> List.map (define union class comparison)
 
         _ ->
             []
@@ -268,8 +285,8 @@ fresh name =
 
 {-| `eq a b` or `compare a b` for the values of a type: the two parameters, and what comes out.
 -}
-body : Union -> String -> State Int ( List (Pattern Span), Tree )
-body union method =
+body : Union -> Comparison -> State Int ( List (Pattern Span), Tree )
+body union comparison =
     let
         at =
             Expression union.span
@@ -300,17 +317,13 @@ body union method =
             use (Make (ordering tag))
 
         ask ( x, y ) =
-            if method == "eq" then
-                call (OfClass Global.eq "eq") [ x, y ]
-
-            else
-                call (OfClass Global.ord "compare") [ x, y ]
+            call (OfClass (Comparison.classOf comparison) (Comparison.methodOf comparison)) [ x, y ]
 
         compared a b differ one =
             do
                 xs <- each (\_ -> fresh "x") one.constructor.fields
                 ys <- each (\_ -> fresh "y") one.constructor.fields
-                same <- inOrder union.span identity method (List.map2 (\x y -> ask ( use (Here x), use (Here y) )) xs ys)
+                same <- Comparison.inOrder union.span identity comparison (List.map2 (\x y -> ask ( use (Here x), use (Here y) )) xs ys)
                 let
                     with locals =
                         pattern (Construct one (List.map (Bind >> pattern) locals))
@@ -334,20 +347,20 @@ body union method =
         a <- fresh "a"
         b <- fresh "b"
         found <-
-            case ( method, hasNoParts, constructed ) of
-                ( "eq", True, _ ) ->
+            case ( comparison, hasNoParts, constructed ) of
+                ( Equality, True, _ ) ->
                     succeed (kernel "eq" (tagOf a) (tagOf b))
 
-                ( _, True, _ ) ->
+                ( Ordering, True, _ ) ->
                     succeed (smaller (tagOf a) (tagOf b) (at (If (kernel "eq" (tagOf a) (tagOf b)) (order 1) (order 2))))
 
                 ( _, _, [ _ ] ) ->
                     choose a b []
 
-                ( "eq", _, _ ) ->
+                ( Equality, _, _ ) ->
                     choose a b [ \_ -> use (Make (boolean False)) ]
 
-                _ ->
+                ( Ordering, _, _ ) ->
                     do
                         place <- fresh "place"
                         inner <- choose a b [ \tag -> smaller (number tag) (use (Here place)) (order 2) ]
@@ -359,46 +372,3 @@ body union method =
                                 { name = place, span = union.span, about = Nothing, parameters = [], body = at (Choose (use (Here b)) (List.map hidden constructed)) }
                         succeed (at (Let [ placeOf ] inner))
         succeed ( [ pattern (Bind a), pattern (Bind b) ], found )
-
-
-{-| What comes out for two values from what comes out for each pair of their parts: they are equal if all parts are, and the first pair that is not says which is smaller.
-
-All of this has one note, and `use` makes of a name what a program has at this step.
-
--}
-inOrder : note -> (Name -> use) -> String -> List (Expression note use about) -> State Int (Expression note use about)
-inOrder note use method pairs =
-    let
-        at =
-            Expression note
-
-        constant constructed =
-            at (Use (use (Make constructed)))
-    in
-    case ( method, pairs ) of
-        ( "eq", [] ) ->
-            succeed (constant (boolean True))
-
-        ( _, [] ) ->
-            succeed (constant (ordering 1))
-
-        ( _, [ last ] ) ->
-            succeed last
-
-        ( "eq", first :: others ) ->
-            do
-                rest <- inOrder note use method others
-                succeed (at (If first rest (constant (boolean False))))
-
-        ( _, first :: others ) ->
-            do
-                other <- fresh "other"
-                rest <- inOrder note use method others
-                succeed
-                    (at
-                        (Choose first
-                            [ ( Pattern note (Construct (ordering 1) []), rest )
-                            , ( Pattern note (Bind other), at (Use (use (Here other))) )
-                            ]
-                        )
-                    )

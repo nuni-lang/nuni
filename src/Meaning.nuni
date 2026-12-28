@@ -151,10 +151,10 @@ replace images ((Annotation span form) as annotation) =
             annotation
 
 
-{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`.
+{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`. `outside` is the same type, and never the name of another alias, so that `long` does not follow a line of them again and again.
 -}
 type alias Alias =
-    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation }
+    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation, outside : Annotation }
 
 
 {-| The fields of an alias of a record without a rest, in the order in which they are written. Such an alias is a constructor too: `Point 1 2` is `{ x = 1, y = 2 }`.
@@ -176,8 +176,8 @@ long aliases ((Annotation _ form) as annotation) =
     case form of
         Short name arguments ->
             case Dict.get name aliases of
-                Just { parameters, type_ } ->
-                    long aliases (replace (Dict.fromList (List.map2 Tuple.pair parameters arguments)) type_)
+                Just { parameters, outside } ->
+                    long aliases (replace (Dict.fromList (List.map2 Tuple.pair parameters arguments)) outside)
 
                 Nothing ->
                     annotation

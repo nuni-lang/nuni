@@ -1,4 +1,4 @@
-module Meaning.Scheme exposing (Scheme, one, generalize, instantiate)
+module Meaning.Scheme exposing (Scheme, one, generalize, instantiate, with)
 
 {-| Which parts of the type of a definition can be another type at each use?
 
@@ -20,7 +20,7 @@ After a definition has been looked at, some of its unknowns are nobody else's bu
 One could look through all that is in scope to find out which is which. It is cheaper to give each unknown a _level_: how many definitions deep it was made (Didier Rémy, _Extension of ML type inference with a sorted equational theory on types_, 1992).
 If an unknown from further out becomes a type that has others in it, those are known as far out as it is, and get its level. So at the end of a definition, what is general is exactly what still has a deeper level than what is around it.
 
-@docs Scheme, one, generalize, instantiate
+@docs Scheme, one, generalize, instantiate, with
 
 -}
 
@@ -82,20 +82,46 @@ instantiate scheme =
     else
         do
             at <- each (\_ -> unknown) scheme.variables
-            before <- get
             let
                 images =
                     Dict.fromList (List.map2 Tuple.pair scheme.variables at)
+            copying
+                (do
+                    type_ <- replace images scheme.type_
+                    context <- each (\predicate -> replace images predicate.type_ |> State.map (\about -> { predicate | type_ = about })) scheme.context
+                    succeed { type_ = type_, at = at, context = context }
+                )
 
-                ( ( type_, context ), { learned } ) =
-                    State.run { learned = before, copies = Dict.empty }
-                        (do
-                            copy <- replace images scheme.type_
-                            needed <- each (\predicate -> replace images predicate.type_ |> State.map (\about -> { predicate | type_ = about })) scheme.context
-                            succeed ( copy, needed )
-                        )
-            change (\_ -> learned)
-            succeed { type_ = type_, at = at, context = context }
+
+{-| A type with these in the place of its variables.
+-}
+with : Dict Int Type -> Type -> Learning Type
+with images type_ =
+    copying (replace images type_)
+
+
+copying : State Copying a -> Learning a
+copying steps =
+    do
+        before <- get
+        let
+            ( a, { learned } ) =
+                State.run { learned = before, copies = Dict.empty } steps
+        change (\_ -> learned)
+        succeed a
+
+
+{-| A step that learns something, among those that copy.
+-}
+learning : Learning a -> State Copying a
+learning step =
+    do
+        { learned } <- get
+        let
+            ( a, after ) =
+                State.run learned step
+        change (\before -> { before | learned = after })
+        succeed a
 
 
 {-| A type with these in the place of its variables.
@@ -111,19 +137,17 @@ replace images type_ =
                 Variable n ->
                     succeed (Dict.get n images |> Maybe.withDefault (Shaped shape))
 
-                -- What a variable is as the rest of a record, its unknown is too.
-                Record _ (Just _) ->
+                _ ->
                     do
                         new <- Type.eachPart (replace images) shape
-                        { learned } <- get
-                        let
-                            ( _, after ) =
-                                State.run learned (each asRest (List.reverse (Type.parts new) |> List.take 1))
-                        change (\copying -> { copying | learned = after })
-                        succeed (Shaped new)
+                        case new of
+                            -- What a variable is as the rest of a record, its unknown is too.
+                            Record _ (Just rest) ->
+                                learning (asRest rest)
 
-                _ ->
-                    Type.eachPart (replace images) shape |> State.map Shaped
+                            _ ->
+                                succeed ()
+                        succeed (Shaped new)
     in
     case type_ of
         Shaped shape ->
@@ -177,7 +201,7 @@ once part make =
                     let
                         ( copy, after ) =
                             State.run learned (is made)
-                    change (\copying -> { learned = after, copies = Dict.insert part copy copying.copies })
+                    change (\before -> { learned = after, copies = Dict.insert part copy before.copies })
                     succeed copy
 
 

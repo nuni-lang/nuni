@@ -1,4 +1,4 @@
-module State exposing (State(..), run, succeed, get, change, map, each, eachNamed)
+module State exposing (State(..), run, succeed, get, change, map, each, eachNamed, optional)
 
 {-| Steps that share something which changes.
 
@@ -18,7 +18,7 @@ programming_, 1992.)
 
 Each translation has what it remembers as its own type. There is no state of the whole compiler.
 
-@docs State, run, succeed, get, change, map, each, eachNamed
+@docs State, run, succeed, get, change, map, each, eachNamed, optional
 
 -}
 
@@ -88,6 +88,18 @@ each step list =
 eachNamed : (a -> State s b) -> List ( name, a ) -> State s (List ( name, b ))
 eachNamed step =
     each (\( name, a ) -> map (Tuple.pair name) (step a))
+
+
+{-| The same for what may not be there.
+-}
+optional : (a -> State s b) -> Maybe a -> State s (Maybe b)
+optional step maybe =
+    case maybe of
+        Just a ->
+            map Just (step a)
+
+        Nothing ->
+            succeed Nothing
 
 
 {-| Collected backwards: the results so far are then never copied, whatever else holds them.

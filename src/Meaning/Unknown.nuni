@@ -2,7 +2,7 @@ module Meaning.Unknown exposing
     ( Type(..), function, applied, record
     , Learning, Learned, Need, start, tell, need
     , unknown, deeper, variables
-    , known, last, behind, opened, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
+    , known, last, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within
     , settle, describe
     )
 
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, last, behind, opened, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
+@docs known, last, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within
 
 
 # What was found
@@ -42,6 +42,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning.Declared exposing (Declared)
+import Meaning.Row as Row
 import Meaning.Type as Type exposing (Shape(..), Types)
 import Problem exposing (Kind, Problem)
 import Set exposing (Set)
@@ -78,7 +79,7 @@ applied name arguments =
 -}
 record : List ( String, Type ) -> Maybe Type -> Type
 record fields rest =
-    Shaped (Record (Type.joined fields []) rest)
+    Shaped (Record (Row.inOrder fields) rest)
 
 
 
@@ -252,6 +253,51 @@ opened type_ =
 set : Int -> Cell -> Learning ()
 set i cell =
     change (\learned -> { learned | cells = List.set i cell learned.cells })
+
+
+{-| All that is known of the fields of a record, and the rest if there is one. That is no record then, or its fields would be among them.
+-}
+type alias Row =
+    { fields : List ( String, Type ), rest : Maybe Type }
+
+
+{-| Follows the rest of a record, as long as that is another one.
+-}
+row : List ( String, Type ) -> Maybe Type -> Learning Row
+row first end =
+    let
+        -- Put in order once, however many there are on the way.
+        go before rest =
+            let
+                found =
+                    { fields = Row.inOrder (List.concat (List.reverse before)), rest = rest }
+
+                further shape =
+                    case shape of
+                        Record fields next ->
+                            go (fields :: before) next
+
+                        _ ->
+                            succeed found
+            in
+            case rest of
+                Nothing ->
+                    succeed found
+
+                Just type_ ->
+                    do
+                        outside <- known type_
+                        case outside of
+                            Shaped shape ->
+                                further shape
+
+                            Settled settled ->
+                                further (opened settled)
+
+                            Unknown _ ->
+                                succeed found
+    in
+    go [ first ] end
 
 
 {-| This unknown is that type from now on, wherever it is.
