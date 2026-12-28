@@ -162,7 +162,9 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. The rest of
 the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. Messages say why a type is needed and what may have been meant, and imports without a use are told and removed by `check --fix`. What comes next: step 6, the optimizations, and only then the server for editors. Today's server works, and slow programs are what keeps this compiler from taking over.
-Six programs of `tests/core` and `tests/host` wait for step 6: a function that ends in `x :: again …` needs a place on the stack for each element, and a list in a `Dict` is copied when it changes.
+Of step 6 there are (2026-12-28): simplifying and copying small functions, a copy of a function for each function it is given, asking a list for its size, and making lists in a loop (`Term.Optimize`). Against the Rust compiler, the programs of
+`bench/programs` take 0.9 to 31 times as long, and before that it was up to 73 times. Still to do: joining loops, borrowed parameters, using the memory of an object again, and making objects other than lists in a loop.
+Three programs of `tests` wait for these: `Circles`, `Moved` and `ParallelLimits`.
 
 For the classes it was decided:
 
