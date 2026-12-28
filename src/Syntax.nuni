@@ -3,6 +3,7 @@ module Syntax exposing
     , Declaration, DeclarationForm(..), Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side(..)
     , Expression(..), Form(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
     , Qualified, Context, Constraint, ClassName, Type(..), TypeForm(..)
+    , expressionSpan, patternSpan, typeSpan, exposedSpan
     )
 
 {-| The first language: what is written in a file.
@@ -34,6 +35,11 @@ Where the text makes no sense the tree says so and goes on: `Broken` stands for 
 
 @docs Qualified, Context, Constraint, ClassName, Type, TypeForm
 
+
+# Spans
+
+@docs expressionSpan, patternSpan, typeSpan, exposedSpan
+
 -}
 
 import Source exposing (Span)
@@ -61,7 +67,7 @@ type alias Import =
     { span : Span, name : Name, alias : Maybe Name, exposed : Maybe Exposing }
 
 
-{-| `(..)`, or the names that others may use.
+{-| `(..)` or the names. The word `exposing` is not in the span.
 -}
 type Exposing
     = Everything Span
@@ -308,3 +314,43 @@ type TypeForm
     | TupleType (List Type)
     | RecordType (Maybe Name) (List ( Name, Type ))
     | BrokenType
+
+
+
+-- SPANS
+
+
+{-| -}
+expressionSpan : Expression -> Span
+expressionSpan (Expression span _) =
+    span
+
+
+{-| -}
+patternSpan : Pattern -> Span
+patternSpan (Pattern span _) =
+    span
+
+
+{-| -}
+typeSpan : Type -> Span
+typeSpan (Type span _) =
+    span
+
+
+{-| That of the name.
+-}
+exposedSpan : Exposed -> Span
+exposedSpan exposed =
+    case exposed of
+        ExposedValue { span } ->
+            span
+
+        ExposedOperator { span } ->
+            span
+
+        ExposedType { span } ->
+            span
+
+        ExposedUnion { span } ->
+            span

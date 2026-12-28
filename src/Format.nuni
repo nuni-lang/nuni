@@ -1,0 +1,377 @@
+module Format exposing (format)
+
+{-| Lays a file out as all files of nuni are.
+
+Only what is between the words changes. Whether something stands on one line or on several was decided by whoever wrote it: if a line ends anywhere in a list, each of its elements gets one. So there is no longest line, and nothing to configure.
+
+    x=[ 1,          x =
+     2 ]                [ 1
+                        , 2
+                        ]
+
+It has three steps:
+
+1. `Format.Written` finds where the lines end now.
+2. The tree gives the gap before each word, in the order of the words. This is the formatter in the proper sense. Here are the rules for a file, and in `Format.Type`, `Format.Pattern` and `Format.Expression` are the others.
+3. `Format.Write` puts the words and the comments in between.
+
+The second step is a function for each rule of the grammar, such as `[ start ] ++ expression … ++ …`, and gives as many gaps as the rule has words.
+
+@docs format
+
+-}
+
+import Format.Expression exposing (definition, equation)
+import Format.Gap exposing (..)
+import Format.Group exposing (following, listedClosely)
+import Format.Type exposing (constraint, context)
+import Format.Write exposing (write)
+import Format.Written as Written
+import Source exposing (Span)
+import Syntax exposing (..)
+import Syntax.Parse exposing (File)
+import Syntax.Token as Token
+import Syntax.Word exposing (Word)
+
+
+{-| The new text of a file that has no mistakes in its syntax.
+-}
+format : File -> String
+format { source, words, tree } =
+    let
+        texts =
+            withTexts source words []
+    in
+    write texts (file (top (Written.read texts)) tree)
+
+
+withTexts : String -> List Word -> List ( Word, String ) -> List ( Word, String )
+withTexts source words found =
+    case words of
+        first :: rest ->
+            let
+                size =
+                    first.span.to - first.span.from
+            in
+            withTexts (String.dropLeft size source) rest (( first, String.left size source ) :: found)
+
+        [] ->
+            List.reverse found
+
+
+
+-- A FILE
+
+
+{-| Two blank lines are between what is declared, and none between imports.
+-}
+file : Place -> Module -> List Piece
+file place { header, imports, infixes, declarations } =
+    let
+        -- The distance of what comes first after the header, or in the file.
+        first n =
+            if header == Nothing then
+                Lines n
+
+            else
+                AfterHeader n
+
+        group before between part parts =
+            List.indexedMap
+                (\index ->
+                    part place
+                        (aligned
+                            (if index == 0 then
+                                before
+
+                             else
+                                between
+                            )
+                            0
+                        )
+                )
+                parts
+                |> List.concat
+    in
+    List.concat
+        [ Maybe.map (header_ place) header |> Maybe.withDefault []
+        , group (first 2) (Lines 1) import_ imports
+        , group (Lines 3) (Lines 1) infix infixes
+        , group
+            (if List.isEmpty imports && List.isEmpty infixes then
+                first 3
+
+             else
+                Lines 3
+            )
+            (Lines 3)
+            declaration
+            declarations
+        ]
+
+
+header_ : Place -> Header -> List Piece
+header_ outside { span, name, exposed, documentation } =
+    let
+        start =
+            aligned (Lines 2) 0
+
+        place =
+            item 0 outside
+    in
+    List.concat
+        [ [ Next start ]
+        , following place 0 span.from (( name.span, next ) :: exposing_ place name.span.to exposed)
+        , optional (\_ -> [ Next start ]) documentation
+        ]
+
+
+import_ : Place -> Gap -> Import -> List Piece
+import_ outside start { span, name, alias, exposed } =
+    let
+        place =
+            item 0 outside
+
+        renamed other =
+            [ ( other.span, \gap -> [ Next gap, Next (beside place 0) ] ) ]
+    in
+    Next start :: following place 0 span.from (( name.span, next ) :: optional renamed alias ++ optional (exposing_ place (Maybe.map .span alias |> Maybe.withDefault name.span |> .to)) exposed)
+
+
+next : Gap -> List Piece
+next gap =
+    [ Next gap ]
+
+
+optional : (a -> List b) -> Maybe a -> List b
+optional part a =
+    case a of
+        Just found ->
+            part found
+
+        Nothing ->
+            []
+
+
+{-| The word `exposing` stays beside what ends at `above`. The names begin a line if they did, or if they have several.
+-}
+exposing_ : Place -> Int -> Exposing -> List ( Span, Gap -> List Piece )
+exposing_ place above exposed =
+    let
+        keyword =
+            ( { from = above, to = above }, next )
+    in
+    case exposed of
+        Everything span ->
+            [ keyword, ( span, touchingWords place 3 ) ]
+
+        Only span parts ->
+            [ keyword, ( span, \gap -> names place gap span parts ) ]
+
+
+{-| Names that shared a line still do, as they may be a group:
+
+    ( Dict
+    , get, insert
+    )
+
+-}
+names : Place -> Gap -> Span -> List Exposed -> List Piece
+names place start span exposed =
+    let
+        indent =
+            start.indent
+
+        ( padding, close ) =
+            if isLong place span then
+                ( beside place indent, closing place indent )
+
+            else
+                ( touching place indent, touching place indent )
+
+        name : Gap -> Exposed -> List Piece
+        name gap one =
+            touchingWords place
+                (case one of
+                    ExposedOperator _ ->
+                        3
+
+                    ExposedUnion _ ->
+                        4
+
+                    _ ->
+                        1
+                )
+                gap
+
+        others from rest =
+            case rest of
+                one :: more ->
+                    let
+                        here =
+                            exposedSpan one
+
+                        comma =
+                            if isLong place { from = from, to = here.from } then
+                                closing place indent
+
+                            else
+                                touching place indent
+                    in
+                    Next comma :: name (beside place indent) one ++ others here.to more
+
+                [] ->
+                    []
+    in
+    case exposed of
+        first :: rest ->
+            List.concat [ [ Next start ], name padding first, others (exposedSpan first).to rest, [ Next close ] ]
+
+        [] ->
+            []
+
+
+{-| So many words with nothing between them.
+-}
+touchingWords : Place -> Int -> Gap -> List Piece
+touchingWords place n start =
+    Next start :: List.repeat (n - 1) (Next (touching place start.indent))
+
+
+infix : Place -> Gap -> Infix -> List Piece
+infix place start _ =
+    let
+        space =
+            beside place 0
+
+        nothing =
+            touching place 0
+    in
+    [ Next start, Next space, Next space, Next space, Next nothing, Next nothing, Sign Token.Equals space, Next space ]
+
+
+
+-- DECLARATIONS
+
+
+declaration : Place -> Gap -> Declaration -> List Piece
+declaration place start { span, documentation, form } =
+    let
+        undocumented gap =
+            case form of
+                Define written ->
+                    definition place gap written
+
+                DeclareAlias written ->
+                    alias_ (item 0 place) gap span written
+
+                DeclareUnion written ->
+                    union (item 0 place) gap span written
+
+                DeclareClass written ->
+                    class_ (item 0 place) gap written
+
+                DeclareInstance written ->
+                    instance_ (item 0 place) gap written
+
+                BrokenDeclaration ->
+                    []
+    in
+    if documentation == Nothing then
+        undocumented start
+
+    else
+        Next start :: undocumented (aligned (Lines 1) 0)
+
+
+alias_ : Place -> Gap -> Span -> Alias -> List Piece
+alias_ place start span { parameters, type_ } =
+    let
+        space =
+            Next (beside place 0)
+    in
+    [ Next start, space, space ] ++ List.map (\_ -> space) parameters ++ Sign Token.Equals (beside place 0) :: Format.Type.type_ place (value place span start) type_
+
+
+{-| With a line for each constructor, or all on one.
+-}
+union : Place -> Gap -> Span -> Union -> List Piece
+union place start span { parameters, constructors, deriving } =
+    let
+        space =
+            Next (beside place 0)
+
+        gap =
+            value place span start
+
+        constructor sign one =
+            sign gap :: Next (beside place gap.indent) :: following place gap.indent one.span.from (List.map (\about -> ( typeSpan about, \first -> Format.Type.type_ place first about )) one.fields)
+
+        derived found =
+            Next gap :: listedClosely place (beside place gap.indent) found.span (List.map (\_ -> next) found.classes)
+    in
+    List.concat
+        [ [ Next start, space ]
+        , List.map (\_ -> space) parameters
+        , List.concat (List.map2 constructor (Sign Token.Equals :: List.map (\_ -> Next) constructors) constructors)
+        , optional derived deriving
+        ]
+
+
+class_ : Place -> Gap -> Class -> List Piece
+class_ place start written =
+    let
+        space =
+            beside place 0
+
+        method gap { annotation, default } =
+            Format.Expression.annotation place gap annotation ++ optional (equation place (aligned (Lines 1) gap.indent)) default
+    in
+    List.concat
+        [ [ Next start ]
+        , optional (context place space) written.context
+        , [ Next space, Next space ]
+        , methods place method written.methods
+        ]
+
+
+instance_ : Place -> Gap -> Instance -> List Piece
+instance_ place start written =
+    let
+        space =
+            beside place 0
+    in
+    List.concat
+        [ [ Next start ]
+        , optional (context place space) written.context
+        , constraint place space written.head
+        , methods place (equation place) written.methods
+        ]
+
+
+{-| `where` and what is below it.
+-}
+methods : Place -> (Gap -> a -> List Piece) -> List a -> List Piece
+methods place method written =
+    if List.isEmpty written then
+        []
+
+    else
+        Next (beside place 0)
+            :: List.concat
+                (List.indexedMap
+                    (\index one ->
+                        method
+                            (aligned
+                                (if index == 0 then
+                                    Lines 1
+
+                                 else
+                                    Lines 2
+                                )
+                                4
+                            )
+                            one
+                    )
+                    written
+                )

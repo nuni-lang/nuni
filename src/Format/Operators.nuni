@@ -1,0 +1,138 @@
+module Format.Operators exposing (operators)
+
+{-| The gaps in a row of operands with operators between them.
+
+If a row has several lines, they end before the operators that hold it together least, as that shows what belongs together:
+
+    isDigit c && c /= '0'
+        || c == '_'
+        || isLetter c
+
+One that binds tighter, such as `&&` here, only begins a line if it did so before. `<|` is different. What comes after it is one argument with all that follows, so it ends its line:
+
+    describe "a list" <|
+        List.map test
+            examples
+
+@docs operators
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, isLong)
+import Format.Written as Written
+import Source exposing (Span)
+import Syntax exposing (Expression(..), Form(..), Name, expressionSpan)
+import Syntax.Operator exposing (strength)
+
+
+{-| An operand is an expression, whose module needs this one. So its function is given to this.
+-}
+operators : (Gap -> Expression -> List Piece) -> Place -> Gap -> Span -> Expression -> List ( Name, Expression ) -> List Piece
+operators expression place start span first others =
+    let
+        ( argument, rest ) =
+            untilApply others
+
+        chained =
+            if isLong place span then
+                chain expression place start first argument
+
+            else
+                expression start first ++ List.concatMap (\( _, operand ) -> Next (beside place start.indent) :: expression (beside place start.indent) operand) argument
+    in
+    case rest of
+        [] ->
+            chained
+
+        ( _, next ) :: more ->
+            let
+                gap =
+                    if isLong place span then
+                        below place (deeper start.indent)
+
+                    else
+                        beside place start.indent
+            in
+            chained ++ Next (beside place start.indent) :: operators expression place gap span next more
+
+
+{-| What is before the first `<|`, and the rest from there.
+-}
+untilApply : List ( Name, Expression ) -> ( List ( Name, Expression ), List ( Name, Expression ) )
+untilApply others =
+    case others of
+        (( { text }, _ ) as next) :: rest ->
+            if text == "<|" then
+                ( [], others )
+
+            else
+                Tuple.mapFirst ((::) next) (untilApply rest)
+
+        [] ->
+            ( [], [] )
+
+
+{-| A row without `<|`, on several lines.
+-}
+chain : (Gap -> Expression -> List Piece) -> Place -> Gap -> Expression -> List ( Name, Expression ) -> List Piece
+chain expression place start first others =
+    let
+        inner =
+            deeper start.indent
+
+        loosest =
+            List.map (\( { text }, _ ) -> tightness text) others |> List.minimum |> Maybe.withDefault 0
+
+        go from rest =
+            case rest of
+                ( { span, text }, operand ) :: more ->
+                    let
+                        begins =
+                            tightness text == loosest || Written.isSplit from span.from place.written
+
+                        gap =
+                            if begins then
+                                below place inner
+
+                            else
+                                beside place inner
+                    in
+                    Next gap :: expression (afterOperator place inner span operand) operand ++ go (expressionSpan operand).to more
+
+                [] ->
+                    []
+    in
+    expression start first ++ go (expressionSpan first).to others
+
+
+{-| An operand of several lines has them below the operator. But a call has its first word beside it, and so has a function without a name.
+-}
+afterOperator : Place -> Int -> Span -> Expression -> Gap
+afterOperator place inner operator (Expression span form) =
+    let
+        isBelow =
+            case form of
+                Call _ _ ->
+                    False
+
+                Lambda _ _ ->
+                    False
+
+                Parentheses _ ->
+                    Written.isSplit operator.to span.to place.written
+
+                _ ->
+                    isLong place span
+    in
+    if isBelow then
+        below place (inner + 4)
+
+    else
+        beside place inner
+
+
+{-| The library gives `|>` the precedence of `<|`, but the two are not alike here.
+-}
+tightness : String -> Int
+tightness operator =
+    strength operator |> Maybe.map .precedence |> Maybe.withDefault 4

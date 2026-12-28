@@ -1,8 +1,8 @@
-module Syntax.Token exposing (Mark(..), Token(..), signs, unreadable)
+module Syntax.Token exposing (Mark(..), Token(..), signs, spelling, unreadable)
 
 {-| What a word of the language can be.
 
-@docs Token, Mark, signs, unreadable
+@docs Token, Mark, signs, spelling, unreadable
 
 -}
 
@@ -94,3 +94,18 @@ type Mark
     | CloseList
     | OpenRecord
     | CloseRecord
+
+
+{-| How a mark is written, of those that an operator can touch, as in `x=-1`.
+-}
+spelling : Mark -> Maybe String
+spelling mark =
+    case mark of
+        Equals ->
+            Just "="
+
+        Arrow ->
+            Just "->"
+
+        _ ->
+            Nothing

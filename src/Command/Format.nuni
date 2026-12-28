@@ -1,0 +1,235 @@
+module Command.Format exposing (run)
+
+{-| The command that lays out files:
+
+    compiler format                 the files of the project
+    compiler format PATH…           these files, and those in these directories
+    compiler format --check …       tells which ones it would change
+    compiler format -               from the standard input to the standard output
+
+The program ends with 1 if a file has a mistake in its syntax or would be changed, and with 2 if it was not asked for something it can do.
+
+@docs run
+
+-}
+
+import Console
+import Env
+import File exposing (Kind(..))
+import Format exposing (format)
+import Path exposing (Path)
+import Problem
+import Process
+import Syntax.Parse exposing (parse)
+import Task exposing (Task)
+
+
+{-| Does it, with what is after the word `format`.
+-}
+run : List String -> Task x ()
+run arguments =
+    let
+        ( options, paths ) =
+            List.partition (\argument -> String.startsWith "-" argument && argument /= "-") arguments
+
+        isCheck =
+            List.member "--check" options
+    in
+    Task.onError
+        (\message ->
+            do
+                Console.printError message
+                Process.exit 2
+        )
+        (case ( List.find ((/=) "--check") options, paths ) of
+            ( Just unknown, _ ) ->
+                Task.fail ("I do not know the option `" ++ unknown ++ "`")
+
+            ( Nothing, [ "-" ] ) ->
+                standardInput isCheck
+
+            ( Nothing, [] ) ->
+                do
+                    found <- project Env.workingDirectory
+                    files isCheck found
+
+            _ ->
+                if List.member "-" paths then
+                    Task.fail "`-` is the standard input, and stands without other files"
+
+                else
+                    files isCheck (List.map Path.from paths)
+        )
+
+
+{-| What became of a text.
+-}
+type Outcome
+    = Same
+    | Changed String
+    | Wrong String
+
+
+outcomeOf : String -> String -> Outcome
+outcomeOf name source =
+    let
+        file =
+            parse source
+    in
+    if List.isEmpty file.problems then
+        let
+            new =
+                format file
+        in
+        if new == source then
+            Same
+
+        else
+            Changed new
+
+    else
+        Wrong (List.map (Problem.toString { path = name, source = source }) file.problems |> String.join "\n")
+
+
+standardInput : Bool -> Task String ()
+standardInput isCheck =
+    do
+        source <- Console.readAll
+        case outcomeOf "<stdin>" source of
+            Wrong message ->
+                do
+                    Console.printError message
+                    Process.exit 1
+
+            Same ->
+                if isCheck then
+                    Task.succeed ()
+
+                else
+                    Console.write source
+
+            Changed new ->
+                if isCheck then
+                    do
+                        Console.print "-"
+                        Process.exit 1
+
+                else
+                    Console.write new
+
+
+{-| A mistake in one file is told, and does not keep the others from being done.
+-}
+files : Bool -> List Path -> Task String ()
+files isCheck paths =
+    do
+        found <- Task.sequence (List.map below paths)
+        done <- Task.sequence (List.map (one isCheck) (List.concat found))
+        if List.all identity done then
+            Task.succeed ()
+
+        else
+            Process.exit 1
+
+
+{-| Whether all is well with this file.
+-}
+one : Bool -> Path -> Task String Bool
+one isCheck path =
+    do
+        source <- File.read path |> explained
+        case outcomeOf (Path.toString path) source of
+            Same ->
+                Task.succeed True
+
+            Wrong message ->
+                do
+                    Console.printError message
+                    Task.succeed False
+
+            Changed new ->
+                if isCheck then
+                    do
+                        Console.print (Path.toString path)
+                        Task.succeed False
+
+                else
+                    do
+                        File.write path new |> explained
+                        Task.succeed True
+
+
+explained : Task File.Error a -> Task String a
+explained =
+    Task.mapError File.errorToString
+
+
+
+-- WHICH FILES
+
+
+{-| The file itself, or the files of nuni in this directory and those in it. What is hidden stays out, and so does what a link leads to.
+-}
+below : Path -> Task String (List Path)
+below path =
+    let
+        inside child =
+            do
+                link <- File.readLink child |> explained
+                kind <-
+                    if link == Nothing then
+                        File.info child |> explained |> Task.map .kind
+
+                    else
+                        Task.succeed Other
+                if kind == Directory then
+                    below child
+
+                else if kind == RegularFile && Path.extension child == Just "nuni" then
+                    Task.succeed [ child ]
+
+                else
+                    Task.succeed []
+    in
+    do
+        about <- File.info path |> explained
+        if about.kind == Directory then
+            do
+                children <- File.list path |> explained
+                found <- Task.sequence (List.map inside (List.filter (\child -> not (String.startsWith "." (Path.name child))) children))
+                Task.succeed (List.concat found)
+
+        else
+            Task.succeed [ path ]
+
+
+{-| The directories of the project that this directory is in: it has a `nuni.toml`, or one around it does.
+-}
+project : Path -> Task String (List Path)
+project directory =
+    let
+        named name =
+            if directory == Env.workingDirectory then
+                Path.from name
+
+            else
+                Path.join name directory
+    in
+    do
+        isHere <- exists (Path.join "nuni.toml" directory)
+        if isHere then
+            do
+                let candidates = List.map named [ "src", "tests", "benchmarks" ]
+                are <- Task.sequence (List.map exists candidates)
+                Task.succeed (List.map2 Tuple.pair candidates are |> List.filter Tuple.second |> List.map Tuple.first)
+
+        else if Path.parent directory == directory then
+            Task.fail "There is no project here. Which files, or `-`?"
+
+        else
+            project (Path.parent directory)
+
+
+exists : Path -> Task x Bool
+exists path =
+    File.info path |> Task.attempt |> Task.map (\result -> Result.toMaybe result /= Nothing)

@@ -1,0 +1,513 @@
+module FormatTest exposing (layout)
+
+import Expect
+import Format exposing (format)
+import Syntax.Parse exposing (parse)
+import Test exposing (Test, describe, test)
+
+
+{-| How the first one is laid out, and that this stays so.
+-}
+becomes : String -> String -> Test
+becomes given wanted =
+    test (String.left 30 given) <| \_ -> List.map (parse >> format) [ given, wanted ] |> Expect.equal [ wanted, wanted ]
+
+
+layout : Test
+layout =
+    describe "layout"
+        [ describe "names patterns and operators"
+            [ becomes """module A exposing(T ( .. ),f,(|>))
+import B as C exposing(X(..))
+import D
+f (Just (x::xs) as y) {a,b}=(-a.x,f -b .key,(+) x 2)
+g=\\x->x-1""" """module A exposing (T(..), f, (|>))
+
+import B as C exposing (X(..))
+import D
+
+
+f (Just (x :: xs) as y) { a, b } = ( -a.x, f -b .key, (+) x 2 )
+
+
+g = \\x -> x - 1
+"""
+            ]
+        , describe "declarations and rows"
+            [ becomes """type T a=One a
+ |Two
+type alias R r=
+ {r|x:Int, y:(Int,Int)}
+f:R r -> Int
+f r=r.x""" """type T a
+    = One a
+    | Two
+
+
+type alias R r =
+    { r | x : Int, y : ( Int, Int ) }
+
+
+f : R r -> Int
+f r = r.x
+"""
+            , becomes """f r={r|x=1,
+ y=[2,
+ 3]}""" """f r =
+    { r
+        | x = 1
+        , y =
+            [ 2
+            , 3
+            ]
+    }
+"""
+            ]
+        , describe "blocks inside blocks"
+            [ becomes """f x=
+ let
+  (a,b)=x
+  c=1
+ in case a of
+  []->b
+  y::ys->
+    if y then c else if b then 2 else 3""" """f x =
+    let
+        ( a, b ) = x
+
+        c = 1
+    in
+    case a of
+        [] -> b
+
+        y :: ys ->
+            if y then c else if b then 2 else 3
+"""
+            , becomes """x=f (if a then
+ 0 else if b then 1 else 2)""" """x =
+    f
+        (if a then
+            0
+
+         else if b then
+            1
+
+         else
+            2
+        )
+"""
+            , becomes """x=let a=1 in a+1""" """x = let a = 1 in a + 1
+"""
+            ]
+        , describe "comments and literals are tokens"
+            [ becomes """{-| Doc -}
+x= [1, -- one
+ 2,{- nested {-hi-} -}3] -- end""" """{-| Doc -}
+x =
+    [ 1
+    , -- one
+      2
+    , {- nested {-hi-} -} 3
+    ] -- end
+"""
+            , becomes """y = [ {- note -} let
+                    x=2
+                 in x ]""" """y =
+    [ {- note -}
+      let
+        x = 2
+      in
+      x
+    ]
+"""
+            ]
+        , describe "kernel syntax"
+            [ becomes """module A exposing(..)
+infix left 5 (++)=append
+append x y=x""" """module A exposing (..)
+
+
+infix left 5 (++) = append
+
+
+append x y = x
+"""
+            ]
+        , describe "groups and pipelines"
+            [ becomes """module A exposing (a,b,
+ c)
+a=
+ f <| x
+  |> g 1 2
+  |> h""" """module A exposing
+    ( a, b
+    , c
+    )
+
+
+a =
+    f <|
+        x
+            |> g 1 2
+            |> h
+"""
+            , becomes """f x=if a
+ && b then c else d""" """f x =
+    if
+        a
+            && b
+    then
+        c
+
+    else
+        d
+"""
+            ]
+        , describe "a chain breaks before its loosest operators"
+            [ becomes """f c d =
+    c == 1 && d
+    || c + 2 == 2
+g c =
+    '0' <= c && c <= '9'
+      || String.contains x ('a' :: c
+         ++ b)
+h x = x ++ 1
+  ++ 2 |> i <| x
+  == 2 && y""" """f c d =
+    c == 1 && d
+        || c + 2 == 2
+
+
+g c =
+    '0' <= c && c <= '9'
+        || String.contains x
+            ('a'
+                :: c
+                ++ b
+            )
+
+
+h x =
+    x ++ 1
+        ++ 2
+        |> i <|
+        x
+            == 2
+            && y
+"""
+            ]
+        , describe "module and section comments"
+            [ becomes """module A exposing(..)
+-- About A.
+
+import B
+x=1
+-- NEXT
+y=2""" """module A exposing (..)
+
+-- About A.
+
+import B
+
+
+x = 1
+
+
+
+-- NEXT
+
+
+y = 2
+"""
+            ]
+        , describe "multiline operands"
+            [ becomes """x=a+
+ b""" """x =
+    a
+        + b
+"""
+            , becomes """x=a ++ [1,
+ 2]""" """x =
+    a
+        ++
+            [ 1
+            , 2
+            ]
+"""
+            ]
+        , describe "a let must start to the left of its definitions"
+            [ becomes """x = [ {- a comment -} (let
+                             a=1
+                        in a) ]
+y = foo
+   |> (let
+          a=1
+        in a) arg
+z = [ -(let
+          a=1
+        in a) ]""" """x =
+    [ {- a comment -}
+      (let
+        a = 1
+       in
+       a
+      )
+    ]
+
+
+y =
+    foo
+        |>
+            (let
+                a = 1
+             in
+             a
+            ) arg
+
+
+z =
+    [ -(let
+            a = 1
+        in
+        a
+       )
+    ]
+"""
+            ]
+        , describe "classes instances and contexts"
+            [ becomes """class Eq a=>Shape a where
+  area:a->Float
+  {- The unit. -}
+  unit:a->a
+  unit x=x
+instance (Eq a,Shape a) => Shape (List a) where
+ area xs=
+  List.sum (List.map area xs)
+ -- Nothing to do.
+ unit xs = xs
+type Level=Low
+ |High deriving(Ord)
+type One = One deriving(Ord)
+f:(Eq a,Ord a)=>a->a
+f x=x
+g : Ord a =>
+ a
+ -> a
+g x=x""" """class Eq a => Shape a where
+    area : a -> Float
+
+    {- The unit. -}
+    unit : a -> a
+    unit x = x
+
+
+instance (Eq a, Shape a) => Shape (List a) where
+    area xs =
+        List.sum (List.map area xs)
+
+    -- Nothing to do.
+    unit xs = xs
+
+
+type Level
+    = Low
+    | High
+    deriving (Ord)
+
+
+type One = One deriving (Ord)
+
+
+f : (Eq a, Ord a) => a -> a
+f x = x
+
+
+g :
+    Ord a =>
+    a
+    -> a
+g x = x
+"""
+            ]
+        , describe "the lines of a do"
+            [ becomes """f x=do
+       a<-Just 1 -- note
+       -- alone
+       b <- case x of
+         1 -> Just 2
+         _ -> Nothing
+
+
+       let c = 3
+       if c == b then Nothing
+       else Just (a+b)
+g=h<|do Just 1
+i=do
+   (x,_)  <-
+      j
+   let y = x in if y
+    then k
+    else [ do l,
+     m ]
+n=do
+  (a -- why
+   )
+  [1,
+   2]""" """f x =
+    do
+        a <- Just 1 -- note
+        -- alone
+        b <-
+            case x of
+                1 -> Just 2
+
+                _ -> Nothing
+
+        let c = 3
+        if c == b then
+            Nothing
+
+        else
+            Just (a + b)
+
+
+g =
+    h <|
+        do
+            Just 1
+
+
+i =
+    do
+        ( x, _ ) <-
+            j
+        let
+            y = x
+        in
+        if y then
+            k
+
+        else
+            [ do
+                l
+            , m
+            ]
+
+
+n =
+    do
+        (
+            a -- why
+        )
+        [ 1
+        , 2
+        ]
+"""
+            ]
+        , describe "empty brackets have no lines"
+            [ becomes """x = f [
+ ] ({
+ })
+""" """x = f [] ({})
+"""
+            ]
+        , describe "a field may be called do"
+            [ becomes """x = { do = 1, let = r.do }
+""" """x = { do = 1, let = r.do }
+"""
+            ]
+        , describe "signs that touch"
+            [ becomes """x=-1
+g=.name
+h a b = a =- b
+f = \\y->-y
+""" """x = -1
+
+
+g = .name
+
+
+h a b = a =- b
+
+
+f = \\y -> -y
+"""
+            ]
+        , describe "a do has lines"
+            [ becomes """x = [do f, do g]
+""" """x =
+    [ do
+        f
+    , do
+        g
+    ]
+"""
+            ]
+        , describe "the exposing stays in its line"
+            [ becomes """module A
+  exposing (a, b)
+import B
+    exposing (c
+   ,d)
+x = 1
+""" """module A exposing
+    (a, b)
+
+import B exposing
+    ( c
+    , d
+    )
+
+
+x = 1
+"""
+            ]
+        , describe "a comment at the start"
+            [ becomes """-- c
+
+module A exposing (..)
+x = 1 -- d
+-- e
+""" """-- c
+
+module A exposing (..)
+
+
+x = 1 -- d
+-- e
+"""
+            ]
+        , describe "lines of a pattern are to the right of its first one"
+            [ becomes """f x = case x of
+   (a,
+    b) -> 1
+   _ -> 2
+""" """f x =
+    case x of
+        ( a
+            , b
+            ) ->
+            1
+
+        _ -> 2
+"""
+            ]
+        , describe "an operator that begins a line"
+            [ becomes """x = a + b *
+  c + d
+y = a + b
+    * c + d
+""" """x =
+    a
+        + b * c
+        + d
+
+
+y =
+    a
+        + b
+        * c
+        + d
+"""
+            ]
+        ]

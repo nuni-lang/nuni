@@ -1,0 +1,130 @@
+module Format.Group exposing (following, listed, listedClosely, grouped, extended)
+
+{-| What types, patterns and expressions have in common: parts that follow each other, and brackets.
+
+A part is given as a function of the gap before it.
+
+@docs following, listed, listedClosely, grouped, extended
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, isLong, touching)
+import Format.Written as Written
+import Source exposing (Span)
+
+
+{-| Parts that stand beside each other, as the arguments of a function do. One that has several lines, or that began a line, gets a line of its own.
+
+`from` is where the part before them begins, or any place in it after its last line has begun.
+
+-}
+following : Place -> Int -> Int -> List ( Span, Gap -> List Piece ) -> List Piece
+following place indent from parts =
+    case parts of
+        ( span, part ) :: rest ->
+            let
+                gap =
+                    if Written.isSplit from span.to place.written then
+                        below place (deeper indent)
+
+                    else
+                        beside place indent
+            in
+            part gap ++ following place indent span.to rest
+
+        [] ->
+            []
+
+
+{-| Brackets with commas between the parts. If they have several lines, the commas come first:
+
+    [ 1, 2 ]        [ 1
+                    , 2
+                    ]
+
+-}
+listed : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+listed place start span parts =
+    inBrackets beside place start span parts
+
+
+{-| The same without spaces inside: `(Eq a, Ord b)`.
+-}
+listedClosely : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+listedClosely place start span parts =
+    inBrackets touching place start span parts
+
+
+inBrackets : (Place -> Int -> Gap) -> Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+inBrackets padding place start span parts =
+    let
+        indent =
+            start.indent
+
+        ( comma, close ) =
+            if isLong place span then
+                ( closing place indent, closing place indent )
+
+            else
+                ( touching place indent, padding place indent )
+    in
+    case parts of
+        [] ->
+            [ Next start, Next (touching place indent) ]
+
+        first :: others ->
+            List.concat
+                [ [ Next start ]
+                , first (padding place (indent + 2))
+                , List.concatMap (\part -> Next comma :: part (beside place (indent + 2))) others
+                , [ Next close ]
+                ]
+
+
+{-| Parentheses around one part. If a line ends only between the two and the part, that has a line of its own.
+-}
+grouped : Place -> Gap -> Span -> ( Span, Gap -> List Piece ) -> List Piece
+grouped place start span ( inner, part ) =
+    let
+        indent =
+            start.indent
+    in
+    if not (isLong place span) then
+        Next start :: part (touching place (indent + 1)) ++ [ Next (touching place indent) ]
+
+    else if isLong place inner then
+        Next start :: part (touching place (indent + 1)) ++ [ Next (closing place indent) ]
+
+    else
+        Next start :: part (below place (deeper indent)) ++ [ Next (closing place indent) ]
+
+
+{-| A record that is made of another one, `{ point | x = 1, y = 2 }`, or
+
+    { point
+        | x = 1
+        , y = 2
+    }
+
+-}
+extended : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+extended place start span parts =
+    let
+        indent =
+            start.indent
+
+        inner =
+            deeper indent
+
+        ( ( bar, comma ), ( field, close ) ) =
+            if isLong place span then
+                ( ( below place inner, closing place inner ), ( beside place (inner + 2), closing place indent ) )
+
+            else
+                ( ( beside place indent, touching place indent ), ( beside place (indent + 2), beside place indent ) )
+    in
+    List.concat
+        [ [ Next start, Next (beside place indent) ]
+        , List.map2 (\sign part -> Next sign :: part field) (bar :: List.repeat (List.length parts - 1) comma) parts |> List.concat
+        , [ Next close ]
+        ]

@@ -104,7 +104,6 @@ header =
                 (do
                     take
                     first <- moduleName
-                    word "exposing" "expected `exposing` after the name of the module"
                     second <- exposing_
                     succeed ( first, second )
                 )
@@ -151,9 +150,7 @@ importing =
                     after <- look
                     names <-
                         if after == Just (Lower Nothing "exposing") then
-                            do
-                                take
-                                State.map Just exposing_
+                            State.map Just exposing_
 
                         else
                             succeed Nothing
@@ -163,11 +160,12 @@ importing =
         succeed (new span)
 
 
-{-| Exposing = "(" ( ".." | Exposed { "," Exposed } ) ")"
+{-| Exposing = "exposing" "(" ( ".." | Exposed { "," Exposed } ) ")"
 -}
 exposing_ : Reader Exposing
 exposing_ =
     do
+        word "exposing" "expected `exposing` after the name of the module"
         ( span, found ) <-
             spanned
                 (do

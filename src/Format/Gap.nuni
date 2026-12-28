@@ -1,0 +1,178 @@
+module Format.Gap exposing
+    ( Gap, Distance(..), Piece(..)
+    , Place, top, item, line, isLong
+    , beside, touching, below, closing, aligned, value, deeper, enter, isBeside
+    )
+
+{-| What is between two words.
+
+The formatter goes through the tree and gives the gap before each word, in the order of the words. The parent gives the gap before the first word of a part, and the part gives those between its own.
+
+
+# Gaps
+
+@docs Gap, Distance, Piece
+
+
+# Where it is
+
+@docs Place, top, item, line, isLong
+
+
+# Making gaps
+
+@docs beside, touching, below, closing, aligned, value, deeper, enter, isBeside
+
+-}
+
+import Format.Written as Written exposing (Written)
+import Source exposing (Span)
+import Syntax.Token exposing (Mark)
+
+
+
+-- GAPS
+
+
+{-| `indent` is how many spaces a new line begins with. A gap on the same line has it as well, as a comment may end the line there. It is also what the lines of the part that comes after it are measured from.
+
+`least` is the smallest indentation that does not change the meaning. It is seldom more than `indent`, as in
+
+    f
+        -- a comment, which has to be to the right of `f`
+        x =
+        1
+
+-}
+type alias Gap =
+    { distance : Distance, indent : Int, least : Int }
+
+
+{-| `Lines 2` leaves one line blank. Before a line of a `do`, one stays blank if there was one. After the header of a module, a comment is closer than what it is about.
+-}
+type Distance
+    = Touching
+    | Beside
+    | Lines Int
+    | NextStep
+    | AfterHeader Int
+
+
+{-| A word with the gap before it. An `=` or `->` is named, as it may be a part of a word: `x=-1` has the words `x`, `=-` and `1`.
+-}
+type Piece
+    = Next Gap
+    | Sign Mark Gap
+
+
+
+-- WHERE IT IS
+
+
+{-| What is the same everywhere in an item of a block. The lines of a definition are to the right of its first one, and so have at least the indentation `least`. In a `do`, a line may begin with a comma or a closing bracket and does not have to be further to the right: that is `closing`.
+-}
+type alias Place =
+    { written : Written, least : Int, closing : Int }
+
+
+{-| Outside of any block.
+-}
+top : Written -> Place
+top written =
+    { written = written, least = 0, closing = 0 }
+
+
+{-| Within a definition or a branch that begins at this indentation.
+-}
+item : Int -> Place -> Place
+item indent place =
+    { place | least = indent + 4, closing = indent + 4 }
+
+
+{-| Within a line of a `do`.
+-}
+line : Int -> Place -> Place
+line indent place =
+    { place | least = indent + 4, closing = indent }
+
+
+{-| Whether this has several lines.
+-}
+isLong : Place -> Span -> Bool
+isLong { written } { from, to } =
+    Written.isSplit from to written
+
+
+
+-- MAKING GAPS
+
+
+{-| A space.
+-}
+beside : Place -> Int -> Gap
+beside { least } indent =
+    { distance = Beside, indent = indent, least = least }
+
+
+{-| Nothing.
+-}
+touching : Place -> Int -> Gap
+touching { least } indent =
+    { distance = Touching, indent = indent, least = least }
+
+
+{-| A new line.
+-}
+below : Place -> Int -> Gap
+below { least } indent =
+    { distance = Lines 1, indent = indent, least = least }
+
+
+{-| A new line for a comma or a closing bracket.
+-}
+closing : Place -> Int -> Gap
+closing place indent =
+    { distance = Lines 1, indent = indent, least = place.closing }
+
+
+{-| A new line that goes with the one at this indentation: the next definition of a block, or `else` below its `if`.
+-}
+aligned : Distance -> Int -> Gap
+aligned distance indent =
+    { distance = distance, indent = indent, least = 0 }
+
+
+{-| The gap before what comes last in something, after its `=`, `:`, `->` or `<-`: a line of its own if the whole has several.
+-}
+value : Place -> Span -> Gap -> Gap
+value place whole { indent } =
+    if isLong place whole then
+        below place (deeper indent)
+
+    else
+        beside place indent
+
+
+{-| The next multiple of four.
+-}
+deeper : Int -> Int
+deeper indent =
+    (indent // 4 + 1) * 4
+
+
+{-| The gap before a part. If the part has several lines and stands after a comment, it gets a line of its own: the comment would push the first line to the right, and not the others.
+-}
+enter : Place -> Span -> Gap -> Gap
+enter place span gap =
+    if isBeside gap && isLong place span && Written.isCommented span.from place.written then
+        { gap | distance = Lines 1 }
+
+    else
+        gap
+
+
+{-| Whether it is on the same line.
+-}
+isBeside : Gap -> Bool
+isBeside { distance } =
+    distance == Beside || distance == Touching

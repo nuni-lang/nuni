@@ -29,7 +29,7 @@ import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Name)
 import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
-import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Token exposing (Mark(..), Token(..), spelling)
 
 
 {-| Takes the next word, which has been looked at.
@@ -60,7 +60,7 @@ mark : Mark -> String -> Reader ()
 mark wanted message =
     do
         found <- look
-        case ( found, sign wanted ) of
+        case ( found, spelling wanted ) of
             ( Just (Operator signs), Just text ) ->
                 if String.startsWith text signs then
                     Reader.takeSign (String.length text)
@@ -70,21 +70,6 @@ mark wanted message =
 
             _ ->
                 expect (Mark wanted) message
-
-
-{-| The marks that an operator can touch, as in `x=-1`.
--}
-sign : Mark -> Maybe String
-sign wanted =
-    case wanted of
-        Equals ->
-            Just "="
-
-        Arrow ->
-            Just "->"
-
-        _ ->
-            Nothing
 
 
 {-| The same for a word that is a name elsewhere, such as `exposing`.
@@ -103,10 +88,6 @@ expect wanted message =
 
         else
             fail Syntax message
-
-
-
--- NAMES
 
 
 

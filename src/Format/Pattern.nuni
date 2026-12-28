@@ -1,0 +1,73 @@
+module Format.Pattern exposing (pattern, patterns)
+
+{-| The gaps in a pattern.
+
+@docs pattern, patterns
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, isLong)
+import Format.Group exposing (following, grouped, listed, listedClosely)
+import Syntax exposing (..)
+
+
+{-| -}
+pattern : Place -> Gap -> Pattern -> List Piece
+pattern place before (Pattern span form) =
+    let
+        start =
+            enter place span before
+
+        indent =
+            start.indent
+
+        part one gap =
+            pattern place gap one
+    in
+    case form of
+        As inner name ->
+            pattern place start inner ++ following place indent (patternSpan inner).to [ ( { from = name.span.from, to = name.span.from }, \gap -> [ Next gap ] ), ( name.span, \gap -> [ Next gap ] ) ]
+
+        Construct _ _ parts ->
+            Next start :: following place indent span.from (List.map (\one -> ( patternSpan one, part one )) parts)
+
+        UnitPattern ->
+            listedClosely place start span []
+
+        ParenthesesPattern inner ->
+            grouped place start span ( patternSpan inner, part inner )
+
+        TuplePattern parts ->
+            listed place start span (List.map part parts)
+
+        ListPattern parts ->
+            listed place start span (List.map part parts)
+
+        RecordPattern names ->
+            listed place start span (List.map (\_ gap -> [ Next gap ]) names)
+
+        Conses parts ->
+            let
+                cons =
+                    if isLong place span then
+                        below place (deeper indent)
+
+                    else
+                        beside place indent
+            in
+            case parts of
+                first :: others ->
+                    pattern place start first ++ List.concatMap (\one -> Next cons :: pattern place (beside place indent) one) others
+
+                [] ->
+                    []
+
+        _ ->
+            [ Next start ]
+
+
+{-| Parameters.
+-}
+patterns : Place -> Int -> List Pattern -> List Piece
+patterns place indent several =
+    List.concatMap (pattern place (beside place indent)) several

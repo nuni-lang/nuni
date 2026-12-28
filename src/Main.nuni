@@ -5,10 +5,12 @@ module Main exposing (main)
     compiler check FILE             tells what is wrong
     compiler check --short FILE     the same, a line for each: CODE LINE:COLUMN-LINE:COLUMN
     compiler build FILE OUT         makes a program
+    compiler format …               lays out files: `Command.Format` has the rest
     compiler syntax FILE            shows the tree of a file, for our own tests
 
 -}
 
+import Command.Format
 import Compile
 import Console
 import Env
@@ -44,6 +46,9 @@ main =
                 tell (Problem.toString { path = file, source = source }) result
                 build (Result.withDefault "" result) out
 
+        "format" :: arguments ->
+            Command.Format.run arguments
+
         [ "syntax", file ] ->
             do
                 source <- read file
@@ -54,7 +59,7 @@ main =
                 Console.print (Syntax.Outline.outline tree)
 
         _ ->
-            Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT"
+            Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT\ncompiler format [--check] [PATH…]"
 
 
 read : String -> Task String String

@@ -1,17 +1,17 @@
-module Syntax.Parse.Term exposing (application, expressionSpan)
+module Syntax.Parse.Term exposing (application)
 
 {-| The rules for what stands between two operators: the smallest expressions, such as `1`, `( a, b )`, `{ x = 1 }` or `point.x`, and calls of one with others.
 
 They have others in them, whose rules are in `Syntax.Parse.Expression`. As that module needs this one, the rule for an expression is given to each function here.
 
-@docs application, expressionSpan
+@docs application
 
 -}
 
 import Problem exposing (Kind(..))
-import Source exposing (Span)
+import Source
 import State exposing (succeed)
-import Syntax exposing (Expression(..), Field(..), Form(..), Name)
+import Syntax exposing (Expression(..), Field(..), Form(..), Name, expressionSpan)
 import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, spanned, take)
 import Syntax.Rule exposing (broken, enclosed, fieldName, isLower, isOperator, lowerName, mark, operatorName, separated, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
@@ -301,9 +301,3 @@ startsTerm token =
 
         _ ->
             False
-
-
-{-| -}
-expressionSpan : Expression -> Span
-expressionSpan (Expression span _) =
-    span

@@ -1,0 +1,138 @@
+module Format.Written exposing (Written, read, isSplit, isCommented)
+
+{-| How a file was laid out: where its lines end, and what has a comment in front of it.
+
+The tree does not say this, and the formatter asks it at every node, as a construct stays on one line or on several.
+
+@docs Written, read, isSplit, isCommented
+
+-}
+
+import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Word exposing (Word)
+
+
+{-| Places in the file, the first one first: where a line ends, and where words begin that stand right after a comment.
+-}
+type alias Written =
+    { ends : List Int, commented : List Int }
+
+
+{-| Reads the words, each with its text.
+
+The lines of a comment and of a text do not count, as they stay as they are. What comes after a `do` does, also if nobody began a new line there: the formatter will, and all around the `do` has several lines then.
+
+-}
+read : List ( Word, String ) -> Written
+read words =
+    { ends = endsOf words
+    , commented = afterComments False words
+    }
+
+
+endsOf : List ( Word, String ) -> List Int
+endsOf words =
+    case words of
+        ( { token, span }, text ) :: rest ->
+            if token == Mark Dot || isEmpty token rest then
+                -- `r.do` is a field, and what is between `[` and `]` will be nothing.
+                endsOf (List.drop 1 rest)
+
+            else if token == Mark Do && not (isField rest) || token == Blank && String.contains "\n" text then
+                span.from :: endsOf rest
+
+            else
+                endsOf rest
+
+        [] ->
+            []
+
+
+{-| Whether this is a bracket that the next word closes, with a blank between them.
+-}
+isEmpty : Token -> List ( Word, String ) -> Bool
+isEmpty token words =
+    case List.take 2 words |> List.map (Tuple.first >> .token) of
+        [ Blank, close ] ->
+            List.member ( token, close ) [ ( Mark Open, Mark Close ), ( Mark OpenList, Mark CloseList ), ( Mark OpenRecord, Mark CloseRecord ) ]
+
+        _ ->
+            False
+
+
+{-| Whether the word before these is the name of a field, as in `{ do = 1 }`.
+-}
+isField : List ( Word, String ) -> Bool
+isField words =
+    case words of
+        ( { token }, _ ) :: rest ->
+            if token == Blank || token == Comment || token == Return then
+                isField rest
+
+            else
+                token == Mark Equals || token == Mark Colon
+
+        [] ->
+            False
+
+
+afterComments : Bool -> List ( Word, String ) -> List Int
+afterComments isAfter words =
+    case words of
+        ( { token, span }, _ ) :: rest ->
+            if token == Comment then
+                afterComments True rest
+
+            else if token == Blank || token == Return then
+                afterComments isAfter rest
+
+            else if isAfter then
+                span.from :: afterComments False rest
+
+            else
+                afterComments False rest
+
+        [] ->
+            []
+
+
+{-| Whether a line ends between two places.
+-}
+isSplit : Int -> Int -> Written -> Bool
+isSplit from to { ends } =
+    case next from ends of
+        Just end ->
+            end < to
+
+        Nothing ->
+            False
+
+
+{-| Whether what begins at this place stands after a comment.
+-}
+isCommented : Int -> Written -> Bool
+isCommented place { commented } =
+    next place commented == Just place
+
+
+{-| The first of the places that is not before this one, by halving what is left.
+-}
+next : Int -> List Int -> Maybe Int
+next place places =
+    let
+        search low high =
+            if low >= high then
+                List.get low places
+
+            else
+                let
+                    middle =
+                        (low + high) // 2
+                in
+                if List.get middle places |> Maybe.map (\found -> found < place) |> Maybe.withDefault False then
+                    search (middle + 1) high
+
+                else
+                    search low middle
+    in
+    search 0 (List.length places)

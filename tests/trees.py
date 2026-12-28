@@ -15,6 +15,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from on_purpose import ON_PURPOSE
+
 # What the Rust compiler calls the kinds of `Syntax`. What is missing here has no node of its own in the other tree.
 KINDS = {
     "ModuleHeader": "Header", "ModuleName": "ModuleName", "Import": "Import", "ImportAlias": None,
@@ -34,15 +36,6 @@ KINDS = {
 MINE = {"ExposedValue": "Exposed", "ExposedOperator": "Exposed", "ExposedType": "Exposed", "ExposedUnion": "Exposed",
         "Equation": None, "Method": None, "Documentation": None, "Everything": None, "Only": None, "Alias": None}
 TRIVIA = {"Whitespace", "Newline", "LineComment", "BlockComment", "DocComment", "Eof"}
-
-
-# Files that are treated differently on purpose. A carriage return by itself counts as nothing, everywhere, and `infix` outside
-# of the library is a mistake for `Meaning.Resolve`, so that the library can be read as well. The dump of the Rust compiler has
-# two words for `::--`, which it reads as one.
-ON_PURPOSE = {
-    "expr-paren-negation-cr.nuni", "expr-prefix-negation-cr.nuni", "expr-operator-with-comment-chars.nuni",
-    "infix-outside-kernel.nuni", "Infix.nuni", "Ops.nuni",
-}
 
 
 def output(*command):
