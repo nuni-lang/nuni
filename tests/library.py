@@ -20,7 +20,7 @@ CASES = pathlib.Path(__file__).resolve().parent.parent.parent / "nuni/tests"
 ON_PURPOSE = {"eval_order": "in which order values of a module are computed that do not need each other is not specified"}
 NEEDS_MORE = {"Client", "Tls", "TlsShared", "TcpShared", "Contended", "Silent", "Input", "Terminal", "Server", "ComputeServer", "Lanes", "Signal", "Cores", "Busy"}
 # These wait for an optimization. Until then they need a deep stack or very much time.
-WAITS = {"LongLists", "Traversal", "Circles", "Exact", "ParallelLimits", "Moved"}
+WAITS = {"Circles", "ParallelLimits", "Moved"}
 # Their file has what they say on the standard error.
 TELLS = {"ParallelLog", "ParallelTodo", "ParallelExit", "ParallelForever"}
 # What a program reads, and what it is given.
