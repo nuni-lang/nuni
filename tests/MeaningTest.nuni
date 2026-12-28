@@ -11,6 +11,7 @@ import Meaning.Unify as Unify
 import Meaning.Unknown as Unknown
 import Problem exposing (Kind(..))
 import State
+import Syntax.Parse exposing (parse)
 import Test exposing (Test, describe, test)
 
 
@@ -53,7 +54,7 @@ operators =
 -}
 typesOf : String -> Result (List Kind) (List String)
 typesOf source =
-    Compile.check (source ++ "\nmain = \"\"\n")
+    Compile.check (parse (source ++ "\nmain = \"\"\n"))
         |> Result.mapError (List.map .kind)
         |> Result.map (\{ program } -> List.concat program.groups |> List.filter (\{ name } -> name /= "main") |> List.map (\{ name, about } -> name ++ " : " ++ Type.toString about.type_))
 

@@ -1,0 +1,151 @@
+module Project exposing
+    ( Project, Package, Source, alone
+    , core, testing, mistakes
+    )
+
+{-| All that a program is made of, as it was read: the project itself, and the packages it uses.
+
+This is what goes into the compiler. Whoever makes one has read the files, and nothing after it does.
+
+@docs Project, Package, Source, alone
+
+
+# The library
+
+@docs core, testing
+
+
+# Whether it fits together
+
+@docs mistakes
+
+-}
+
+import Bytes exposing (Bytes)
+import Dict exposing (Dict)
+import Project.Manifest exposing (Dependency, Manifest)
+
+
+{-| The packages are by their names, the library too, and with those that a package uses. There is one version of each.
+-}
+type alias Project =
+    { root : Package, packages : Dict String Package }
+
+
+{-| -}
+type alias Package =
+    { manifest : Manifest, sources : List Source }
+
+
+{-| A file with a module in it. `name` is what its path says: `src/A/B.nuni` is `A.B`. The path is only there to be shown to somebody.
+
+A module for tests or benchmarks can use more than others, and no other can use it.
+
+-}
+type alias Source =
+    { name : String, path : String, isForTests : Bool, needsHeader : Bool, content : Bytes }
+
+
+{-| A file that is a program by itself. It is no part of a project, so nothing says how it has to be called.
+-}
+alone : Dict String Package -> String -> Bytes -> Project
+alone library path content =
+    { root =
+        { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }
+        , sources = [ { name = "Main", path = path, isForTests = False, needsHeader = False, content = content } ]
+        }
+    , packages = library
+    }
+
+
+
+-- THE LIBRARY
+
+
+{-| The package that every other one uses.
+-}
+core : String
+core =
+    "nuni/core"
+
+
+{-| The package that tests are written with.
+-}
+testing : String
+testing =
+    "nuni/test"
+
+
+
+-- WHETHER IT FITS TOGETHER
+
+
+{-| What is wrong before any module is looked at: a package has two modules of one name, or not all that it says it has, or two packages that somebody uses have a module of the same name.
+-}
+mistakes : Project -> List String
+mistakes { root, packages } =
+    List.concatMap (packageMistakes packages) (root :: Dict.values packages)
+
+
+packageMistakes : Dict String Package -> Package -> List String
+packageMistakes packages { manifest, sources } =
+    let
+        uses =
+            manifest.dependencies ++ manifest.testDependencies
+
+        about =
+            List.map (\message -> manifest.name ++ ": " ++ message)
+    in
+    List.concat
+        [ twice .name sources |> List.map (\( one, other ) -> one.path ++ " and " ++ other.path ++ " are both the module " ++ one.name)
+        , List.filter (\name -> not (List.any (\source -> source.name == name && not source.isForTests) sources)) manifest.exposed
+            |> List.map (\name -> "It exposes " ++ name ++ ", and there is no such module in src")
+            |> about
+        , List.concatMap (renamedMistakes packages) uses |> about
+        , List.concatMap (imported packages) uses
+            |> List.filter (\( name, _ ) -> not (List.any (\source -> source.name == name) sources))
+            |> twice Tuple.first
+            |> List.map (\( ( name, one ), ( _, other ) ) -> one ++ " and " ++ other ++ " both have a module " ++ name ++ ". Give one of them another name with `modules = { " ++ name ++ " = \"…\" }`")
+            |> about
+        ]
+
+
+renamedMistakes : Dict String Package -> Dependency -> List String
+renamedMistakes packages { name, renamed } =
+    case Dict.get name packages of
+        Just { manifest } ->
+            List.filter (\( theirs, _ ) -> not (List.member theirs manifest.exposed)) renamed
+                |> List.map (\( theirs, ours ) -> name ++ " has no " ++ theirs ++ ", which is to be called " ++ ours)
+
+        Nothing ->
+            [ "The package " ++ name ++ " is not there" ]
+
+
+{-| The modules of a package by the names they are imported with, and the name of the package.
+-}
+imported : Dict String Package -> Dependency -> List ( String, String )
+imported packages { name, renamed } =
+    let
+        ours theirs =
+            List.find (\( before, _ ) -> before == theirs) renamed |> Maybe.map Tuple.second |> Maybe.withDefault theirs
+    in
+    Dict.get name packages |> Maybe.map (.manifest >> .exposed) |> Maybe.withDefault [] |> List.map (\theirs -> ( ours theirs, name ))
+
+
+{-| Each one that has the key of an earlier one, with that one.
+-}
+twice : Ord key => (a -> key) -> List a -> List ( a, a )
+twice key things =
+    List.foldl
+        (\a ( known, found ) ->
+            case Dict.get (key a) known of
+                Just before ->
+                    ( known, ( before, a ) :: found )
+
+                Nothing ->
+                    ( Dict.insert (key a) a known, found )
+        )
+        ( Dict.empty, [] )
+        things
+        |> Tuple.second
+        |> List.reverse

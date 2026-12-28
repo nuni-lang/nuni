@@ -30,21 +30,21 @@ main =
     case Env.arguments of
         [ "check", "--short", file ] ->
             do
-                source <- read file
-                tell (short source) (Compile.check source)
+                given <- read file
+                tell (short given.source) (Compile.check given)
 
         [ "check", file ] ->
             do
-                source <- read file
-                tell (Problem.toString { path = file, source = source }) (Compile.check source)
+                given <- read file
+                tell (Problem.toString { path = file, source = given.source }) (Compile.check given)
 
         [ "build", file, out ] ->
             do
-                source <- read file
+                given <- read file
                 let
                     result =
-                        Compile.compile source
-                tell (Problem.toString { path = file, source = source }) result
+                        Compile.compile given
+                tell (Problem.toString { path = file, source = given.source }) result
                 build (Result.withDefault "" result) out
 
         "format" :: arguments ->
@@ -52,29 +52,17 @@ main =
 
         [ "syntax", file ] ->
             do
-                source <- read file
-                let
-                    { tree, problems } =
-                        Syntax.Parse.parse source
-                tell (short source) (if List.isEmpty problems then Ok () else Err problems)
-                Console.print (Syntax.Outline.outline tree)
+                given <- read file
+                tell (short given.source) (if List.isEmpty given.problems then Ok () else Err given.problems)
+                Console.print (Syntax.Outline.outline given.tree)
 
         _ ->
             Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT\ncompiler format [--check] [PATH…]"
 
 
-read : String -> Task String String
+read : String -> Task String Syntax.Parse.File
 read file =
-    do
-        bytes <- Command.Read.file (Path.from file)
-        case Command.Read.text file bytes of
-            Ok source ->
-                Task.succeed source
-
-            Err message ->
-                do
-                    Console.print message
-                    Process.exit 1
+    Command.Read.file (Path.from file) |> Task.map Syntax.Parse.fromBytes
 
 
 {-| Prints the problems and ends the program, if there are any.

@@ -38,16 +38,16 @@ import Meaning.Limits
 import Meaning.Resolve
 import Meaning.Type exposing (Types)
 import Problem exposing (Kind(..), Problem)
-import Syntax.Parse
+import Syntax.Parse exposing (File)
 import Term
 import Term.Specialize
 
 
 {-| The program in C, or what is wrong with it.
 -}
-compile : String -> Result (List Problem) String
-compile source =
-    stages source |> Result.map (\{ block } -> C.print "Main" block)
+compile : File -> Result (List Problem) String
+compile file =
+    stages file |> Result.map (\{ block } -> C.print "Main" block)
 
 
 {-| A program without mistakes in each of the later languages.
@@ -57,10 +57,10 @@ type alias Stages =
 
 
 {-| -}
-stages : String -> Result (List Problem) Stages
-stages source =
+stages : File -> Result (List Problem) Stages
+stages file =
     do
-        { program, types } <- check source
+        { program, types } <- check file
         let
             term =
                 Term.Specialize.specialize types program
@@ -73,12 +73,9 @@ Each part goes on where the one before it found a mistake, so that all are told 
 syntax has to be right before we ask for names, and the types before we ask what is covered.
 
 -}
-check : String -> Result (List Problem) { program : Typed, types : Types }
-check source =
+check : File -> Result (List Problem) { program : Typed, types : Types }
+check { tree, problems } =
     let
-        { tree, problems } =
-            Syntax.Parse.parse source
-
         ( resolved, names ) =
             Meaning.Resolve.resolve tree
 

@@ -15,7 +15,10 @@ type alias Problem =
     { kind : Kind, span : Span, message : String }
 
 
-{-| `NotYet` is for what is right in nuni, and what this compiler does not know so far. It goes when the compiler is complete.
+{-| `NotChecked` is no mistake of the module where it is told, but says that one it uses has some.
+
+`NotYet` is for what is right in nuni, and what this compiler does not know so far. It goes when the compiler is complete.
+
 -}
 type Kind
     = Syntax
@@ -30,6 +33,12 @@ type Kind
     | UnknownEscape
     | BadCharacter
     | NotText
+    | ModuleNameMismatch
+    | ModuleNameMissing
+    | UnknownModule
+    | AmbiguousImport
+    | ImportCycle
+    | NotChecked
     | UnknownName
     | UnknownType
     | UnknownConstructor
@@ -103,6 +112,24 @@ describe kind =
 
         NotText ->
             ( 1019, "NOT UTF-8" )
+
+        ModuleNameMismatch ->
+            ( 1008, "MODULE NAME MISMATCH" )
+
+        ModuleNameMissing ->
+            ( 1010, "MODULE NAME MISSING" )
+
+        UnknownModule ->
+            ( 2001, "MODULE NOT FOUND" )
+
+        AmbiguousImport ->
+            ( 2002, "AMBIGUOUS IMPORT" )
+
+        ImportCycle ->
+            ( 2005, "IMPORT CYCLE" )
+
+        NotChecked ->
+            ( 2006, "NOT CHECKED" )
 
         UnknownName ->
             ( 3001, "UNKNOWN NAME" )

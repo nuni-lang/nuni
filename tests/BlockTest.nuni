@@ -11,6 +11,7 @@ import File
 import Path
 import Task
 import Term.Evaluate as Evaluate exposing (Value(..))
+import Syntax.Parse exposing (parse)
 import Test exposing (Test, describe, test)
 
 
@@ -37,7 +38,7 @@ counts source =
                 Release local ->
                     "-" ++ name local
     in
-    Compile.stages source
+    Compile.stages (parse source)
         |> Result.mapError (List.map .message >> String.join ", ")
         |> Result.map (\{ block } -> List.head block.functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
 
@@ -58,7 +59,7 @@ counting =
 -}
 isRight : String -> String -> Expectation
 isRight expected source =
-    case Compile.stages source of
+    case Compile.stages (parse source) of
         Err problems ->
             Expect.fail (String.join "\n" (List.map .message problems))
 
@@ -111,7 +112,7 @@ missingCounts =
         (File.read (Path.from "tests/programs/owners.nuni")
             |> Task.map
                 (\source ->
-                    case Compile.stages source of
+                    case Compile.stages (parse source) of
                         Err _ ->
                             Expect.fail "it has mistakes"
 

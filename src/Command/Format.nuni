@@ -15,14 +15,14 @@ The program ends with 1 if a file has a mistake in its syntax, or with `--check`
 
 import Console
 import Env
-import File exposing (Kind(..))
+import File
 import Bytes exposing (Bytes)
 import Command.Read
 import Format exposing (format, isSameProgram)
 import Path exposing (Path)
 import Problem
 import Process
-import Syntax.Parse exposing (parse)
+import Syntax.Parse exposing (fromBytes)
 import Task exposing (Task)
 
 
@@ -74,31 +74,24 @@ type Outcome
 
 outcomeOf : String -> Bytes -> Outcome
 outcomeOf name bytes =
-    case Command.Read.text name bytes of
-        Err message ->
-            Wrong message
+    let
+        file =
+            fromBytes bytes
 
-        Ok source ->
-            let
-                file =
-                    parse source
-            in
-            if List.isEmpty file.problems then
-                let
-                    new =
-                        format file
-                in
-                if new.source == source then
-                    Same source
+        new =
+            format file
+    in
+    if not (List.isEmpty file.problems) then
+        Wrong (List.map (Problem.toString { path = name, source = file.source }) file.problems |> String.join "\n")
 
-                else if isSameProgram file new then
-                    Changed new.source
+    else if new.source == file.source then
+        Same file.source
 
-                else
-                    Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
+    else if isSameProgram file new then
+        Changed new.source
 
-            else
-                Wrong (List.map (Problem.toString { path = name, source = source }) file.problems |> String.join "\n")
+    else
+        Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
 
 
 standardInput : Bool -> Task String ()
@@ -133,7 +126,7 @@ standardInput isCheck =
 files : Bool -> List Path -> Task String ()
 files isCheck paths =
     do
-        found <- Task.sequence (List.map below paths)
+        found <- Task.sequence (List.map Command.Read.below paths)
         done <- Task.sequence (List.map (one isCheck) (List.unique (List.concat found)))
         if List.all identity done then
             Task.succeed ()
@@ -178,68 +171,26 @@ explained =
 -- WHICH FILES
 
 
-{-| The file itself, or the files of nuni in this directory and those in it. What is hidden stays out, and so does what a link leads to.
--}
-below : Path -> Task String (List Path)
-below path =
-    let
-        inside child =
-            do
-                link <- File.readLink child |> explained
-                kind <-
-                    if link == Nothing then
-                        File.info child |> explained |> Task.map .kind
-
-                    else
-                        Task.succeed Other
-                if kind == Directory then
-                    below child
-
-                else if kind == RegularFile && Path.extension child == Just "nuni" then
-                    Task.succeed [ child ]
-
-                else
-                    Task.succeed []
-    in
-    do
-        about <- File.info path |> explained
-        if about.kind == Directory then
-            do
-                children <- File.list path |> explained
-                found <- Task.sequence (List.map inside (List.filter (\child -> not (String.startsWith "." (Path.name child))) children))
-                Task.succeed (List.concat found)
-
-        else
-            Task.succeed [ path ]
-
-
-{-| The directories of the project that this directory is in: it has a `nuni.toml`, or one around it does.
+{-| The directories with modules in the project around this one.
 -}
 project : Path -> Task String (List Path)
 project directory =
     let
-        named name =
-            if directory == Env.workingDirectory then
+        named root name =
+            if root == Env.workingDirectory then
                 Path.from name
 
             else
-                Path.join name directory
+                Path.join name root
     in
     do
-        isHere <- exists (Path.join "nuni.toml" directory)
-        if isHere then
-            do
-                let candidates = List.map named [ "src", "tests", "benchmarks" ]
-                are <- Task.sequence (List.map exists candidates)
-                Task.succeed (List.map2 Tuple.pair candidates are |> List.filter Tuple.second |> List.map Tuple.first)
+        found <- Command.Read.projectAround directory
+        case found of
+            Just root ->
+                do
+                    let candidates = List.map (named root) [ "src", "tests", "benchmarks" ]
+                    are <- Task.sequence (List.map Command.Read.exists candidates)
+                    Task.succeed (List.map2 Tuple.pair candidates are |> List.filter Tuple.second |> List.map Tuple.first)
 
-        else if Path.parent directory == directory then
-            Task.fail "There is no project here. Which files, or `-`?"
-
-        else
-            project (Path.parent directory)
-
-
-exists : Path -> Task x Bool
-exists path =
-    File.info path |> Task.attempt |> Task.map (\result -> Result.toMaybe result /= Nothing)
+            Nothing ->
+                Task.fail "There is no project here. Which files, or `-`?"

@@ -1,4 +1,4 @@
-module Syntax.Parse exposing (File, parse)
+module Syntax.Parse exposing (File, parse, fromBytes)
 
 {-| Makes a tree of the words, by the grammar of chapter 3 of the specification.
 
@@ -8,10 +8,11 @@ Here are the rules for a file. Those for declarations, types, patterns and expre
 
 Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and the words do not fit, a function calls `fail` and gives something `Broken`.
 
-@docs File, parse
+@docs File, parse, fromBytes
 
 -}
 
+import Bytes exposing (Bytes)
 import Problem exposing (Kind(..), Problem)
 import State exposing (succeed)
 import Syntax exposing (..)
@@ -40,6 +41,26 @@ parse source =
             Reader.read file words
     in
     { source = source, words = words, tree = tree, problems = problems }
+
+
+{-| The same for a file as it is on the disk. It has to be UTF-8, and if it is not, only the first byte that is wrong is told. What stands in its place, a `�`, would be one more mistake.
+-}
+fromBytes : Bytes -> File
+fromBytes bytes =
+    case Bytes.toString bytes of
+        Just source ->
+            parse source
+
+        Nothing ->
+            let
+                -- All before the wrong byte is right, so this is as many characters as the mistake is away from the start.
+                before =
+                    Bytes.slice 0 (Bytes.validWidth bytes) bytes |> Bytes.toStringLossy |> String.length
+
+                read =
+                    parse (Bytes.toStringLossy bytes)
+            in
+            { read | problems = [ { kind = NotText, span = { from = before, to = before + 1 }, message = "A program is a text in UTF-8, and this byte is none of it" } ] }
 
 
 

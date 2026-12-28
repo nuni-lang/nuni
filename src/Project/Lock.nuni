@@ -1,0 +1,32 @@
+module Project.Lock exposing (Lock, decode)
+
+{-| Which state of each package a project uses, in its file `nuni.lock`:
+
+    [packages]
+    "you/csv" = { git = "https://github.com/you/csv", version = "1.2.0", rev = "4ef0…", sha256 = "9c1b…" }
+
+A tag of a repository can be moved, and a commit cannot. So a program that worked is built from the same files a year later.
+
+@docs Lock, decode
+
+-}
+
+import Dict exposing (Dict)
+import Toml
+
+
+{-| The commit of each package that is in a repository.
+-}
+type alias Lock =
+    Dict String String
+
+
+{-| -}
+decode : String -> Result String Lock
+decode text =
+    let
+        read : Result Toml.Error { packages : Dict String { rev : String } }
+        read =
+            Toml.decode text
+    in
+    read |> Result.map (.packages >> Dict.map (\_ { rev } -> rev)) |> Result.mapError Toml.errorToString

@@ -1,0 +1,132 @@
+module ModulesTest exposing (modules)
+
+import Bytes
+import Dict
+import Expect
+import Problem
+import Project exposing (Package)
+import Project.Manifest exposing (Dependency, Origin(..))
+import Project.Modules exposing (Module, inOrder)
+import Test exposing (Test, describe, test)
+
+
+{-| A package with modules as `( name, imports )`, which has all of them for others but `Hidden`. The name of a module for tests begins with `Test`.
+-}
+package : String -> List Dependency -> List ( String, String ) -> Package
+package name needs files =
+    { manifest =
+        { name = name
+        , since = Nothing
+        , exposed = List.map Tuple.first files |> List.filter (\module_ -> module_ /= "Hidden" && not (isForTests module_))
+        , dependencies = List.filter (\use -> not (isForTests use.name)) needs
+        , testDependencies = List.filter (\use -> isForTests use.name) needs
+        }
+    , sources =
+        List.map
+            (\( module_, imports ) ->
+                { name = module_
+                , path = module_ ++ ".nuni"
+                , isForTests = isForTests module_
+                , needsHeader = True
+                , content = Bytes.fromString ("module " ++ module_ ++ " exposing (..)\n" ++ imports ++ "\nx = 1\n")
+                }
+            )
+            files
+    }
+
+
+isForTests : String -> Bool
+isForTests name =
+    String.startsWith "test" (String.toLower name)
+
+
+uses : String -> Dependency
+uses name =
+    { name = name, origin = Directory "", renamed = [] }
+
+
+library : List Package
+library =
+    [ package Project.core [] (( "Dict", "import List" ) :: ( "Hidden", "" ) :: ( "List", "import Basics\nimport Nuni.Kernel.List" ) :: List.map (\name -> ( name, "" )) [ "Basics", "Debug", "Maybe", "Result", "String", "Char", "Tuple", "Codec" ])
+    , package Project.testing [] [ ( "Expect", "" ) ]
+    ]
+
+
+{-| The modules that are not of the library, in their order, each with the numbers and places of its problems.
+-}
+found : List ( String, String ) -> List Dependency -> List Package -> Result (List String) (List String)
+found files needs others =
+    let
+        root =
+            package "p" needs files
+
+        shown : Module -> String
+        shown { home, problems } =
+            String.join " " ((home.package ++ ":" ++ home.name) :: List.map (\{ kind, span } -> String.fromInt (Problem.code kind) ++ "@" ++ String.fromInt span.from) problems)
+
+        given =
+            { root = root, packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (library ++ others)) }
+    in
+    inOrder given
+        |> Result.map (List.filter (\{ home } -> home.package /= Project.core) >> List.map shown)
+        |> Result.mapError (List.map shown)
+
+
+{-| The header of a module `M` takes the first 23 characters, and the first import has its name at 30.
+-}
+modules : Test
+modules =
+    describe "modules"
+        [ test "each comes after what it uses" <|
+            \_ -> found [ ( "M", "import A\nimport B" ), ( "A", "import B" ), ( "B", "" ) ] [] [] |> Expect.equal (Ok [ "p:B", "p:A", "p:M" ])
+        , test "one that is not there" <|
+            \_ -> found [ ( "M", "import A" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@30" ])
+        , test "the library is there, but not what it hides, nor what tests are written with" <|
+            \_ -> found [ ( "M", "import Dict\nimport Hidden\nimport Expect" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@42 2001@56" ])
+        , test "tests see more" <|
+            \_ -> found [ ( "TestM", "import Expect\nimport T" ), ( "T", "" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal (Ok [ "nuni/test:Expect", "p:T", "p:TestM" ])
+        , test "a module cannot use a test, nor a package for tests" <|
+            \_ -> found [ ( "M", "import TestM\nimport T" ), ( "TestM", "import T" ) ] [ uses "test/a" ] [ package "test/a" [] [ ( "T", "" ) ] ] |> Expect.equal (Ok [ "p:M 2001@30 2001@43", "test/a:T", "p:TestM" ])
+        , test "a module cannot name the runtime" <|
+            \_ -> found [ ( "M", "import Nuni.Kernel.List" ) ] [] [] |> Expect.equal (Ok [ "p:M 2001@30" ])
+        , test "those that need each other, and nothing else is told" <|
+            \_ -> found [ ( "M", "import No\nimport A" ), ( "A", "import B" ), ( "B", "import M\nimport A" ), ( "C", "import No" ) ] [] [] |> Expect.equal (Err [ "p:M 2005@40", "p:A 2005@30", "p:B 2005@30" ])
+        , test "one that needs itself" <|
+            \_ -> found [ ( "M", "import M" ) ] [] [] |> Expect.equal (Err [ "p:M 2005@30" ])
+        , test "one with a mistake in its syntax imports nothing" <|
+            \_ -> found [ ( "M", "import A\ny = (" ), ( "A", "import M" ) ] [] [] |> Expect.equal (Ok [ "p:M 1001@38", "p:A" ])
+        , test "a name that every module imports" <|
+            \_ -> found [ ( "M", "import List" ), ( "A", "" ), ( "List", "y = (" ) ] [] [] |> Expect.equal (Ok [ "p:M 2002@30", "p:A 2002@7" ])
+        , test "the project comes before a package, and that before the library" <|
+            \_ ->
+                found [ ( "M", "import A\nimport Dict" ), ( "A", "" ) ] [ uses "a/a" ] [ package "a/a" [] [ ( "A", "" ), ( "Dict", "import A" ) ] ]
+                    |> Expect.equal (Ok [ "p:A", "a/a:A", "a/a:Dict", "p:M" ])
+        , test "a package does not see the project, nor what another one uses" <|
+            \_ ->
+                found [ ( "M", "import A" ), ( "N", "import B" ) ] [ uses "a/a" ] [ package "a/a" [ uses "b/b" ] [ ( "A", "import B\nimport M" ) ], package "b/b" [] [ ( "B", "" ) ] ]
+                    |> Expect.equal (Ok [ "b/b:B", "a/a:A 2001@39", "p:M", "p:N 2001@30" ])
+        , test "another name for this project" <|
+            \_ ->
+                found [ ( "M", "import A\nimport Other" ), ( "N", "import A" ) ] [ uses "a/a", { name = "b/b", origin = Directory "", renamed = [ ( "A", "Other" ) ] } ] [ package "a/a" [] [ ( "A", "" ) ], package "b/b" [] [ ( "A", "" ) ] ]
+                    |> Expect.equal (Ok [ "a/a:A", "b/b:A", "p:M", "p:N" ])
+        , test "two packages have it" <|
+            \_ ->
+                found [ ( "M", "import A" ) ] [ uses "a/a", uses "b/b" ] [ package "a/a" [] [ ( "A", "" ) ], package "b/b" [] [ ( "A", "" ) ] ]
+                    |> Expect.equal (Ok [ "p:M 2002@30" ])
+        , test "the name is that of the path" <|
+            \_ ->
+                let
+                    one name text =
+                        { name = name, path = "", isForTests = False, needsHeader = True, content = Bytes.fromString text }
+
+                    { manifest } =
+                        package "p" [] []
+                in
+                inOrder
+                    { root = { manifest = manifest, sources = [ one "M" "module N exposing (..)\nx = 1", one "N" "x = 1" ] }
+                    , packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library)
+                    }
+                    |> Result.withDefault []
+                    |> List.concatMap (.problems >> List.map (.kind >> Problem.code))
+                    |> Expect.equal [ 1008, 1010 ]
+        ]

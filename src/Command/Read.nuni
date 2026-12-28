@@ -1,21 +1,20 @@
-module Command.Read exposing (file, standardInput, text)
+module Command.Read exposing (file, standardInput, below, exists, projectAround)
 
-{-| Reads the text of a program, for all commands. It has to be UTF-8, and if it is not, the first byte that is wrong is told as any other mistake is.
+{-| Reads files and directories, for all commands. What is in them is for others to understand.
 
-@docs file, standardInput, text
+@docs file, standardInput, below, exists, projectAround
 
 -}
 
 import Bytes exposing (Bytes)
 import Console
-import File
+import File exposing (Kind(..))
 import Path exposing (Path)
-import Problem exposing (Kind(..))
 import Stream
 import Task exposing (Task)
 
 
-{-| Fails only if the file cannot be read. Whether its bytes are a text is for `text` to say.
+{-| The bytes of a file, or why it cannot be read.
 -}
 file : Path -> Task String Bytes
 file path =
@@ -29,24 +28,59 @@ standardInput =
     Stream.collect Console.stdin
 
 
-{-| The text, or what is wrong with it, to be shown to a person. The path is only for that.
+{-| The file itself, or the files of nuni in this directory and those in it. What is hidden stays out, and so does what a link leads to.
 -}
-text : String -> Bytes -> Result String String
-text path bytes =
-    case Bytes.toString bytes of
-        Just source ->
-            Ok source
+below : Path -> Task String (List Path)
+below path =
+    let
+        inside child =
+            do
+                link <- File.readLink child |> Task.mapError File.errorToString
+                kind <-
+                    if link == Nothing then
+                        File.info child |> Task.mapError File.errorToString |> Task.map .kind
 
-        Nothing ->
-            let
-                -- All before the wrong byte is right, so this is as many characters as the mistake is away from the start.
-                before =
-                    Bytes.slice 0 (Bytes.validWidth bytes) bytes |> Bytes.toStringLossy |> String.length
+                    else
+                        Task.succeed Other
+                if kind == Directory then
+                    below child
 
-                problem =
-                    { kind = NotText
-                    , span = { from = before, to = before + 1 }
-                    , message = "A program is a text in UTF-8, and this byte is none of it"
-                    }
-            in
-            Err (Problem.toString { path = path, source = Bytes.toStringLossy bytes } problem)
+                else if kind == RegularFile && Path.extension child == Just "nuni" then
+                    Task.succeed [ child ]
+
+                else
+                    Task.succeed []
+    in
+    do
+        about <- File.info path |> Task.mapError File.errorToString
+        if about.kind == Directory then
+            do
+                children <- File.list path |> Task.mapError File.errorToString
+                found <- Task.sequence (List.map inside (List.filter (\child -> not (String.startsWith "." (Path.name child))) children))
+                Task.succeed (List.concat found)
+
+        else
+            Task.succeed [ path ]
+
+
+{-| Whether something can be found under this path.
+-}
+exists : Path -> Task x Bool
+exists path =
+    File.info path |> Task.attempt |> Task.map (\result -> Result.toMaybe result /= Nothing)
+
+
+{-| The project that a directory is in: it has a `nuni.toml`, or one around it does.
+-}
+projectAround : Path -> Task x (Maybe Path)
+projectAround directory =
+    do
+        isHere <- exists (Path.join "nuni.toml" directory)
+        if isHere then
+            Task.succeed (Just directory)
+
+        else if Path.parent directory == directory then
+            Task.succeed Nothing
+
+        else
+            projectAround (Path.parent directory)
