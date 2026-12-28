@@ -18,6 +18,7 @@ If the last thing a function does is to call itself, it goes back to its start w
 -}
 
 import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
+import Layout exposing (Layout(..), references)
 import Set exposing (Set)
 import State exposing (State, change, each, get, succeed)
 import Term exposing (Local, Name, Term)
@@ -246,8 +247,19 @@ into here local term =
         ( _, Term.Read name _ ) ->
             add local (Force name)
 
-        ( _, Term.Close name captured ) ->
-            with captured (Close name)
+        ( _, Term.Close name held ) ->
+            if List.sum (List.map (Term.layoutOf >> references) held) <= Layout.mostHeld then
+                with held (Close name)
+
+            else
+                -- What a function captures are its first parameters. So it can also hold nothing itself, and be given all of it: the runtime counts arguments in a word of their own.
+                do
+                    new <- number
+                    let
+                        function =
+                            { number = new, text = "", layout = Reference }
+                    add function (Close name [])
+                    with held (Apply (Held function))
 
         ( _, Term.Apply function _ arguments ) ->
             do

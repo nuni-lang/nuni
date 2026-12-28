@@ -2,7 +2,7 @@ module Term.Specialize.Expression exposing (expression, choose, meant, withValue
 
 {-| What an expression computes, in a copy whose types are all known.
 
-What this relies on: names have their meaning and types fit, every `case` covers its values, and `Meaning.Limits` has refused what cannot be translated yet. Where that has to be so, `impossible` stands.
+What this relies on: names have their meaning and types fit, every `case` covers its values, and nothing is asked that cannot be. Where that has to be so, `impossible` stands.
 
 No function is within another afterwards. One that needs something of the place where it is written gets that as its first parameters (`lift`), and whoever has it as a value holds that together with it. A function that is known and has all its arguments is called at once, and any other by way of its value.
 
@@ -13,7 +13,7 @@ No function is within another afterwards. One that needs something of the place 
 import Dict
 import Global exposing (Global)
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..))
+import Layout exposing (Layout(..), mostHeld, references)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
 import Primitive exposing (Primitive(..))
@@ -110,7 +110,7 @@ expression inside ((Expression { span, type_ } form) as whole) =
         Record fields ->
             do
                 given <- eachNamed (expression inside) fields
-                assembled inside type_ (List.map (Tuple.mapSecond Computed) given)
+                assembled inside whole (List.map (Tuple.mapSecond Computed) given)
 
         ListOf elements ->
             do
@@ -135,7 +135,7 @@ expression inside ((Expression { span, type_ } form) as whole) =
                 let
                     kept =
                         List.indexedMap (\i name -> ( name, Kept (fieldIn shape i (Term.Get old)) )) names |> List.filter (\( name, _ ) -> not (List.any (\( other, _ ) -> other == name) given))
-                new <- assembled inside type_ (List.map (Tuple.mapSecond Computed) given ++ kept)
+                new <- assembled inside whole (List.map (Tuple.mapSecond Computed) given ++ kept)
                 succeed (Term.Let old looked new)
 
         Accessor name ->
@@ -161,8 +161,8 @@ type Part
 
 {-| A record of these parts, which are in any order. They are computed as they come here, and only then put in the order of their names.
 -}
-assembled : Inside -> Type -> List ( String, Part ) -> State Making Term
-assembled inside type_ fields =
+assembled : Inside -> Expression Node Used (Scheme Type) -> List ( String, Part ) -> State Making Term
+assembled inside whole fields =
     let
         hold record ( name, field ) =
             case field of
@@ -175,7 +175,8 @@ assembled inside type_ fields =
                     succeed { name = name, value = term, before = Nothing }
     in
     do
-        record <- recordOf inside type_
+        record <- recordOf inside (typeOf whole)
+        few inside whole record.shape.parts
         if List.isEmpty record.names then
             succeed (Term.Whole 0)
 
@@ -296,13 +297,32 @@ construct inside whole name given =
             else
                 do
                     shape <- shapeOf inside (typeOf whole) tag (List.map Term.layoutOf given)
+                    few inside whole shape.parts
                     succeed (Layout.whole (List.length union.constructors) shape given)
 
         MakeRecord alias_ ->
-            assembled inside (typeOf whole) (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)
+            assembled inside whole (List.map2 (\( field, _ ) term -> ( field, Computed term )) (fieldsOf alias_ |> Maybe.withDefault []) given)
 
         _ ->
             impossible "it is a constructor"
+
+
+{-| Refuses a value with these parts if an object cannot hold them.
+-}
+few : Inside -> Expression Node Used (Scheme Type) -> List Layout -> State Making ()
+few inside (Expression { span } _) parts =
+    let
+        count =
+            List.sum (List.map references parts)
+    in
+    if count > mostHeld then
+        stop (placeOf inside span)
+            TooLarge
+            ("This holds " ++ String.fromInt count ++ " texts, lists and other objects, and a value can hold " ++ String.fromInt mostHeld ++ " at most. Numbers do not count")
+            [ "Put those that belong together into records of their own, and those that are alike into a list." ]
+
+    else
+        succeed ()
 
 
 {-| A definition of a module or a method, with these arguments.
@@ -476,7 +496,7 @@ runtime inside ((Expression { span } _) as whole) kernel given arguments =
             Runtime.NoAnswer ->
                 do
                     shown <- State.map (\_ -> List.map Type.toString types |> String.join "`, `") get
-                    stop (placeOf inside span) NotYet ("`Nuni.Kernel." ++ kernel ++ "` is for no value of the type `" ++ shown ++ "`")
+                    stop (placeOf inside span) NotYet ("`Nuni.Kernel." ++ kernel ++ "` is for no value of the type `" ++ shown ++ "`") []
                     succeed (Term.Whole 0)
 
 

@@ -1,4 +1,4 @@
-module Term.Specialize.Layout exposing (layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named, endless, few)
+module Term.Specialize.Layout exposing (layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named, endless)
 
 {-| How the values in a copy are held.
 
@@ -18,7 +18,7 @@ A type whose values hold others of it is a `Reference`, and so is one that is to
 
 # What cannot be flat
 
-@docs endless, few
+@docs endless
 
 -}
 
@@ -26,14 +26,13 @@ import Dict exposing (Dict)
 import Global exposing (Global)
 import Graph exposing (Group(..))
 import Impossible exposing (impossible)
-import Layout exposing (Layout(..), Projection(..), Shape, references, width)
+import Layout exposing (Layout(..), Projection(..), Shape, width)
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type)
-import Problem exposing (Kind(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
 import Term exposing (Term(..), fresh)
-import Term.Specialize.Copy exposing (Inside, Making, Node, Place, concrete, made, stop)
+import Term.Specialize.Copy exposing (Inside, Making, Node, concrete, made)
 
 
 {-| The most words that `Several` have.
@@ -380,19 +379,7 @@ shapeOf : Inside -> Type -> Int -> List Layout -> State Making Shape
 shapeOf inside type_ tag parts =
     do
         held <- layout inside type_
-        few inside.place "values" parts
         succeed { tag = tag, parts = parts, held = held }
-
-
-{-| The runtime counts the references in an object with a byte.
--}
-few : Place -> String -> List Layout -> State Making ()
-few place what parts =
-    if List.sum (List.map references parts) > 255 then
-        stop place NotYet ("I do not know " ++ what ++ " that hold more than 255 others yet")
-
-    else
-        succeed ()
 
 
 {-| A record: its fields are the parts, in the order of their names. `{}` has none, and there it is the number 0.

@@ -28,7 +28,7 @@ import Term exposing (fresh)
 import Term.Specialize.Copy exposing (Copy, Making, Meant(..), Wrong, demand)
 import Term.Specialize.Expression exposing (choose, expression, meant, withValues)
 import Term.Specialize.Growing exposing (growing)
-import Term.Specialize.Layout exposing (endless, few, layoutOf, named)
+import Term.Specialize.Layout exposing (endless, layoutOf, named)
 
 
 {-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
@@ -167,7 +167,6 @@ translate { name, inside, captures, parameters, body } =
         let
             here =
                 { inside | locals = List.foldl (\( number, local ) -> Dict.insert number (Held local)) inside.locals (List.map2 (\( number, _ ) local -> ( number, local )) captures captured) }
-        few inside.place "functions" (List.map .layout captured)
         result <- layoutOf here body
         if List.isEmpty parameters then
             do

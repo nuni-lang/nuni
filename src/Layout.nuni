@@ -1,8 +1,8 @@
-module Layout exposing (Layout(..), isCounted, references, width, Shape, isFlat, Projection(..), given, Arrangement, arranged, placed)
+module Layout exposing (Layout(..), isCounted, references, mostHeld, width, Shape, isFlat, Projection(..), given, Arrangement, arranged, placed)
 
 {-| How a value is held. That is all that is left of a type once the program is computed, as a processor needs to know no more.
 
-@docs Layout, isCounted, references, width
+@docs Layout, isCounted, references, mostHeld, width
 
 
 # What is made of values
@@ -55,6 +55,13 @@ isCounted layout =
 references : Layout -> Int
 references layout =
     (words layout).counted
+
+
+{-| The most references that an object can have, as the runtime counts them in a byte. Numbers in it do not count.
+-}
+mostHeld : Int
+mostHeld =
+    255
 
 
 {-| How many words a value has.

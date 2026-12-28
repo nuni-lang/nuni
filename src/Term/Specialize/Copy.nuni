@@ -23,7 +23,7 @@ import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Class as Class
 import Meaning.Type as Type exposing (Type, Types)
-import Problem exposing (Kind(..), Problem, problem)
+import Problem exposing (Kind, Problem, advised, problem)
 import Project
 import Set exposing (Set)
 import Source exposing (Span)
@@ -160,17 +160,7 @@ lift inside parameters body =
     do
         name <- newName inside.owner.copyOf
         change (\making -> { making | waiting = { name = name, inside = { inside | owner = name }, captures = captures, parameters = parameters, body = body } :: making.waiting })
-        if List.length captures > 255 then
-            stop (placeOf inside (spanOf body)) NotYet "I do not know functions that need more than 255 names from around them yet"
-
-        else
-            succeed ()
         succeed (Term.Close name (List.map (Tuple.second >> Term.Get) captures))
-
-
-spanOf : Expression Node use about -> Span
-spanOf (Expression { span } _) =
-    span
 
 
 {-| Where a person can do something about this use: here, or where the program asked for the part of the library that we are in.
@@ -184,11 +174,11 @@ placeOf inside span =
         { home = inside.owner.copyOf.home, span = span }
 
 
-{-| There will be no program, for this reason.
+{-| There will be no program, for this reason. The last ones are hints.
 -}
-stop : Place -> Kind -> String -> State Making ()
-stop { home, span } kind message =
-    change (\making -> { making | wrong = Just { home = home, problem = problem kind span message } })
+stop : Place -> Kind -> String -> List String -> State Making ()
+stop { home, span } kind message hints =
+    change (\making -> { making | wrong = Just { home = home, problem = List.foldl advised (problem kind span message) hints } })
 
 
 {-| Which definition a name of the program is, and the types for its variables. For a method that is what the instance for its first type says, or else what the class says.

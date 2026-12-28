@@ -121,6 +121,7 @@ type Kind
     | DebugInPackage
     | BadMain
     | EndlessMain
+    | TooLarge
     | NotYet
     | NotUsed
 
@@ -360,6 +361,9 @@ describe kind =
 
         EndlessMain ->
             ( 6003, "BAD MAIN" )
+
+        TooLarge ->
+            ( 9006, "TOO LARGE" )
 
         NotYet ->
             ( 0, "NOT YET" )

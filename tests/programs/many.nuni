@@ -1,0 +1,1554 @@
+module Main exposing (main)
+
+{-| More than a byte can count. The runtime counts in a byte what an object holds of others, so this is where that could go wrong: a function of many texts that has all but one, one that needs as many of the place where it is written, a record of many numbers, and a type with many names.
+-}
+
+
+given : String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String -> String
+given a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59 a60 a61 a62 a63 a64 a65 a66 a67 a68 a69 a70 a71 a72 a73 a74 a75 a76 a77 a78 a79 a80 a81 a82 a83 a84 a85 a86 a87 a88 a89 a90 a91 a92 a93 a94 a95 a96 a97 a98 a99 a100 a101 a102 a103 a104 a105 a106 a107 a108 a109 a110 a111 a112 a113 a114 a115 a116 a117 a118 a119 a120 a121 a122 a123 a124 a125 a126 a127 a128 a129 a130 a131 a132 a133 a134 a135 a136 a137 a138 a139 a140 a141 a142 a143 a144 a145 a146 a147 a148 a149 a150 a151 a152 a153 a154 a155 a156 a157 a158 a159 a160 a161 a162 a163 a164 a165 a166 a167 a168 a169 a170 a171 a172 a173 a174 a175 a176 a177 a178 a179 a180 a181 a182 a183 a184 a185 a186 a187 a188 a189 a190 a191 a192 a193 a194 a195 a196 a197 a198 a199 a200 a201 a202 a203 a204 a205 a206 a207 a208 a209 a210 a211 a212 a213 a214 a215 a216 a217 a218 a219 a220 a221 a222 a223 a224 a225 a226 a227 a228 a229 a230 a231 a232 a233 a234 a235 a236 a237 a238 a239 a240 a241 a242 a243 a244 a245 a246 a247 a248 a249 a250 a251 a252 a253 a254 a255 a256 a257 a258 a259 a260 a261 a262 a263 a264 a265 a266 a267 a268 a269 a270 a271 a272 a273 a274 a275 a276 a277 a278 a279 a280 a281 a282 a283 a284 a285 a286 a287 a288 a289 a290 a291 a292 a293 a294 a295 a296 a297 a298 a299 =
+    String.concat [ a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35, a36, a37, a38, a39, a40, a41, a42, a43, a44, a45, a46, a47, a48, a49, a50, a51, a52, a53, a54, a55, a56, a57, a58, a59, a60, a61, a62, a63, a64, a65, a66, a67, a68, a69, a70, a71, a72, a73, a74, a75, a76, a77, a78, a79, a80, a81, a82, a83, a84, a85, a86, a87, a88, a89, a90, a91, a92, a93, a94, a95, a96, a97, a98, a99, a100, a101, a102, a103, a104, a105, a106, a107, a108, a109, a110, a111, a112, a113, a114, a115, a116, a117, a118, a119, a120, a121, a122, a123, a124, a125, a126, a127, a128, a129, a130, a131, a132, a133, a134, a135, a136, a137, a138, a139, a140, a141, a142, a143, a144, a145, a146, a147, a148, a149, a150, a151, a152, a153, a154, a155, a156, a157, a158, a159, a160, a161, a162, a163, a164, a165, a166, a167, a168, a169, a170, a171, a172, a173, a174, a175, a176, a177, a178, a179, a180, a181, a182, a183, a184, a185, a186, a187, a188, a189, a190, a191, a192, a193, a194, a195, a196, a197, a198, a199, a200, a201, a202, a203, a204, a205, a206, a207, a208, a209, a210, a211, a212, a213, a214, a215, a216, a217, a218, a219, a220, a221, a222, a223, a224, a225, a226, a227, a228, a229, a230, a231, a232, a233, a234, a235, a236, a237, a238, a239, a240, a241, a242, a243, a244, a245, a246, a247, a248, a249, a250, a251, a252, a253, a254, a255, a256, a257, a258, a259, a260, a261, a262, a263, a264, a265, a266, a267, a268, a269, a270, a271, a272, a273, a274, a275, a276, a277, a278, a279, a280, a281, a282, a283, a284, a285, a286, a287, a288, a289, a290, a291, a292, a293, a294, a295, a296, a297, a298, a299 ]
+
+
+text : Int -> String
+text n =
+    String.fromInt (n * 7)
+
+
+allButOne : Int -> List (String -> String)
+allButOne k =
+    [ given (text (k + 0)) (text (k + 1)) (text (k + 2)) (text (k + 3)) (text (k + 4)) (text (k + 5)) (text (k + 6)) (text (k + 7)) (text (k + 8)) (text (k + 9)) (text (k + 10)) (text (k + 11)) (text (k + 12)) (text (k + 13)) (text (k + 14)) (text (k + 15)) (text (k + 16)) (text (k + 17)) (text (k + 18)) (text (k + 19)) (text (k + 20)) (text (k + 21)) (text (k + 22)) (text (k + 23)) (text (k + 24)) (text (k + 25)) (text (k + 26)) (text (k + 27)) (text (k + 28)) (text (k + 29)) (text (k + 30)) (text (k + 31)) (text (k + 32)) (text (k + 33)) (text (k + 34)) (text (k + 35)) (text (k + 36)) (text (k + 37)) (text (k + 38)) (text (k + 39)) (text (k + 40)) (text (k + 41)) (text (k + 42)) (text (k + 43)) (text (k + 44)) (text (k + 45)) (text (k + 46)) (text (k + 47)) (text (k + 48)) (text (k + 49)) (text (k + 50)) (text (k + 51)) (text (k + 52)) (text (k + 53)) (text (k + 54)) (text (k + 55)) (text (k + 56)) (text (k + 57)) (text (k + 58)) (text (k + 59)) (text (k + 60)) (text (k + 61)) (text (k + 62)) (text (k + 63)) (text (k + 64)) (text (k + 65)) (text (k + 66)) (text (k + 67)) (text (k + 68)) (text (k + 69)) (text (k + 70)) (text (k + 71)) (text (k + 72)) (text (k + 73)) (text (k + 74)) (text (k + 75)) (text (k + 76)) (text (k + 77)) (text (k + 78)) (text (k + 79)) (text (k + 80)) (text (k + 81)) (text (k + 82)) (text (k + 83)) (text (k + 84)) (text (k + 85)) (text (k + 86)) (text (k + 87)) (text (k + 88)) (text (k + 89)) (text (k + 90)) (text (k + 91)) (text (k + 92)) (text (k + 93)) (text (k + 94)) (text (k + 95)) (text (k + 96)) (text (k + 97)) (text (k + 98)) (text (k + 99)) (text (k + 100)) (text (k + 101)) (text (k + 102)) (text (k + 103)) (text (k + 104)) (text (k + 105)) (text (k + 106)) (text (k + 107)) (text (k + 108)) (text (k + 109)) (text (k + 110)) (text (k + 111)) (text (k + 112)) (text (k + 113)) (text (k + 114)) (text (k + 115)) (text (k + 116)) (text (k + 117)) (text (k + 118)) (text (k + 119)) (text (k + 120)) (text (k + 121)) (text (k + 122)) (text (k + 123)) (text (k + 124)) (text (k + 125)) (text (k + 126)) (text (k + 127)) (text (k + 128)) (text (k + 129)) (text (k + 130)) (text (k + 131)) (text (k + 132)) (text (k + 133)) (text (k + 134)) (text (k + 135)) (text (k + 136)) (text (k + 137)) (text (k + 138)) (text (k + 139)) (text (k + 140)) (text (k + 141)) (text (k + 142)) (text (k + 143)) (text (k + 144)) (text (k + 145)) (text (k + 146)) (text (k + 147)) (text (k + 148)) (text (k + 149)) (text (k + 150)) (text (k + 151)) (text (k + 152)) (text (k + 153)) (text (k + 154)) (text (k + 155)) (text (k + 156)) (text (k + 157)) (text (k + 158)) (text (k + 159)) (text (k + 160)) (text (k + 161)) (text (k + 162)) (text (k + 163)) (text (k + 164)) (text (k + 165)) (text (k + 166)) (text (k + 167)) (text (k + 168)) (text (k + 169)) (text (k + 170)) (text (k + 171)) (text (k + 172)) (text (k + 173)) (text (k + 174)) (text (k + 175)) (text (k + 176)) (text (k + 177)) (text (k + 178)) (text (k + 179)) (text (k + 180)) (text (k + 181)) (text (k + 182)) (text (k + 183)) (text (k + 184)) (text (k + 185)) (text (k + 186)) (text (k + 187)) (text (k + 188)) (text (k + 189)) (text (k + 190)) (text (k + 191)) (text (k + 192)) (text (k + 193)) (text (k + 194)) (text (k + 195)) (text (k + 196)) (text (k + 197)) (text (k + 198)) (text (k + 199)) (text (k + 200)) (text (k + 201)) (text (k + 202)) (text (k + 203)) (text (k + 204)) (text (k + 205)) (text (k + 206)) (text (k + 207)) (text (k + 208)) (text (k + 209)) (text (k + 210)) (text (k + 211)) (text (k + 212)) (text (k + 213)) (text (k + 214)) (text (k + 215)) (text (k + 216)) (text (k + 217)) (text (k + 218)) (text (k + 219)) (text (k + 220)) (text (k + 221)) (text (k + 222)) (text (k + 223)) (text (k + 224)) (text (k + 225)) (text (k + 226)) (text (k + 227)) (text (k + 228)) (text (k + 229)) (text (k + 230)) (text (k + 231)) (text (k + 232)) (text (k + 233)) (text (k + 234)) (text (k + 235)) (text (k + 236)) (text (k + 237)) (text (k + 238)) (text (k + 239)) (text (k + 240)) (text (k + 241)) (text (k + 242)) (text (k + 243)) (text (k + 244)) (text (k + 245)) (text (k + 246)) (text (k + 247)) (text (k + 248)) (text (k + 249)) (text (k + 250)) (text (k + 251)) (text (k + 252)) (text (k + 253)) (text (k + 254)) (text (k + 255)) (text (k + 256)) (text (k + 257)) (text (k + 258)) (text (k + 259)) (text (k + 260)) (text (k + 261)) (text (k + 262)) (text (k + 263)) (text (k + 264)) (text (k + 265)) (text (k + 266)) (text (k + 267)) (text (k + 268)) (text (k + 269)) (text (k + 270)) (text (k + 271)) (text (k + 272)) (text (k + 273)) (text (k + 274)) (text (k + 275)) (text (k + 276)) (text (k + 277)) (text (k + 278)) (text (k + 279)) (text (k + 280)) (text (k + 281)) (text (k + 282)) (text (k + 283)) (text (k + 284)) (text (k + 285)) (text (k + 286)) (text (k + 287)) (text (k + 288)) (text (k + 289)) (text (k + 290)) (text (k + 291)) (text (k + 292)) (text (k + 293)) (text (k + 294)) (text (k + 295)) (text (k + 296)) (text (k + 297)) (text (k + 298)) ]
+
+
+captured : Int -> List (Int -> String)
+captured k =
+    let
+        b0 = text (k * 0)
+
+        b1 = text (k * 1)
+
+        b2 = text (k * 2)
+
+        b3 = text (k * 3)
+
+        b4 = text (k * 4)
+
+        b5 = text (k * 5)
+
+        b6 = text (k * 6)
+
+        b7 = text (k * 7)
+
+        b8 = text (k * 8)
+
+        b9 = text (k * 9)
+
+        b10 = text (k * 10)
+
+        b11 = text (k * 11)
+
+        b12 = text (k * 12)
+
+        b13 = text (k * 13)
+
+        b14 = text (k * 14)
+
+        b15 = text (k * 15)
+
+        b16 = text (k * 16)
+
+        b17 = text (k * 17)
+
+        b18 = text (k * 18)
+
+        b19 = text (k * 19)
+
+        b20 = text (k * 20)
+
+        b21 = text (k * 21)
+
+        b22 = text (k * 22)
+
+        b23 = text (k * 23)
+
+        b24 = text (k * 24)
+
+        b25 = text (k * 25)
+
+        b26 = text (k * 26)
+
+        b27 = text (k * 27)
+
+        b28 = text (k * 28)
+
+        b29 = text (k * 29)
+
+        b30 = text (k * 30)
+
+        b31 = text (k * 31)
+
+        b32 = text (k * 32)
+
+        b33 = text (k * 33)
+
+        b34 = text (k * 34)
+
+        b35 = text (k * 35)
+
+        b36 = text (k * 36)
+
+        b37 = text (k * 37)
+
+        b38 = text (k * 38)
+
+        b39 = text (k * 39)
+
+        b40 = text (k * 40)
+
+        b41 = text (k * 41)
+
+        b42 = text (k * 42)
+
+        b43 = text (k * 43)
+
+        b44 = text (k * 44)
+
+        b45 = text (k * 45)
+
+        b46 = text (k * 46)
+
+        b47 = text (k * 47)
+
+        b48 = text (k * 48)
+
+        b49 = text (k * 49)
+
+        b50 = text (k * 50)
+
+        b51 = text (k * 51)
+
+        b52 = text (k * 52)
+
+        b53 = text (k * 53)
+
+        b54 = text (k * 54)
+
+        b55 = text (k * 55)
+
+        b56 = text (k * 56)
+
+        b57 = text (k * 57)
+
+        b58 = text (k * 58)
+
+        b59 = text (k * 59)
+
+        b60 = text (k * 60)
+
+        b61 = text (k * 61)
+
+        b62 = text (k * 62)
+
+        b63 = text (k * 63)
+
+        b64 = text (k * 64)
+
+        b65 = text (k * 65)
+
+        b66 = text (k * 66)
+
+        b67 = text (k * 67)
+
+        b68 = text (k * 68)
+
+        b69 = text (k * 69)
+
+        b70 = text (k * 70)
+
+        b71 = text (k * 71)
+
+        b72 = text (k * 72)
+
+        b73 = text (k * 73)
+
+        b74 = text (k * 74)
+
+        b75 = text (k * 75)
+
+        b76 = text (k * 76)
+
+        b77 = text (k * 77)
+
+        b78 = text (k * 78)
+
+        b79 = text (k * 79)
+
+        b80 = text (k * 80)
+
+        b81 = text (k * 81)
+
+        b82 = text (k * 82)
+
+        b83 = text (k * 83)
+
+        b84 = text (k * 84)
+
+        b85 = text (k * 85)
+
+        b86 = text (k * 86)
+
+        b87 = text (k * 87)
+
+        b88 = text (k * 88)
+
+        b89 = text (k * 89)
+
+        b90 = text (k * 90)
+
+        b91 = text (k * 91)
+
+        b92 = text (k * 92)
+
+        b93 = text (k * 93)
+
+        b94 = text (k * 94)
+
+        b95 = text (k * 95)
+
+        b96 = text (k * 96)
+
+        b97 = text (k * 97)
+
+        b98 = text (k * 98)
+
+        b99 = text (k * 99)
+
+        b100 = text (k * 100)
+
+        b101 = text (k * 101)
+
+        b102 = text (k * 102)
+
+        b103 = text (k * 103)
+
+        b104 = text (k * 104)
+
+        b105 = text (k * 105)
+
+        b106 = text (k * 106)
+
+        b107 = text (k * 107)
+
+        b108 = text (k * 108)
+
+        b109 = text (k * 109)
+
+        b110 = text (k * 110)
+
+        b111 = text (k * 111)
+
+        b112 = text (k * 112)
+
+        b113 = text (k * 113)
+
+        b114 = text (k * 114)
+
+        b115 = text (k * 115)
+
+        b116 = text (k * 116)
+
+        b117 = text (k * 117)
+
+        b118 = text (k * 118)
+
+        b119 = text (k * 119)
+
+        b120 = text (k * 120)
+
+        b121 = text (k * 121)
+
+        b122 = text (k * 122)
+
+        b123 = text (k * 123)
+
+        b124 = text (k * 124)
+
+        b125 = text (k * 125)
+
+        b126 = text (k * 126)
+
+        b127 = text (k * 127)
+
+        b128 = text (k * 128)
+
+        b129 = text (k * 129)
+
+        b130 = text (k * 130)
+
+        b131 = text (k * 131)
+
+        b132 = text (k * 132)
+
+        b133 = text (k * 133)
+
+        b134 = text (k * 134)
+
+        b135 = text (k * 135)
+
+        b136 = text (k * 136)
+
+        b137 = text (k * 137)
+
+        b138 = text (k * 138)
+
+        b139 = text (k * 139)
+
+        b140 = text (k * 140)
+
+        b141 = text (k * 141)
+
+        b142 = text (k * 142)
+
+        b143 = text (k * 143)
+
+        b144 = text (k * 144)
+
+        b145 = text (k * 145)
+
+        b146 = text (k * 146)
+
+        b147 = text (k * 147)
+
+        b148 = text (k * 148)
+
+        b149 = text (k * 149)
+
+        b150 = text (k * 150)
+
+        b151 = text (k * 151)
+
+        b152 = text (k * 152)
+
+        b153 = text (k * 153)
+
+        b154 = text (k * 154)
+
+        b155 = text (k * 155)
+
+        b156 = text (k * 156)
+
+        b157 = text (k * 157)
+
+        b158 = text (k * 158)
+
+        b159 = text (k * 159)
+
+        b160 = text (k * 160)
+
+        b161 = text (k * 161)
+
+        b162 = text (k * 162)
+
+        b163 = text (k * 163)
+
+        b164 = text (k * 164)
+
+        b165 = text (k * 165)
+
+        b166 = text (k * 166)
+
+        b167 = text (k * 167)
+
+        b168 = text (k * 168)
+
+        b169 = text (k * 169)
+
+        b170 = text (k * 170)
+
+        b171 = text (k * 171)
+
+        b172 = text (k * 172)
+
+        b173 = text (k * 173)
+
+        b174 = text (k * 174)
+
+        b175 = text (k * 175)
+
+        b176 = text (k * 176)
+
+        b177 = text (k * 177)
+
+        b178 = text (k * 178)
+
+        b179 = text (k * 179)
+
+        b180 = text (k * 180)
+
+        b181 = text (k * 181)
+
+        b182 = text (k * 182)
+
+        b183 = text (k * 183)
+
+        b184 = text (k * 184)
+
+        b185 = text (k * 185)
+
+        b186 = text (k * 186)
+
+        b187 = text (k * 187)
+
+        b188 = text (k * 188)
+
+        b189 = text (k * 189)
+
+        b190 = text (k * 190)
+
+        b191 = text (k * 191)
+
+        b192 = text (k * 192)
+
+        b193 = text (k * 193)
+
+        b194 = text (k * 194)
+
+        b195 = text (k * 195)
+
+        b196 = text (k * 196)
+
+        b197 = text (k * 197)
+
+        b198 = text (k * 198)
+
+        b199 = text (k * 199)
+
+        b200 = text (k * 200)
+
+        b201 = text (k * 201)
+
+        b202 = text (k * 202)
+
+        b203 = text (k * 203)
+
+        b204 = text (k * 204)
+
+        b205 = text (k * 205)
+
+        b206 = text (k * 206)
+
+        b207 = text (k * 207)
+
+        b208 = text (k * 208)
+
+        b209 = text (k * 209)
+
+        b210 = text (k * 210)
+
+        b211 = text (k * 211)
+
+        b212 = text (k * 212)
+
+        b213 = text (k * 213)
+
+        b214 = text (k * 214)
+
+        b215 = text (k * 215)
+
+        b216 = text (k * 216)
+
+        b217 = text (k * 217)
+
+        b218 = text (k * 218)
+
+        b219 = text (k * 219)
+
+        b220 = text (k * 220)
+
+        b221 = text (k * 221)
+
+        b222 = text (k * 222)
+
+        b223 = text (k * 223)
+
+        b224 = text (k * 224)
+
+        b225 = text (k * 225)
+
+        b226 = text (k * 226)
+
+        b227 = text (k * 227)
+
+        b228 = text (k * 228)
+
+        b229 = text (k * 229)
+
+        b230 = text (k * 230)
+
+        b231 = text (k * 231)
+
+        b232 = text (k * 232)
+
+        b233 = text (k * 233)
+
+        b234 = text (k * 234)
+
+        b235 = text (k * 235)
+
+        b236 = text (k * 236)
+
+        b237 = text (k * 237)
+
+        b238 = text (k * 238)
+
+        b239 = text (k * 239)
+
+        b240 = text (k * 240)
+
+        b241 = text (k * 241)
+
+        b242 = text (k * 242)
+
+        b243 = text (k * 243)
+
+        b244 = text (k * 244)
+
+        b245 = text (k * 245)
+
+        b246 = text (k * 246)
+
+        b247 = text (k * 247)
+
+        b248 = text (k * 248)
+
+        b249 = text (k * 249)
+
+        b250 = text (k * 250)
+
+        b251 = text (k * 251)
+
+        b252 = text (k * 252)
+
+        b253 = text (k * 253)
+
+        b254 = text (k * 254)
+
+        b255 = text (k * 255)
+
+        b256 = text (k * 256)
+
+        b257 = text (k * 257)
+
+        b258 = text (k * 258)
+
+        b259 = text (k * 259)
+
+        b260 = text (k * 260)
+
+        b261 = text (k * 261)
+
+        b262 = text (k * 262)
+
+        b263 = text (k * 263)
+
+        b264 = text (k * 264)
+
+        b265 = text (k * 265)
+
+        b266 = text (k * 266)
+
+        b267 = text (k * 267)
+
+        b268 = text (k * 268)
+
+        b269 = text (k * 269)
+
+        b270 = text (k * 270)
+
+        b271 = text (k * 271)
+
+        b272 = text (k * 272)
+
+        b273 = text (k * 273)
+
+        b274 = text (k * 274)
+
+        b275 = text (k * 275)
+
+        b276 = text (k * 276)
+
+        b277 = text (k * 277)
+
+        b278 = text (k * 278)
+
+        b279 = text (k * 279)
+
+        b280 = text (k * 280)
+
+        b281 = text (k * 281)
+
+        b282 = text (k * 282)
+
+        b283 = text (k * 283)
+
+        b284 = text (k * 284)
+
+        b285 = text (k * 285)
+
+        b286 = text (k * 286)
+
+        b287 = text (k * 287)
+
+        b288 = text (k * 288)
+
+        b289 = text (k * 289)
+
+        b290 = text (k * 290)
+
+        b291 = text (k * 291)
+
+        b292 = text (k * 292)
+
+        b293 = text (k * 293)
+
+        b294 = text (k * 294)
+
+        b295 = text (k * 295)
+
+        b296 = text (k * 296)
+
+        b297 = text (k * 297)
+
+        b298 = text (k * 298)
+
+        b299 = text (k * 299)
+    in
+    [ \last -> String.concat [ b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20, b21, b22, b23, b24, b25, b26, b27, b28, b29, b30, b31, b32, b33, b34, b35, b36, b37, b38, b39, b40, b41, b42, b43, b44, b45, b46, b47, b48, b49, b50, b51, b52, b53, b54, b55, b56, b57, b58, b59, b60, b61, b62, b63, b64, b65, b66, b67, b68, b69, b70, b71, b72, b73, b74, b75, b76, b77, b78, b79, b80, b81, b82, b83, b84, b85, b86, b87, b88, b89, b90, b91, b92, b93, b94, b95, b96, b97, b98, b99, b100, b101, b102, b103, b104, b105, b106, b107, b108, b109, b110, b111, b112, b113, b114, b115, b116, b117, b118, b119, b120, b121, b122, b123, b124, b125, b126, b127, b128, b129, b130, b131, b132, b133, b134, b135, b136, b137, b138, b139, b140, b141, b142, b143, b144, b145, b146, b147, b148, b149, b150, b151, b152, b153, b154, b155, b156, b157, b158, b159, b160, b161, b162, b163, b164, b165, b166, b167, b168, b169, b170, b171, b172, b173, b174, b175, b176, b177, b178, b179, b180, b181, b182, b183, b184, b185, b186, b187, b188, b189, b190, b191, b192, b193, b194, b195, b196, b197, b198, b199, b200, b201, b202, b203, b204, b205, b206, b207, b208, b209, b210, b211, b212, b213, b214, b215, b216, b217, b218, b219, b220, b221, b222, b223, b224, b225, b226, b227, b228, b229, b230, b231, b232, b233, b234, b235, b236, b237, b238, b239, b240, b241, b242, b243, b244, b245, b246, b247, b248, b249, b250, b251, b252, b253, b254, b255, b256, b257, b258, b259, b260, b261, b262, b263, b264, b265, b266, b267, b268, b269, b270, b271, b272, b273, b274, b275, b276, b277, b278, b279, b280, b281, b282, b283, b284, b285, b286, b287, b288, b289, b290, b291, b292, b293, b294, b295, b296, b297, b298, b299 ] ++ String.fromInt last ]
+
+
+type alias Numbers =
+    { c0 : Int, c1 : Int, c2 : Int, c3 : Int, c4 : Int, c5 : Int, c6 : Int, c7 : Int, c8 : Int, c9 : Int, c10 : Int, c11 : Int, c12 : Int, c13 : Int, c14 : Int, c15 : Int, c16 : Int, c17 : Int, c18 : Int, c19 : Int, c20 : Int, c21 : Int, c22 : Int, c23 : Int, c24 : Int, c25 : Int, c26 : Int, c27 : Int, c28 : Int, c29 : Int, c30 : Int, c31 : Int, c32 : Int, c33 : Int, c34 : Int, c35 : Int, c36 : Int, c37 : Int, c38 : Int, c39 : Int, c40 : Int, c41 : Int, c42 : Int, c43 : Int, c44 : Int, c45 : Int, c46 : Int, c47 : Int, c48 : Int, c49 : Int, c50 : Int, c51 : Int, c52 : Int, c53 : Int, c54 : Int, c55 : Int, c56 : Int, c57 : Int, c58 : Int, c59 : Int, c60 : Int, c61 : Int, c62 : Int, c63 : Int, c64 : Int, c65 : Int, c66 : Int, c67 : Int, c68 : Int, c69 : Int, c70 : Int, c71 : Int, c72 : Int, c73 : Int, c74 : Int, c75 : Int, c76 : Int, c77 : Int, c78 : Int, c79 : Int, c80 : Int, c81 : Int, c82 : Int, c83 : Int, c84 : Int, c85 : Int, c86 : Int, c87 : Int, c88 : Int, c89 : Int, c90 : Int, c91 : Int, c92 : Int, c93 : Int, c94 : Int, c95 : Int, c96 : Int, c97 : Int, c98 : Int, c99 : Int, c100 : Int, c101 : Int, c102 : Int, c103 : Int, c104 : Int, c105 : Int, c106 : Int, c107 : Int, c108 : Int, c109 : Int, c110 : Int, c111 : Int, c112 : Int, c113 : Int, c114 : Int, c115 : Int, c116 : Int, c117 : Int, c118 : Int, c119 : Int, c120 : Int, c121 : Int, c122 : Int, c123 : Int, c124 : Int, c125 : Int, c126 : Int, c127 : Int, c128 : Int, c129 : Int, c130 : Int, c131 : Int, c132 : Int, c133 : Int, c134 : Int, c135 : Int, c136 : Int, c137 : Int, c138 : Int, c139 : Int, c140 : Int, c141 : Int, c142 : Int, c143 : Int, c144 : Int, c145 : Int, c146 : Int, c147 : Int, c148 : Int, c149 : Int, c150 : Int, c151 : Int, c152 : Int, c153 : Int, c154 : Int, c155 : Int, c156 : Int, c157 : Int, c158 : Int, c159 : Int, c160 : Int, c161 : Int, c162 : Int, c163 : Int, c164 : Int, c165 : Int, c166 : Int, c167 : Int, c168 : Int, c169 : Int, c170 : Int, c171 : Int, c172 : Int, c173 : Int, c174 : Int, c175 : Int, c176 : Int, c177 : Int, c178 : Int, c179 : Int, c180 : Int, c181 : Int, c182 : Int, c183 : Int, c184 : Int, c185 : Int, c186 : Int, c187 : Int, c188 : Int, c189 : Int, c190 : Int, c191 : Int, c192 : Int, c193 : Int, c194 : Int, c195 : Int, c196 : Int, c197 : Int, c198 : Int, c199 : Int, c200 : Int, c201 : Int, c202 : Int, c203 : Int, c204 : Int, c205 : Int, c206 : Int, c207 : Int, c208 : Int, c209 : Int, c210 : Int, c211 : Int, c212 : Int, c213 : Int, c214 : Int, c215 : Int, c216 : Int, c217 : Int, c218 : Int, c219 : Int, c220 : Int, c221 : Int, c222 : Int, c223 : Int, c224 : Int, c225 : Int, c226 : Int, c227 : Int, c228 : Int, c229 : Int, c230 : Int, c231 : Int, c232 : Int, c233 : Int, c234 : Int, c235 : Int, c236 : Int, c237 : Int, c238 : Int, c239 : Int, c240 : Int, c241 : Int, c242 : Int, c243 : Int, c244 : Int, c245 : Int, c246 : Int, c247 : Int, c248 : Int, c249 : Int, c250 : Int, c251 : Int, c252 : Int, c253 : Int, c254 : Int, c255 : Int, c256 : Int, c257 : Int, c258 : Int, c259 : Int, c260 : Int, c261 : Int, c262 : Int, c263 : Int, c264 : Int, c265 : Int, c266 : Int, c267 : Int, c268 : Int, c269 : Int, c270 : Int, c271 : Int, c272 : Int, c273 : Int, c274 : Int, c275 : Int, c276 : Int, c277 : Int, c278 : Int, c279 : Int, c280 : Int, c281 : Int, c282 : Int, c283 : Int, c284 : Int, c285 : Int, c286 : Int, c287 : Int, c288 : Int, c289 : Int, c290 : Int, c291 : Int, c292 : Int, c293 : Int, c294 : Int, c295 : Int, c296 : Int, c297 : Int, c298 : Int, c299 : Int }
+
+
+numbers : Int -> Numbers
+numbers k =
+    { c0 = k + 0, c1 = k + 1, c2 = k + 2, c3 = k + 3, c4 = k + 4, c5 = k + 5, c6 = k + 6, c7 = k + 7, c8 = k + 8, c9 = k + 9, c10 = k + 10, c11 = k + 11, c12 = k + 12, c13 = k + 13, c14 = k + 14, c15 = k + 15, c16 = k + 16, c17 = k + 17, c18 = k + 18, c19 = k + 19, c20 = k + 20, c21 = k + 21, c22 = k + 22, c23 = k + 23, c24 = k + 24, c25 = k + 25, c26 = k + 26, c27 = k + 27, c28 = k + 28, c29 = k + 29, c30 = k + 30, c31 = k + 31, c32 = k + 32, c33 = k + 33, c34 = k + 34, c35 = k + 35, c36 = k + 36, c37 = k + 37, c38 = k + 38, c39 = k + 39, c40 = k + 40, c41 = k + 41, c42 = k + 42, c43 = k + 43, c44 = k + 44, c45 = k + 45, c46 = k + 46, c47 = k + 47, c48 = k + 48, c49 = k + 49, c50 = k + 50, c51 = k + 51, c52 = k + 52, c53 = k + 53, c54 = k + 54, c55 = k + 55, c56 = k + 56, c57 = k + 57, c58 = k + 58, c59 = k + 59, c60 = k + 60, c61 = k + 61, c62 = k + 62, c63 = k + 63, c64 = k + 64, c65 = k + 65, c66 = k + 66, c67 = k + 67, c68 = k + 68, c69 = k + 69, c70 = k + 70, c71 = k + 71, c72 = k + 72, c73 = k + 73, c74 = k + 74, c75 = k + 75, c76 = k + 76, c77 = k + 77, c78 = k + 78, c79 = k + 79, c80 = k + 80, c81 = k + 81, c82 = k + 82, c83 = k + 83, c84 = k + 84, c85 = k + 85, c86 = k + 86, c87 = k + 87, c88 = k + 88, c89 = k + 89, c90 = k + 90, c91 = k + 91, c92 = k + 92, c93 = k + 93, c94 = k + 94, c95 = k + 95, c96 = k + 96, c97 = k + 97, c98 = k + 98, c99 = k + 99, c100 = k + 100, c101 = k + 101, c102 = k + 102, c103 = k + 103, c104 = k + 104, c105 = k + 105, c106 = k + 106, c107 = k + 107, c108 = k + 108, c109 = k + 109, c110 = k + 110, c111 = k + 111, c112 = k + 112, c113 = k + 113, c114 = k + 114, c115 = k + 115, c116 = k + 116, c117 = k + 117, c118 = k + 118, c119 = k + 119, c120 = k + 120, c121 = k + 121, c122 = k + 122, c123 = k + 123, c124 = k + 124, c125 = k + 125, c126 = k + 126, c127 = k + 127, c128 = k + 128, c129 = k + 129, c130 = k + 130, c131 = k + 131, c132 = k + 132, c133 = k + 133, c134 = k + 134, c135 = k + 135, c136 = k + 136, c137 = k + 137, c138 = k + 138, c139 = k + 139, c140 = k + 140, c141 = k + 141, c142 = k + 142, c143 = k + 143, c144 = k + 144, c145 = k + 145, c146 = k + 146, c147 = k + 147, c148 = k + 148, c149 = k + 149, c150 = k + 150, c151 = k + 151, c152 = k + 152, c153 = k + 153, c154 = k + 154, c155 = k + 155, c156 = k + 156, c157 = k + 157, c158 = k + 158, c159 = k + 159, c160 = k + 160, c161 = k + 161, c162 = k + 162, c163 = k + 163, c164 = k + 164, c165 = k + 165, c166 = k + 166, c167 = k + 167, c168 = k + 168, c169 = k + 169, c170 = k + 170, c171 = k + 171, c172 = k + 172, c173 = k + 173, c174 = k + 174, c175 = k + 175, c176 = k + 176, c177 = k + 177, c178 = k + 178, c179 = k + 179, c180 = k + 180, c181 = k + 181, c182 = k + 182, c183 = k + 183, c184 = k + 184, c185 = k + 185, c186 = k + 186, c187 = k + 187, c188 = k + 188, c189 = k + 189, c190 = k + 190, c191 = k + 191, c192 = k + 192, c193 = k + 193, c194 = k + 194, c195 = k + 195, c196 = k + 196, c197 = k + 197, c198 = k + 198, c199 = k + 199, c200 = k + 200, c201 = k + 201, c202 = k + 202, c203 = k + 203, c204 = k + 204, c205 = k + 205, c206 = k + 206, c207 = k + 207, c208 = k + 208, c209 = k + 209, c210 = k + 210, c211 = k + 211, c212 = k + 212, c213 = k + 213, c214 = k + 214, c215 = k + 215, c216 = k + 216, c217 = k + 217, c218 = k + 218, c219 = k + 219, c220 = k + 220, c221 = k + 221, c222 = k + 222, c223 = k + 223, c224 = k + 224, c225 = k + 225, c226 = k + 226, c227 = k + 227, c228 = k + 228, c229 = k + 229, c230 = k + 230, c231 = k + 231, c232 = k + 232, c233 = k + 233, c234 = k + 234, c235 = k + 235, c236 = k + 236, c237 = k + 237, c238 = k + 238, c239 = k + 239, c240 = k + 240, c241 = k + 241, c242 = k + 242, c243 = k + 243, c244 = k + 244, c245 = k + 245, c246 = k + 246, c247 = k + 247, c248 = k + 248, c249 = k + 249, c250 = k + 250, c251 = k + 251, c252 = k + 252, c253 = k + 253, c254 = k + 254, c255 = k + 255, c256 = k + 256, c257 = k + 257, c258 = k + 258, c259 = k + 259, c260 = k + 260, c261 = k + 261, c262 = k + 262, c263 = k + 263, c264 = k + 264, c265 = k + 265, c266 = k + 266, c267 = k + 267, c268 = k + 268, c269 = k + 269, c270 = k + 270, c271 = k + 271, c272 = k + 272, c273 = k + 273, c274 = k + 274, c275 = k + 275, c276 = k + 276, c277 = k + 277, c278 = k + 278, c279 = k + 279, c280 = k + 280, c281 = k + 281, c282 = k + 282, c283 = k + 283, c284 = k + 284, c285 = k + 285, c286 = k + 286, c287 = k + 287, c288 = k + 288, c289 = k + 289, c290 = k + 290, c291 = k + 291, c292 = k + 292, c293 = k + 293, c294 = k + 294, c295 = k + 295, c296 = k + 296, c297 = k + 297, c298 = k + 298, c299 = k + 299 }
+
+
+type Name
+    = N0
+    | N1
+    | N2
+    | N3
+    | N4
+    | N5
+    | N6
+    | N7
+    | N8
+    | N9
+    | N10
+    | N11
+    | N12
+    | N13
+    | N14
+    | N15
+    | N16
+    | N17
+    | N18
+    | N19
+    | N20
+    | N21
+    | N22
+    | N23
+    | N24
+    | N25
+    | N26
+    | N27
+    | N28
+    | N29
+    | N30
+    | N31
+    | N32
+    | N33
+    | N34
+    | N35
+    | N36
+    | N37
+    | N38
+    | N39
+    | N40
+    | N41
+    | N42
+    | N43
+    | N44
+    | N45
+    | N46
+    | N47
+    | N48
+    | N49
+    | N50
+    | N51
+    | N52
+    | N53
+    | N54
+    | N55
+    | N56
+    | N57
+    | N58
+    | N59
+    | N60
+    | N61
+    | N62
+    | N63
+    | N64
+    | N65
+    | N66
+    | N67
+    | N68
+    | N69
+    | N70
+    | N71
+    | N72
+    | N73
+    | N74
+    | N75
+    | N76
+    | N77
+    | N78
+    | N79
+    | N80
+    | N81
+    | N82
+    | N83
+    | N84
+    | N85
+    | N86
+    | N87
+    | N88
+    | N89
+    | N90
+    | N91
+    | N92
+    | N93
+    | N94
+    | N95
+    | N96
+    | N97
+    | N98
+    | N99
+    | N100
+    | N101
+    | N102
+    | N103
+    | N104
+    | N105
+    | N106
+    | N107
+    | N108
+    | N109
+    | N110
+    | N111
+    | N112
+    | N113
+    | N114
+    | N115
+    | N116
+    | N117
+    | N118
+    | N119
+    | N120
+    | N121
+    | N122
+    | N123
+    | N124
+    | N125
+    | N126
+    | N127
+    | N128
+    | N129
+    | N130
+    | N131
+    | N132
+    | N133
+    | N134
+    | N135
+    | N136
+    | N137
+    | N138
+    | N139
+    | N140
+    | N141
+    | N142
+    | N143
+    | N144
+    | N145
+    | N146
+    | N147
+    | N148
+    | N149
+    | N150
+    | N151
+    | N152
+    | N153
+    | N154
+    | N155
+    | N156
+    | N157
+    | N158
+    | N159
+    | N160
+    | N161
+    | N162
+    | N163
+    | N164
+    | N165
+    | N166
+    | N167
+    | N168
+    | N169
+    | N170
+    | N171
+    | N172
+    | N173
+    | N174
+    | N175
+    | N176
+    | N177
+    | N178
+    | N179
+    | N180
+    | N181
+    | N182
+    | N183
+    | N184
+    | N185
+    | N186
+    | N187
+    | N188
+    | N189
+    | N190
+    | N191
+    | N192
+    | N193
+    | N194
+    | N195
+    | N196
+    | N197
+    | N198
+    | N199
+    | N200
+    | N201
+    | N202
+    | N203
+    | N204
+    | N205
+    | N206
+    | N207
+    | N208
+    | N209
+    | N210
+    | N211
+    | N212
+    | N213
+    | N214
+    | N215
+    | N216
+    | N217
+    | N218
+    | N219
+    | N220
+    | N221
+    | N222
+    | N223
+    | N224
+    | N225
+    | N226
+    | N227
+    | N228
+    | N229
+    | N230
+    | N231
+    | N232
+    | N233
+    | N234
+    | N235
+    | N236
+    | N237
+    | N238
+    | N239
+    | N240
+    | N241
+    | N242
+    | N243
+    | N244
+    | N245
+    | N246
+    | N247
+    | N248
+    | N249
+    | N250
+    | N251
+    | N252
+    | N253
+    | N254
+    | N255
+    | N256
+    | N257
+    | N258
+    | N259
+    | N260
+    | N261
+    | N262
+    | N263
+    | N264
+    | N265
+    | N266
+    | N267
+    | N268
+    | N269
+    | N270
+    | N271
+    | N272
+    | N273
+    | N274
+    | N275
+    | N276
+    | N277
+    | N278
+    | N279
+    | N280
+    | N281
+    | N282
+    | N283
+    | N284
+    | N285
+    | N286
+    | N287
+    | N288
+    | N289
+    | N290
+    | N291
+    | N292
+    | N293
+    | N294
+    | N295
+    | N296
+    | N297
+    | N298
+    | N299
+    deriving (Eq, Ord)
+
+
+next : Name -> Name
+next name =
+    case name of
+        N0 -> N1
+
+        N1 -> N2
+
+        N2 -> N3
+
+        N3 -> N4
+
+        N4 -> N5
+
+        N5 -> N6
+
+        N6 -> N7
+
+        N7 -> N8
+
+        N8 -> N9
+
+        N9 -> N10
+
+        N10 -> N11
+
+        N11 -> N12
+
+        N12 -> N13
+
+        N13 -> N14
+
+        N14 -> N15
+
+        N15 -> N16
+
+        N16 -> N17
+
+        N17 -> N18
+
+        N18 -> N19
+
+        N19 -> N20
+
+        N20 -> N21
+
+        N21 -> N22
+
+        N22 -> N23
+
+        N23 -> N24
+
+        N24 -> N25
+
+        N25 -> N26
+
+        N26 -> N27
+
+        N27 -> N28
+
+        N28 -> N29
+
+        N29 -> N30
+
+        N30 -> N31
+
+        N31 -> N32
+
+        N32 -> N33
+
+        N33 -> N34
+
+        N34 -> N35
+
+        N35 -> N36
+
+        N36 -> N37
+
+        N37 -> N38
+
+        N38 -> N39
+
+        N39 -> N40
+
+        N40 -> N41
+
+        N41 -> N42
+
+        N42 -> N43
+
+        N43 -> N44
+
+        N44 -> N45
+
+        N45 -> N46
+
+        N46 -> N47
+
+        N47 -> N48
+
+        N48 -> N49
+
+        N49 -> N50
+
+        N50 -> N51
+
+        N51 -> N52
+
+        N52 -> N53
+
+        N53 -> N54
+
+        N54 -> N55
+
+        N55 -> N56
+
+        N56 -> N57
+
+        N57 -> N58
+
+        N58 -> N59
+
+        N59 -> N60
+
+        N60 -> N61
+
+        N61 -> N62
+
+        N62 -> N63
+
+        N63 -> N64
+
+        N64 -> N65
+
+        N65 -> N66
+
+        N66 -> N67
+
+        N67 -> N68
+
+        N68 -> N69
+
+        N69 -> N70
+
+        N70 -> N71
+
+        N71 -> N72
+
+        N72 -> N73
+
+        N73 -> N74
+
+        N74 -> N75
+
+        N75 -> N76
+
+        N76 -> N77
+
+        N77 -> N78
+
+        N78 -> N79
+
+        N79 -> N80
+
+        N80 -> N81
+
+        N81 -> N82
+
+        N82 -> N83
+
+        N83 -> N84
+
+        N84 -> N85
+
+        N85 -> N86
+
+        N86 -> N87
+
+        N87 -> N88
+
+        N88 -> N89
+
+        N89 -> N90
+
+        N90 -> N91
+
+        N91 -> N92
+
+        N92 -> N93
+
+        N93 -> N94
+
+        N94 -> N95
+
+        N95 -> N96
+
+        N96 -> N97
+
+        N97 -> N98
+
+        N98 -> N99
+
+        N99 -> N100
+
+        N100 -> N101
+
+        N101 -> N102
+
+        N102 -> N103
+
+        N103 -> N104
+
+        N104 -> N105
+
+        N105 -> N106
+
+        N106 -> N107
+
+        N107 -> N108
+
+        N108 -> N109
+
+        N109 -> N110
+
+        N110 -> N111
+
+        N111 -> N112
+
+        N112 -> N113
+
+        N113 -> N114
+
+        N114 -> N115
+
+        N115 -> N116
+
+        N116 -> N117
+
+        N117 -> N118
+
+        N118 -> N119
+
+        N119 -> N120
+
+        N120 -> N121
+
+        N121 -> N122
+
+        N122 -> N123
+
+        N123 -> N124
+
+        N124 -> N125
+
+        N125 -> N126
+
+        N126 -> N127
+
+        N127 -> N128
+
+        N128 -> N129
+
+        N129 -> N130
+
+        N130 -> N131
+
+        N131 -> N132
+
+        N132 -> N133
+
+        N133 -> N134
+
+        N134 -> N135
+
+        N135 -> N136
+
+        N136 -> N137
+
+        N137 -> N138
+
+        N138 -> N139
+
+        N139 -> N140
+
+        N140 -> N141
+
+        N141 -> N142
+
+        N142 -> N143
+
+        N143 -> N144
+
+        N144 -> N145
+
+        N145 -> N146
+
+        N146 -> N147
+
+        N147 -> N148
+
+        N148 -> N149
+
+        N149 -> N150
+
+        N150 -> N151
+
+        N151 -> N152
+
+        N152 -> N153
+
+        N153 -> N154
+
+        N154 -> N155
+
+        N155 -> N156
+
+        N156 -> N157
+
+        N157 -> N158
+
+        N158 -> N159
+
+        N159 -> N160
+
+        N160 -> N161
+
+        N161 -> N162
+
+        N162 -> N163
+
+        N163 -> N164
+
+        N164 -> N165
+
+        N165 -> N166
+
+        N166 -> N167
+
+        N167 -> N168
+
+        N168 -> N169
+
+        N169 -> N170
+
+        N170 -> N171
+
+        N171 -> N172
+
+        N172 -> N173
+
+        N173 -> N174
+
+        N174 -> N175
+
+        N175 -> N176
+
+        N176 -> N177
+
+        N177 -> N178
+
+        N178 -> N179
+
+        N179 -> N180
+
+        N180 -> N181
+
+        N181 -> N182
+
+        N182 -> N183
+
+        N183 -> N184
+
+        N184 -> N185
+
+        N185 -> N186
+
+        N186 -> N187
+
+        N187 -> N188
+
+        N188 -> N189
+
+        N189 -> N190
+
+        N190 -> N191
+
+        N191 -> N192
+
+        N192 -> N193
+
+        N193 -> N194
+
+        N194 -> N195
+
+        N195 -> N196
+
+        N196 -> N197
+
+        N197 -> N198
+
+        N198 -> N199
+
+        N199 -> N200
+
+        N200 -> N201
+
+        N201 -> N202
+
+        N202 -> N203
+
+        N203 -> N204
+
+        N204 -> N205
+
+        N205 -> N206
+
+        N206 -> N207
+
+        N207 -> N208
+
+        N208 -> N209
+
+        N209 -> N210
+
+        N210 -> N211
+
+        N211 -> N212
+
+        N212 -> N213
+
+        N213 -> N214
+
+        N214 -> N215
+
+        N215 -> N216
+
+        N216 -> N217
+
+        N217 -> N218
+
+        N218 -> N219
+
+        N219 -> N220
+
+        N220 -> N221
+
+        N221 -> N222
+
+        N222 -> N223
+
+        N223 -> N224
+
+        N224 -> N225
+
+        N225 -> N226
+
+        N226 -> N227
+
+        N227 -> N228
+
+        N228 -> N229
+
+        N229 -> N230
+
+        N230 -> N231
+
+        N231 -> N232
+
+        N232 -> N233
+
+        N233 -> N234
+
+        N234 -> N235
+
+        N235 -> N236
+
+        N236 -> N237
+
+        N237 -> N238
+
+        N238 -> N239
+
+        N239 -> N240
+
+        N240 -> N241
+
+        N241 -> N242
+
+        N242 -> N243
+
+        N243 -> N244
+
+        N244 -> N245
+
+        N245 -> N246
+
+        N246 -> N247
+
+        N247 -> N248
+
+        N248 -> N249
+
+        N249 -> N250
+
+        N250 -> N251
+
+        N251 -> N252
+
+        N252 -> N253
+
+        N253 -> N254
+
+        N254 -> N255
+
+        N255 -> N256
+
+        N256 -> N257
+
+        N257 -> N258
+
+        N258 -> N259
+
+        N259 -> N260
+
+        N260 -> N261
+
+        N261 -> N262
+
+        N262 -> N263
+
+        N263 -> N264
+
+        N264 -> N265
+
+        N265 -> N266
+
+        N266 -> N267
+
+        N267 -> N268
+
+        N268 -> N269
+
+        N269 -> N270
+
+        N270 -> N271
+
+        N271 -> N272
+
+        N272 -> N273
+
+        N273 -> N274
+
+        N274 -> N275
+
+        N275 -> N276
+
+        N276 -> N277
+
+        N277 -> N278
+
+        N278 -> N279
+
+        N279 -> N280
+
+        N280 -> N281
+
+        N281 -> N282
+
+        N282 -> N283
+
+        N283 -> N284
+
+        N284 -> N285
+
+        N285 -> N286
+
+        N286 -> N287
+
+        N287 -> N288
+
+        N288 -> N289
+
+        N289 -> N290
+
+        N290 -> N291
+
+        N291 -> N292
+
+        N292 -> N293
+
+        N293 -> N294
+
+        N294 -> N295
+
+        N295 -> N296
+
+        N296 -> N297
+
+        N297 -> N298
+
+        N298 -> N299
+
+        N299 -> N0
+
+
+main : String
+main =
+    [ List.concatMap allButOne (List.range 1 3) |> List.map (\f -> f "x" ++ f "y")
+    , List.concatMap captured [ 1, 2 ] |> List.map (\f -> f 1 ++ f 2)
+    , List.map numbers [ 1, 2 ] |> List.map (\one -> String.fromInt (one.c0 + one.c255 + one.c256 + one.c299))
+    , List.map (next >> Debug.toString) [ N0, N255, N256, N299 ]
+    , [ Debug.toString (List.sort [ N299, N256, N0, N255 ]) ]
+    ]
+        |> List.concat
+        |> String.join "\n"

@@ -17,7 +17,6 @@ A text becomes a program in C by going from one language to the next. Each has a
       | Meaning.Cover       sees that no `case` forgets a value
       | Meaning.Main        looks at `main`
     Meaning                 of each module, and then of all together
-      | Meaning.Limits      refuses what comes next does not know yet
       | Term.Specialize     makes a copy for each type
       | Term.Decide         makes questions of patterns
     Term
@@ -73,7 +72,6 @@ import Meaning.Facts exposing (Facts, Occurrence, Symbol(..))
 import Meaning.Infer
 import Meaning.Infer.Kinds
 import Meaning.Kind exposing (taking)
-import Meaning.Limits
 import Meaning.Main
 import Meaning.Resolve
 import Meaning.Resolve.Unused exposing (Unused)
@@ -361,9 +359,6 @@ stages start report =
             , groups = completed.program.groups ++ List.concatMap (Tuple.second >> .groups) checked
             }
 
-        limits =
-            List.map (Tuple.mapSecond Meaning.Limits.check) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
-
         -- The module can have been left out because of another.
         noStart =
             at start.home (problem BadMain { from = 0, to = 0 } ("The program has no `" ++ start.name ++ "` that is a `Task String ()` or a `String`"))
@@ -371,7 +366,7 @@ stages start report =
         at home problem =
             List.filter (\( module_, _ ) -> module_.home == home) report.modules |> List.map (\( module_, _ ) -> ( module_, [ problem ] ))
     in
-    case ( mistakes report ++ limits, begins ) of
+    case ( mistakes report, begins ) of
         ( [], Just begin ) ->
             case Term.Specialize.specialize completed.declared begin.start whole of
                 Ok term ->
