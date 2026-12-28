@@ -1,4 +1,4 @@
-module Command.Suite exposing (test, bench)
+module Command.Suite exposing (test, bench, input)
 
 {-| The commands that run what a project says of itself:
 
@@ -10,7 +10,7 @@ module Command.Suite exposing (test, bench)
 
 `Suite` finds them and says what program runs them. This builds that program, and listens to it.
 
-@docs test, bench
+@docs test, bench, input
 
 -}
 
@@ -95,6 +95,13 @@ options arguments =
 
             else
                 options others |> Result.map (\asked -> { asked | paths = fromHere path :: asked.paths })
+
+
+{-| The first path among these arguments, whose project it is.
+-}
+input : List String -> Result String (Maybe String)
+input =
+    options >> Result.map (.paths >> List.head >> Maybe.map Path.toString)
 
 
 

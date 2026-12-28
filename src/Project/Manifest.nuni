@@ -1,4 +1,4 @@
-module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), decode, written, quoted, Later, later, laterToString, isAddress, isCommit, isModuleName)
+module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), read, decode, Mistake(..), Later, laterToString, written, quoted, wantedToString, isAddress, isCommit, isModuleName)
 
 {-| What a project says of itself, in its file `nuni.toml`:
 
@@ -13,12 +13,17 @@ module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), 
 
 What it does not know is a mistake: a key that is only misspelled would be ignored otherwise.
 
-@docs Manifest, Dependency, Origin, Wanted, decode, written, quoted
+@docs Manifest, Dependency, Origin, Wanted
 
 
-# For a later nuni
+# Reading
 
-@docs Later, later, laterToString
+@docs read, decode, Mistake, Later, laterToString
+
+
+# Writing
+
+@docs written, quoted, wantedToString
 
 
 # Names
@@ -65,22 +70,79 @@ type Wanted
     deriving (Eq, Ord)
 
 
+{-| Why a `nuni.toml` cannot be used. A project for a later nuni may have new keys that we do not know, so this comes before all else that could be wrong with it.
+-}
+type Mistake
+    = Requires Later
+    | Invalid String
+
+
+{-| A project that this nuni is too old for.
+-}
+type alias Later =
+    { name : String, since : Release }
+
+
 {-| What the text of the file says, or what is wrong with it.
 -}
-decode : String -> Result String Manifest
-decode text =
-    case later text of
-        Just one ->
-            Err (laterToString one)
-
-        Nothing ->
-            project text
-
-
-project : String -> Result String Manifest
-project text =
+read : String -> Result Mistake Manifest
+read text =
     do
-        file <- Toml.toValue text |> Result.mapError Toml.errorToString
+        file <- Toml.toValue text |> Result.mapError (Toml.errorToString >> Invalid)
+        case laterIn file of
+            Just later ->
+                Err (Requires later)
+
+            Nothing ->
+                project file |> Result.mapError Invalid
+
+
+{-| The same, where nobody asks what kind of mistake it is.
+-}
+decode : String -> Result String Manifest
+decode =
+    read
+        >> Result.mapError
+            (\mistake ->
+                case mistake of
+                    Requires later ->
+                        laterToString later
+
+                    Invalid message ->
+                        message
+            )
+
+
+laterIn : Value -> Maybe Later
+laterIn file =
+    let
+        own key =
+            case Value.get [ "project", key ] file of
+                Just (String found) ->
+                    Just found
+
+                _ ->
+                    Nothing
+    in
+    do
+        since <- own "nuni" |> Maybe.andThen Version.releaseFromString
+        name <- own "name"
+        if since > Version.ours && isProjectName name then
+            Just { name = name, since = since }
+
+        else
+            Nothing
+
+
+{-| -}
+laterToString : Later -> String
+laterToString { name, since } =
+    name ++ " needs nuni " ++ Version.releaseToString since ++ " or later, and this is " ++ Version.releaseToString Version.ours
+
+
+project : Value -> Result String Manifest
+project file =
+    do
         top <- table [ "project", "dependencies", "dev-dependencies" ] file
         about <- optional top "project" (table [ "name", "nuni", "exposed" ]) |> Result.map (Maybe.withDefault [])
         name <- required about "name" (string |> such isProjectName "is no name: a part or `owner/name`, of small letters, digits and `-`")
@@ -104,41 +166,6 @@ project text =
                     , dependencies = Maybe.withDefault [] dependencies
                     , testDependencies = Maybe.withDefault [] testDependencies
                     }
-
-
-{-| A project that this nuni is too old for.
--}
-type alias Later =
-    { name : String, since : Release }
-
-
-{-| Whether the text of a `nuni.toml` is for a later nuni. That comes before all else that could be wrong with it, as there may be new keys that we do not know.
--}
-later : String -> Maybe Later
-later text =
-    let
-        own key =
-            case Toml.toValue text |> Result.toMaybe |> Maybe.andThen (Value.get [ "project", key ]) of
-                Just (String found) ->
-                    Just found
-
-                _ ->
-                    Nothing
-    in
-    do
-        since <- own "nuni" |> Maybe.andThen Version.releaseFromString
-        name <- own "name"
-        if since > Version.ours && isProjectName name then
-            Just { name = name, since = since }
-
-        else
-            Nothing
-
-
-{-| -}
-laterToString : Later -> String
-laterToString { name, since } =
-    name ++ " needs nuni " ++ Version.releaseToString since ++ " or later, and this is " ++ Version.releaseToString Version.ours
 
 
 
@@ -180,6 +207,18 @@ written { origin, renamed } =
                 [ "modules = { " ++ String.join ", " (List.map (\( theirs, ours ) -> field ( key theirs, ours )) renamed) ++ " }" ]
     in
     "{ " ++ String.join ", " (List.map field place ++ names) ++ " }"
+
+
+{-| To be shown to somebody. A commit is known by its first letters.
+-}
+wantedToString : Wanted -> String
+wantedToString wanted =
+    case wanted of
+        AtLeast version ->
+            Version.versionToString version
+
+        Commit commit ->
+            String.left 12 commit
 
 
 {-| A text in quotes, as TOML has it.
@@ -360,18 +399,18 @@ table keys value =
 
 
 optional : List ( String, Value ) -> String -> (Value -> Result String a) -> Result String (Maybe a)
-optional found name read =
+optional found name reader =
     case Value.get [ name ] (Table found) of
         Just value ->
-            read value |> Result.map Just |> at name
+            reader value |> Result.map Just |> at name
 
         Nothing ->
             Ok Nothing
 
 
 required : List ( String, Value ) -> String -> (Value -> Result String a) -> Result String a
-required found name read =
-    optional found name read |> Result.andThen (Result.fromMaybe ("`" ++ name ++ "` is missing in `[project]`"))
+required found name reader =
+    optional found name reader |> Result.andThen (Result.fromMaybe ("`" ++ name ++ "` is missing in `[project]`"))
 
 
 {-| Only a text for which this is so.
@@ -391,7 +430,7 @@ such isFine =
 {-| What a text stands for.
 -}
 as_ : (String -> Maybe a) -> String -> (Value -> Result String String) -> Value -> Result String a
-as_ meaning message read value =
+as_ meaning message reader value =
     do
-        text <- read value
+        text <- reader value
         meaning text |> Result.fromMaybe ("`" ++ text ++ "` " ++ message)

@@ -1,0 +1,77 @@
+module Project.Tree exposing (toString)
+
+{-| Shows which package needs which:
+
+    shop
+      you/csv 1.2.0
+      me/money ../money
+        you/csv 1.2.0
+      you/pdf 2.0.1, for tests
+
+What a package needs is only shown the first time, and then it says `(see above)`.
+
+@docs toString
+
+-}
+
+import Dict exposing (Dict)
+import Path exposing (Path)
+import Project.Manifest exposing (Dependency, Manifest, wantedToString)
+import Project.Needs exposing (Found)
+import Project.Way exposing (between)
+
+
+{-| A package that is still to be shown: how deep it is, and what else there is to say about it.
+-}
+type alias Branch =
+    { depth : Int, name : String, why : String }
+
+
+{-| The project in this directory with all that it needs.
+-}
+toString : Path -> Manifest -> List Found -> String
+toString directory { name, dependencies, testDependencies } found =
+    let
+        packages =
+            Dict.fromList (List.map (\one -> ( one.manifest.name, one )) found)
+
+        own =
+            branches 1 "" dependencies ++ branches 1 ", for tests" testDependencies
+    in
+    name :: List.map .line (shown directory packages own []) |> List.map (\line -> line ++ "\n") |> String.concat
+
+
+branches : Int -> String -> List Dependency -> List Branch
+branches depth why =
+    List.map (\{ name } -> { depth = depth, name = name, why = why })
+
+
+{-| A line for each of these and for what is below it. `before` are those above, the last one first.
+-}
+shown : Path -> Dict String Found -> List Branch -> List { name : String, line : String } -> List { name : String, line : String }
+shown root packages waiting before =
+    case waiting of
+        [] ->
+            List.reverse before
+
+        { depth, name, why } :: others ->
+            case Dict.get name packages of
+                Just { directory, manifest, locked } ->
+                    let
+                        isAbove =
+                            List.any (\one -> one.name == name) before
+
+                        state =
+                            Maybe.map (.wanted >> wantedToString) locked |> Maybe.withDefault (between root directory)
+
+                        ( below, more ) =
+                            if isAbove && not (List.isEmpty manifest.dependencies) then
+                                ( [], " (see above)" )
+
+                            else
+                                ( branches (depth + 1) "" manifest.dependencies, "" )
+                    in
+                    shown root packages (below ++ others) ({ name = name, line = String.repeat (2 * depth) " " ++ name ++ " " ++ state ++ why ++ more } :: before)
+
+                Nothing ->
+                    shown root packages others before

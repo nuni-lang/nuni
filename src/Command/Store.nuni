@@ -17,7 +17,7 @@ import Console
 import Crypto
 import File
 import Path exposing (Path)
-import Project.Manifest as Manifest
+import Project.Manifest as Manifest exposing (Mistake(..))
 import Project.Version exposing (Version)
 import Task exposing (Task)
 
@@ -105,12 +105,15 @@ fetch places asked state =
 -}
 nameIn : String -> Result String String
 nameIn text =
-    case Manifest.later text of
-        Just { name } ->
+    case Manifest.read text of
+        Ok { name } ->
             Ok name
 
-        Nothing ->
-            Manifest.decode text |> Result.map .name
+        Err (Requires { name }) ->
+            Ok name
+
+        Err (Invalid message) ->
+            Err message
 
 
 {-| Gives a directory its name. If another program was faster, what that put there is as good. What is there and was changed goes away.

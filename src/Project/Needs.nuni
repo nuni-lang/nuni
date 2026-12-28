@@ -20,7 +20,7 @@ import Dict exposing (Dict)
 import Graph exposing (Group(..))
 import Path exposing (Path)
 import Project.Lock exposing (Locked)
-import Project.Manifest exposing (Dependency, Manifest, Origin(..), Wanted(..))
+import Project.Manifest exposing (Dependency, Manifest, Origin(..), Wanted(..), wantedToString)
 import Project.Version as Version exposing (Version)
 import Project.Way exposing (seenFrom)
 
@@ -55,42 +55,52 @@ type Answer
 
 {-| The versions are those to begin with: none, or those that were found the last time.
 
-With these, all packages are visited, and each asks for versions itself. If those are other ones, it begins again with them. That could go round forever only if packages that need each other ask for less in a later version.
+With these, all packages are visited, and each asks for versions itself. If those are other ones, it begins again with them. There are only so many versions that anybody asks for, so it ends with the ones it began with, or it comes to some that it had before. The latter can only be if packages that need each other ask for less in a later version.
 
 -}
 choose : { a | directory : Path, manifest : Manifest } -> Dict String Version -> Known -> Answer
 choose project begin known =
     let
-        settle rounds versions =
+        settle before versions =
             case visit project versions known (asksOf True project project.manifest.testDependencies) start of
                 Err place ->
                     LookAt place
 
                 Ok visited ->
                     let
-                        asks =
-                            Dict.map (\_ -> List.reverse) visited.asks
-
                         wanted =
-                            Dict.toList asks |> List.filterMap (\( name, who ) -> highest who |> Maybe.map (Tuple.pair name)) |> Dict.fromList
-
-                        found =
-                            List.reverse visited.found
-
-                        wrong =
-                            List.reverse visited.wrong ++ List.filterMap (\name -> Dict.get name asks |> Maybe.andThen (disagreement name)) (List.reverse visited.order) ++ circle found
+                            Dict.toList visited.asks |> List.filterMap (\( name, asks ) -> highest asks |> Maybe.map (Tuple.pair name)) |> Dict.fromList
                     in
                     -- What is wrong stands only for the versions that are asked for in the end.
                     if wanted == versions then
-                        List.head wrong |> Maybe.map Impossible |> Maybe.withDefault (Needed found)
+                        judged visited
 
-                    else if rounds == 0 then
+                    else if List.member wanted before then
                         Impossible "Some of these packages need each other, and which version each asks for never settles. Ask for a later version of one of them in this project"
 
                     else
-                        settle (rounds - 1) wanted
+                        settle (wanted :: before) wanted
     in
-    settle 100 begin
+    settle [ begin ] begin
+
+
+{-| What was found, if all agree on it.
+-}
+judged : Visited -> Answer
+judged { found, order, asks, wrong } =
+    let
+        packages =
+            List.reverse found
+
+        disagreements =
+            List.filterMap (\name -> Dict.get name asks |> Maybe.andThen (List.reverse >> disagreement name)) (List.reverse order)
+    in
+    case List.reverse wrong ++ disagreements ++ circle packages of
+        message :: _ ->
+            Impossible message
+
+        [] ->
+            Needed packages
 
 
 
@@ -247,7 +257,7 @@ isFixed { isOurs, dependency } =
             isOurs
 
 
-{-| Why one package cannot be what all of these want: the first of them, and one who wants something else.
+{-| Why one package cannot be what all of these want, who are in the order they asked in: the first of them, and one who wants something else.
 -}
 disagreement : String -> List Ask -> Maybe String
 disagreement name asks =
@@ -269,11 +279,8 @@ disagreement name asks =
                         Directory path ->
                             path
 
-                        Repository address (AtLeast version) ->
-                            Version.versionToString version ++ " from " ++ address
-
-                        Repository address (Commit commit) ->
-                            String.left 12 commit ++ " from " ++ address
+                        Repository address wanted ->
+                            wantedToString wanted ++ " from " ++ address
                     )
 
         go first others =

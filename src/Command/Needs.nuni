@@ -1,8 +1,8 @@
-module Command.Needs exposing (Rule(..), packages, manifestIn, wantedToString)
+module Command.Needs exposing (Rule(..), packages, manifestIn)
 
 {-| Finds the packages of a project: `Project.Needs` chooses them, and this looks at the places it asks about.
 
-@docs Rule, packages, manifestIn, wantedToString
+@docs Rule, packages, manifestIn
 
 -}
 
@@ -14,7 +14,7 @@ import Dict
 import File
 import Path exposing (Path)
 import Project.Lock as Lock exposing (Lock, Locked)
-import Project.Manifest as Manifest exposing (Manifest, Wanted(..))
+import Project.Manifest as Manifest exposing (Manifest, Mistake(..), Wanted(..), wantedToString)
 import Project.Needs exposing (Answer(..), Found, Place(..), choose)
 import Project.Version as Version exposing (Version)
 import Task exposing (Task)
@@ -149,18 +149,6 @@ commitOf name address wanted =
                     |> Task.fromResult
 
 
-{-| To be shown to somebody. A commit is known by its first letters.
--}
-wantedToString : Wanted -> String
-wantedToString wanted =
-    case wanted of
-        AtLeast version ->
-            Version.versionToString version
-
-        Commit commit ->
-            String.left 12 commit
-
-
 doesNotFit : String -> String
 doesNotFit why =
     "nuni.lock does not fit nuni.toml: " ++ why ++ ". `nuni update --lock` writes it again"
@@ -174,16 +162,17 @@ manifestIn directory =
         path =
             Path.join "nuni.toml" directory
 
-        message text problem =
-            if Manifest.later text == Nothing then
-                Path.toString path ++ ": " ++ problem
+        message mistake =
+            case mistake of
+                Requires later ->
+                    Manifest.laterToString later
 
-            else
-                problem
+                Invalid problem ->
+                    Path.toString path ++ ": " ++ problem
     in
     do
         text <- File.read path |> Task.mapError File.errorToString
-        Manifest.decode text |> Result.mapError (message text) |> Task.fromResult
+        Manifest.read text |> Result.mapError message |> Task.fromResult
 
 
 {-| Without the file it is empty. One that cannot be read is not taken for an empty one.

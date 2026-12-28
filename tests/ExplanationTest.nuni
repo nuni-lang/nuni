@@ -9,17 +9,18 @@ looking : Test
 looking =
     let
         all =
-            pages ("# Mistakes\n\nAll of them.\n\n## 3002 SHADOWING\n\nOne name.\n\n```nuni\nx = 1\n```\n\n## 9001 BAD THING\n\nAlso 9100, and 9002 to 9006.\n" ++ String.join " " (List.repeat 30 "word") ++ "\n")
+            pages ("# Mistakes\n\nAll of them.\n\n## 3002 SHADOWING\n\nOne name.\n\n```nuni\nx = [ 1, 2 ]\n```\n\n## 9001 BAD THING\n\nAlso 9100, and 9002 to 9006.\n" ++ String.join " " (List.repeat 30 "word") ++ "\n")
 
         begins asked expected =
             test asked <| \_ -> look asked all |> Result.map (String.lines >> List.head >> Maybe.withDefault "") |> Expect.equal expected
     in
     describe "the page of a mistake"
-        [ test "without the marks of Markdown" <| \_ -> look "3002" all |> Expect.equal (Ok "SHADOWING (3002)\n\nOne name.\n\nx = 1")
+        [ test "without the marks of Markdown" <| \_ -> look "3002" all |> Expect.equal (Ok "SHADOWING (3002)\n\nOne name.\n\nx = [ 1, 2 ]")
         , test "in lines that fit" <| \_ -> look "9001" all |> Result.map (String.lines >> List.map String.length >> List.maximum) |> Expect.equal (Ok (Just 84))
         , begins "bad thing" (Ok "BAD THING (9001)")
         , begins "9100" (Ok "BAD THING (9001)")
         , begins "9004" (Ok "BAD THING (9001)")
+        , begins "0001" (Err "No mistake is called `0001`")
         , begins "9007" (Err "No mistake is called `9007`")
         , begins "shadowin" (Err "No mistake is called `SHADOWIN`. Did you mean `SHADOWING`?")
         ]

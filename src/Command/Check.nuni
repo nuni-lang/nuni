@@ -1,52 +1,134 @@
-module Command.Check exposing (run, refuse, stop)
+module Command.Check exposing (run, input, refuse, stop)
 
 {-| Tells what is wrong with a project, or with a file that is a program by itself, and what it imports for nothing. The latter it can remove.
 
-@docs run, refuse, stop
+@docs run, input, refuse, stop
 
 -}
 
+import Command.Own
 import Command.Places exposing (places)
 import Command.Project
+import Command.Read exposing (near, projectAround)
 import Console
-import File
+import Env
 import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
 import Project.Modules exposing (Module)
-import Report exposing (Report(..), report, told)
+import Report exposing (Report(..), changes, lines, objects, report, told)
 import Source exposing (Change)
 import Task exposing (Task)
 
 
-{-| -}
-run : Bool -> Path -> Task String ()
-run mends path =
+type alias Options =
+    { path : Maybe String, mends : Bool, isJson : Bool }
+
+
+options : List String -> Result String Options
+options arguments =
+    case arguments of
+        [] ->
+            Ok { path = Nothing, mends = False, isJson = False }
+
+        "--fix" :: others ->
+            options others |> Result.map (\asked -> { asked | mends = True })
+
+        "--json" :: others ->
+            options others |> Result.map (\asked -> { asked | isJson = True })
+
+        path :: others ->
+            if String.startsWith "-" path then
+                Err ("I do not know the option `" ++ path ++ "`")
+
+            else
+                do
+                    asked <- options others
+                    if asked.path == Nothing then
+                        Ok { asked | path = Just path }
+
+                    else
+                        Err "Only one project or file at a time"
+
+
+{-| The path among these arguments.
+-}
+input : List String -> Result String (Maybe String)
+input =
+    options >> Result.map .path
+
+
+{-| `check [--fix] [--json] [PATH]`. Without a path it is the project that we are in.
+-}
+run : List String -> Task String ()
+run arguments =
+    do
+        asked <- options arguments |> Task.fromResult
+        around <- projectAround Env.workingDirectory
+        path <-
+            case ( asked.path, around ) of
+                ( Just path, _ ) ->
+                    Task.succeed (Path.from path)
+
+                ( Nothing, Just directory ) ->
+                    Task.succeed (near directory)
+
+                ( Nothing, Nothing ) ->
+                    Task.fail "There is no project here. Which file?"
+        check asked path
+
+
+check : Options -> Path -> Task String ()
+check ({ mends, isJson } as asked) path =
     do
         known <- places
         project <- Command.Project.read known path
-        case report project of
-            Right lines ->
-                Task.forEach Console.print lines
+        let
+            found =
+                report project
 
-            Idle changes lines ->
-                if mends && not (List.isEmpty changes) then
-                    do
-                        Task.forEach mend changes
-                        Console.print "Removed what was not used."
-                        -- What is left is at other places now.
-                        run False path
+            shown =
+                if isJson then
+                    objects found
 
                 else
-                    Task.forEach Console.print lines
+                    lines found
 
-            Wrong lines ->
-                stop lines
+            idle =
+                case found of
+                    Idle modules ->
+                        changes modules
+
+                    _ ->
+                        []
+        case found of
+            Wrong _ _ ->
+                if isJson then
+                    -- It is the answer, and no message.
+                    Task.forEach Console.print shown |> Task.map (\_ -> Process.exit 1)
+
+                else
+                    stop shown
+
+            _ ->
+                if mends && not (List.isEmpty idle) then
+                    do
+                        Task.forEach mend idle
+                        if isJson then
+                            Task.succeed ()
+
+                        else
+                            Console.print "Removed what was not used."
+                        -- What is left is at other places now.
+                        check { asked | mends = False } path
+
+                else
+                    Task.forEach Console.print shown
 
 
 mend : ( Module, List Change ) -> Task String ()
-mend ( { path, file }, changes ) =
-    File.write (Path.from path) (Source.change changes file.source) |> Task.mapError File.errorToString
+mend ( { path, file }, wanted ) =
+    Command.Own.replace (Path.from path) file.source (Source.change wanted file.source)
 
 
 {-| Tells these mistakes and ends the program, which has failed.

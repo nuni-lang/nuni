@@ -1,0 +1,91 @@
+module WatchTest exposing (asking, inputs, following)
+
+{-| `--watch`: when it is for us, and what it does if files change.
+-}
+
+import Command.Watch exposing (inputOf, watched)
+import Duration
+import Expect exposing (Expectation)
+import File
+import Files exposing (within, write)
+import Path exposing (Path)
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+asking : Test
+asking =
+    describe "whose option it is"
+        (List.map (\( given, expected ) -> test given <| \_ -> watched (String.words given) |> Maybe.map (String.join " ") |> Expect.equal expected)
+            [ ( "test --watch", Just "test" )
+            , ( "test tests/A.nuni --watch --release", Just "test tests/A.nuni --release" )
+            , ( "test", Nothing )
+            , ( "run --watch A.nuni x", Just "run A.nuni x" )
+            , ( "run --watch -- --watch", Just "run -- --watch" )
+            , ( "run A.nuni --watch", Nothing )
+            , ( "run -- --watch", Nothing )
+            ]
+        )
+
+
+inputs : Test
+inputs =
+    describe "what is watched"
+        (List.map (\( given, expected ) -> test given <| \_ -> inputOf (String.words given) |> Expect.equal expected)
+            [ ( "build -o ../bin/shop ../shop", Ok (Just "../shop") )
+            , ( "run --release A.nuni B.nuni", Ok (Just "A.nuni") )
+            , ( "run -- B.nuni", Ok Nothing )
+            , ( "check --fix shop", Ok (Just "shop") )
+            , ( "test --filter README.md /a/tests", Ok (Just "/a/tests") )
+            , ( "doc List", Err "`--watch` is for `check`, `build`, `run`, `test` and `bench`" )
+            ]
+        )
+
+
+following : Test
+following =
+    Test.task "it runs again after a change, tells what runs to end, and nothing else begins it" (within "watch" story)
+
+
+{-| The program writes a line when it begins and one when it is told to end, and else would go on for ever.
+-}
+story : Path -> Task String Expectation
+story here =
+    let
+        at name =
+            Path.join name here
+
+        program =
+            "echo begin >> " ++ Path.toString (at "log") ++ "; trap 'echo end >> " ++ Path.toString (at "log") ++ "; exit' TERM; while :; do sleep 0.05; done"
+
+        log =
+            File.read (at "log") |> Task.onError (\_ -> Task.succeed "")
+
+        until text =
+            do
+                now <- log
+                if now == text then
+                    Task.succeed ()
+
+                else
+                    Task.sleep (Duration.milliseconds 10) |> Task.andThen (\_ -> until text)
+
+        steps =
+            do
+                until "begin\n"
+                write (at "src/A.txt") ""
+                write (at ".nuni/B.nuni") ""
+                Task.sleep (Duration.milliseconds 200)
+                still <- log
+                write (at "src/A.nuni") "x = 1"
+                write (at "src/B.nuni") "x = 1"
+                until "begin\nend\nbegin\n"
+                Task.sleep (Duration.milliseconds 200)
+                once <- log
+                Task.succeed ( still, once )
+    in
+    do
+        write (at "src/A.nuni") ""
+        write (at ".nuni/A.nuni") ""
+        found <- Task.timeout (Duration.seconds 10) (Task.race steps [ Command.Watch.following (Task.succeed [ here ]) "sh" [ "-c", program ] |> Task.map (\_ -> ( "", "" )) ])
+        Task.succeed (found |> Expect.equal (Just ( "begin\n", "begin\nend\nbegin\n" )))

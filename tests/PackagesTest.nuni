@@ -4,6 +4,7 @@ module PackagesTest exposing (tags, packages)
 -}
 
 import Command.Git exposing (versionsIn)
+import Command.Own
 import Command.Packages exposing (add, remove, tree, update)
 import Command.Places exposing (Places, places)
 import Command.Project
@@ -52,6 +53,7 @@ packages =
             , ( "what goes wrong leaves things as they were", damageStory )
             , ( "what cannot be added changes nothing", refusedStory )
             , ( "directories, and packages for tests", directoriesStory )
+            , ( "a file that somebody else changed stays as it is", replacingStory )
             ]
         )
 
@@ -332,3 +334,14 @@ directoriesStory ({ at } as room) =
             , version |> Expect.equal "A directory has no versions"
             , files |> Expect.equal [ "nuni.toml", "src" ]
             ]
+
+
+replacingStory : Room -> Task String (List Expectation)
+replacingStory { at } =
+    do
+        write (at "a") "one"
+        Command.Own.replace (at "a") "one" "two"
+        changed <- read (at "a")
+        result <- Command.Own.replace (at "a") "one" "three" |> Task.attempt
+        stays <- read (at "a")
+        Task.succeed [ changed |> Expect.equal "two", has "was changed meanwhile" (Debug.toString result), stays |> Expect.equal "two" ]

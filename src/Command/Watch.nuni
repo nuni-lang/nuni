@@ -1,0 +1,183 @@
+module Command.Watch exposing (watched, run, inputOf, following)
+
+{-| Does a command again each time that a source changes: `compiler test --watch`.
+
+The command is a program of its own, this one with the other arguments. If it still runs when something changes, as a server does, it is told to end first.
+
+@docs watched, run, inputOf, following
+
+-}
+
+import Channel exposing (Channel)
+import Command.Build
+import Command.Check
+import Command.Needs exposing (Rule(..), manifestIn)
+import Command.Places exposing (Places, places)
+import Command.Read exposing (fromHere, projectAround)
+import Command.Suite
+import Console
+import Duration
+import File
+import Path exposing (Path)
+import Process
+import Stream
+import Task exposing (Task)
+
+
+{-| The arguments without `--watch`, if it is there for us. What follows the file of `run`, or `--`, is for the program.
+-}
+watched : List String -> Maybe (List String)
+watched arguments =
+    let
+        isOurs argument =
+            argument /= "--" && (List.head arguments /= Just "run" || String.startsWith "-" argument)
+
+        ( command, others ) =
+            ( List.take 1 arguments, List.drop 1 arguments )
+
+        ( ours, rest ) =
+            List.span isOurs others
+    in
+    if List.member "--watch" ours then
+        Just (command ++ List.filter ((/=) "--watch") ours ++ rest)
+
+    else
+        Nothing
+
+
+{-| Goes on until somebody stops it.
+-}
+run : List String -> Task String ()
+run arguments =
+    do
+        known <- places
+        self <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
+        path <- inputOf arguments |> Task.fromResult
+        following (rootsOf known (fromHere (Maybe.withDefault "." path))) (Maybe.map Path.toString self |> Maybe.withDefault "compiler") arguments
+
+
+{-| The project or the file that a command is about, if its arguments name one.
+-}
+inputOf : List String -> Result String (Maybe String)
+inputOf arguments =
+    case arguments of
+        "check" :: others ->
+            Command.Check.input others
+
+        "build" :: others ->
+            Command.Build.input others
+
+        "run" :: others ->
+            Command.Build.forProgram others |> Tuple.first |> Command.Build.input
+
+        "test" :: others ->
+            Command.Suite.input others
+
+        "bench" :: others ->
+            Command.Suite.input others
+
+        _ ->
+            Err "`--watch` is for `check`, `build`, `run`, `test` and `bench`"
+
+
+{-| Where the sources are that this path stands for: its project and the packages that the project has in directories, or a file that is a program by itself.
+-}
+rootsOf : Places -> Path -> Task String (List Path)
+rootsOf known path =
+    do
+        project <- projectAround path
+        case project of
+            Just directory ->
+                do
+                    found <-
+                        manifestIn directory
+                            |> Task.andThen (\manifest -> Command.Needs.packages known AsLocked { directory = directory, manifest = manifest })
+                            |> Task.attempt
+
+                    -- With a mistake in `nuni.toml` there is still the project to watch.
+                    Task.succeed (directory :: List.map .directory (Result.withDefault [] found |> List.filter (\{ locked } -> locked == Nothing)))
+
+            Nothing ->
+                Task.succeed [ path ]
+
+
+{-| Runs a program, and again after each change of a source in the directories that `find` gives. After a change they can be other ones, as somebody may have added a package. Then it begins anew with those.
+-}
+following : Task String (List Path) -> String -> List String -> Task String ()
+following find program arguments =
+    let
+        again changes roots =
+            do
+                Process.start program arguments Process.errorToString (untilChange changes)
+                Console.printError ("\n-- " ++ String.join " " arguments ++ " --\n")
+                now <- find
+                if now == roots then
+                    again changes roots
+
+                else
+                    Task.succeed ()
+    in
+    do
+        roots <- find
+        changes <- Channel.new 1
+        Task.race (again changes roots) (List.map (tell changes) roots)
+        following find program arguments
+
+
+{-| Says each time that a source changes in this directory. Once is enough until somebody listens. What we make ourselves is in `.nuni`, and is no source.
+-}
+tell : Channel () -> Path -> Task String ()
+tell changes root =
+    let
+        isSource path =
+            let
+                below =
+                    String.dropLeft (String.length (Path.toString root)) (Path.toString path)
+            in
+            path == root || Path.extension path == Just "nuni" && not (String.contains "/." below) || List.member (Path.name path) [ "nuni.toml", "nuni.lock", ".env" ]
+    in
+    File.watch root
+        |> Stream.filter isSource
+        |> Stream.mapError File.errorToString
+        |> Stream.forEach (\_ -> Channel.trySend () changes |> Task.map (\_ -> ()))
+
+
+{-| Shows what the command prints, until something changes and the command has ended. If it does not want to, it is killed.
+-}
+untilChange : Channel () -> Process.Running -> Task String ()
+untilChange changes running =
+    let
+        shown =
+            Task.concurrent [ Stream.into Console.stdout running.stdout, Stream.into Console.stderr running.stderr ] |> Task.mapError Stream.errorToString
+    in
+    Task.race
+        (do
+            Channel.receive changes
+            settled changes
+            Process.stop running
+
+            -- Longer than a server takes to answer what it has begun.
+            _ <- Task.timeout (Duration.seconds 12) (Process.wait running)
+
+            -- What it printed last is still on its way.
+            Task.sleep (Duration.milliseconds 50)
+        )
+        [ shown |> Task.andThen (\_ -> forever) ]
+
+
+{-| Waits until nothing has changed for a moment. An editor that saves all files changes several, one after the other.
+-}
+settled : Channel () -> Task x ()
+settled changes =
+    do
+        more <- Task.timeout (Duration.milliseconds 50) (Channel.receive changes)
+        if more == Nothing then
+            Task.succeed ()
+
+        else
+            settled changes
+
+
+forever : Task x a
+forever =
+    Task.sleep (Duration.seconds 3600) |> Task.andThen (\_ -> forever)

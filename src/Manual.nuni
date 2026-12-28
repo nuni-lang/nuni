@@ -21,7 +21,7 @@ import Global exposing (Home)
 import Project
 import Similar exposing (didYouMean, similar)
 import Source exposing (Span)
-import Syntax exposing (DeclarationForm(..), Exposed(..), Exposing(..), Type(..), TypeForm(..))
+import Syntax exposing (Declaration, DeclarationForm(..), Exposed(..), Exposing(..), Infix, Type(..), TypeForm(..), exposedName)
 import Syntax.Parse exposing (File)
 
 
@@ -45,66 +45,89 @@ page ( name, home ) { source, tree } =
         visible =
             case Maybe.map .exposed tree.header of
                 Just (Only _ names) ->
-                    \text -> List.filterMap (exposure text) names |> List.head
+                    \text -> List.find (\one -> (exposedName one).text == text) names |> Maybe.map isOpen
 
                 _ ->
                     \_ -> Just True
+
+        isOpen exposed =
+            case exposed of
+                ExposedUnion _ ->
+                    True
+
+                _ ->
+                    False
+
+        entryOf { text, open, closed, about } =
+            visible text |> Maybe.map (\withAll -> { name = text, code = if withAll then open else closed, about = about })
     in
     { name = name
     , about = comment source (Maybe.andThen .documentation tree.header)
-    , entries =
-        List.filterMap
-            (\{ span, documentation, form } ->
-                declared home source span form
-                    |> Maybe.andThen (\{ text, open, closed } -> visible text |> Maybe.map (\isOpen -> { name = text, code = if isOpen then open else closed, about = comment source documentation }))
-            )
-            tree.declarations
+    , entries = List.filterMap (declared home source) tree.declarations ++ List.filterMap (operator source tree.declarations) tree.infixes |> List.filterMap entryOf
     }
 
 
-{-| Whether this lets others see the thing with this name, and if so, whether with its constructors.
+{-| Something with a name, and its code with and without what `(..)` shows.
 -}
-exposure : String -> Exposed -> Maybe Bool
-exposure text exposed =
+type alias Declared =
+    { text : String, open : String, closed : String, about : String }
+
+
+{-| An operator is another name for a function, which only the library has. What there is to say about it is written at that.
+-}
+operator : String -> List Declaration -> Infix -> Maybe Declared
+operator source declarations infix_ =
     let
-        ( name, isOpen ) =
-            case exposed of
-                ExposedValue one ->
-                    ( one.text, False )
+        found { documentation, form } =
+            case form of
+                Define { annotation, equation } ->
+                    if equation.name.text == infix_.function.text then
+                        Maybe.map (typed documentation "") annotation
 
-                ExposedOperator one ->
-                    ( one.text, False )
+                    else
+                        Nothing
 
-                ExposedType one ->
-                    ( one.text, False )
+                DeclareClass { name, parameter, methods } ->
+                    List.find (\method -> method.annotation.name.text == infix_.function.text) methods
+                        |> Maybe.map (.annotation >> typed documentation (name.text ++ " " ++ parameter.text ++ " => "))
 
-                ExposedUnion one ->
-                    ( one.text, True )
+                _ ->
+                    Nothing
+
+        typed documentation context annotation =
+            let
+                -- With the `:` before it.
+                type_ =
+                    String.slice annotation.name.span.to annotation.span.to source |> String.trimLeft |> String.dropLeft 1 |> String.trimLeft
+
+                code =
+                    "(" ++ infix_.operator.text ++ ") : " ++ context ++ type_
+            in
+            { text = infix_.operator.text, open = code, closed = code, about = comment source documentation }
     in
-    if name == text then
-        Just isOpen
-
-    else
-        Nothing
+    List.filterMap found declarations |> List.head
 
 
-{-| The name of a declaration, and its code with and without what `(..)` shows.
+{-| What a declaration names, if it is no instance.
 -}
-declared : Home -> String -> Span -> DeclarationForm -> Maybe { text : String, open : String, closed : String }
-declared home source span form =
+declared : Home -> String -> Declaration -> Maybe Declared
+declared home source { span, documentation, form } =
     let
+        about =
+            comment source documentation
+
         code { from, to } =
             String.slice from to source
 
         always name text =
-            Just { text = name, open = text, closed = text }
+            Just { text = name, open = text, closed = text, about = about }
     in
     case form of
         Define { annotation, equation } ->
             always equation.name.text (Maybe.map (.span >> code) annotation |> Maybe.withDefault equation.name.text)
 
         DeclareUnion { name, parameters } ->
-            Just { text = name.text, open = code span, closed = String.join " " ("type" :: name.text :: List.map .text parameters) }
+            Just { text = name.text, open = code span, closed = String.join " " ("type" :: name.text :: List.map .text parameters), about = about }
 
         DeclareAlias { name, parameters, type_ } ->
             case type_ of

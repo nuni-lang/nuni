@@ -11,9 +11,9 @@ Who tries out a program builds it again after each change, and most of it is as 
 
     Of `List.map` there can be hundreds of copies that are held alike, one for each function it is given. What such a copy does is a part of its name too, or else a new one would shift all others.
 
-  - The file it is in follows from its name. There are 1, 2, 4, 8 … of them, so a function only moves when the program has doubled.
+  - The file it is in follows from its name. There are 1, 2, 4, 8 … of them, and only when the program outgrows its files do functions move.
 
-If somebody changes what a function does, its file is compiled again, and no other.
+If somebody changes what a function does, mostly its file alone is compiled again. If it is one of several copies, it has another name then, and so may those that call it. That costs time and is not wrong: which name a function has never says what it does.
 
 @docs parts, isLarge, named
 
@@ -102,6 +102,7 @@ named program =
                 in
                 apart (rounds - 1) (List.foldl (\{ number, outside, blocks } -> Dict.insert number (List.foldl (inside known) outside blocks)) hashes others)
 
+        -- Each round tells copies apart by one more level of calls. Those that are alike after these get the next free numbers in `numbered`.
         hashed =
             apart 4 outsides
 

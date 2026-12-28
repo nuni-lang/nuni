@@ -1,4 +1,4 @@
-module CommandTest exposing (formatting, fixing, running)
+module CommandTest exposing (formatting, fixing, answering, running)
 
 {-| What `compiler format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
@@ -11,7 +11,7 @@ import Command.Project
 import Expect exposing (Expectation)
 import Files exposing (read, within, write)
 import Path exposing (Path)
-import Report exposing (Report(..), report)
+import Report exposing (Report(..), changes, objects, report)
 import Small
 import Source
 import Task exposing (Task)
@@ -125,6 +125,23 @@ fixing =
         ]
 
 
+answering : Test
+answering =
+    let
+        answer text =
+            report (Small.project [ ( "Main", text ) ]) |> objects
+    in
+    describe "check --json"
+        [ test "an object for each problem" <|
+            \_ ->
+                answer "module Main exposing (main)\nmain =\n    nobody\n"
+                    |> Expect.equal [ "{\"kind\":\"mistake\",\"code\":3001,\"title\":\"UNKNOWN NAME\",\"file\":\"Main.nuni\",\"start\":{\"line\":3,\"column\":5},\"end\":{\"line\":3,\"column\":11},\"text\":\"I cannot find a value `nobody`\"}" ]
+        , test "what is not used is no mistake" <|
+            \_ -> answer "module Main exposing (main)\nimport Dict\nmain = \"a\"\n" |> List.map (String.left 16) |> Expect.equal [ "{\"kind\":\"unused\"" ]
+        , test "nothing if all is well" <| \_ -> answer "module Main exposing (main)\nmain = \"a\"\n" |> Expect.equal []
+        ]
+
+
 {-| With these modules beside it, a `Main` with the first imports becomes one with the second.
 -}
 fixes : String -> List ( String, String ) -> (String -> String) -> String -> String -> Test
@@ -137,8 +154,8 @@ fixes name others main before after =
                 { root } =
                     Small.project (others ++ [ ( "Main", main before ) ])
             case report { root = root, packages = library } of
-                Idle changes _ ->
-                    List.map (\( { file }, change ) -> Source.change change file.source) changes |> Expect.equal [ main after ] |> Task.succeed
+                Idle idle ->
+                    List.map (\( { file }, change ) -> Source.change change file.source) (changes idle) |> Expect.equal [ main after ] |> Task.succeed
 
                 other ->
                     Task.fail (Debug.toString other)

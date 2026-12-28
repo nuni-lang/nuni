@@ -3,7 +3,7 @@ module Main exposing (main)
 {-| The program:
 
     compiler new DIRECTORY          makes a project to begin with
-    compiler check [--fix] [PATH]   tells what is wrong with a project, or with a file that is a program by itself, and with `--fix` removes imports that are not used
+    compiler check [--fix] [PATH]   tells what is wrong with a project, or with a file that is a program by itself: `Command.Check` has the rest
     compiler build …                makes a program: `Command.Build` has the rest
     compiler run …                  makes it and runs it
     compiler format …               lays out files: `Command.Format` has the rest
@@ -33,6 +33,7 @@ import Command.Read
 import Command.Server
 import Command.Suite
 import Command.Verdicts
+import Command.Watch
 import Console
 import Env
 import Path exposing (Path)
@@ -44,18 +45,19 @@ import Task exposing (Task)
 
 main : Task String ()
 main =
-    case Env.arguments of
-        [ "check" ] ->
-            checkHere False
+    case Command.Watch.watched Env.arguments of
+        Just arguments ->
+            Command.Watch.run arguments
 
-        [ "check", "--fix" ] ->
-            checkHere True
+        Nothing ->
+            command Env.arguments
 
-        [ "check", "--fix", path ] ->
-            Command.Check.run True (Path.from path)
 
-        [ "check", path ] ->
-            Command.Check.run False (Path.from path)
+command : List String -> Task String ()
+command given =
+    case given of
+        "check" :: arguments ->
+            Command.Check.run arguments
 
         "build" :: arguments ->
             Command.Build.build arguments
@@ -124,32 +126,18 @@ main =
 {-| A command that changes or shows what the project depends on that we are in.
 -}
 inProject : (Places -> Path -> List String -> Task String String) -> List String -> Task String ()
-inProject command arguments =
+inProject does arguments =
     do
         known <- places
         found <- Command.Read.projectAround Env.workingDirectory
         case found of
             Just directory ->
-                command known directory arguments |> Task.andThen Console.write
+                does known directory arguments |> Task.andThen Console.write
 
             Nothing ->
                 Task.fail "There is no project here. `compiler new DIRECTORY` makes one"
 
 
-{-| The project that we are in.
--}
-checkHere : Bool -> Task String ()
-checkHere mends =
-    do
-        found <- Command.Read.projectAround Env.workingDirectory
-        case found of
-            Just directory ->
-                Command.Check.run mends (Command.Read.near directory)
-
-            Nothing ->
-                Task.fail "There is no project here. Which file?"
-
-
 usage : String
 usage =
-    "compiler new DIRECTORY\ncompiler check [--fix] [PATH]\ncompiler run [--release] [FILE] [-- ARGUMENT…]\ncompiler build [--release] [-o OUT] [PATH]\ncompiler test [--release] [--filter TEXT] [PATH…]\ncompiler bench [--filter TEXT] [PATH…]\ncompiler format [--check] [PATH…]\ncompiler add [--dev] DIRECTORY\ncompiler add [--dev] ADDRESS [VERSION]\ncompiler remove NAME\ncompiler update [NAME | --lock]\ncompiler tree\ncompiler doc [NAME]\ncompiler explain MISTAKE\ncompiler licenses\ncompiler lsp"
+    "compiler new DIRECTORY\ncompiler check [--fix] [--json] [PATH]\ncompiler run [--release] [FILE] [-- ARGUMENT…]\ncompiler build [--release] [-o OUT] [PATH]\ncompiler test [--release] [--filter TEXT] [PATH…]\ncompiler bench [--filter TEXT] [PATH…]\ncompiler format [--check] [PATH…]\ncompiler add [--dev] DIRECTORY\ncompiler add [--dev] ADDRESS [VERSION]\ncompiler remove NAME\ncompiler update [NAME | --lock]\ncompiler tree\ncompiler doc [NAME]\ncompiler explain MISTAKE\ncompiler licenses\ncompiler lsp"

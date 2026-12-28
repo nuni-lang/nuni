@@ -14,27 +14,54 @@ Only the paths are looked at, and no disk.
 import Path exposing (Path)
 
 
-{-| A path without a `..` or a `.` where one can do without: `a/b/../c` is `a/c`. So a file has one path, whoever asks for it.
+{-| A path without a `..` or a `.` where one can do without: `a/b/../c` is `a/c`. Only the text is looked at, and where a link leads to is not known here.
 -}
 plain : Path -> Path
 plain path =
     let
+        text =
+            Path.toString path
+
+        isWhole =
+            String.startsWith "/" text
+
         add part before =
             case ( part, before ) of
-                ( "..", first :: others ) ->
-                    if first == ".." || first == "" || first == "." then
+                ( "", _ ) ->
+                    before
+
+                ( ".", _ ) ->
+                    before
+
+                ( "..", [] ) ->
+                    -- Above `/` there is nothing.
+                    if isWhole then
+                        []
+
+                    else
+                        [ ".." ]
+
+                ( "..", last :: others ) ->
+                    if last == ".." then
                         part :: before
 
                     else
                         others
 
-                ( ".", _ :: _ ) ->
-                    before
-
                 _ ->
                     part :: before
+
+        parts =
+            String.split "/" text |> List.foldl add [] |> List.reverse |> String.join "/"
     in
-    Path.toString path |> String.split "/" |> List.foldl add [] |> List.reverse |> String.join "/" |> Path.from
+    if isWhole then
+        Path.from ("/" ++ parts)
+
+    else if parts == "" then
+        Path.from "."
+
+    else
+        Path.from parts
 
 
 {-| What a path means that is written in this directory.

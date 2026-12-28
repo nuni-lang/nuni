@@ -8,7 +8,7 @@ import Project.Lock as Lock
 import Project.Manifest as Manifest exposing (Origin(..), Wanted(..))
 import Project.Needs exposing (Answer(..), Place(..), choose)
 import Project.Version as Version exposing (Version)
-import Project.Way exposing (between, seenFrom)
+import Project.Way exposing (between, plain, seenFrom)
 import Test exposing (Test, describe, test)
 
 
@@ -118,6 +118,10 @@ choosing =
                 , ( "b/b", "1.9.0", package "b/b" [] )
                 , ( "b/b", "2.0.0", package "b/b" [] )
                 , ( "b/b", "0123", package "b/b" [] )
+                , ( "l/l", "1.0.0", package "l/l" [ wants "m/m" "1.1.0" ] )
+                , ( "l/l", "1.1.0", package "l/l" [] )
+                , ( "m/m", "1.0.0", package "m/m" [] )
+                , ( "m/m", "1.1.0", package "m/m" [ wants "l/l" "1.1.0" ] )
                 , ( "c/c", "1.0.0", package "c/c" [ wants "a/a" "1.1.0", "\"b/b\" = { git = \"https://elsewhere\", version = \"2.0.0\" }" ] )
                 ]
             }
@@ -150,6 +154,23 @@ choosing =
             \_ ->
                 chosenFrom (Dict.fromList (List.filterMap (\( name, version ) -> Version.versionFromString version |> Maybe.map (Tuple.pair name)) [ ( "b/b", "1.9.0" ), ( "z/z", "1.0.0" ) ])) world (wants "a/a" "1.0.0")
                     |> Expect.equal (Ok [ "a/a 1.0.0", "b/b 1.4.0" ])
+        , test "a long row of packages, each of which asks for a later version of the next" <|
+            \_ ->
+                let
+                    number =
+                        String.fromInt >> String.padLeft 3 '0'
+
+                    name n =
+                        "p/p" ++ number n
+
+                    all =
+                        List.range 1 150
+
+                    row =
+                        { directories = [], versions = List.concatMap (\n -> [ ( name n, "1.0.0", package (name n) [] ), ( name n, "1.1.0", package (name n) [ wants (name (n + 1)) "1.1.0" ] ) ]) all ++ [ ( name 151, "1.1.0", package (name 151) [] ) ] }
+                in
+                chosen row (String.join "\n" (wants (name 1) "1.1.0" :: List.map (\n -> wants (name n) "1.0.0") (List.drop 1 all))) |> Expect.equal (Ok (List.map (\n -> name n ++ " 1.1.0") (all ++ [ 151 ])))
+        , fails "packages that ask for less of each other in a later version" [ wants "l/l" "1.0.0", wants "m/m" "1.0.0" ] "never settles"
         , fails "versions that are not alike" [ wants "b/b" "1.4.0", wants "a/a" "1.1.0" ] "\n    me/app wants 1.4.0 from https://x/b/b\n    a/a wants 2.0.0 from https://x/b/b\n"
         , fails "two repositories" [ wants "a/a" "1.1.0", wants "c/c" "1.0.0" ] "asked for from two places"
         , fails "a directory and a repository" [ in_ "a/a" "/here", in_ "x/y" "/us" ] "/us is the package a/a, and it is asked for as x/y"
@@ -180,6 +201,10 @@ editing =
     in
     describe "changing nuni.toml"
         [ gives "only the value changes" (with False (path "me/a" "../b")) (String.replace "../a#b" "../b" text)
+        , test "a sign in quotes begins no comment, whatever is before it" <|
+            \_ ->
+                with False (path "me/a" "b") "[project]\nname = \"app\"\n[dependencies]\n\"me/a\" = { path = \"\\\\\\\"#\" }  # why # not\n"
+                    |> Expect.equal (Ok "[project]\nname = \"app\"\n[dependencies]\n\"me/a\" = { path = \"b\" }  # why # not\n")
         , gives "a new one comes after the others" (with False (path "me/z" "z")) (String.replace "# why\n" "# why\n\"me/z\" = { path = \"z\" }\n" text)
         , gives "or after the name of an empty table" (with True (path "me/z" "z")) (text ++ "\"me/z\" = { path = \"z\" }\n")
         , gives "from one table to the other, with what is said about it" (with True (path "me/a" "../a#b")) "# mine\n[project]\nname = \"app\" # yes\n\n[dependencies] # these\n\n[dev-dependencies]\n\"me/a\" = { path = \"../a#b\" } # why\n"
@@ -242,5 +267,9 @@ ways =
         , gives "/a/b" "/a/b/c/d" "c/d"
         , gives "/a/b" "/a/b" "."
         , gives "/a/b" "/c" "../../c"
+        , describe "a path without detours"
+            (List.map (\( path, expected ) -> test path <| \_ -> plain (Path.from path) |> Path.toString |> Expect.equal expected)
+                [ ( "a/b/../c", "a/c" ), ( "a/..", "." ), ( "/a/..", "/" ), ( "/../a", "/a" ), ( "../../a", "../../a" ), ( "a//b/./..", "a" ), ( "./a", "a" ) ]
+            )
         , test "a whole path is meant as it is" <| \_ -> seenFrom (Path.from "/a") "/b/../c" |> Path.toString |> Expect.equal "/c"
         ]

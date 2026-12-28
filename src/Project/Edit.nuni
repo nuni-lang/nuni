@@ -182,43 +182,38 @@ insert table line lines =
             List.reverse own ++ List.repeat (max 1 (List.length last)) "" ++ [ "[" ++ table ++ "]", line, "" ]
 
 
-{-| What follows the value on its line, with the spaces before it. A `#` in quotes begins no comment.
+{-| What follows the value on its line, with the spaces before it. A `#` in quotes begins no comment, and in `"…"` a `\\` belongs to the character after it.
 -}
 commentOf : String -> String
 commentOf line =
     let
-        -- The quote that a text began with, if we are in one, and how many characters are before the comment.
-        step c ( quote, isEscaped, ( count, isFound ) ) =
-            if isFound then
-                ( quote, False, ( count, True ) )
+        -- How many characters are before the comment. The first argument is the quote of the text that we are in.
+        before quote count rest =
+            case ( quote, rest ) of
+                ( _, [] ) ->
+                    count
 
-            else
-                case quote of
-                    Just open ->
-                        ( if c == open && not isEscaped then
-                            Nothing
+                ( Nothing, '#' :: _ ) ->
+                    count
 
-                          else
-                            quote
-                        , c == '\\' && open == '"' && not isEscaped
-                        , ( count + 1, False )
-                        )
+                ( Nothing, c :: others ) ->
+                    if c == '"' || c == '\'' then
+                        before (Just c) (count + 1) others
 
-                    Nothing ->
-                        if c == '#' then
-                            ( Nothing, False, ( count, True ) )
+                    else
+                        before Nothing (count + 1) others
 
-                        else
-                            ( if c == '"' || c == '\'' then
-                                Just c
+                ( Just '"', '\\' :: _ :: others ) ->
+                    before quote (count + 2) others
 
-                              else
-                                Nothing
-                            , False
-                            , ( count + 1, False )
-                            )
+                ( Just open, c :: others ) ->
+                    if c == open then
+                        before Nothing (count + 1) others
 
-        ( _, _, ( length, _ ) ) =
-            String.foldl step ( Nothing, False, ( 0, False ) ) line
+                    else
+                        before quote (count + 1) others
+
+        value =
+            String.left (before Nothing 0 (String.toList line)) line |> String.trimRight
     in
-    String.dropLeft (String.length (String.trimRight (String.left length line))) line
+    String.dropLeft (String.length value) line

@@ -28,6 +28,7 @@ A variable gets only so many types, since they are all written somewhere in the 
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Graph
+import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
 import Meaning.Type as Type exposing (Type, Types)
@@ -35,10 +36,10 @@ import Problem exposing (Kind(..), problem)
 import Project
 import Runtime
 import Set
-import Source exposing (Span)
 import State exposing (State, change, each, get, succeed)
 import Term.Specialize.Copy exposing (Known, Node, Place, Wrong, chosen, exchanged)
 import Term.Specialize.Runtime exposing (Answer(..), answer)
+import Term.Specialize.Uses exposing (locals, usesIn)
 
 
 {-| `variables` has the numbers that we give to the variables of a definition, as each definition counts its own from the start, and a type here can have some of several. `next` is the next one.
@@ -135,17 +136,20 @@ follow known jobs =
                             walked known definition
 
                         Get variable type_ place ->
-                            given variable type_ place
+                            giveType variable type_ place
 
                         Ask asked ->
-                            answered known asked
+                            lookedUp known asked
                 follow known (more ++ others)
 
 
-{-| The variable gets this type. What waits for it is asked with it.
+{-| The variable gets this type, and what waits for it is tried with it.
+
+A use and a type can come in either order. Whichever is the second makes a job for the two, here and in `lookedUp`, so each pair is tried once.
+
 -}
-given : Int -> Type -> Place -> State Flow (List Job)
-given variable type_ place =
+giveType : Int -> Type -> Place -> State Flow (List Job)
+giveType variable type_ place =
     let
         -- One that grows once is one that grows.
         arrow ( from, grows ) =
@@ -170,30 +174,27 @@ given variable type_ place =
         else
             do
                 change (\now -> { now | gets = Dict.insert variable (Dict.insert (Type.number type_) type_ known) now.gets })
-                each (with variable type_) (Dict.get variable flow.waiting |> Maybe.map Dict.values |> Maybe.withDefault [])
+                each (tryType variable type_) (Dict.get variable flow.waiting |> Maybe.map Dict.values |> Maybe.withDefault [])
 
 
 {-| The same use, where the type that it depends on begins with another type in the place of the variable.
 -}
-with : Int -> Type -> Asked -> State Flow Job
-with variable type_ asked =
-    let
-        exchange place one =
-            if place == asked.subject then
-                ofTypes (exchanged (Dict.singleton variable type_) one)
+tryType : Int -> Type -> Asked -> State Flow Job
+tryType variable type_ asked =
+    case List.get asked.subject asked.at of
+        Just subject ->
+            do
+                changed <- ofTypes (exchanged (Dict.singleton variable type_) subject)
+                succeed (Ask { asked | at = List.set asked.subject changed asked.at })
 
-            else
-                succeed one
-    in
-    do
-        at <- each identity (List.indexedMap exchange asked.at)
-        succeed (Ask { asked | at = at })
+        Nothing ->
+            impossible "a use that waits has the type that it waits for"
 
 
-{-| The definition of a use, if it is known already.
+{-| The definition of a use, if it is known already which one it is. Else the use waits for the types of a variable, and is tried with those that there are.
 -}
-answered : Known -> Asked -> State Flow (List Job)
-answered known ({ name, at, subject, place } as asked) =
+lookedUp : Known -> Asked -> State Flow (List Job)
+lookedUp known ({ name, at, subject, place } as asked) =
     let
         key =
             ( { home = place.home, name = nameOf name }, ( place.span.from, subject ), List.map Type.number at )
@@ -222,7 +223,7 @@ answered known ({ name, at, subject, place } as asked) =
                 else
                     do
                         change (\flow -> { flow | waiting = Dict.insert variable (Dict.insert key asked here) flow.waiting })
-                        each (\type_ -> with variable type_ asked) (Dict.get variable gets |> Maybe.map Dict.values |> Maybe.withDefault [])
+                        each (\type_ -> tryType variable type_ asked) (Dict.get variable gets |> Maybe.map Dict.values |> Maybe.withDefault [])
 
         ( Nothing, Kernel kernel ) ->
             case answer known kernel { types = at, held = [], result = Reference } of
@@ -352,74 +353,6 @@ walked known { name, body } =
                         _ ->
                             asks known used.name at place
         each job (usesIn body) |> State.map List.concat
-
-
-{-| All uses in an expression, each with its place. A number that need not be an `Int` uses `fromInt`. What the runtime does has no types of its own, and depends on those of its arguments.
--}
-usesIn : Expression Node Used (Scheme Type) -> List ( Span, Used )
-usesIn body =
-    let
-        add ((Expression { span, type_ } form) as whole) found =
-            let
-                here =
-                    case form of
-                        Use ({ name } as used) ->
-                            case name of
-                                Kernel _ ->
-                                    [ ( span, { used | at = parametersOf type_ } ) ]
-
-                                _ ->
-                                    [ ( span, used ) ]
-
-                        Chain used _ _ _ ->
-                            [ ( span, used ) ]
-
-                        Literal (Whole _) ->
-                            if Type.applied type_ == Just ( Global.int, [] ) then
-                                []
-
-                            else
-                                [ ( span, { name = OfClass Global.num "fromInt", at = [ type_ ] } ) ]
-
-                        _ ->
-                            []
-            in
-            List.foldl add (here ++ found) (within whole)
-    in
-    add body [] |> List.reverse
-
-
-parametersOf : Type -> List Type
-parametersOf type_ =
-    case Type.shape type_ of
-        Type.Function from to ->
-            from :: parametersOf to
-
-        _ ->
-            []
-
-
-{-| What a `let` in an expression defines, each with the variables of its own.
--}
-locals : Expression Node Used (Scheme Type) -> List ( Local, List Int )
-locals body =
-    let
-        add ((Expression _ form) as whole) found =
-            let
-                here =
-                    case form of
-                        Let definitions _ ->
-                            List.map (\{ name, about } -> ( name, about.variables )) definitions
-
-                        Take about pattern _ _ ->
-                            List.map (\( _, local ) -> ( local, about.variables )) (bound pattern)
-
-                        _ ->
-                            []
-            in
-            List.foldl add (here ++ found) (within whole)
-    in
-    add body [] |> List.filter (not << List.isEmpty << Tuple.second)
 
 
 {-| The variable that has to be known before it is known which instance a type has: `f` in `f Int`, and `a` in `a`.

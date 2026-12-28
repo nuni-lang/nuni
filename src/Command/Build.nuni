@@ -1,4 +1,4 @@
-module Command.Build exposing (build, run, forProgram, make, objectsFor, translate)
+module Command.Build exposing (build, input, run, forProgram, make, objectsFor, translate)
 
 {-| Makes a program of a project, or of a file that is one by itself, and perhaps runs it.
 
@@ -10,7 +10,7 @@ module Command.Build exposing (build, run, forProgram, make, objectsFor, transla
 
 A program without `--release` does the same, and is made in less time. `--checked` is for our own tests: such a program watches its memory.
 
-@docs build, run, forProgram, make, objectsFor, translate
+@docs build, input, run, forProgram, make, objectsFor, translate
 
 -}
 
@@ -68,6 +68,13 @@ options arguments =
 
                         else
                             Ok { asked | path = Just first }
+
+
+{-| The path among these arguments.
+-}
+input : List String -> Result String (Maybe String)
+input =
+    options >> Result.map .path
 
 
 {-| Builds what these arguments ask for.

@@ -13,7 +13,7 @@ import Expect
 import File
 import Path
 import Project
-import Report exposing (Report(..), report)
+import Report exposing (lines, report)
 import Task
 import Test exposing (Test, describe)
 
@@ -28,17 +28,6 @@ says name =
     let
         file extension =
             Path.from ("tests/messages/" ++ name ++ extension)
-
-        linesOf told =
-            case told of
-                Right lines ->
-                    lines
-
-                Idle _ lines ->
-                    lines
-
-                Wrong lines ->
-                    lines
     in
     Test.task name
         (do
@@ -48,6 +37,6 @@ says name =
             expected <- File.read (file ".txt") |> Task.mapError File.errorToString
             let
                 said =
-                    Project.alone library (name ++ ".nuni") source |> report |> linesOf
+                    Project.alone library (name ++ ".nuni") source |> report |> lines
             Task.succeed (String.join "\n" said ++ "\n" |> Expect.equal expected)
         )

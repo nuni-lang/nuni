@@ -91,6 +91,12 @@ files { address, commit, version } directory =
         shallow what =
             inside [ "fetch", "--quiet", "--depth=1", "--no-tags", "--", address, what ]
 
+        -- What was fetched can be something else, as a tag can be moved. Then the next way may still find it.
+        withCommit way =
+            do
+                _ <- way
+                inside [ "cat-file", "-e", commit ++ "^{commit}" ] |> Task.mapError (\_ -> address ++ " has no commit " ++ commit)
+
         -- Not every server gives a commit by its name: then the tag, or all there is.
         ways =
             shallow commit
@@ -106,8 +112,8 @@ files { address, commit, version } directory =
     in
     do
         _ <- inside [ "init", "--quiet", "--template=" ]
-        firstOf ways
-        _ <- inside [ "checkout", "--quiet", "--detach", commit ] |> Task.mapError (\message -> address ++ " has no commit " ++ commit ++ ": " ++ message)
+        firstOf (List.map withCommit ways)
+        _ <- inside [ "checkout", "--quiet", "--detach", commit ]
         Command.Own.remove (Path.join ".git" directory) |> Task.mapError File.errorToString
 
 
@@ -123,7 +129,7 @@ firstOf ways =
             Task.map (\_ -> ()) last
 
         first :: others ->
-            Task.attempt first |> Task.andThen (Result.map (\_ -> Task.succeed ()) >> Result.withDefault (firstOf others))
+            Task.map (\_ -> ()) first |> Task.onError (\_ -> firstOf others)
 
 
 {-| What `git` prints. It runs nothing that is in a repository, and writes files as they are there.

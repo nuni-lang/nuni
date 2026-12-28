@@ -1,6 +1,8 @@
-module Report exposing (Report(..), report, told, count)
+module Report exposing (Report(..), report, changes, told, lines, objects, count)
 
-{-| What a person is told about a project.
+{-| What is wrong with a project, and how is that told?
+
+A person reads it in words:
 
     src/Main.nuni:5:1
 
@@ -8,27 +10,32 @@ module Report exposing (Report(..), report, told, count)
     …
     2 mistakes.
 
-It is only words here. `Command.Check` prints them and says with how the program ends that something is wrong.
+A program reads an object of JSON on each line:
 
-@docs Report, report, told, count
+    {"kind":"mistake","code":3001,"title":"UNKNOWN NAME","file":"src/Main.nuni","start":{"line":5,"column":1},"end":…,"text":"…"}
+
+`Command.Check` prints one or the other, and says with how it ends that something is wrong.
+
+@docs Report, report, changes, told, lines, objects, count
 
 -}
 
 import Compile
+import Json.Encode as Encode
 import Meaning.Resolve.Unused exposing (Unused)
 import Problem exposing (Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
-import Source exposing (Change)
+import Source exposing (Change, position)
 
 
-{-| All is well, or some modules import what they do not use, or there are mistakes. Each comes with the lines to print, and the second also with how such a module gets rid of it, if it can.
+{-| All is well, or some modules import what they do not use, or there are mistakes, for which so many other modules could not be checked.
 -}
 type Report
-    = Right (List String)
-    | Idle (List ( Module, List Change )) (List String)
-    | Wrong (List String)
+    = Right
+    | Idle (List ( Module, List Unused ))
+    | Wrong (List ( Module, List Problem )) Int
 
 
 {-| -}
@@ -37,52 +44,26 @@ report project =
     let
         checked =
             Compile.check project
-
-        numberOf found =
-            List.length (List.concatMap Tuple.second found)
     in
     case ( Compile.mistakes checked, Compile.unused project checked ) of
         ( [], [] ) ->
-            Right [ "No mistakes." ]
+            Right
 
         ( [], idle ) ->
-            let
-                changes =
-                    List.filterMap changesOf idle
-
-                last =
-                    if List.isEmpty changes then
-                        "No mistakes."
-
-                    else
-                        "No mistakes. `check --fix` removes what is not used."
-            in
-            Idle changes (told (List.map (Tuple.mapSecond (List.map .problem)) idle) ++ [ last ])
+            Idle idle
 
         ( wrong, _ ) ->
-            Wrong (told wrong ++ notChecked checked ++ [ count (numberOf wrong) "mistake" ++ "." ])
+            Wrong wrong (notChecked checked)
 
 
-changesOf : ( Module, List Unused ) -> Maybe ( Module, List Change )
-changesOf ( module_, idle ) =
-    case List.filterMap .change idle of
-        [] ->
-            Nothing
-
-        changes ->
-            Just ( module_, changes )
-
-
-{-| What is wrong with these modules.
+{-| How each module gets rid of what it does not use, if it can.
 -}
-told : List ( Module, List Problem ) -> List String
-told =
-    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
+changes : List ( Module, List Unused ) -> List ( Module, List Change )
+changes =
+    List.map (Tuple.mapSecond (List.filterMap .change)) >> List.filter (not << List.isEmpty << Tuple.second)
 
 
-{-| Who mends what was told may find more, and should not be surprised.
--}
-notChecked : Compile.Report -> List String
+notChecked : Compile.Report -> Int
 notChecked { modules } =
     let
         isBlocked ( _, outcome ) =
@@ -93,12 +74,53 @@ notChecked { modules } =
                 _ ->
                     False
     in
-    case List.length (List.filter isBlocked modules) of
-        0 ->
-            []
+    List.length (List.filter isBlocked modules)
 
-        n ->
-            [ count n "module" ++ " not checked, for want of one of these." ]
+
+
+-- FOR A PERSON
+
+
+{-| -}
+lines : Report -> List String
+lines found =
+    case found of
+        Right ->
+            [ "No mistakes." ]
+
+        Idle idle ->
+            told (problemsOf idle)
+                ++
+                    [ if List.isEmpty (changes idle) then
+                        "No mistakes."
+
+                      else
+                        "No mistakes. `check --fix` removes what is not used."
+                    ]
+
+        Wrong wrong blocked ->
+            told wrong
+                -- Who mends what was told may find more, and should not be surprised.
+                ++
+                    (if blocked == 0 then
+                        []
+
+                     else
+                        [ count blocked "module" ++ " not checked, for want of one of these." ]
+                    )
+                ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ]
+
+
+problemsOf : List ( Module, List Unused ) -> List ( Module, List Problem )
+problemsOf =
+    List.map (Tuple.mapSecond (List.map .problem))
+
+
+{-| What is wrong with these modules.
+-}
+told : List ( Module, List Problem ) -> List String
+told =
+    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
 
 
 {-| `1 mistake`, `2 mistakes`.
@@ -110,3 +132,46 @@ count n thing =
 
     else
         String.fromInt n ++ " " ++ thing ++ "s"
+
+
+
+-- FOR A PROGRAM
+
+
+{-| One for each problem, so none if all is well. What is not used is no mistake.
+-}
+objects : Report -> List String
+objects found =
+    case found of
+        Right ->
+            []
+
+        Idle idle ->
+            List.concatMap (objectsIn "unused") (problemsOf idle)
+
+        Wrong wrong _ ->
+            List.concatMap (objectsIn "mistake") wrong
+
+
+objectsIn : String -> ( Module, List Problem ) -> List String
+objectsIn kind ( { path, file }, problems ) =
+    let
+        place at =
+            let
+                { line, column } =
+                    position file.source at
+            in
+            Encode.object [ ( "line", Encode.int line ), ( "column", Encode.int column ) ]
+
+        object problem =
+            Encode.object
+                [ ( "kind", Encode.string kind )
+                , ( "code", Encode.int (Problem.code problem.kind) )
+                , ( "title", Encode.string (Problem.title problem.kind) )
+                , ( "file", Encode.string path )
+                , ( "start", place problem.span.from )
+                , ( "end", place problem.span.to )
+                , ( "text", Encode.string (Problem.explained problem) )
+                ]
+    in
+    List.map (object >> Encode.encode 0) problems

@@ -1,10 +1,10 @@
-module Command.Own exposing (within, once, remove, hashOf)
+module Command.Own exposing (within, once, replace, remove, hashOf)
 
 {-| A directory that nobody else uses, for as long as something is made in it.
 
 Two of these commands can run at the same time, so none may write where the other reads. What is worth keeping is given its real name with `File.rename` when it is done, and so nobody finds half of it.
 
-@docs within, once, remove, hashOf
+@docs within, once, replace, remove, hashOf
 
 -}
 
@@ -31,6 +31,22 @@ within place use =
             File.makeDirectory own |> Task.mapError File.errorToString
             use own
         )
+
+
+{-| Changes the text of a file that somebody else may write at the same time, as an editor does. The first text is the one that the second was made of. If the file has another one by now, it stays as it is.
+-}
+replace : Path -> String -> String -> Task String ()
+replace path before after =
+    do
+        now <- File.read path |> Task.mapError File.errorToString
+        if now /= before then
+            Task.fail (Path.toString path ++ " was changed meanwhile, so I leave it as it is. Do this again")
+
+        else if after == before then
+            Task.succeed ()
+
+        else
+            File.write path after |> Task.mapError File.errorToString
 
 
 {-| Something with all that is in it. Of a link only the link goes, and what it leads to stays.

@@ -55,7 +55,7 @@ look asked all =
             page.code == wanted || page.title == wanted
 
         names page =
-            String.length wanted == 4 && Maybe.map (isNamedIn page.text) (String.toInt wanted) == Just True
+            Maybe.map (isNamedIn page.text) (codeIn wanted) == Just True
     in
     case List.filter isIt all ++ List.filter names all of
         { code, title, text } :: _ ->
@@ -70,13 +70,10 @@ look asked all =
 isNamedIn : String -> Int -> Bool
 isNamedIn text number =
     let
-        numberIn word =
-            String.filter Char.isDigit word |> String.toInt
-
         go words =
             case words of
                 from :: "to" :: to :: rest ->
-                    case ( numberIn from, numberIn to ) of
+                    case ( codeIn from, codeIn to ) of
                         ( Just first, Just last ) ->
                             first <= number && number <= last || go rest
 
@@ -84,12 +81,27 @@ isNamedIn text number =
                             go ("to" :: to :: rest)
 
                 word :: rest ->
-                    numberIn word == Just number || go rest
+                    codeIn word == Just number || go rest
 
                 [] ->
                     False
     in
     go (String.words text)
+
+
+{-| A code has four digits, and in a sentence a sign may stand beside it: `(9002`.
+-}
+codeIn : String -> Maybe Int
+codeIn word =
+    let
+        digits =
+            String.filter (\c -> not (List.member c [ '(', ')', ',', '.' ])) word
+    in
+    if String.length digits == 4 && String.all Char.isDigit digits then
+        String.toInt digits
+
+    else
+        Nothing
 
 
 {-| A paragraph is one line in the document. Here its lines have at most 88 characters. Code is as it is, as it has no longer ones.

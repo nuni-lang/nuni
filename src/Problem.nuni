@@ -1,8 +1,8 @@
-module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, toString, explained, short)
+module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, title, toString, explained, short)
 
 {-| What is wrong with a program, as it is told to the person who wrote it.
 
-@docs Problem, Kind, Detail, problem, advised, code, toString, explained, short
+@docs Problem, Kind, Detail, problem, advised, code, title, toString, explained, short
 
 -}
 
@@ -131,6 +131,8 @@ code kind =
     describe kind |> Tuple.first
 
 
+{-| Its name, for a person.
+-}
 title : Kind -> String
 title kind =
     describe kind |> Tuple.second

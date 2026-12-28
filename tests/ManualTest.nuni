@@ -69,6 +69,11 @@ Prices. And more.
                         )
         , test "all modules, each with its first sentence" <|
             \_ -> Manual.contents [ shop, page "p" "B" "module B exposing (..)\nx = 1" ] |> Expect.equal "Shop  Prices.\nB"
+        , test "an operator is a name of its function, whether or not that can be used itself" <|
+            \_ ->
+                (page "p" "B" "module B exposing ((::), (==))\ninfix right 5 (::) = cons\ninfix non 4 (==) = eq\n{-| Before. -}\ncons : a -> List a -> List a\ncons = x\nclass Eq a where\n    eq : a -> a -> Bool\n").entries
+                    |> List.map (\{ code, about } -> ( code, about ))
+                    |> Expect.equal [ ( "(::) : a -> List a -> List a", "Before." ), ( "(==) : Eq a => a -> a -> Bool", "" ) ]
         , test "a type of the library that is one of the host is a type of its own" <|
             \_ ->
                 List.map (\package -> page package "Task" "module Task exposing (..)\ntype alias Task x a = Host.Task x a" |> .entries |> List.map .code) [ Project.core, "p" ]
