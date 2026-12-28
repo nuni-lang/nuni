@@ -1,0 +1,61 @@
+module ConstantTest exposing (constants, computed)
+
+{-| `Block.Constant` makes an object once, before the program starts, if nothing in it has to be computed.
+-}
+
+import Block exposing (Operation(..), Step(..))
+import Block.Constant exposing (constant)
+import Blocks exposing (after, counts, right)
+import Expect exposing (Expectation)
+import Primitive exposing (Primitive(..))
+import Test exposing (Test, describe, test)
+
+
+{-| How many constants there are, and how many objects and lists are still made while the program runs. `f` calls itself, so its body stays, and `n` is not known.
+-}
+has : { constants : Int, made : Int } -> String -> Expectation
+has expected body =
+    let
+        source =
+            "type T = T Int T | E\nkeep : Int -> List T -> Int\nkeep n ts = if n == 0 then List.length ts else keep (n - 1) (List.push E ts)\nf : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (" ++ body ++ ")\nmain = String.fromInt (f 3 1)\nlate = List.sum [ 1, 2 ]\n"
+
+        isMade (Set _ operation) =
+            case operation of
+                Make _ parts ->
+                    not (List.isEmpty parts)
+
+                Primitive (MakeList _) elements ->
+                    not (List.isEmpty elements)
+
+                _ ->
+                    False
+    in
+    Expect.all
+        [ \_ -> right constant source
+        , \_ -> after constant source |> Result.map (\program -> { constants = List.length program.constants, made = counts isMade program }) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+constants : Test
+constants =
+    describe "made once"
+        [ test "a list of numbers" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, 2, 3 ]" |> has { constants = 1, made = 0 }
+        , test "a list in a list, each by itself" <|
+            \_ -> "List.foldl (\\x y -> List.length x + y * n) m [ [ 1 ], [ 2, 3 ] ]" |> has { constants = 3, made = 0 }
+        , test "the same one in two branches" <|
+            \_ -> "if m > 2 then keep n [ T 1 E ] else keep 1 [ T 1 E ]" |> has { constants = 7, made = 0 }
+        ]
+
+
+computed : Test
+computed =
+    describe "made each time"
+        [ test "a list with a parameter in it" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, m, 3 ]" |> has { constants = 0, made = 1 }
+        , test "but not the parts of it that are known" <|
+            \_ -> "List.foldl (\\x y -> List.length x + y * n) m [ [ 1 ], [ m, 3 ] ]" |> has { constants = 1, made = 2 }
+        , test "one with what is computed before main, as that is not there yet" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, late ]" |> has { constants = 1, made = 1 }
+        ]

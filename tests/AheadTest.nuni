@@ -1,0 +1,64 @@
+module AheadTest exposing (writers, others)
+
+{-| `Block.Ahead` makes an object before the call that gives one of its parts, so that this call is the last thing.
+-}
+
+import Block exposing (Operation(..), Step(..))
+import Block.Ahead exposing (ahead)
+import Blocks exposing (after, counts, functionsOf, right)
+import Expect exposing (Expectation)
+import Primitive exposing (Primitive(..))
+import Test exposing (Test, describe, test)
+
+
+{-| Whether `f` has a second function that writes its result to a place, and how many calls of the first are left in both.
+-}
+writes : Bool -> String -> Expectation
+writes expected body =
+    let
+        source =
+            "type T = T Int T | E | Two T T | R Rec\ntype alias Rec = { a : Int, b : Int, c : Int, d : Int, e : T }\nf : Int -> T -> T\nf n t =\n  case t of\n" ++ body ++ "\nsize t =\n  case t of\n    T n more -> n + size more\n    E -> 0\n    Two a b -> size a * 3 + size b\n    R r -> r.a + r.b * r.c + size r.e\ntwice t = String.fromInt (size t) ++ String.fromInt (size t * 2)\nmain = twice (f 1 (T 1 (Two (T 2 E) (T 3 E)))) ++ twice (f 0 (R { a = 1, b = 2, c = 3, d = 4, e = T 5 E }))\n"
+
+        isFill (Set _ operation) =
+            case operation of
+                Primitive Fill _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    Expect.all
+        [ \_ -> right ahead source
+        , \_ -> after ahead source |> Result.map (\program -> ( List.length (functionsOf "f" program), counts isFill program > 0 )) |> Expect.equal (Ok (if expected then ( 2, True ) else ( 1, False )))
+        ]
+        ()
+
+
+writers : Test
+writers =
+    describe "the object comes first"
+        [ test "with the call as its last part" <|
+            \_ -> "    T a more -> T (a + n) (f n more)\n    _ -> t" |> writes True
+        , test "with the call as its first part" <|
+            \_ -> "    Two a b -> Two (f n a) b\n    _ -> t" |> writes True
+        , test "if another branch goes on without an object" <|
+            \_ -> "    T a more -> if a == 2 then f (n + 1) more else T a (f n more)\n    _ -> E" |> writes True
+        , test "if another branch gives something else" <|
+            \_ -> "    T a more -> T a (f n more)\n    Two a b -> Two b a\n    _ -> T 9 t" |> writes True
+        , test "for one of two calls" <|
+            \_ -> "    Two a b -> Two (f 1 a) (f 2 b)\n    _ -> T n t" |> writes True
+        ]
+
+
+others : Test
+others =
+    describe "the call comes first"
+        [ test "if the call gives two of the parts" <|
+            \_ -> "    T a more -> let new = f n more in Two new new\n    _ -> t" |> writes False
+        , test "if something is done after the call" <|
+            \_ -> "    T a more -> let new = f n more in T (Debug.log \"a\" a) new\n    _ -> t" |> writes False
+        , test "if the object is a part of another one" <|
+            \_ -> "    T a more -> T 1 (T a (f n more))\n    _ -> t" |> writes False
+        , test "if the result is looked at" <|
+            \_ -> "    T a more ->\n      case f n more of\n        E -> E\n        new -> T a new\n    _ -> t" |> writes False
+        ]

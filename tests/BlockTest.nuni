@@ -4,6 +4,7 @@ module BlockTest exposing (counting, reading, joining, folding, missingCounts, p
 -}
 
 import Block exposing (Counted(..))
+import Blocks exposing (textOf)
 import Block.Check as Check
 import Block.Count as Count
 import Block.Sequence as Sequence
@@ -28,7 +29,7 @@ stagesOf project =
     Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check project) |> Result.mapError (List.concatMap Tuple.second)
 
 
-{-| The counting of the first function of a program, block by block: `+x` for a `Share`, `-x` for a `Release`, and `.` for a step.
+{-| The counting of the first function of a program, block by block, in the letters of `Blocks.textOf`.
 -}
 counts : String -> Result String (List String)
 counts =
@@ -45,40 +46,9 @@ countsLent =
 
 countsAfter : (Compile.Stages -> Block.Program Counted) -> String -> Result String (List String)
 countsAfter prepare source =
-    let
-        name { text } =
-            if text == "" then
-                "_"
-
-            else
-                text
-
-        step counted =
-            case counted of
-                Do _ ->
-                    "."
-
-                Share local ->
-                    "+" ++ name local
-
-                Release local ->
-                    "-" ++ name local
-
-                Open local _ _ ->
-                    "open " ++ name local
-
-                Pass { list } ->
-                    "pass " ++ name list
-
-                Reuse _ memory _ _ ->
-                    "in " ++ name memory
-
-                Free memory ->
-                    "free " ++ name memory
-    in
     stagesOf (Small.alone source)
         |> Result.mapError (List.map .message >> String.join ", ")
-        |> Result.map (\stages -> List.head (prepare stages).functions |> Maybe.map (.blocks >> List.map (.steps >> List.map step >> String.join " ")) |> Maybe.withDefault [])
+        |> Result.map (\stages -> List.head (prepare stages).functions |> Maybe.map (.blocks >> List.map textOf) |> Maybe.withDefault [])
 
 
 counting : Test
