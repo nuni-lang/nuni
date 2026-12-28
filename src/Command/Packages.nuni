@@ -1,0 +1,520 @@
+module Command.Packages exposing (add, remove, update, tree)
+
+{-| Changes what a project depends on, in its `nuni.toml` and `nuni.lock`:
+
+    compiler add github.com/you/csv     Added you/csv 1.2.0. Its modules: Csv.
+    compiler update                     you/csv 1.2.0 -> 1.3.0
+    compiler remove you/csv             Removed you/csv.
+
+Nothing is written before all packages have been found that the project needs then. Each of these gives back what is to be printed.
+
+@docs add, remove, update, tree
+
+-}
+
+import Command.Git
+import Command.Needs exposing (Rule(..), manifestIn, wantedToString)
+import Command.Places exposing (Places)
+import Command.Read exposing (fromHere)
+import Command.Store
+import Dict exposing (Dict)
+import File
+import Path exposing (Path)
+import Project.Edit as Edit
+import Project.Lock as Lock
+import Project.Manifest as Manifest exposing (Dependency, Later, Manifest, Origin(..), Wanted(..))
+import Project.Needs exposing (Found)
+import Project.Version as Version exposing (Version, isLike)
+import Project.Way exposing (between)
+import Similar exposing (didYouMean, similar)
+import Task exposing (Task)
+
+
+{-| `add [--dev] PLACE [VERSION]`. The place is a directory or the address of a repository, and without a version it is the latest that works with this nuni.
+-}
+add : Places -> Path -> List String -> Task String String
+add places directory arguments =
+    let
+        ( options, others ) =
+            List.partition ((==) "--dev") arguments
+
+        from place version =
+            do
+                here <- projectIn directory
+                info <- File.info (fromHere place) |> Task.attempt
+                { origin, manifest, notes } <-
+                    if Result.map .kind info == Ok File.Directory then
+                        inDirectory here (fromHere place) version
+
+                    else
+                        inRepository places place version
+                put here manifest origin notes
+
+        put here package origin notes =
+            let
+                before =
+                    List.find (\one -> one.name == package.name) (dependenciesOf here.manifest)
+
+                dependency =
+                    { name = package.name, origin = origin, renamed = Maybe.map .renamed before |> Maybe.withDefault [] }
+            in
+            do
+                if List.isEmpty package.exposed then
+                    Task.fail (package.name ++ " exposes no modules, so there is nothing to use of it")
+
+                else
+                    Task.succeed ()
+                text <- Edit.with (not (List.isEmpty options)) dependency here.text |> Task.fromResult
+                found <- write places here text
+                Task.succeed (added dependency found ++ String.concat notes)
+    in
+    case others of
+        [ place ] ->
+            from place Nothing
+
+        [ place, version ] ->
+            case Version.versionFromString (withoutV version) of
+                Just found ->
+                    from place (Just found)
+
+                Nothing ->
+                    Task.fail ("`" ++ version ++ "` is no version, such as 1.2.0")
+
+        _ ->
+            Task.fail "Which package? Its directory or its address, such as `github.com/you/csv`"
+
+
+withoutV : String -> String
+withoutV version =
+    if String.startsWith "v" version then
+        String.dropLeft 1 version
+
+    else
+        version
+
+
+{-| What was found for `add`, and what else there is to say.
+-}
+type alias Chosen =
+    { origin : Origin, manifest : Manifest, notes : List String }
+
+
+inDirectory : Here -> Path -> Maybe Version -> Task String Chosen
+inDirectory here path version =
+    if version == Nothing then
+        manifestIn path |> Task.map (\manifest -> { origin = Directory (between here.directory path), manifest = manifest, notes = [] })
+
+    else
+        Task.fail "A directory has no versions"
+
+
+inRepository : Places -> String -> Maybe Version -> Task String Chosen
+inRepository places place version =
+    let
+        address =
+            addressOf place
+
+        look ( found, commit ) =
+            Command.Store.look places { address = address, commit = commit, version = found }
+
+        chosen wanted notes fetched =
+            manifestIn fetched.directory |> Task.map (\manifest -> { origin = Repository address wanted, manifest = manifest, notes = notes })
+    in
+    do
+        if Manifest.isAddress address then
+            Task.succeed ()
+
+        else
+            Task.fail ("`" ++ place ++ "` is no directory, and no address of a repository: https://…, ssh://…, git@host:… or file:///…")
+        versions <- Command.Git.versions address
+        case ( version, versions ) of
+            ( Just wanted, _ ) ->
+                case List.find (\( one, _ ) -> one == wanted) versions of
+                    Just ( _, commit ) ->
+                        look ( version, commit ) |> Task.andThen (chosen (AtLeast wanted) [])
+
+                    Nothing ->
+                        Task.fail (address ++ " has no version " ++ Version.versionToString wanted)
+
+            ( Nothing, [] ) ->
+                do
+                    commit <- Command.Git.head address
+                    look ( Nothing, commit ) |> Task.andThen (chosen (Commit commit) [])
+
+            ( Nothing, _ ) ->
+                do
+                    { fitting, tooNew } <- latest (\( one, commit ) -> look ( Just one, commit )) versions
+                    case ( fitting, tooNew ) of
+                        ( Just ( found, fetched ), _ ) ->
+                            chosen (AtLeast found) (notesOn tooNew) fetched
+
+                        ( Nothing, Just ( _, later ) ) ->
+                            Task.fail (Manifest.laterToString later)
+
+                        ( Nothing, Nothing ) ->
+                            Task.fail (address ++ " has no versions")
+
+
+{-| An address as one copies it from a page is one of `https`: `github.com/you/csv`.
+-}
+addressOf : String -> String
+addressOf place =
+    let
+        host =
+            String.split "/" place |> List.head |> Maybe.withDefault ""
+    in
+    if String.contains "." host && not (String.startsWith "." place) && not (String.contains ":" place) then
+        "https://" ++ place
+
+    else
+        place
+
+
+{-| The first of these versions that works with this nuni, and the first that is for a later one.
+-}
+latest : (( Version, String ) -> Task String Command.Store.Fetched) -> List ( Version, String ) -> Task String { fitting : Maybe ( Version, Command.Store.Fetched ), tooNew : Maybe ( Version, Later ) }
+latest look versions =
+    case versions of
+        [] ->
+            Task.succeed { fitting = Nothing, tooNew = Nothing }
+
+        (( version, _ ) as first) :: others ->
+            do
+                fetched <- look first
+                text <- File.read (Path.join "nuni.toml" fetched.directory) |> Task.mapError File.errorToString
+                case Manifest.later text of
+                    Just later ->
+                        latest look others |> Task.map (\found -> { found | tooNew = Just ( version, later ) })
+
+                    Nothing ->
+                        Task.succeed { fitting = Just ( version, fetched ), tooNew = Nothing }
+
+
+notesOn : Maybe ( Version, Later ) -> List String
+notesOn tooNew =
+    case tooNew of
+        Just ( version, { name, since } ) ->
+            [ name ++ " " ++ Version.versionToString version ++ " is there too, and needs nuni " ++ Version.releaseToString since ++ " or later.\n" ]
+
+        Nothing ->
+            []
+
+
+added : Dependency -> List Found -> String
+added { name, origin } found =
+    let
+        asked =
+            case origin of
+                Directory path ->
+                    "from " ++ path
+
+                Repository _ (AtLeast version) ->
+                    Version.versionToString version
+
+                Repository _ wanted ->
+                    "at commit " ++ wantedToString wanted ++ ", as it has no versions"
+
+        -- Another package may need a later version.
+        become locked =
+            case origin of
+                Repository _ wanted ->
+                    if wanted == locked.wanted then
+                        ""
+
+                    else
+                        ", which is " ++ wantedToString locked.wanted ++ " here, as another package asks for that"
+
+                Directory _ ->
+                    ""
+    in
+    case List.find (\{ manifest } -> manifest.name == name) found of
+        Just { manifest, locked } ->
+            "Added " ++ name ++ " " ++ asked ++ (Maybe.map become locked |> Maybe.withDefault "") ++ ". Its modules: " ++ String.join ", " manifest.exposed ++ ".\n"
+
+        Nothing ->
+            ""
+
+
+{-| `remove NAME`.
+-}
+remove : Places -> Path -> List String -> Task String String
+remove places directory arguments =
+    case arguments of
+        [ name ] ->
+            do
+                here <- projectIn directory
+                known here name
+                text <- Edit.without name here.text |> Task.fromResult
+                found <- write places here text
+                Task.succeed
+                    ("Removed "
+                        ++ name
+                        ++
+                            (if List.any (\{ manifest } -> manifest.name == name) found then
+                                ", and another package still needs it"
+
+                             else
+                                ""
+                            )
+                        ++ ".\n"
+                    )
+
+        _ ->
+            Task.fail "Which package?"
+
+
+{-| `update [NAME | --lock]`: takes the latest version of each package that is like the one now. With `--lock` it takes none, and only makes `nuni.lock` fit a `nuni.toml` that was changed by hand.
+-}
+update : Places -> Path -> List String -> Task String String
+update places directory arguments =
+    do
+        here <- projectIn directory
+        case arguments of
+            [] ->
+                newer places here (dependenciesOf here.manifest)
+
+            [ "--lock" ] ->
+                write places here here.text |> Task.map (\_ -> "")
+
+            [ name ] ->
+                do
+                    known here name
+                    newer places here (List.filter (\one -> one.name == name) (dependenciesOf here.manifest))
+
+            _ ->
+                Task.fail "One package, or all without a name"
+
+
+newer : Places -> Here -> List Dependency -> Task String String
+newer places here dependencies =
+    let
+        isForTests name =
+            List.any (\one -> one.name == name) here.manifest.testDependencies
+
+        changed text { dependency, now } =
+            case now of
+                Just version ->
+                    case dependency.origin of
+                        Repository address _ ->
+                            Edit.with (isForTests dependency.name) { dependency | origin = Repository address (AtLeast version) } text
+
+                        Directory _ ->
+                            Ok text
+
+                Nothing ->
+                    Ok text
+
+        step { dependency, before, now } =
+            Maybe.map (\version -> dependency.name ++ " " ++ Version.versionToString before ++ " -> " ++ Version.versionToString version ++ "\n") now
+    in
+    do
+        found <- Task.sequence (List.filterMap (newerOf places isForTests) dependencies)
+        text <- List.foldl (\one -> Result.andThen (\before -> changed before one)) (Ok here.text) found |> Task.fromResult
+        _ <- write places here text
+        let
+            steps =
+                List.filterMap step found
+        Task.succeed (String.concat ((if List.isEmpty steps then [ "Everything is up to date.\n" ] else steps) ++ List.concatMap .notes found))
+
+
+{-| What there is for a package: a later version that is like this one, and what one should know about others.
+-}
+type alias Newer =
+    { dependency : Dependency, before : Version, now : Maybe Version, notes : List String }
+
+
+newerOf : Places -> (String -> Bool) -> Dependency -> Maybe (Task String Newer)
+newerOf places isForTests ({ name, origin } as dependency) =
+    case origin of
+        Repository address (AtLeast before) ->
+            Just
+                (do
+                    versions <- Command.Git.versions address
+                    let
+                        get ( version, commit ) =
+                            Command.Store.get places name Nothing { address = address, commit = commit, version = Just version }
+
+                        option =
+                            if isForTests name then
+                                "--dev "
+
+                            else
+                                ""
+
+                        broken =
+                            case versions of
+                                ( version, _ ) :: _ ->
+                                    if version > before && not (isLike version before) then
+                                        [ name ++ " " ++ Version.versionToString version ++ " is there too: `nuni add " ++ option ++ address ++ "` takes it. It may not work as " ++ Version.versionToString before ++ " does.\n" ]
+
+                                    else
+                                        []
+
+                                [] ->
+                                    []
+                    { fitting, tooNew } <- latest get (List.filter (\( version, _ ) -> version > before && isLike version before) versions)
+                    Task.succeed { dependency = dependency, before = before, now = Maybe.map Tuple.first fitting, notes = notesOn tooNew ++ broken }
+                )
+
+        _ ->
+            Nothing
+
+
+{-| `tree`: who needs what, and in which state it is. What a package needs is shown once.
+-}
+tree : Places -> Path -> List String -> Task String String
+tree places directory arguments =
+    let
+        lines here found =
+            let
+                packages =
+                    Dict.fromList (List.map (\one -> ( one.manifest.name, one )) found)
+
+                own why =
+                    List.map (\{ name } -> ( 1, name, why ))
+            in
+            branches here.directory packages (own "" here.manifest.dependencies ++ own ", for tests" here.manifest.testDependencies) [] |> List.reverse
+    in
+    if List.isEmpty arguments then
+        do
+            here <- projectIn directory
+            found <- Command.Needs.packages places AsLocked { directory = here.directory, manifest = here.manifest }
+            Task.succeed (String.join "\n" (here.manifest.name :: List.map Tuple.second (lines here found)) ++ "\n")
+
+    else
+        Task.fail "This takes no arguments"
+
+
+{-| The lines for these packages and those below them, each with its name and the last one first. What waits has its depth, its name and why it is there.
+-}
+branches : Path -> Dict String Found -> List ( Int, String, String ) -> List ( String, String ) -> List ( String, String )
+branches root packages waiting shown =
+    case waiting of
+        [] ->
+            shown
+
+        ( depth, name, why ) :: others ->
+            case Dict.get name packages of
+                Just { directory, manifest, locked } ->
+                    let
+                        isShown =
+                            List.any (\( before, _ ) -> before == name) shown
+
+                        state =
+                            Maybe.map (.wanted >> wantedToString) locked |> Maybe.withDefault (between root directory)
+
+                        below =
+                            if isShown then
+                                []
+
+                            else
+                                List.map (\one -> ( depth + 1, one.name, "" )) manifest.dependencies
+
+                        again =
+                            if isShown && not (List.isEmpty manifest.dependencies) then
+                                " (see above)"
+
+                            else
+                                ""
+                    in
+                    branches root packages (below ++ others) (( name, String.repeat (2 * depth) " " ++ name ++ " " ++ state ++ why ++ again ) :: shown)
+
+                Nothing ->
+                    branches root packages others shown
+
+
+
+-- THE PROJECT
+
+
+{-| A project as it is now.
+-}
+type alias Here =
+    { directory : Path, text : String, manifest : Manifest }
+
+
+projectIn : Path -> Task String Here
+projectIn directory =
+    do
+        text <- File.read (Path.join "nuni.toml" directory) |> Task.mapError File.errorToString
+        manifest <- manifestIn directory
+        Task.succeed { directory = directory, text = text, manifest = manifest }
+
+
+dependenciesOf : Manifest -> List Dependency
+dependenciesOf { dependencies, testDependencies } =
+    dependencies ++ testDependencies
+
+
+{-| Fails if the project does not depend on this. The last part of a name is enough to say what may be meant.
+-}
+known : Here -> String -> Task String ()
+known { manifest } name =
+    let
+        names =
+            List.map .name (dependenciesOf manifest)
+
+        near =
+            case List.filter (String.endsWith ("/" ++ name)) names of
+                [] ->
+                    similar name names
+
+                same ->
+                    same
+    in
+    if List.member name names then
+        Task.succeed ()
+
+    else
+        Task.fail (name ++ " is no dependency of this project" ++ (didYouMean near |> Maybe.map ((++) ". ") |> Maybe.withDefault ""))
+
+
+{-| Makes this the text of `nuni.toml`, with the `nuni.lock` that belongs to it, and gives back what is needed then.
+
+Fetching takes a while, and somebody may have changed the file in an editor meanwhile. Then nothing is written.
+
+-}
+write : Places -> Here -> String -> Task String (List Found)
+write places here text =
+    let
+        file name =
+            Path.join name here.directory
+
+        writeTo name content =
+            File.write (file name) content |> Task.mapError File.errorToString
+
+        lockOf found =
+            List.filterMap (\{ manifest, locked } -> Maybe.map (Tuple.pair manifest.name) locked) found |> Dict.fromList
+
+        writeLock lock =
+            if Dict.isEmpty lock then
+                do
+                    isThere <- Command.Read.exists (file "nuni.lock")
+                    if isThere then
+                        File.remove (file "nuni.lock") |> Task.mapError File.errorToString
+
+                    else
+                        Task.succeed ()
+
+            else
+                writeTo "nuni.lock" (Lock.encode lock)
+    in
+    do
+        manifest <- Manifest.decode text |> Task.fromResult
+        found <- Command.Needs.packages places Anew { directory = here.directory, manifest = manifest }
+        now <- File.read (file "nuni.toml") |> Task.mapError File.errorToString
+        if now /= here.text then
+            Task.fail "nuni.toml was changed meanwhile. Nothing is written, so do this again"
+
+        else if text /= here.text then
+            writeTo "nuni.toml" text
+
+        else
+            Task.succeed ()
+        done <- writeLock (lockOf found) |> Task.attempt
+        case done of
+            Ok () ->
+                Task.succeed found
+
+            Err message ->
+                writeTo "nuni.toml" here.text |> Task.andThen (\_ -> Task.fail message)

@@ -1,0 +1,209 @@
+module Command.Needs exposing (Rule(..), packages, manifestIn, wantedToString)
+
+{-| Finds the packages of a project: `Project.Needs` chooses them, and this looks at the places it asks about.
+
+@docs Rule, packages, manifestIn, wantedToString
+
+-}
+
+import Command.Git
+import Command.Places exposing (Places)
+import Command.Read
+import Command.Store
+import Dict
+import File
+import Path exposing (Path)
+import Project.Lock as Lock exposing (Lock, Locked)
+import Project.Manifest as Manifest exposing (Manifest, Wanted(..))
+import Project.Needs exposing (Answer(..), Found, Place(..), choose)
+import Project.Version as Version exposing (Version)
+import Task exposing (Task)
+
+
+{-| A build takes what `nuni.lock` says, and nothing else. Only who changes the dependencies asks the repositories for more, and even then a package that is locked stays at its commit, whatever became of the tag.
+-}
+type Rule
+    = AsLocked
+    | Anew
+
+
+{-| All that the project in this directory needs, if it says this of itself.
+-}
+packages : Places -> Rule -> { directory : Path, manifest : Manifest } -> Task String (List Found)
+packages places rule project =
+    let
+        begin lock =
+            if rule == AsLocked then
+                Dict.toList lock |> List.filterMap (\( name, one ) -> versionOf one |> Maybe.map (Tuple.pair name)) |> Dict.fromList
+
+            else
+                Dict.empty
+
+        ask lock known =
+            case choose project (begin lock) known of
+                LookAt place ->
+                    do
+                        found <- lookAt places rule lock place |> Task.attempt
+                        ask lock (Dict.insert place found known)
+
+                Needed found ->
+                    Task.succeed found
+
+                Impossible message ->
+                    Task.fail message
+    in
+    do
+        lock <- lockIn project.directory
+        found <- ask lock Dict.empty
+        let
+            names =
+                List.map (.manifest >> .name) found
+        case List.find (\name -> not (List.member name names)) (List.sort (Dict.keys lock)) of
+            Just name ->
+                if rule == AsLocked then
+                    Task.fail (doesNotFit ("nothing needs " ++ name))
+
+                else
+                    Task.succeed found
+
+            Nothing ->
+                Task.succeed found
+
+
+versionOf : Locked -> Maybe Version
+versionOf { wanted } =
+    case wanted of
+        AtLeast version ->
+            Just version
+
+        Commit _ ->
+            Nothing
+
+
+lookAt : Places -> Rule -> Lock -> Place -> Task String Found
+lookAt places rule lock place =
+    case place of
+        Here directory ->
+            do
+                isThere <- Command.Read.exists directory
+                if isThere then
+                    Task.succeed ()
+
+                else
+                    Task.fail (Path.toString directory ++ " is not there, and a package should be in it")
+                manifest <- manifestIn directory
+                Task.succeed { directory = directory, manifest = manifest, locked = Nothing }
+
+        There { name, address, wanted } ->
+            let
+                version =
+                    case wanted of
+                        AtLeast found ->
+                            Just found
+
+                        Commit _ ->
+                            Nothing
+
+                state commit =
+                    { address = address, commit = commit, version = version }
+
+                known =
+                    Dict.get name lock
+                        |> Maybe.andThen
+                            (\one ->
+                                if one.address == address && one.wanted == wanted then
+                                    Just one
+
+                                else
+                                    Nothing
+                            )
+            in
+            do
+                commit <-
+                    case ( known, rule ) of
+                        ( Just { commit }, _ ) ->
+                            Task.succeed commit
+
+                        ( Nothing, AsLocked ) ->
+                            Task.fail (doesNotFit ("it does not have " ++ name ++ " " ++ wantedToString wanted ++ " from " ++ address))
+
+                        ( Nothing, Anew ) ->
+                            commitOf name address wanted
+                { directory, hash } <- Command.Store.get places name (Maybe.map .hash known) (state commit)
+                manifest <- manifestIn directory
+                Task.succeed { directory = directory, manifest = manifest, locked = Just { address = address, wanted = wanted, commit = commit, hash = hash } }
+
+
+commitOf : String -> String -> Wanted -> Task String String
+commitOf name address wanted =
+    case wanted of
+        Commit commit ->
+            Task.succeed commit
+
+        AtLeast version ->
+            do
+                versions <- Command.Git.versions address
+                List.find (\( one, _ ) -> one == version) versions
+                    |> Maybe.map Tuple.second
+                    |> Result.fromMaybe (name ++ " has no version " ++ Version.versionToString version ++ ": " ++ address ++ " has no such tag")
+                    |> Task.fromResult
+
+
+{-| To be shown to somebody. A commit is known by its first letters.
+-}
+wantedToString : Wanted -> String
+wantedToString wanted =
+    case wanted of
+        AtLeast version ->
+            Version.versionToString version
+
+        Commit commit ->
+            String.left 12 commit
+
+
+doesNotFit : String -> String
+doesNotFit why =
+    "nuni.lock does not fit nuni.toml: " ++ why ++ ". `nuni update --lock` writes it again"
+
+
+{-| What a project says of itself.
+-}
+manifestIn : Path -> Task String Manifest
+manifestIn directory =
+    let
+        path =
+            Path.join "nuni.toml" directory
+
+        message text problem =
+            if Manifest.later text == Nothing then
+                Path.toString path ++ ": " ++ problem
+
+            else
+                problem
+    in
+    do
+        text <- File.read path |> Task.mapError File.errorToString
+        Manifest.decode text |> Result.mapError (message text) |> Task.fromResult
+
+
+{-| Without the file it is empty. One that cannot be read is not taken for an empty one.
+-}
+lockIn : Path -> Task String Lock
+lockIn directory =
+    let
+        path =
+            Path.join "nuni.lock" directory
+    in
+    do
+        text <- File.read path |> Task.attempt
+        case text of
+            Err (File.NotFound _) ->
+                Task.succeed Dict.empty
+
+            Err error ->
+                Task.fail (File.errorToString error)
+
+            Ok found ->
+                Lock.decode found
+                    |> Result.mapError (\message -> Path.toString path ++ ": " ++ message ++ ". Mend it, or delete it and run `nuni update --lock`: then each version is at the commit that its tag has now")
+                    |> Task.fromResult

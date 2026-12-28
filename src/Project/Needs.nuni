@@ -1,0 +1,348 @@
+module Project.Needs exposing (Place(..), Found, Known, Answer(..), choose)
+
+{-| Which packages does a project need, and which state of each?
+
+A program has one version of a package: the highest that anything in it asks for. A package says the least version that it works with, and any later one that is like it does too. So nothing has to be tried out:
+
+    shop    wants csv 1.2.0 and pdf 2.0.0
+    pdf     wants csv 1.4.0
+            csv 1.4.0, pdf 2.0.0
+
+This is Russ Cox's _Minimal Version Selection_ (2018). What the project itself takes from a directory, or at a commit, stands for that package everywhere.
+
+What a package needs is known only when one has its files, and those may be far away. This module does not fetch them. It answers with a place that somebody has to look at, and is then asked again.
+
+@docs Place, Found, Known, Answer, choose
+
+-}
+
+import Dict exposing (Dict)
+import Graph exposing (Group(..))
+import Path exposing (Path)
+import Project.Lock exposing (Locked)
+import Project.Manifest exposing (Dependency, Manifest, Origin(..), Wanted(..))
+import Project.Version as Version exposing (Version)
+import Project.Way exposing (seenFrom)
+
+
+{-| A directory of this computer, or a state of a repository.
+-}
+type Place
+    = Here Path
+    | There { name : String, address : String, wanted : Wanted }
+    deriving (Eq, Ord)
+
+
+{-| A package that somebody has looked at. One from a repository is `locked`.
+-}
+type alias Found =
+    { directory : Path, manifest : Manifest, locked : Maybe Locked }
+
+
+{-| What is known so far, or why a package cannot be had.
+-}
+type alias Known =
+    Dict Place (Result String Found)
+
+
+{-| The packages are in the order in which they are met, first those of the project itself.
+-}
+type Answer
+    = LookAt Place
+    | Needed (List Found)
+    | Impossible String
+
+
+{-| The versions are those to begin with: none, or those that were found the last time.
+
+With these, all packages are visited, and each asks for versions itself. If those are other ones, it begins again with them. That could go round forever only if packages that need each other ask for less in a later version.
+
+-}
+choose : { a | directory : Path, manifest : Manifest } -> Dict String Version -> Known -> Answer
+choose project begin known =
+    let
+        settle rounds versions =
+            case visit project versions known (asksOf True project project.manifest.testDependencies) start of
+                Err place ->
+                    LookAt place
+
+                Ok visited ->
+                    let
+                        asks =
+                            Dict.map (\_ -> List.reverse) visited.asks
+
+                        wanted =
+                            Dict.toList asks |> List.filterMap (\( name, who ) -> highest who |> Maybe.map (Tuple.pair name)) |> Dict.fromList
+
+                        found =
+                            List.reverse visited.found
+
+                        wrong =
+                            List.reverse visited.wrong ++ List.filterMap (\name -> Dict.get name asks |> Maybe.andThen (disagreement name)) (List.reverse visited.order) ++ circle found
+                    in
+                    -- What is wrong stands only for the versions that are asked for in the end.
+                    if wanted == versions then
+                        List.head wrong |> Maybe.map Impossible |> Maybe.withDefault (Needed found)
+
+                    else if rounds == 0 then
+                        Impossible "Some of these packages need each other, and which version each asks for never settles. Ask for a later version of one of them in this project"
+
+                    else
+                        settle (rounds - 1) wanted
+    in
+    settle 100 begin
+
+
+
+-- VISITING
+
+
+{-| Somebody asks for a package. `from` is their directory, and `isOurs` says that it is the project itself.
+-}
+type alias Ask =
+    { by : String, from : Path, isOurs : Bool, isFetched : Bool, dependency : Dependency }
+
+
+{-| Each package once, the last one first, and all who asked for it. `order` has those too that cannot be had.
+-}
+type alias Visited =
+    { found : List Found, order : List String, asks : Dict String (List Ask), wrong : List String }
+
+
+start : Visited
+start =
+    { found = [], order = [], asks = Dict.empty, wrong = [] }
+
+
+asksOf : Bool -> { a | directory : Path, manifest : Manifest } -> List Dependency -> List Ask
+asksOf isOurs { directory, manifest } more =
+    List.map (\dependency -> { by = manifest.name, from = directory, isOurs = isOurs, isFetched = False, dependency = dependency }) (manifest.dependencies ++ more)
+
+
+{-| Goes on until nobody asks any more, or to a place that nobody has looked at. The first who asks for a package decides where it comes from. If the project itself does, it is the first.
+-}
+visit : { a | directory : Path, manifest : Manifest } -> Dict String Version -> Known -> List Ask -> Visited -> Result Place Visited
+visit project versions known waiting visited =
+    case waiting of
+        [] ->
+            Ok visited
+
+        ask :: others ->
+            let
+                name =
+                    ask.dependency.name
+
+                noted =
+                    { visited | asks = Dict.update name (Maybe.withDefault [] >> (::) ask >> Just) visited.asks }
+
+                met =
+                    { noted | order = name :: noted.order }
+
+                without message =
+                    visit project versions known others { met | wrong = message :: met.wrong }
+            in
+            if Dict.member name visited.asks then
+                visit project versions known others noted
+
+            else if name == project.manifest.name then
+                without (ask.by ++ " depends on " ++ name ++ ", which is this project")
+
+            else
+                case placeOf versions ask of
+                    Err message ->
+                        without message
+
+                    Ok place ->
+                        case Dict.get place known of
+                            Nothing ->
+                                Err place
+
+                            Just (Err message) ->
+                                without message
+
+                            Just (Ok found) ->
+                                case unfit name found of
+                                    Just message ->
+                                        without message
+
+                                    Nothing ->
+                                        let
+                                            isFetched =
+                                                found.locked /= Nothing
+
+                                            asks =
+                                                asksOf False found [] |> List.map (\one -> { one | isFetched = isFetched })
+                                        in
+                                        visit project versions known (others ++ asks) { met | found = found :: met.found }
+
+
+placeOf : Dict String Version -> Ask -> Result String Place
+placeOf versions { by, from, isFetched, dependency } =
+    let
+        { name, origin } =
+            dependency
+    in
+    case origin of
+        Directory path ->
+            if isFetched then
+                Err (by ++ " is from a repository and depends on " ++ name ++ " in a directory, which nobody else has")
+
+            else
+                Ok (Here (seenFrom from path))
+
+        Repository address (AtLeast version) ->
+            Ok (There { name = name, address = address, wanted = AtLeast (Dict.get name versions |> Maybe.map (max version) |> Maybe.withDefault version) })
+
+        Repository address wanted ->
+            Ok (There { name = name, address = address, wanted = wanted })
+
+
+{-| Why this cannot be the package of that name.
+-}
+unfit : String -> Found -> Maybe String
+unfit name { directory, manifest } =
+    if manifest.name /= name then
+        Just (Path.toString directory ++ " is the package " ++ manifest.name ++ ", and it is asked for as " ++ name)
+
+    else if List.isEmpty manifest.exposed then
+        Just (name ++ " in " ++ Path.toString directory ++ " exposes no modules")
+
+    else
+        Nothing
+
+
+
+-- WHETHER ALL AGREE
+
+
+{-| The highest version that is asked for, if versions decide it.
+-}
+highest : List Ask -> Maybe Version
+highest asks =
+    let
+        version { dependency } =
+            case dependency.origin of
+                Repository _ (AtLeast wanted) ->
+                    Just wanted
+
+                _ ->
+                    Nothing
+    in
+    if List.any isFixed asks then
+        Nothing
+
+    else
+        List.filterMap version asks |> List.maximum
+
+
+{-| The project says exactly what it takes.
+-}
+isFixed : Ask -> Bool
+isFixed { isOurs, dependency } =
+    case dependency.origin of
+        Repository _ (AtLeast _) ->
+            False
+
+        _ ->
+            isOurs
+
+
+{-| Why one package cannot be what all of these want: the first of them, and one who wants something else.
+-}
+disagreement : String -> List Ask -> Maybe String
+disagreement name asks =
+    let
+        origin { from, dependency } =
+            case dependency.origin of
+                Directory path ->
+                    Directory (Path.toString (seenFrom from path))
+
+                repository ->
+                    repository
+
+        line ask =
+            "    "
+                ++ ask.by
+                ++ " wants "
+                ++
+                    (case origin ask of
+                        Directory path ->
+                            path
+
+                        Repository address (AtLeast version) ->
+                            Version.versionToString version ++ " from " ++ address
+
+                        Repository address (Commit commit) ->
+                            String.left 12 commit ++ " from " ++ address
+                    )
+
+        go first others =
+            case others of
+                [] ->
+                    Nothing
+
+                other :: rest ->
+                    case difference (origin first) (origin other) of
+                        Just how ->
+                            Just ("A program has one " ++ name ++ ", and " ++ how ++ ":\n\n" ++ line first ++ "\n" ++ line other ++ "\n\nWhat this project itself takes, with a `path` or a `rev`, is used by all.")
+
+                        Nothing ->
+                            go first rest
+    in
+    case asks of
+        first :: others ->
+            if isFixed first then
+                Nothing
+
+            else
+                go first others
+
+        [] ->
+            Nothing
+
+
+difference : Origin -> Origin -> Maybe String
+difference one other =
+    case ( one, other ) of
+        ( Repository address (AtLeast version), Repository otherAddress (AtLeast otherVersion) ) ->
+            if address /= otherAddress then
+                Just "it is asked for from two places"
+
+            else if Version.isLike version otherVersion then
+                Nothing
+
+            else
+                Just "versions work alike only if the first number that is not 0 is the same"
+
+        ( Repository address _, Repository otherAddress _ ) ->
+            if one == other then
+                Nothing
+
+            else if address == otherAddress then
+                Just "these are different states of it"
+
+            else
+                Just "it is asked for from two places"
+
+        _ ->
+            if one == other then
+                Nothing
+
+            else
+                Just "it is asked for from two places"
+
+
+{-| That packages need each other, if they do.
+-}
+circle : List Found -> List String
+circle found =
+    let
+        said group =
+            case group of
+                Cycle members ->
+                    Just ("These packages need each other: " ++ String.join ", " (List.map (.manifest >> .name) members))
+
+                Single _ ->
+                    Nothing
+    in
+    Graph.groups (.manifest >> .name) (.manifest >> .dependencies >> List.map .name) found |> List.filterMap said

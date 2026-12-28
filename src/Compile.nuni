@@ -69,7 +69,7 @@ import Meaning.Declared exposing (Declared, none, settled, without)
 import Meaning.Derive
 import Meaning.Infer.Given exposing (synonyms)
 import Meaning.Exposed exposing (Exposed)
-import Meaning.Facts exposing (Facts)
+import Meaning.Facts exposing (Facts, Occurrence, Symbol(..))
 import Meaning.Infer
 import Meaning.Infer.Kinds
 import Meaning.Kind exposing (taking)
@@ -184,7 +184,7 @@ Each part goes on where the one before it found a mistake, so that all are told 
 
 -}
 one : Module -> List ( Import, Checked ) -> State Known (Learned Checked)
-one { home, file } imports =
+one { home, file, isFetched } imports =
     State
         (\before ->
             let
@@ -202,7 +202,7 @@ one { home, file } imports =
 
                 wrong =
                     firstOf
-                        [ \_ -> List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems)
+                        [ \_ -> List.sortBy (\problem -> problem.span.from) (debugIn isFetched resolved.occurrences ++ resolved.problems ++ kinds.problems ++ derived.problems ++ problems)
                         , \_ -> Meaning.Cover.check program
                         , \_ -> Meaning.Main.check home program
                         ]
@@ -211,6 +211,30 @@ one { home, file } imports =
             , { declared = if List.isEmpty resolved.problems then declared else settled home { before = before.declared, after = declared }, facts = Dict.insert home { occurrences = resolved.occurrences, missing = resolved.missing, exposed = resolved.exposed, program = program } before.facts }
             )
         )
+
+
+{-| Each use of `Debug` in a package that was fetched. It is for a program while somebody writes it, and prints what nobody asked for.
+-}
+debugIn : Bool -> List Occurrence -> List Problem
+debugIn isFetched occurrences =
+    let
+        wrong { span, symbol } =
+            case symbol of
+                Value { home } ->
+                    if home == { package = Project.core, name = "Debug" } then
+                        Just (problem DebugInPackage span "A package cannot use `Debug`, which is for a program while it is being written")
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+    in
+    if isFetched then
+        List.filterMap wrong occurrences
+
+    else
+        []
 
 
 {-| The first of these that finds something.

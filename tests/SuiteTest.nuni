@@ -33,6 +33,7 @@ with text =
         testing =
             { manifest = { name = Project.testing, since = Nothing, exposed = [ "Test.Case", "Test.Runner" ], dependencies = [], testDependencies = [] }
             , sources = [ source "Test.Case" False "module Test.Case exposing (..)\ntype Test = Test", source "Test.Runner" False "module Test.Runner exposing (..)\nrun tests = \"ran\"" ]
+            , isFetched = False
             }
     in
     { root = { root | sources = root.sources ++ [ source "ATest" True ("module ATest exposing (one, two)\nimport Test.Case exposing (Test(..))\n" ++ text) ] }

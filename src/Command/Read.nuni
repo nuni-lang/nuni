@@ -1,8 +1,8 @@
-module Command.Read exposing (file, standardInput, below, exists, projectAround, plain, fromHere, near)
+module Command.Read exposing (file, standardInput, below, exists, projectAround, fromHere, near)
 
 {-| Reads files and directories, for all commands. What is in them is for others to understand.
 
-@docs file, standardInput, below, exists, projectAround, plain, fromHere, near
+@docs file, standardInput, below, exists, projectAround, fromHere, near
 
 -}
 
@@ -11,6 +11,7 @@ import Console
 import Env
 import File exposing (Kind(..))
 import Path exposing (Path)
+import Project.Way exposing (seenFrom)
 import Stream
 import Task exposing (Task)
 
@@ -87,40 +88,11 @@ projectAround directory =
             projectAround (Path.parent directory)
 
 
-{-| A path without a `..` or a `.` where one can do without: `a/b/../c` is `a/c`. So a file has one path, whoever asks for it.
--}
-plain : Path -> Path
-plain path =
-    let
-        add part before =
-            case ( part, before ) of
-                ( "..", first :: others ) ->
-                    if first == ".." || first == "" || first == "." then
-                        part :: before
-
-                    else
-                        others
-
-                ( ".", _ :: _ ) ->
-                    before
-
-                _ ->
-                    part :: before
-    in
-    Path.toString path |> String.split "/" |> List.foldl add [] |> List.reverse |> String.join "/" |> Path.from
-
-
 {-| What somebody means who writes this path, wherever it is looked at from.
 -}
 fromHere : String -> Path
-fromHere path =
-    plain
-        (if String.startsWith "/" path then
-            Path.from path
-
-         else
-            Path.join path Env.workingDirectory
-        )
+fromHere =
+    seenFrom Env.workingDirectory
 
 
 {-| The same path as it is seen from here, if it is below us. That is shorter to read.

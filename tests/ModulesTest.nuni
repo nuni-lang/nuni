@@ -1,6 +1,7 @@
-module ModulesTest exposing (modules, outcomes, projects)
+module ModulesTest exposing (modules, outcomes, projects, fetched)
 
 import Bytes
+import Compile
 import Dict
 import Expect
 import Problem
@@ -8,7 +9,6 @@ import Project exposing (Package)
 import Project.Check exposing (Learned, Outcome(..), beginning, check)
 import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
-import Project.Version as Version
 import State
 import Syntax
 import Small exposing (library, package, uses)
@@ -136,7 +136,7 @@ modules =
                         package "p" [] []
                 in
                 inOrder
-                    { root = { manifest = manifest, sources = [ one "M" "module N exposing (..)\nx = 1", one "N" "x = 1" ] }
+                    { root = { manifest = manifest, sources = [ one "M" "module N exposing (..)\nx = 1", one "N" "x = 1" ], isFetched = False }
                     , packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library)
                     }
                     |> List.concatMap (.problems >> List.map (.kind >> Problem.code))
@@ -225,7 +225,7 @@ outcomes =
                         package "p" [ { name = "b/b", origin = Directory "", renamed = [] } ] []
 
                     called name last =
-                        { root = { manifest = { manifest | dependencies = [ { name = "b/b", origin = Directory "", renamed = [ ( "A", name ) ] } ] }, sources = [ source "M" "import X\nimport Y", source "Z" last ] }
+                        { root = { manifest = { manifest | dependencies = [ { name = "b/b", origin = Directory "", renamed = [ ( "A", name ) ] } ] }, sources = [ source "M" "import X\nimport Y", source "Z" last ], isFetched = False }
                         , packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (package "b/b" [] [ ( "A", "" ) ] :: library))
                         }
 
@@ -239,6 +239,23 @@ outcomes =
                 in
                 after [ called "X" "x = 1", called "X" "x = 2", called "Y" "x = 2" ] |> Expect.equal (after [ called "Y" "x = 2" ])
         ]
+
+
+fetched : Test
+fetched =
+    let
+        codes isFetched =
+            let
+                p =
+                    Small.project [ ( "M", "module M exposing (x)\nx = Debug.toString 1" ) ]
+
+                { root } =
+                    p
+            in
+            Compile.mistakes (Compile.check { p | root = { root | isFetched = isFetched } }) |> List.concatMap (Tuple.second >> List.map (\{ kind, span } -> ( Problem.code kind, span.from )))
+    in
+    test "a package that was fetched uses no Debug, and in one of our own that is fine" <|
+        \_ -> ( codes True, codes False ) |> Expect.equal ( [ ( 3032, 32 ) ], [] )
 
 
 projects : Test
@@ -259,18 +276,6 @@ projects =
             \_ -> with (package "p" [ uses "a/a" ] []) [ { a | manifest = (package "a/a" [ uses "test/x" ] [ ( "A", "" ) ]).manifest } ] |> Expect.equal []
         , test "what those of the project need, it has to have" <|
             \_ -> with (package "p" [ uses "test/x" ] []) [] |> Expect.equal [ "p: The package test/x is not there" ]
-        , test "whoever needs a later nuni does not work with this one" <|
-            \_ ->
-                let
-                    needing text =
-                        { a | manifest = { manifest | since = Version.releaseFromString text } }
-
-                    { manifest } =
-                        a
-                in
-                with (needing "0.1.0-alpha.1") [ needing "99.0.0" ] |> Expect.equal [ "a/a needs nuni 99.0.0 or later, and this is " ++ Version.releaseToString Version.ours ]
-        , test "a package has the name it is asked for by" <|
-            \_ -> Project.mistakes { root = package "p" [ uses "b/b" ] [], packages = Dict.fromList [ ( "b/b", a ) ] } |> Expect.equal [ "The package b/b says that it is called a/a" ]
         , test "it has what it exposes, and what gets another name" <|
             \_ ->
                 let
@@ -280,7 +285,7 @@ projects =
                     use =
                         uses "a/a"
                 in
-                with (package "p" [ { use | renamed = [ ( "B", "C" ) ] } ] []) [ { manifest = { manifest | exposed = [ "A", "No" ] }, sources = a.sources } ]
+                with (package "p" [ { use | renamed = [ ( "B", "C" ) ] } ] []) [ { manifest = { manifest | exposed = [ "A", "No" ] }, sources = a.sources, isFetched = False } ]
                     |> Expect.equal [ "p: a/a has no B, which is to be called C", "a/a: It exposes No, and there is no such module in src" ]
         , test "none of its modules takes the place of one that everybody imports" <|
             \_ ->

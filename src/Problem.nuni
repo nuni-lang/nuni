@@ -117,6 +117,7 @@ type Kind
     | InstanceAbove
     | BadDeriving
     | GrowingType
+    | DebugInPackage
     | BadMain
     | EndlessMain
     | NotYet
@@ -344,6 +345,9 @@ describe kind =
 
         BadDeriving ->
             ( 4012, "BAD DERIVING" )
+
+        DebugInPackage ->
+            ( 3032, "DEBUG IN A PACKAGE" )
 
         GrowingType ->
             ( 8005, "GROWING TYPE" )

@@ -42,7 +42,11 @@ exposed = ["Shop", "Shop.Größe"]
             \_ -> Manifest.decode "[project]\nname = \"a\"" |> Result.map .exposed |> Expect.equal (Ok [])
         , describe "what is wrong"
             (List.map refused
-                [ ( "", "`name` is missing in `[project]`" )
+                [ ( "[project]\nname = \"a\"\nnuni = \"99.0.0\"\nnew-key = 1", "a needs nuni 99.0.0 or later, and this is 0." )
+
+                -- Such a name could lead anywhere.
+                , ( "[project]\nname = \"../a\"\nnuni = \"99.0.0\"", "name: `../a` is no name" )
+                , ( "", "`name` is missing in `[project]`" )
                 , ( "[project]\nname = 1", "name: this has to be a text in quotes" )
                 , ( "[project]\nname = \"A\"", "name: `A` is no name: " )
                 , ( "[project]\nname = \"a/b/c\"", "name: `a/b/c` is no name: " )

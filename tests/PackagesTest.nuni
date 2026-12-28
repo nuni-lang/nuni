@@ -1,0 +1,334 @@
+module PackagesTest exposing (tags, packages)
+
+{-| The commands `add`, `remove`, `update` and `tree` with real files. The repositories are directories, so nothing here uses a network.
+-}
+
+import Command.Git exposing (versionsIn)
+import Command.Packages exposing (add, remove, tree, update)
+import Command.Places exposing (Places, places)
+import Command.Project
+import Bytes
+import Dict
+import Expect exposing (Expectation)
+import File
+import Files exposing (names, read, within, write)
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Project.Version exposing (versionToString)
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+tags : Test
+tags =
+    let
+        versions lines =
+            versionsIn (String.concat (List.map (\( commit, name ) -> commit ++ "\trefs/tags/" ++ name ++ "\n") lines)) |> Result.map (List.map (Tuple.mapFirst versionToString))
+    in
+    describe "the tags of a repository"
+        [ test "those that are versions, the latest first" <|
+            \_ -> versions [ ( "a", "0.9.0" ), ( "b", "v0.10.0" ), ( "c", "beta" ), ( "d", "vv1.0.0" ) ] |> Expect.equal (Ok [ ( "0.10.0", "b" ), ( "0.9.0", "a" ) ])
+        , test "the commit is behind a tag with a text" <|
+            \_ -> List.map versions [ [ ( "tag", "1.0.0" ), ( "commit", "1.0.0^{}" ) ], [ ( "commit", "1.0.0^{}" ), ( "tag", "1.0.0" ) ] ] |> Expect.equal [ Ok [ ( "1.0.0", "commit" ) ], Ok [ ( "1.0.0", "commit" ) ] ]
+        , test "two ways to write one version are the same commit" <|
+            \_ ->
+                ( versions [ ( "a", "1.0.0" ), ( "a", "v1.0.0" ) ], versions [ ( "a", "1.0.0" ), ( "b", "v1.0.0" ) ] )
+                    |> Expect.equal ( Ok [ ( "1.0.0", "a" ) ], Err " has two tags for 1.0.0, with a `v` and without" )
+        ]
+
+
+{-| A directory with the program `app`, and packages beside it.
+-}
+type alias Room =
+    { at : String -> Path, places : Places }
+
+
+packages : Test
+packages =
+    describe "packages"
+        (List.map (\( name, story ) -> Test.task name (inRoom story))
+            [ ( "from the first version to the last", versionsStory )
+            , ( "a version for a later nuni", laterStory )
+            , ( "what goes wrong leaves things as they were", damageStory )
+            , ( "what cannot be added changes nothing", refusedStory )
+            , ( "directories, and packages for tests", directoriesStory )
+            ]
+        )
+
+
+inRoom : (Room -> Task String (List Expectation)) -> Task String Expectation
+inRoom story =
+    within "packages" <|
+        \root ->
+            do
+                known <- places
+                let
+                    at path =
+                        Path.join path root
+                write (at "app/nuni.toml") "# The app.\n[project]\nname = \"app\"\n"
+                write (at "app/src/Main.nuni") "module Main exposing (main)\n\nmain = \"\"\n"
+                expectations <- story { at = at, places = { known | fetched = at "kept" } }
+                Task.succeed (Expect.all (List.map (\one () -> one) expectations) ())
+
+
+{-| A new version of `me/hello`, or only a commit if the version is empty. Its address is given back.
+-}
+hello : Room -> String -> String -> Task String String
+hello { at } version more =
+    let
+        git arguments =
+            do
+                { exit, stderr } <-
+                    Process.run "git" ([ "-C", Path.toString (at "hello"), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false" ] ++ arguments) |> Task.mapError Process.errorToString
+                if exit == Exited 0 then
+                    Task.succeed ()
+
+                else
+                    Task.fail stderr
+    in
+    do
+        write (at "hello/nuni.toml") ("[project]\nname = \"me/hello\"\nexposed = [\"Hello\"]\n" ++ more)
+        write (at "hello/src/Hello.nuni") ("module Hello exposing (text)\n\ntext = \"" ++ version ++ "\"\n")
+        git [ "init", "-q" ]
+        git [ "add", "-A" ]
+        git [ "commit", "-qm", "a version" ]
+        if version == "" then
+            Task.succeed ()
+
+        else
+            git [ "tag", version ]
+        Task.succeed ("file://" ++ Path.toString (at "hello"))
+
+
+type alias Command =
+    Places -> Path -> List String -> Task String String
+
+
+does : Room -> Command -> List String -> Task String String
+does room command arguments =
+    command room.places (room.at "app") arguments
+
+
+{-| Why it does not work.
+-}
+fails : Room -> Command -> List String -> Task String String
+fails room command arguments =
+    do
+        result <- does room command arguments |> Task.attempt
+        case result of
+            Err message ->
+                Task.succeed message
+
+            Ok text ->
+                Task.fail ("This should not work: " ++ text)
+
+
+{-| The module `Hello` that the program has now.
+-}
+used : Room -> Task String String
+used { at, places } =
+    do
+        project <- Command.Project.read places (at "app")
+        Dict.get "me/hello" project.packages |> Maybe.map (.sources >> List.map (.content >> Bytes.toStringLossy) >> String.concat) |> Result.fromMaybe "It has no me/hello" |> Task.fromResult
+
+
+has : String -> String -> Expectation
+has part text =
+    if String.contains part text then
+        Expect.pass
+
+    else
+        Expect.fail ("`" ++ part ++ "` is not in: " ++ text)
+
+
+versionsStory : Room -> Task String (List Expectation)
+versionsStory ({ at } as room) =
+    do
+        address <- hello room "1.0.0" ""
+        added <- does room add [ address ]
+        one <- used room
+        _ <- hello room "1.1.0" ""
+        _ <- hello room "2.0.0" ""
+        still <- used room
+        updated <- does room update []
+        two <- used room
+        again <- does room update [ "me/hello" ]
+        other <- fails room update [ "hello" ]
+        shown <- does room tree []
+        _ <- does room add [ address ]
+        three <- used room
+        _ <- does room add [ address, "v1.0.0" ]
+        back <- used room
+        missing <- fails room add [ address, "7.0.0" ]
+        manifest <- read (at "app/nuni.toml")
+
+        -- Changed by hand, it needs its lock.
+        write (at "app/nuni.toml") (String.replace "1.0.0" "1.1.0" manifest)
+        unlocked <- used room |> Task.attempt
+        locked <- does room update [ "--lock" ]
+        byHand <- used room
+        removed <- does room remove [ "me/hello" ]
+        without <- read (at "app/nuni.toml")
+        left <- names (at "app")
+        gone <- fails room remove [ "me/hello" ]
+        Task.succeed
+            [ added |> Expect.equal "Added me/hello 1.0.0. Its modules: Hello.\n"
+            , has "\"1.0.0\"" one
+            , still |> Expect.equal one
+            , updated |> Expect.equal ("me/hello 1.0.0 -> 1.1.0\nme/hello 2.0.0 is there too: `nuni add " ++ address ++ "` takes it. It may not work as 1.0.0 does.\n")
+            , has "\"1.1.0\"" two
+            , has "Everything is up to date.\n" again
+            , other |> Expect.equal "hello is no dependency of this project. Did you mean `me/hello`?"
+            , shown |> Expect.equal "app\n  me/hello 1.1.0\n"
+            , has "\"2.0.0\"" three
+            , back |> Expect.equal one
+            , has "has no version 7.0.0" missing
+            , has "# The app.\n[project]\n" manifest
+            , has "nuni update --lock" (Debug.toString unlocked)
+            , locked |> Expect.equal ""
+            , byHand |> Expect.equal two
+            , removed |> Expect.equal "Removed me/hello.\n"
+            , without |> Expect.equal "# The app.\n[project]\nname = \"app\"\n\n[dependencies]\n"
+            , left |> Expect.equal [ "nuni.toml", "src" ]
+            , has "me/hello is no dependency" gone
+            ]
+
+
+laterStory : Room -> Task String (List Expectation)
+laterStory room =
+    let
+        there =
+            "me/hello 0.1.2 is there too, and needs nuni 99.0.0 or later.\n"
+    in
+    do
+        address <- hello room "0.1.0" ""
+        _ <- hello room "0.1.1" ""
+        write (room.at "x") ""
+        _ <- later room "0.1.2"
+        added <- does room add [ address ]
+        asked <- fails room add [ address, "0.1.2" ]
+        _ <- does room add [ address, "0.1.0" ]
+        updated <- does room update []
+        again <- does room update []
+        manifest <- read (room.at "app/nuni.toml")
+        write (room.at "app/nuni.toml") (String.replace "0.1.1" "0.1.2" manifest)
+        byHand <- fails room update [ "--lock" ]
+        Task.succeed
+            [ added |> Expect.equal ("Added me/hello 0.1.1. Its modules: Hello.\n" ++ there)
+            , has "me/hello needs nuni 99.0.0 or later, and this is 0." asked
+            , updated |> Expect.equal ("me/hello 0.1.0 -> 0.1.1\n" ++ there)
+            , again |> Expect.equal ("Everything is up to date.\n" ++ there)
+            , byHand |> Expect.equal asked
+            ]
+
+
+{-| A version for a nuni that knows more keys than ours. They are not what is wrong with it.
+-}
+later : Room -> String -> Task String String
+later room version =
+    hello room version "nuni = \"99.0.0\"\nnew-key = 1\n"
+
+
+damageStory : Room -> Task String (List Expectation)
+damageStory ({ at } as room) =
+    do
+        address <- hello room "1.0.0" ""
+        _ <- does room add [ address ]
+        whole <- used room
+
+        -- Files that were changed or are gone are fetched again.
+        kept <- names (at "kept/me/hello")
+        let
+            source =
+                at ("kept/me/hello/" ++ (List.head kept |> Maybe.withDefault "") ++ "/src/Hello.nuni")
+        write source "module Hello exposing (text)\n\ntext = \"changed\"\n"
+        changed <- used room
+        File.remove source |> Task.mapError File.errorToString
+        gone <- used room
+        left <- names (at "kept")
+
+        -- What is locked has to be what is there.
+        lock <- read (at "app/nuni.lock")
+        write (at "app/nuni.lock") (String.replace "sha256 = \"" "sha256 = \"0" lock)
+        other <- used room |> Task.attempt
+
+        -- A lock that cannot be read is not taken for an empty one.
+        write (at "app/nuni.lock") (lock ++ "<<<<<<< HEAD\n")
+        broken <- fails room add [ address ]
+        write (at "app/nuni.lock") (lock ++ "\"me/more\"" ++ String.dropLeft (String.length "\"me/hello\"") (String.lines lock |> List.find (String.startsWith "\"me/hello\"") |> Maybe.withDefault ""))
+        more <- used room |> Task.attempt
+        write (at "app/nuni.lock") lock
+
+        -- Another package asks for more than the project.
+        _ <- hello room "1.1.0" ""
+        write (at "other/nuni.toml") ("[project]\nname = \"me/other\"\nexposed = [\"Other\"]\n[dependencies]\n\"me/hello\" = { git = \"" ++ address ++ "\", version = \"1.1.0\" }\n")
+        write (at "other/src/Other.nuni") "module Other exposing (x)\n\nx = 1\n"
+        _ <- does room add [ Path.toString (at "other") ]
+        higher <- does room add [ address, "1.0.0" ]
+        shown <- does room tree []
+        stays <- does room remove [ "me/hello" ]
+        Task.succeed
+            [ changed |> Expect.equal whole
+            , gone |> Expect.equal whole
+            , left |> Expect.equal [ "me" ]
+            , has "is not what nuni.lock says" (Debug.toString other)
+            , has "Mend it, or delete it" broken
+            , has "nothing needs me/more" (Debug.toString more)
+            , has "Added me/hello 1.0.0, which is 1.1.0 here" higher
+            , shown |> Expect.equal "app\n  me/hello 1.1.0\n  me/other ../other\n    me/hello 1.1.0\n"
+            , stays |> Expect.equal "Removed me/hello, and another package still needs it.\n"
+            ]
+
+
+refusedStory : Room -> Task String (List Expectation)
+refusedStory ({ at } as room) =
+    do
+        before <- read (at "app/nuni.toml")
+        write (at "empty/README") ""
+        write (at "other/nuni.toml") "[project]\nname = \"me/other\"\n"
+        empty <- fails room add [ Path.toString (at "empty") ]
+        nothing <- fails room add [ Path.toString (at "other") ]
+        nowhere <- fails room add [ Path.toString (at "nowhere") ]
+        option <- fails room add [ "--upload-pack=touch x" ]
+        program <- fails room add [ "ext::sh -c true" ]
+        missing <- fails room add [ "file://" ++ Path.toString (at "missing") ]
+        after <- read (at "app/nuni.toml")
+        files <- names (at "app")
+
+        -- Without a version there is a commit.
+        address <- hello room "" ""
+        added <- does room add [ address ]
+        text <- used room
+        Task.succeed
+            [ has "nuni.toml" empty
+            , has "exposes no modules" nothing
+            , has "is no directory" nowhere
+            , has "is no directory, and no address" option
+            , has "is no directory, and no address" program
+            , has "git: " missing
+            , after |> Expect.equal before
+            , files |> Expect.equal [ "nuni.toml", "src" ]
+            , has "Added me/hello at commit " added
+            , has "text = \"\"" text
+            ]
+
+
+directoriesStory : Room -> Task String (List Expectation)
+directoriesStory ({ at } as room) =
+    do
+        _ <- hello room "1.0.0" ""
+        _ <- does room add [ "--dev", Path.toString (at "hello") ]
+        shown <- does room tree []
+        manifest <- read (at "app/nuni.toml")
+        added <- does room add [ Path.toString (at "hello") ]
+        moved <- read (at "app/nuni.toml")
+        version <- fails room add [ Path.toString (at "hello"), "1.0.0" ]
+        files <- names (at "app")
+        Task.succeed
+            [ shown |> Expect.equal "app\n  me/hello ../hello, for tests\n"
+            , has "[dev-dependencies]\n\"me/hello\" = { path = \"../hello\" }\n" manifest
+            , added |> Expect.equal "Added me/hello from ../hello. Its modules: Hello.\n"
+            , has "[dependencies]\n\"me/hello\" = { path = \"../hello\" }\n" moved
+            , version |> Expect.equal "A directory has no versions"
+            , files |> Expect.equal [ "nuni.toml", "src" ]
+            ]

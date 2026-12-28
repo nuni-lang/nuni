@@ -57,6 +57,10 @@ nuni build                                  # makes .nuni/Main with the nuni of 
 .nuni/Main format [--check] [PATH…]         # lays out these files, or those of the project
 .nuni/Main test [--release] [--filter TEXT] [PATH…]    # runs the tests of a project, or those in these files
 .nuni/Main bench [--filter TEXT] [PATH…]    # runs its benchmarks
+.nuni/Main add [--dev] PLACE [VERSION]        # makes the project depend on a package in a directory or a repository
+.nuni/Main remove NAME                      # takes it out again
+.nuni/Main update [NAME | --lock]           # takes later versions, or only writes `nuni.lock` again
+.nuni/Main tree                             # which package needs which
 .nuni/Main doc [NAME]                       # what a module or something in it is for
 .nuni/Main explain MISTAKE                  # what a kind of mistake means: `3002`, or `shadowing`
 .nuni/Main licenses                         # the licences of what is in a program

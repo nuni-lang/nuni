@@ -37,7 +37,7 @@ A module that has the name of one that every module imports is not even read. Wh
 
 -}
 type alias Module =
-    { home : Home, path : String, isRead : Bool, file : File, imports : List Import, problems : List Problem }
+    { home : Home, path : String, isFetched : Bool, isRead : Bool, file : File, imports : List Import, problems : List Problem }
 
 
 {-| An `import`, and the module it means. The ones that every module has are written nowhere: their places are that of the module's name.
@@ -245,7 +245,7 @@ read project package source home =
             one.isDefault && List.any (\other -> other.name.text == one.written.name.text) written
 
         module_ wrong uses =
-            { home = home, path = source.path, isRead = isRead, file = file, imports = uses, problems = wrong }
+            { home = home, path = source.path, isFetched = package.isFetched, isRead = isRead, file = file, imports = uses, problems = wrong }
     in
     if not isRead then
         ( module_ [] [], [] )

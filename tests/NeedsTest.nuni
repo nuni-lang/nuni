@@ -1,0 +1,246 @@
+module NeedsTest exposing (choosing, editing, locks, ways)
+
+import Dict
+import Expect
+import Path
+import Project.Edit exposing (with, without)
+import Project.Lock as Lock
+import Project.Manifest as Manifest exposing (Origin(..), Wanted(..))
+import Project.Needs exposing (Answer(..), Place(..), choose)
+import Project.Version as Version exposing (Version)
+import Project.Way exposing (between, seenFrom)
+import Test exposing (Test, describe, test)
+
+
+{-| A world: the text of `nuni.toml` in each directory, and of each version of the packages in repositories.
+-}
+type alias World =
+    { directories : List ( String, String ), versions : List ( String, String, String ) }
+
+
+{-| What is chosen for a project in `/app` with these dependencies, where every question is answered from the world. A package is shown as `a/a 1.2.0`, or with its directory.
+-}
+chosen : World -> String -> Result String (List String)
+chosen world dependencies =
+    chosenFrom Dict.empty world dependencies
+
+
+chosenFrom : Dict.Dict String Version -> World -> String -> Result String (List String)
+chosenFrom begin { directories, versions } dependencies =
+    let
+        found locked directory text =
+            Manifest.decode text |> Result.map (\manifest -> { directory = Path.from directory, manifest = manifest, locked = locked })
+
+        lookAt place =
+            case place of
+                Here path ->
+                    List.find (\( directory, _ ) -> Path.from directory == path) directories
+                        |> Result.fromMaybe (Path.toString path ++ " is not there")
+                        |> Result.andThen (\( directory, text ) -> found Nothing directory text)
+
+                There { name, address, wanted } ->
+                    List.find (\( one, version, _ ) -> one == name && shown wanted == version) versions
+                        |> Result.fromMaybe (name ++ " has no " ++ shown wanted)
+                        |> Result.andThen (\( _, version, text ) -> found (Just { address = address, wanted = wanted, commit = "", hash = "" }) ("/kept/" ++ name ++ "/" ++ version) text)
+
+        state { manifest, directory, locked } =
+            manifest.name ++ " " ++ (Maybe.map (.wanted >> shown) locked |> Maybe.withDefault (Path.toString directory))
+
+        go project known =
+            case choose project begin known of
+                LookAt place ->
+                    go project (Dict.insert place (lookAt place) known)
+
+                Needed all ->
+                    Ok (List.map state all)
+
+                Impossible message ->
+                    Err message
+    in
+    found Nothing "/app" ("[project]\nname = \"me/app\"\n[dependencies]\n" ++ dependencies) |> Result.andThen (\project -> go { directory = project.directory, manifest = project.manifest } Dict.empty)
+
+
+shown : Wanted -> String
+shown wanted =
+    case wanted of
+        AtLeast version ->
+            Version.versionToString version
+
+        Commit found ->
+            String.left 4 found
+
+
+{-| The `nuni.toml` of a package.
+-}
+package : String -> List String -> String
+package name dependencies =
+    "[project]\nname = \"" ++ name ++ "\"\nexposed = [\"X\"]\n[dependencies]\n" ++ String.join "\n" dependencies
+
+
+wants : String -> String -> String
+wants name version =
+    "\"" ++ name ++ "\" = { git = \"https://x/" ++ name ++ "\", version = \"" ++ version ++ "\" }"
+
+
+in_ : String -> String -> String
+in_ name path =
+    "\"" ++ name ++ "\" = { path = \"" ++ path ++ "\" }"
+
+
+commit : String
+commit =
+    "0123456789abcdef0123456789abcdef01234567"
+
+
+choosing : Test
+choosing =
+    let
+        world =
+            { directories =
+                [ ( "/here", package "a/a" [ in_ "b/b" "../b" ] )
+                , ( "/b", package "b/b" [] )
+                , ( "/other", package "b/b" [] )
+                , ( "/wrong", package "x/x" [] )
+                , ( "/none", "[project]\nname = \"a/a\"" )
+                , ( "/round", package "r/r" [ in_ "s/s" "/s" ] )
+                , ( "/s", package "s/s" [ in_ "r/r" "round" ] )
+                , ( "/s/round", package "r/r" [ in_ "s/s" ".." ] )
+                , ( "/us", package "a/a" [ wants "b/b" "1.4.0" ] )
+                , ( "/uses", package "u/u" [ in_ "me/app" "../app" ] )
+                , ( "/self", package "a/a" [ in_ "a/a" "." ] )
+                ]
+            , versions =
+                [ ( "a/a", "1.0.0", package "a/a" [ wants "b/b" "1.4.0" ] )
+                , ( "a/a", "1.1.0", package "a/a" [ wants "b/b" "2.0.0" ] )
+                , ( "a/a", "1.2.0", package "a/a" [ in_ "b/b" "../b" ] )
+                , ( "b/b", "1.2.0", package "b/b" [ wants "gone/gone" "1.0.0" ] )
+                , ( "b/b", "1.4.0", package "b/b" [] )
+                , ( "b/b", "1.9.0", package "b/b" [] )
+                , ( "b/b", "2.0.0", package "b/b" [] )
+                , ( "b/b", "0123", package "b/b" [] )
+                , ( "c/c", "1.0.0", package "c/c" [ wants "a/a" "1.1.0", "\"b/b\" = { git = \"https://elsewhere\", version = \"2.0.0\" }" ] )
+                ]
+            }
+
+        gives name dependencies expected =
+            test name <| \_ -> chosen world (String.join "\n" dependencies) |> Expect.equal (Ok expected)
+
+        fails name dependencies message =
+            test name <|
+                \_ ->
+                    case chosen world (String.join "\n" dependencies) of
+                        Err told ->
+                            if String.contains message told then
+                                Expect.pass
+
+                            else
+                                Expect.fail told
+
+                        Ok all ->
+                            Expect.fail (Debug.toString all)
+    in
+    describe "choosing packages"
+        [ gives "nothing needs nothing" [] []
+        , gives "the highest version that is asked for, and what a lower one needs is no matter" [ wants "b/b" "1.2.0", wants "a/a" "1.0.0" ] [ "b/b 1.4.0", "a/a 1.0.0" ]
+        , gives "not the latest there is" [ wants "b/b" "1.4.0" ] [ "b/b 1.4.0" ]
+        , gives "a directory is seen from the package that names it" [ in_ "a/a" "../here" ] [ "a/a /here", "b/b /b" ]
+        , gives "what the project takes from a directory stands for all" [ in_ "b/b" "/other", wants "a/a" "1.0.0" ] [ "b/b /other", "a/a 1.0.0" ]
+        , gives "and what it takes at a commit" [ "\"b/b\" = { git = \"https://x/b/b\", rev = \"" ++ commit ++ "\" }", wants "a/a" "1.0.0" ] [ "b/b 0123", "a/a 1.0.0" ]
+        , test "it begins with the versions of the last time, and leaves those that nobody asks for" <|
+            \_ ->
+                chosenFrom (Dict.fromList (List.filterMap (\( name, version ) -> Version.versionFromString version |> Maybe.map (Tuple.pair name)) [ ( "b/b", "1.9.0" ), ( "z/z", "1.0.0" ) ])) world (wants "a/a" "1.0.0")
+                    |> Expect.equal (Ok [ "a/a 1.0.0", "b/b 1.4.0" ])
+        , fails "versions that are not alike" [ wants "b/b" "1.4.0", wants "a/a" "1.1.0" ] "\n    me/app wants 1.4.0 from https://x/b/b\n    a/a wants 2.0.0 from https://x/b/b\n"
+        , fails "two repositories" [ wants "a/a" "1.1.0", wants "c/c" "1.0.0" ] "asked for from two places"
+        , fails "a directory and a repository" [ in_ "a/a" "/here", in_ "x/y" "/us" ] "/us is the package a/a, and it is asked for as x/y"
+        , fails "another name" [ in_ "a/a" "/wrong" ] "/wrong is the package x/x"
+        , fails "nothing to import" [ in_ "a/a" "/none" ] "exposes no modules"
+        , fails "nobody has the directory of a package that was fetched" [ wants "a/a" "1.2.0" ] "a/a is from a repository and depends on b/b in a directory"
+        , fails "a version that is not there" [ wants "b/b" "3.0.0" ] "b/b has no 3.0.0"
+        , fails "packages that need each other" [ in_ "r/r" "/round" ] "These packages need each other: r/r, s/s"
+        , fails "or itself" [ in_ "a/a" "/self" ] "These packages need each other: a/a"
+        , fails "the project itself" [ in_ "u/u" "/uses" ] "u/u depends on me/app, which is this project"
+        ]
+
+
+editing : Test
+editing =
+    let
+        text =
+            "# mine\n[project]\nname = \"app\" # yes\n\n[dependencies] # these\n\"me/a\" = { path = \"../a#b\" } # why\n\n[dev-dependencies]\n"
+
+        path name directory =
+            { name = name, origin = Directory directory, renamed = [] }
+
+        gives name change expected =
+            test name <| \_ -> change text |> Expect.equal (Ok expected)
+
+        both isForTests dependency before =
+            with isForTests dependency before |> Result.andThen Manifest.decode |> Result.map (\{ dependencies, testDependencies } -> dependencies ++ testDependencies)
+    in
+    describe "changing nuni.toml"
+        [ gives "only the value changes" (with False (path "me/a" "../b")) (String.replace "../a#b" "../b" text)
+        , gives "a new one comes after the others" (with False (path "me/z" "z")) (String.replace "# why\n" "# why\n\"me/z\" = { path = \"z\" }\n" text)
+        , gives "or after the name of an empty table" (with True (path "me/z" "z")) (text ++ "\"me/z\" = { path = \"z\" }\n")
+        , gives "from one table to the other, with what is said about it" (with True (path "me/a" "../a#b")) "# mine\n[project]\nname = \"app\" # yes\n\n[dependencies] # these\n\n[dev-dependencies]\n\"me/a\" = { path = \"../a#b\" } # why\n"
+        , gives "out of it" (without "me/a") (String.replace "\"me/a\" = { path = \"../a#b\" } # why\n" "" text)
+        , test "a table that is not there yet" <|
+            \_ -> with False (path "me/a" "a") "[project]\nname = \"app\"\n" |> Expect.equal (Ok "[project]\nname = \"app\"\n\n[dependencies]\n\"me/a\" = { path = \"a\" }\n")
+        , test "a file without an end of its last line" <|
+            \_ -> with False (path "me/a" "a") "[project]\nname = \"app\"" |> Expect.equal (Ok "[project]\nname = \"app\"\n\n[dependencies]\n\"me/a\" = { path = \"a\" }\n")
+        , test "what cannot be changed so is told, and what to write" <|
+            \_ ->
+                case with False (path "me/a" "b") "[project]\nname = \"app\"\n[dependencies.\"me/a\"]\npath = \"a\"\n" of
+                    Err message ->
+                        if String.contains "\"me/a\" = { path = \"b\" }" message then
+                            Expect.pass
+
+                        else
+                            Expect.fail message
+
+                    Ok changed ->
+                        Expect.fail changed
+        , describe "everything is read as it was written"
+            (List.map
+                (\dependency -> test (Manifest.written dependency) <| \_ -> both True dependency "[project]\nname = \"app\"\n" |> Expect.equal (Ok [ dependency ]))
+                (List.filterMap identity
+                    [ Just { name = "me/a", origin = Directory "a \"b\" \\c", renamed = [ ( "A.B", "C" ), ( "Élan", "E" ), ( "Csv", "X" ) ] }
+                    , Version.versionFromString "1.2.0" |> Maybe.map (\version -> { name = "me/a", origin = Repository "https://x/y" (AtLeast version), renamed = [] })
+                    , Just { name = "me/a", origin = Repository "git@x:y" (Commit commit), renamed = [] }
+                    ]
+                )
+            )
+        ]
+
+
+locks : Test
+locks =
+    describe "nuni.lock"
+        [ test "is read as it was written, in the order of the names" <|
+            \_ ->
+                let
+                    text =
+                        "# `nuni add`, `remove` and `update` write this file.\n\n[packages]\n\"a/a\" = { git = \"https://x\", rev = \"" ++ commit ++ "\", sha256 = \"ab\" }\n\"b/b\" = { git = \"https://y\", version = \"1.2.0\", rev = \"" ++ commit ++ "\", sha256 = \"cd\" }\n"
+                in
+                Lock.decode text |> Result.map Lock.encode |> Expect.equal (Ok text)
+
+        -- It becomes a part of a path and an argument of `git`.
+        , test "a commit is one" <|
+            \_ -> Lock.decode "[packages]\n\"a/a\" = { git = \"https://x\", rev = \"../../x\", sha256 = \"\" }" |> Expect.equal (Err "a/a is at no commit")
+        ]
+
+
+ways : Test
+ways =
+    let
+        gives from to way =
+            test (from ++ " " ++ to) <|
+                \_ -> ( between (Path.from from) (Path.from to), Path.toString (seenFrom (Path.from from) way) ) |> Expect.equal ( way, to )
+    in
+    describe "ways from one directory to another, and back to what is meant"
+        [ gives "/a/b" "/a/c" "../c"
+        , gives "/a/b" "/a/b/c/d" "c/d"
+        , gives "/a/b" "/a/b" "."
+        , gives "/a/b" "/c" "../../c"
+        , test "a whole path is meant as it is" <| \_ -> seenFrom (Path.from "/a") "/b/../c" |> Path.toString |> Expect.equal "/c"
+        ]

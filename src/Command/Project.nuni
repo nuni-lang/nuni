@@ -8,13 +8,12 @@ module Command.Project exposing (read, readWith, library, parts)
 
 import Command.Places exposing (Places)
 import Bytes exposing (Bytes)
-import Command.Read exposing (below, plain)
+import Command.Needs exposing (Rule(..))
+import Command.Read exposing (below)
 import Dict exposing (Dict)
 import File
 import Path exposing (Path)
 import Project exposing (Package, Project, Source)
-import Project.Lock as Lock exposing (Lock)
-import Project.Manifest as Manifest exposing (Dependency, Origin(..))
 import Task exposing (Task)
 
 
@@ -62,10 +61,9 @@ inDirectory places open directory =
     do
         root <- package open directory (List.map (\part -> ( part, part /= "src" )) parts)
         given <- library places
-        lock <- lockIn directory
-        packages <-
-            needed places open lock (List.map (Tuple.pair directory) (root.manifest.dependencies ++ root.manifest.testDependencies)) given
-        Task.succeed { root = root, packages = packages }
+        found <- Command.Needs.packages places AsLocked { directory = directory, manifest = root.manifest }
+        used <- Task.sequence (List.map (\one -> package open one.directory [ ( "src", False ) ] |> Task.map (\it -> { it | isFetched = one.locked /= Nothing })) found)
+        Task.succeed { root = root, packages = List.foldl (\one -> Dict.insert one.manifest.name one) given used }
 
 
 {-| The packages that every project has.
@@ -78,65 +76,11 @@ library places =
         Task.succeed (Dict.fromList [ ( Project.core, core ), ( Project.testing, testing ) ])
 
 
-{-| Adds these packages and what they need themselves. Each comes with the directory of the one that asks for it. What the project asks for itself is first, and stands for that package everywhere.
--}
-needed : Places -> Dict String Bytes -> Lock -> List ( Path, Dependency ) -> Dict String Package -> Task String (Dict String Package)
-needed places open lock asked known =
-    case asked of
-        [] ->
-            Task.succeed known
-
-        ( from, { name, origin } ) :: others ->
-            if Dict.member name known then
-                needed places open lock others known
-
-            else
-                do
-                    directory <- placeOf places lock from name origin
-                    found <- package open directory [ ( "src", False ) ]
-                    needed places open lock (others ++ List.map (Tuple.pair directory) found.manifest.dependencies) (Dict.insert name found known)
-
-
-placeOf : Places -> Lock -> Path -> String -> Origin -> Task String Path
-placeOf places lock from name origin =
-    case ( origin, Dict.get name lock ) of
-        ( Directory path, _ ) ->
-            Task.succeed (plain (Path.join path from))
-
-        ( Repository _ _, Just commit ) ->
-            Task.succeed (Path.join (name ++ "/" ++ commit) places.fetched)
-
-        ( Repository _ _, Nothing ) ->
-            Task.fail ("nuni.lock does not have " ++ name ++ ". `nuni update --lock` writes it again")
-
-
-lockIn : Path -> Task String Lock
-lockIn directory =
-    let
-        path =
-            Path.join "nuni.lock" directory
-    in
-    do
-        text <- File.read path |> Task.attempt
-        case text of
-            Err (File.NotFound _) ->
-                Task.succeed Dict.empty
-
-            Err error ->
-                Task.fail (File.errorToString error)
-
-            Ok found ->
-                Lock.decode found |> Result.mapError (\message -> Path.toString path ++ ": " ++ message) |> Task.fromResult
-
-
 {-| A package, with the modules in these directories of it. `True` is for those that hold tests.
 -}
 package : Dict String Bytes -> Path -> List ( String, Bool ) -> Task String Package
 package open directory directories =
     let
-        path =
-            Path.join "nuni.toml" directory
-
         filesIn ( name, isForTests ) =
             do
                 isThere <- File.info (Path.join name directory) |> Task.attempt
@@ -153,10 +97,9 @@ package open directory directories =
             Dict.keys open |> List.filter (String.startsWith (Path.toString part ++ "/")) |> List.sort |> List.map Path.from
     in
     do
-        text <- File.read path |> Task.mapError File.errorToString
-        manifest <- Manifest.decode text |> Result.mapError (\message -> Path.toString path ++ ": " ++ message) |> Task.fromResult
+        manifest <- Command.Needs.manifestIn directory
         sources <- Task.sequence (List.map filesIn directories)
-        Task.succeed { manifest = manifest, sources = List.concat sources }
+        Task.succeed { manifest = manifest, sources = List.concat sources, isFetched = False }
 
 
 {-| Reads a file, if its path says the name of a module.

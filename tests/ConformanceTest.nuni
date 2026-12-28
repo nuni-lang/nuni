@@ -251,7 +251,7 @@ projectOf library path =
             Command.Read.file file |> Task.map (\content -> { name = name, path = Path.toString file, isForTests = False, needsHeader = True, content = content })
 
         of_ sources =
-            { root = { manifest = { name = "p", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = sources }, packages = library }
+            { root = { manifest = { name = "p", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = sources, isFetched = False }, packages = library }
 
         nameOf file =
             Path.toString file |> String.dropLeft (String.length (Path.toString (Path.join "src" path)) + 1) |> Project.moduleName |> Maybe.withDefault "Main"

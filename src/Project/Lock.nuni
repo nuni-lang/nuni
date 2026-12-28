@@ -1,4 +1,4 @@
-module Project.Lock exposing (Lock, decode)
+module Project.Lock exposing (Lock, Locked, decode, encode)
 
 {-| Which state of each package a project uses, in its file `nuni.lock`:
 
@@ -7,26 +7,81 @@ module Project.Lock exposing (Lock, decode)
 
 A tag of a repository can be moved, and a commit cannot. So a program that worked is built from the same files a year later.
 
-@docs Lock, decode
+@docs Lock, Locked, decode, encode
 
 -}
 
 import Dict exposing (Dict)
+import Project.Manifest exposing (Wanted(..), isCommit)
+import Project.Version as Version
 import Toml
 
 
-{-| The commit of each package that is in a repository.
+{-| The packages that are in repositories, by their names.
 -}
 type alias Lock =
-    Dict String String
+    Dict String Locked
+
+
+{-| What was asked for, the commit that it was then, and the hash of its files.
+-}
+type alias Locked =
+    { address : String, wanted : Wanted, commit : String, hash : String }
+
+
+{-| As it is written in the file. Without a `version` it was the commit that was asked for.
+-}
+type alias Written =
+    { git : String, version : Maybe String, rev : String, sha256 : String }
 
 
 {-| -}
 decode : String -> Result String Lock
 decode text =
     let
-        read : Result Toml.Error { packages : Dict String { rev : String } }
+        read : Result Toml.Error { packages : Dict String Written }
         read =
             Toml.decode text
+
+        locked ( name, { git, version, rev, sha256 } ) =
+            let
+                wanted =
+                    case version of
+                        Just found ->
+                            Version.versionFromString found |> Maybe.map AtLeast
+
+                        Nothing ->
+                            Just (Commit rev)
+            in
+            if isCommit rev then
+                wanted |> Maybe.map (\state -> ( name, { address = git, wanted = state, commit = rev, hash = sha256 } )) |> Result.fromMaybe (name ++ " has no version such as 1.2.0")
+
+            else
+                Err (name ++ " is at no commit")
     in
-    read |> Result.map (.packages >> Dict.map (\_ { rev } -> rev)) |> Result.mapError Toml.errorToString
+    do
+        { packages } <- Result.mapError Toml.errorToString read
+        List.map locked (Dict.toList packages) |> Result.sequence |> Result.map Dict.fromList
+
+
+{-| The text of the file, in the order of the names, so that it differs only where something changed.
+-}
+encode : Lock -> String
+encode lock =
+    let
+        line ( name, { address, wanted, commit, hash } ) =
+            let
+                version =
+                    case wanted of
+                        AtLeast found ->
+                            [ ( "version", Version.versionToString found ) ]
+
+                        Commit _ ->
+                            []
+
+                field ( key, value ) =
+                    key ++ " = " ++ Project.Manifest.quoted value
+            in
+            Project.Manifest.quoted name ++ " = { " ++ String.join ", " (List.map field (( "git", address ) :: version ++ [ ( "rev", commit ), ( "sha256", hash ) ])) ++ " }\n"
+    in
+    "# `nuni add`, `remove` and `update` write this file.\n\n[packages]\n" ++ String.concat (List.map line (List.sortBy Tuple.first (Dict.toList lock)))

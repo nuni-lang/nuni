@@ -24,7 +24,6 @@ This is what goes into the compiler. Whoever makes one has read the files, and n
 import Bytes exposing (Bytes)
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
-import Project.Version as Version
 import Project.Manifest exposing (Dependency, Manifest, isModuleName)
 import Syntax
 import Syntax.Parse
@@ -36,9 +35,10 @@ type alias Project =
     { root : Package, packages : Dict String Package }
 
 
-{-| -}
+{-| One that `isFetched` came from a repository, so it is somebody else's and finished.
+-}
 type alias Package =
-    { manifest : Manifest, sources : List Source }
+    { manifest : Manifest, sources : List Source, isFetched : Bool }
 
 
 {-| A file with a module in it. `name` is what its path says: `src/A/B.nuni` is `A.B`. The path is only there to be shown to somebody.
@@ -68,7 +68,7 @@ alone library path content =
 -}
 empty : Dict String Package -> Project
 empty library =
-    { root = { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = [] }, packages = library }
+    { root = { manifest = { name = "program", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = [], isFetched = False }, packages = library }
 
 
 {-| What a program begins with: `main` in the module `Main` of a project, or in the file that is one by itself. A package has none.
@@ -165,37 +165,15 @@ isDefault name =
 -- WHETHER IT FITS TOGETHER
 
 
-{-| What is wrong before any module is looked at: a package has another name than it is asked for by, or two modules of one name, or not all that it says it has or that somebody gives another name.
+{-| What is wrong before any module is looked at: a package has two modules of one name, or not all that it says it has or that somebody gives another name.
 
 That two packages have a module of the same name is no mistake, as long as nobody imports it: a package can grow.
 
 -}
 mistakes : Project -> List String
 mistakes { root, packages } =
-    let
-        named ( name, { manifest } ) =
-            if manifest.name == name then
-                []
-
-            else
-                [ "The package " ++ name ++ " says that it is called " ++ manifest.name ]
-
-        tooNew { manifest } =
-            case manifest.since of
-                Just since ->
-                    if since > Version.ours then
-                        [ manifest.name ++ " needs nuni " ++ Version.releaseToString since ++ " or later, and this is " ++ Version.releaseToString Version.ours ]
-
-                    else
-                        []
-
-                Nothing ->
-                    []
-    in
     List.concat
-        [ List.concatMap tooNew (root :: Dict.values packages)
-        , List.concatMap named (Dict.toList packages)
-        , packageMistakes packages (root.manifest.dependencies ++ root.manifest.testDependencies) root
+        [ packageMistakes packages (root.manifest.dependencies ++ root.manifest.testDependencies) root
 
         -- What the tests of a package need, nobody else has to have.
         , List.concatMap (\one -> packageMistakes packages one.manifest.dependencies one) (Dict.values packages)

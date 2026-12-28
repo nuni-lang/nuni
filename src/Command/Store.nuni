@@ -1,0 +1,208 @@
+module Command.Store exposing (Fetched, get, look)
+
+{-| Keeps the packages that were fetched, each commit in a directory of its own, `owner/name/COMMIT`, for all projects of this computer.
+
+Beside it is the hash of its files as they were fetched. A package whose files are other ones now is fetched again, as somebody may have changed them to try something.
+
+@docs Fetched, get, look
+
+-}
+
+import Bytes exposing (Bytes)
+import Command.Git
+import Command.Own
+import Command.Places exposing (Places)
+import Command.Read exposing (below)
+import Console
+import Crypto
+import File
+import Path exposing (Path)
+import Project.Manifest as Manifest
+import Project.Version exposing (Version)
+import Task exposing (Task)
+
+
+{-| A package on this computer.
+-}
+type alias Fetched =
+    { directory : Path, hash : String }
+
+
+{-| A state of a repository.
+-}
+type alias State =
+    { address : String, commit : String, version : Maybe Version }
+
+
+{-| The package of this name in this state. If a hash is given, the files have to be those.
+-}
+get : Places -> String -> Maybe String -> State -> Task String Fetched
+get places name expected state =
+    let
+        directory =
+            directoryOf places name state
+    in
+    do
+        kept <- keptIn directory
+        hash <-
+            case kept of
+                Just found ->
+                    Task.succeed found
+
+                Nothing ->
+                    do
+                        Console.printError ("nuni: fetching " ++ name ++ " from " ++ state.address)
+                        fetch places (Just name) state |> Task.map .hash
+        if Maybe.withDefault hash expected == hash then
+            Task.succeed { directory = directory, hash = hash }
+
+        else
+            Task.fail (name ++ " from " ++ state.address ++ " is not what nuni.lock says: its content was changed under the same commit")
+
+
+{-| The package in this state of a repository, whatever its name is.
+-}
+look : Places -> State -> Task String Fetched
+look places state =
+    do
+        Console.printError ("nuni: fetching " ++ state.address)
+        fetch places Nothing state
+
+
+directoryOf : Places -> String -> State -> Path
+directoryOf { fetched } name { commit } =
+    Path.join (name ++ "/" ++ commit) fetched
+
+
+{-| Its files are there in full before the directory gets its name, and so nobody finds half of them.
+-}
+fetch : Places -> Maybe String -> State -> Task String Fetched
+fetch places asked state =
+    Command.Own.within places.fetched <|
+        \own ->
+            let
+                new =
+                    Path.join "new" own
+
+                -- Where it is for now says nothing.
+                bad message =
+                    Maybe.withDefault state.address asked ++ " is no package of nuni: " ++ String.replace (Path.toString new) state.address message
+            in
+            do
+                File.makeDirectory new |> Task.mapError File.errorToString
+                Command.Git.files state new
+                text <- File.read (Path.join "nuni.toml" new) |> Task.mapError (File.errorToString >> bad)
+                name <- nameIn text |> Result.mapError bad |> Task.fromResult
+                hash <- hashOf new |> Task.mapError bad
+                let
+                    directory =
+                        directoryOf places (Maybe.withDefault name asked) state
+                put { own = own, new = new, directory = directory, hash = hash }
+                Task.succeed { directory = directory, hash = hash }
+
+
+{-| One for a later nuni has a name too, and is kept: whoever reads it says so.
+-}
+nameIn : String -> Result String String
+nameIn text =
+    case Manifest.later text of
+        Just { name } ->
+            Ok name
+
+        Nothing ->
+            Manifest.decode text |> Result.map .name
+
+
+{-| Gives a directory its name. If another program was faster, what that put there is as good. What is there and was changed goes away.
+-}
+put : { own : Path, new : Path, directory : Path, hash : String } -> Task String ()
+put { own, new, directory, hash } =
+    do
+        File.makeDirectory (Path.parent directory) |> Task.mapError File.errorToString
+        before <- keptIn directory
+        _ <-
+            if before == Nothing then
+                File.rename { from = directory, to = Path.join "old" own } |> Task.attempt
+
+            else
+                Task.succeed (Ok ())
+        moved <- File.rename { from = new, to = directory } |> Task.attempt
+        isThere <- Command.Read.exists directory
+        case moved of
+            Err problem ->
+                if isThere then
+                    Task.succeed ()
+
+                else
+                    Task.fail (File.errorToString problem)
+
+            Ok () ->
+                Task.succeed ()
+        File.write (beside directory) hash |> Task.mapError File.errorToString
+        after <- keptIn directory
+        if after == Just hash then
+            Task.succeed ()
+
+        else
+            Task.fail ("The files in " ++ Path.toString directory ++ " were changed and cannot be replaced. Delete that directory")
+
+
+{-| The hash of a package as it was fetched, if it is all there and still like that.
+-}
+keptIn : Path -> Task x (Maybe String)
+keptIn directory =
+    do
+        written <- File.read (beside directory) |> Task.attempt
+        now <- hashOf directory |> Task.attempt
+        Task.succeed
+            (case ( written, now ) of
+                ( Ok before, Ok hash ) ->
+                    if before == hash then
+                        Just hash
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+            )
+
+
+beside : Path -> Path
+beside directory =
+    Path.from (Path.toString directory ++ ".sha256")
+
+
+{-| The hash of what the compiler reads of a package: its `nuni.toml` and its modules, each with its name, and before each the number of bytes. So two different packages are never the same bytes.
+-}
+hashOf : Path -> Task String String
+hashOf directory =
+    let
+        nameOf path =
+            String.dropLeft (String.length (Path.toString directory) + 1) (Path.toString path)
+
+        part bytes =
+            [ lengthOf bytes, bytes ]
+
+        content path =
+            Command.Read.file path |> Task.map (\bytes -> part (Bytes.fromString (nameOf path)) ++ part bytes)
+    in
+    do
+        sources <- below [ "nuni" ] (Path.join "src" directory)
+        all <- Task.sequence (List.map content (Path.join "nuni.toml" directory :: List.sortBy (Path.toString >> String.split "/") sources))
+        Task.succeed (Bytes.toHex (Crypto.hash Crypto.sha256 (Bytes.concat (List.concat all))))
+
+
+{-| In eight bytes, the largest first.
+-}
+lengthOf : Bytes -> Bytes
+lengthOf bytes =
+    let
+        go left number after =
+            if left == 0 then
+                after
+
+            else
+                go (left - 1) (number // 256) (modBy 256 number :: after)
+    in
+    Bytes.fromList (go 8 (Bytes.width bytes) [])

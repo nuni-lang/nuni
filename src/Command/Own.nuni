@@ -1,10 +1,10 @@
-module Command.Own exposing (within, once, hashOf)
+module Command.Own exposing (within, once, remove, hashOf)
 
 {-| A directory that nobody else uses, for as long as something is made in it.
 
 Two of these commands can run at the same time, so none may write where the other reads. What is worth keeping is given its real name with `File.rename` when it is done, and so nobody finds half of it.
 
-@docs within, once, hashOf
+@docs within, once, remove, hashOf
 
 -}
 
@@ -24,19 +24,35 @@ within place use =
     let
         own =
             Path.join ("new-" ++ Bytes.toHex (Random.bytes 8)) place
-
-        remove =
-            do
-                files <- File.list own
-                Task.forEach File.remove files
-                File.remove own
     in
     -- It is not there any more if it was given its name.
-    Task.finally (Task.attempt remove |> Task.map (\_ -> ()))
+    Task.finally (Task.attempt (remove own) |> Task.map (\_ -> ()))
         (do
             File.makeDirectory own |> Task.mapError File.errorToString
             use own
         )
+
+
+{-| Something with all that is in it. Of a link only the link goes, and what it leads to stays.
+-}
+remove : Path -> Task File.Error ()
+remove path =
+    do
+        link <- File.readLink path
+        isDirectory <-
+            if link == Nothing then
+                File.info path |> Task.map (\about -> about.kind == File.Directory)
+
+            else
+                Task.succeed False
+        inside <-
+            if isDirectory then
+                File.list path
+
+            else
+                Task.succeed []
+        Task.forEach remove inside
+        File.remove path
 
 
 {-| Makes a directory with what this puts into it, if it is not there yet. If its name has a hash of all that it is made of, it is never out of date.

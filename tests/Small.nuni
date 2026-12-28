@@ -35,6 +35,7 @@ package name needs files =
                 }
             )
             files
+    , isFetched = False
     }
 
 
