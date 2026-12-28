@@ -1,0 +1,175 @@
+module CObjectTest exposing (constants, entrances, texts, order)
+
+{-| What is there before the program begins: constants as data (`C.Constant`), functions that are values (`C.Closure`) and texts (`C`).
+-}
+
+import Block exposing (Atom(..), Operation(..))
+import C
+import C.Closure
+import C.Constant
+import Compile
+import Dict
+import Expect exposing (Expectation)
+import Layout exposing (Layout(..))
+import Primitive exposing (Primitive(..))
+import Set
+import Small
+import Term exposing (Name)
+import Test exposing (Test, describe, test)
+
+
+nameOf : Int -> String -> Name
+nameOf number name =
+    { number = number, copyOf = { home = { package = "p", name = "Main" }, name = name } }
+
+
+{-| The words after the header of the last of these, which can be made of those before it. Their numbers are 10, 11 and so on, and in C 0, 1 and so on.
+-}
+data : String -> List Operation -> Expectation
+data expected operations =
+    let
+        all =
+            List.indexedMap (\i operation -> { number = 10 + i, layout = Reference, operation = operation }) operations
+    in
+    C.Constant.constants { texts = Dict.fromList [ ( "a", 7 ) ], constants = List.indexedMap (\i one -> ( one.number, i )) all |> Dict.fromList } all
+        |> List.reverse
+        |> List.head
+        |> Expect.equal (Just ("static nu_word nu_k" ++ String.fromInt (List.length operations - 1) ++ "[] = {" ++ expected ++ "};"))
+
+
+constants : Test
+constants =
+    let
+        object tag parts =
+            Make { tag = tag, parts = parts, held = Reference }
+
+        several parts =
+            Make { tag = 0, parts = parts, held = Several parts }
+
+        choice =
+            OneOf [ [], [ Integer, Reference ], [ Floating ] ]
+
+        ofChoice tag parts =
+            Make { tag = tag, parts = parts, held = choice }
+    in
+    describe "a constant"
+        [ test "has its references first, and a `Float` as one" <|
+            \_ -> [ object 2 [ Integer, Floating, Reference ] [ Whole -1, Fraction 2, Text "a" ] ] |> data "NUNI_STATIC_HDR(NUNI_CON, 2, 1), (nuni_w)&nu_s7, INT64_C(-1), {.d = 2.0}"
+        , test "holds another one" <|
+            \_ -> [ object 0 [ Integer ] [ Whole 1 ], object 1 [ Reference ] [ Constant 10 Reference ] ] |> data "NUNI_STATIC_HDR(NUNI_CON, 1, 1), (nuni_w)nu_k0"
+        , test "holds a constructor without parts, which is a number" <|
+            \_ -> [ object 3 [] [], object 1 [ Reference ] [ Constant 10 Reference ] ] |> data "NUNI_STATIC_HDR(NUNI_CON, 1, 1), 7"
+        , test "holds a list, which begins at its start, and one that is empty" <|
+            \_ ->
+                [ Primitive (MakeList Integer) [ Whole 1 ], Primitive (MakeList Integer) [], object 0 [ Slice, Slice ] [ Constant 10 Slice, Constant 11 Slice ] ]
+                    |> data "NUNI_STATIC_HDR(NUNI_CON, 0, 2), (nuni_w)nu_k0, NUNI_EMPTY, 0, 0"
+        , test "holds a function" <|
+            \_ -> [ Close (nameOf 4 "f") [], object 0 [ Reference ] [ Constant 10 Reference ] ] |> data "NUNI_STATIC_HDR(NUNI_CON, 0, 1), (nuni_w)&nu_c4$Main$f$0"
+        , test "holds the parts of a pair, and not the pair" <|
+            \_ ->
+                [ several [ Integer, Reference ] [ Whole 5, Text "a" ], object 0 [ Integer, Several [ Integer, Reference ] ] [ Whole 4, Constant 10 (Several [ Integer, Reference ]) ] ]
+                    |> data "NUNI_STATIC_HDR(NUNI_CON, 0, 1), (nuni_w)&nu_s7, INT64_C(4), INT64_C(5)"
+        , test "is a list, whose elements have one word after the other" <|
+            \_ ->
+                [ several [ Integer, Reference ] [ Whole 5, Text "a" ], Primitive (MakeList (Several [ Integer, Reference ])) [ Constant 10 (Several [ Integer, Reference ]), Constant 10 (Several [ Integer, Reference ]) ] ]
+                    |> data "NUNI_STATIC_LIST(2, 1, 2, NUNI_EMPTY), (nuni_w)&nu_s7, INT64_C(5), (nuni_w)&nu_s7, INT64_C(5)"
+        , test "is a list of choices, each with room for any, and its number after the references" <|
+            \_ ->
+                [ ofChoice 0 [] [], ofChoice 1 [ Integer, Reference ] [ Whole 5, Text "a" ], ofChoice 2 [ Floating ] [ Fraction 0.5 ], Primitive (MakeList choice) [ Constant 10 choice, Constant 11 choice, Constant 12 choice ] ]
+                    |> data "NUNI_STATIC_LIST(3, 1, 3, NUNI_EMPTY), NUNI_EMPTY, 0, NUNI_EMPTY, (nuni_w)&nu_s7, 1, INT64_C(5), NUNI_EMPTY, 2, {.d = 0.5}"
+        ]
+
+
+{-| `f` has a parameter of each kind, and holds so many of them.
+-}
+entrances : Test
+entrances =
+    let
+        choice =
+            OneOf [ [], [ Integer ] ]
+
+        parameters =
+            List.indexedMap (\i layout -> { number = i, text = "", layout = layout }) [ Integer, Slice, Floating, choice, Reference ]
+
+        entrance count =
+            C.Closure.entrance count { name = nameOf 6 "f", lent = Set.empty, result = Slice, blocks = [ { number = 0, parameters = parameters, steps = [], end = Block.Return (Whole 0) } ] }
+    in
+    describe "a function as a value"
+        [ test "that holds nothing gets each argument as one word" <|
+            \_ ->
+                entrance 0
+                    |> Expect.equal
+                        [ "static nuni_w nu_e6$Main$f$0(nuni_w self, const nuni_w *args) {"
+                        , "    (void)self;"
+                        , "    return nu_pack_list(nu_f6$Main$f((int64_t)args[0], nu_unpack_list(args[1]), nuni_word_float(args[2]), nu_unpack_of_0_0_0_1(args[3]), args[4]));"
+                        , "}"
+                        , "static const uint8_t nu_p6$Main$f$0[] = { 0, 1, 0, 1, 1 };"
+                        , "static const nuni_info nu_i6$Main$f$0 = { nu_e6$Main$f$0, 5, 0, nu_p6$Main$f$0 };"
+                        , "static const nuni_static_closure nu_c6$Main$f$0 = { NUNI_STATIC_HDR(NUNI_CLOSURE, 0, 0), &nu_i6$Main$f$0 };"
+                        ]
+        , test "takes what it holds from where it was put" <|
+            \_ ->
+                entrance 4
+                    |> Expect.equal
+                        [ "static nuni_w nu_e6$Main$f$4(nuni_w self, const nuni_w *args) {"
+                        , "    int64_t v0 = (int64_t)NUNI_F(self)[2];"
+                        , "    nuni_list v1 = (nuni_list){NUNI_F(self)[1], (int64_t)NUNI_F(self)[3]};"
+                        , "    double v2 = nuni_word_float(NUNI_F(self)[4]);"
+                        , "    nu_w2 v3 = (nu_w2){{NUNI_F(self)[5], NUNI_F(self)[6]}};"
+                        , "    nuni_take_captures(self);"
+                        , "    return nu_pack_list(nu_f6$Main$f(v0, v1, v2, v3, args[0]));"
+                        , "}"
+                        , "static const uint8_t nu_p6$Main$f$4[] = { 1 };"
+                        , "static const nuni_info nu_i6$Main$f$4 = { nu_e6$Main$f$4, 1, 6, nu_p6$Main$f$4 };"
+                        ]
+        ]
+
+
+{-| The bytes that a text of the program has in C.
+-}
+quoted : String -> Result String String
+quoted text =
+    linesOf ("main = " ++ text)
+        |> Result.map (List.filter (String.contains " nu_s0 = ") >> List.concatMap (String.split " - 1, ") >> List.last >> Maybe.withDefault "none")
+
+
+linesOf : String -> Result String (List String)
+linesOf source =
+    Compile.check (Small.alone source)
+        |> Compile.compile { home = { package = "program", name = "Main" }, name = "main" }
+        |> Result.map (C.print >> String.lines)
+        |> Result.mapError (List.concatMap Tuple.second >> List.map .message >> String.join "\n")
+
+
+texts : Test
+texts =
+    let
+        is expected text =
+            quoted text |> Expect.equal (Ok ("\"" ++ expected ++ "\"};"))
+    in
+    describe "a text"
+        [ test "with quotes and a backslash" <| \_ -> "\"a\\\"b\\\\n\"" |> is "a\\042b\\134n"
+        , test "with a number after what is written as one" <| \_ -> "\"\\u{0001}7\"" |> is "\\0017"
+        , test "with a byte that ends the texts of C" <| \_ -> "\"a\\u{0000}b\"" |> is "a\\000b"
+        , test "with lines, and the byte after all signs" <| \_ -> "\"\\n\\t\\r\\u{007F}\"" |> is "\\012\\011\\015\\177"
+        , test "with question marks, which C read as other signs once" <| \_ -> "\"??/\"" |> is "\\077\\077/"
+        , test "with other letters, as they are" <| \_ -> "\"ä😀%d\"" |> is "ä😀%d"
+        ]
+
+
+{-| C reads from the first line to the last one, so what is in a constant has to be there before it.
+-}
+order : Test
+order =
+    test "a constant comes after those that it holds, and what nobody needs does not come" <|
+        \_ ->
+            let
+                named line =
+                    String.split "[] = " line |> List.head |> Maybe.map (String.dropLeft (String.length "static nu_word "))
+
+                isAfter ( name, words ) ( isRight, before ) =
+                    ( isRight && List.all (\other -> other == name || not (String.contains (")" ++ other ++ ",") words || String.contains (")" ++ other ++ "}") words) || List.member other before) (List.map (\i -> "nu_k" ++ String.fromInt i) (List.range 0 9)), name :: before )
+            in
+            linesOf "type T = A (List Int) T | B\nlast = A [ 1 ] (A [ 2, 3 ] (A [ 4 ] B))\nsize t =\n  case t of\n    A list more -> List.length list + size more\n    B -> 0\nmain = String.fromInt (size last * size last)"
+                |> Result.map (List.filter (String.startsWith "static nu_word ") >> List.filterMap (\line -> named line |> Maybe.map (\name -> ( name, line ))) >> (\all -> ( List.length all, List.foldl isAfter ( True, [] ) all |> Tuple.first )))
+                |> Expect.equal (Ok ( 6, True ))

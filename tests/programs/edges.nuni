@@ -1,0 +1,65 @@
+module Main exposing (main)
+
+{-| Constants of each kind, one in the other, and the numbers and texts that are hard to write in C.
+-}
+
+import Dict
+
+
+type Shape
+    = Dot
+    | Line Float Float
+    | Box Int String Float (List Int)
+
+
+type alias Mixed =
+    { a : Float, b : String, c : Int, d : List Float, e : Maybe Int, f : ( Int, Float ), g : Shape, h : Char, i : Bool }
+
+
+big : Float
+big =
+    1.0e308 * 10
+
+
+none : Float
+none =
+    0 / 0
+
+
+mixed : Mixed
+mixed =
+    { a = -0.0, b = "a\u{0000}b", c = -9223372036854775808, d = [ 1.0e300, 5.0e-324, 1.7976931348623157e308, 0.1 ], e = Just 9223372036854775807, f = ( -1, 1.0e21 ), g = Box 1 "??/" 2 [ 3 ], h = '\u{10FFFF}', i = True }
+
+
+all : List Mixed
+all =
+    [ mixed, { mixed | g = Line 1 2 }, { mixed | g = Dot, e = Nothing } ]
+
+
+holds : Float -> Int -> String -> List Int -> Maybe Int -> ( Int, Float ) -> Shape -> Int -> String
+holds a b c d e f g h =
+    Debug.toString ( ( a, b, c ), ( d, e, f ), ( g, h ) )
+
+
+apply : (Int -> String) -> Int -> String
+apply f n =
+    if n > 100 then
+        apply f (n - 50)
+
+    else
+        f n
+
+
+main : String
+main =
+    String.join "\n"
+        (List.map Debug.toString all
+            ++
+                [ Debug.toString [ big, -big, none, 1 / -0.0 ]
+                , Debug.toString (List.map (\x -> x * 1.0e308) [ 1, 10, -10 ])
+                , apply (holds 1.5 2 "x" [ 1, 2 ] (Just 3) ( 4, 5.5 ) (Line 6 7)) 130
+                , String.join "," (List.map (holds -0.0 -1 "" [] Nothing ( 0, 0 ) Dot) [ 1, 2 ])
+                , "\"\\?\u{0001}7\u{007F}9\t\n\r%d%s\u{00E4}\u{1F600}"
+                , Debug.toString (Dict.get 2 (Dict.fromList [ ( 1, "a" ), ( 2, "\u{0000}7" ) ]))
+                ]
+        )
