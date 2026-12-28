@@ -1,4 +1,4 @@
-module BlockTest exposing (counting, joining, folding, missingCounts, programs)
+module BlockTest exposing (counting, reading, joining, folding, missingCounts, programs)
 
 {-| What comes out of the later languages, for programs that are there to be read.
 -}
@@ -103,6 +103,33 @@ counting =
         ]
 
 
+{-| A list that somebody else holds is copied when it grows. In `tests/programs/held.nuni` the old one is only needed for its size.
+-}
+reading : Test
+reading =
+    let
+        -- The names that are held once more.
+        shares { block } =
+            block.functions
+                |> List.concatMap .blocks
+                |> List.concatMap .steps
+                |> List.filterMap
+                    (\counted ->
+                        case counted of
+                            Share { text } ->
+                                Just text
+
+                            _ ->
+                                Nothing
+                    )
+    in
+    Test.task "the size of a list is asked before the list grows"
+        (do
+            project <- Command.Project.read places (Path.from "tests/programs/held.nuni")
+            Task.succeed (stagesOf project |> Result.mapError (List.map .message) |> Result.map shares |> Expect.equal (Ok []))
+        )
+
+
 {-| How many functions are left of a program whose lists are joined.
 -}
 joining : Test
@@ -201,7 +228,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "endless", "flat", "floats", "functions", "general", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "endless", "flat", "floats", "functions", "general", "held", "holes", "kinds", "lists", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
         )
 
 

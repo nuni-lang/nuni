@@ -73,14 +73,18 @@ nameIn root path =
 
 
 ofProject : Places -> Path -> String -> Task String Program
-ofProject places root name =
+ofProject places directory name =
     do
-        project <- Command.Project.read places (near root)
-        if List.any (\source -> source.name == name && not source.isForTests) project.root.sources then
-            Task.succeed { project = project, start = Global.mainOf { package = project.root.manifest.name, name = name }, directory = near root, isAlone = False }
+        ({ root } as whole) <- Command.Project.read places (near directory)
+        let
+            -- Who changes a program can run it before its tests are right again.
+            project =
+                { whole | root = { root | sources = List.filter (not << .isForTests) root.sources } }
+        if List.any (\source -> source.name == name) project.root.sources then
+            Task.succeed { project = project, start = Global.mainOf { package = project.root.manifest.name, name = name }, directory = near directory, isAlone = False }
 
         else
-            Task.fail ("The project in " ++ Path.toString (near root) ++ " has no module `" ++ name ++ "`, where the program would start")
+            Task.fail ("The project in " ++ Path.toString (near directory) ++ " has no module `" ++ name ++ "`, where the program would start")
 
 
 alone : Places -> Path -> Task String Program

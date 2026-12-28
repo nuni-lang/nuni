@@ -1,4 +1,4 @@
-module CommandTest exposing (formatting, fixing, answering, running)
+module CommandTest exposing (formatting, fixing, answering, running, finding)
 
 {-| What `compiler format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
 -}
@@ -7,10 +7,12 @@ import Bytes
 import Command.Build exposing (forProgram)
 import Command.Format exposing (answer, laidOut)
 import Command.Places exposing (places)
+import Command.Program
 import Command.Project
 import Expect exposing (Expectation)
 import Files exposing (read, within, write)
 import Path exposing (Path)
+import Project
 import Report exposing (Report(..), changes, objects, report)
 import Small
 import Source
@@ -176,3 +178,30 @@ running =
         , splits "--release hello.nuni -- Ada" [ "--release", "hello.nuni" ] [ "--", "Ada" ]
         , splits "-- hello.nuni" [] [ "hello.nuni" ]
         ]
+
+
+finding : Test
+finding =
+    Test.task "a program is made without the tests of its project, so a mistake in those stops nobody" <|
+        within "finding" <|
+            \here ->
+                do
+                    write (Path.join "nuni.toml" here) "[project]\nname = \"app\"\n"
+                    write (Path.join "src/Main.nuni" here) "module Main exposing (main)\n\nmain =\n    \"a\"\n"
+                    write (Path.join "tests/MainTest.nuni" here) "module MainTest exposing (x)\n\nx =\n    nobody\n"
+                    known <- places
+                    whole <- Command.Project.read known here
+                    { project } <- Command.Program.find known (Just (Path.toString here))
+                    Task.succeed (Expect.equal ( 1, 0 ) ( List.length (wrongIn whole), List.length (wrongIn project) ))
+
+
+{-| The modules with mistakes.
+-}
+wrongIn : Project.Project -> List String
+wrongIn project =
+    case report project of
+        Wrong all _ ->
+            List.map (Tuple.first >> .path) all
+
+        _ ->
+            []

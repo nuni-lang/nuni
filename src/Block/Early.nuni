@@ -28,6 +28,10 @@ There the size is read before the `if`.
 
 What only asks something of the object, such as `List.length bag.items`, moves in the same way, but not out of its block.
 
+A part of the object that was read before the step holds it no less. So what is read and asked of the parts moves too:
+
+    let more = add x bag in ( more, List.length bag.items )
+
 An object of a type with several constructors has the part only if it was made by the right one. So a read does not move to where that is not known yet.
 
 @docs early
@@ -86,10 +90,10 @@ type alias Uses =
     { reads : List Read, asked : Bool, others : List Place }
 
 
-{-| `wholes` has the object that a name was read of. `takers` are the steps that take over references, with those.
+{-| `origins` has the object that a name was read of, and where. `takers` are the steps that take over references, with those.
 -}
 type alias Found =
-    { uses : Dict Int Uses, wholes : Dict Int Local, takers : List ( Place, List Local ) }
+    { uses : Dict Int Uses, origins : Dict Int { object : Local, place : Place }, takers : List ( Place, List Local ) }
 
 
 {-| All of it, from the first block to the last.
@@ -122,7 +126,7 @@ find blocks =
             in
             case operation of
                 Part _ (Held object) ->
-                    read place local operation object { found | wholes = Dict.insert local.number object found.wholes }
+                    read place local operation object { found | origins = Dict.insert local.number { object = object, place = place } found.origins }
 
                 Tag (Held object) ->
                     use object (\uses -> { uses | asked = True, others = place :: uses.others }) found
@@ -149,7 +153,7 @@ find blocks =
                 (List.indexedMap Tuple.pair steps |> List.foldl (\( at, one ) -> step i at one) found)
                 (atomsOfEnd end)
     in
-    List.foldl inBlock { uses = Dict.empty, wholes = Dict.empty, takers = [] } (List.indexedMap Tuple.pair blocks)
+    List.foldl inBlock { uses = Dict.empty, origins = Dict.empty, takers = [] } (List.indexedMap Tuple.pair blocks)
 
 
 {-| The object, if the operation only finds something out about it, as `List.length` does, and nobody can tell when.
@@ -236,9 +240,10 @@ movesIn blocks =
             paths blocks
 
         for ( place, taken ) moves =
-            List.concatMap (holdersOf found.wholes) taken
+            List.concatMap (holdersOf found) taken
+                |> List.concatMap (partsOf found)
                 |> List.unique
-                |> List.filterMap (\number -> Dict.get number found.uses)
+                |> List.filterMap (\number -> Dict.get number found.uses |> Maybe.map (Tuple.pair (Dict.get number found.origins |> Maybe.map .place)))
                 |> List.foldl (moveBefore ways place) moves
     in
     List.foldr for { replacements = Dict.empty, insertions = Dict.empty } found.takers
@@ -246,15 +251,29 @@ movesIn blocks =
 
 {-| The value, the object it was read of, the one that this was read of, and so on.
 -}
-holdersOf : Dict Int Local -> Local -> List Int
-holdersOf wholes { number } =
-    number :: (Dict.get number wholes |> Maybe.map (holdersOf wholes) |> Maybe.withDefault [])
+holdersOf : Found -> Local -> List Int
+holdersOf found { number } =
+    number :: (Dict.get number found.origins |> Maybe.map (.object >> holdersOf found) |> Maybe.withDefault [])
 
 
-{-| Moves the reads of an object that come after this place, if all of them can move and it is not needed as a whole there.
+{-| The object, the parts that were read of it and are references, those that were read of these, and so on.
 -}
-moveBefore : Paths -> Place -> Uses -> Moves -> Moves
-moveBefore ways place { reads, asked, others } moves =
+partsOf : Found -> Int -> List Int
+partsOf found number =
+    let
+        reads =
+            Dict.get number found.uses |> Maybe.map .reads |> Maybe.withDefault []
+
+        isReference read =
+            isPart read.operation && isCounted read.result.layout
+    in
+    number :: List.concatMap (.result >> .number >> partsOf found) (List.filter isReference reads)
+
+
+{-| Moves the reads of an object that come after this place, if all of them can move and it is not needed as a whole there. If it is a part itself, `origin` is where that was read.
+-}
+moveBefore : Paths -> Place -> ( Maybe Place, Uses ) -> Moves -> Moves
+moveBefore ways place ( origin, { reads, asked, others } ) moves =
     let
         -- Most have nothing after it, and then nobody has to look where the ways go.
         isBehind other =
@@ -279,11 +298,17 @@ moveBefore ways place { reads, asked, others } moves =
         destination =
             List.foldl (.place >> meeting ways) place late
 
-        -- Whoever comes to the destination has passed these.
+        -- Whoever comes to the destination has passed it.
+        isPassed other =
+            other /= destination && meeting ways destination other == other
+
         earlier =
-            List.filter (\read -> read.place /= destination && meeting ways destination read.place == read.place) reads
+            List.filter (.place >> isPassed) reads
+
+        isThere =
+            Maybe.map isPassed origin |> Maybe.withDefault True
     in
-    if List.isEmpty late || List.any isAfter others || not (List.all (canReadAt destination asked earlier) late) then
+    if List.isEmpty late || not isThere || List.any isAfter others || not (List.all (canReadAt destination asked earlier) late) then
         moves
 
     else
