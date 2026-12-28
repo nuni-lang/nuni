@@ -1,0 +1,157 @@
+module Main exposing (main)
+
+{-| Everything here writes with `Debug.log` where a compiler could forget it, do it twice, or do it at another time.
+-}
+
+
+a : Int
+a =
+    Debug.log "a, before main" 1
+
+
+count : Int -> List Int -> Int
+count n list =
+    case list of
+        [] ->
+            n
+
+        x :: rest ->
+            let
+                unused =
+                    Debug.log "counted" x
+            in
+            count (n + 1) rest
+
+
+full : Bool -> String
+full isFull =
+    case
+        if isFull then
+            [ Debug.log "an element" 1 ]
+
+        else
+            []
+    of
+        [] ->
+            "empty"
+
+        _ :: _ ->
+            "full"
+
+
+curried : Int -> Int -> Int
+curried =
+    if List.isEmpty (List.range 1 0) then
+        \x ->
+            let
+                first =
+                    Debug.log "the first argument" x
+            in
+            \y -> first + y
+
+    else
+        \x y -> x - y
+
+
+pick : Bool -> Int -> Int -> Int
+pick isPlain =
+    if isPlain then
+        \x y -> x * y
+
+    else
+        curried
+
+
+type Stack
+    = Empty
+    | Push Int Stack
+
+
+copy : Stack -> Stack
+copy stack =
+    case stack of
+        Empty ->
+            Empty
+
+        Push x rest ->
+            if x == 2 then
+                copy rest
+
+            else
+                Push (Debug.log "pushed" (x + 1)) (copy rest)
+
+
+sum : Stack -> Int
+sum stack =
+    case stack of
+        Empty ->
+            0
+
+        Push x rest ->
+            let
+                others =
+                    sum rest
+            in
+            Debug.log "sum" (x + others)
+
+
+type alias Bag =
+    { items : List Int, size : Int, name : String, more : List String, last : Int }
+
+
+add : Int -> Bag -> Bag
+add x bag =
+    { bag | items = List.push (Debug.log "item" x) bag.items, size = Debug.log "size" (bag.size + 1), last = x }
+
+
+several : Int -> Bag -> Bag
+several n bag =
+    if n == 0 then
+        bag
+
+    else
+        several (n - 1) (add n bag)
+
+
+isGood : List Int -> Bool
+isGood list =
+    List.any (\x -> Debug.log "asked" (x > 2)) list
+
+
+main : String
+main =
+    let
+        nobodyCalls x =
+            a + x
+
+        begin =
+            Debug.log "main" "begins"
+
+        given =
+            pick (List.isEmpty [ begin ]) 5
+
+        between =
+            Debug.log "between" 2
+
+        mapped =
+            [ 3, 1, 2 ] |> List.map (Debug.log "mapped") |> List.filter (\x -> Debug.log "kept" (x > 1))
+
+        bag =
+            several 3 { items = [], size = 0, name = "bag", more = [ "a" ], last = 0 }
+
+        sorted =
+            List.sortBy (\x -> Debug.log "key" (negate x)) [ 2, 1 ]
+
+        nested =
+            List.update 1 (List.push (Debug.log "new" 7)) [ [ 1 ], [ 2 ] ]
+    in
+    [ String.fromInt (count 0 [ 7, 8 ])
+    , full (not (List.isEmpty mapped))
+    , String.fromInt (given between + given 3)
+    , String.fromInt (sum (copy (Push 1 (Push 2 (Push 3 Empty)))))
+    , Debug.toString bag
+    , Debug.toString (isGood mapped)
+    , Debug.toString sorted
+    , Debug.toString nested
+    ]
+        |> String.join "\n"

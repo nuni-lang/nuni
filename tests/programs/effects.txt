@@ -1,0 +1,8 @@
+2
+full
+15
+6
+{ items = [3,2,1], last = 1, more = ["a"], name = "bag", size = 3 }
+True
+[2,1]
+[[1],[2,7]]

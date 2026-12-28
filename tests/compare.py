@@ -38,9 +38,9 @@ def outside(file, directory):
 
 
 def ended(result):
-    """The stack that the runtime tells of a stop depends on what was put in place where, so only its first line counts."""
+    """The stack that the runtime tells of a stop depends on what was put in place where, so it does not count. All else does, such as what `Debug.log` writes."""
     code, out, err = result
-    return code, out, err.split("\n")[0]
+    return code, out, [line for line in err.split("\n") if not re.match(r" +(in|from|\.\.\.) ?", line)]
 
 
 def program(file, directory):
