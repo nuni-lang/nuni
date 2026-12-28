@@ -151,7 +151,7 @@ read project package source home =
                 []
 
             else
-                List.map (\one -> { one | name = { span = place, text = one.name.text } }) defaults
+                List.map (\one -> { one | name = { span = place, text = one.name.text } }) Project.defaults
 
         found =
             List.map (Tuple.pair True) implied ++ List.map (Tuple.pair False) written |> List.map (\( isDefault, one ) -> { written = one, isDefault = isDefault, means = meaning project package source one.name.text })
@@ -281,13 +281,9 @@ onlyIf condition list =
 -}
 offered : Project -> String -> { a | name : String, renamed : List ( String, String ) } -> List ( Package, Source )
 offered { packages } name use =
-    let
-        nameHere theirs =
-            List.find (\( before, _ ) -> before == theirs) use.renamed |> Maybe.map Tuple.second |> Maybe.withDefault theirs
-    in
     case Dict.get use.name packages of
         Just package ->
-            List.filter (\source -> not source.isForTests && List.member source.name package.manifest.exposed && nameHere source.name == name) package.sources
+            List.filter (\source -> not source.isForTests && List.member source.name package.manifest.exposed && Project.nameHere use source.name == name) package.sources
                 |> List.map (Tuple.pair package)
 
         Nothing ->
@@ -298,7 +294,7 @@ offered { packages } name use =
 -}
 isTaken : Package -> String -> Bool
 isTaken { manifest } name =
-    manifest.name /= Project.core && List.any (\one -> one.name.text == name) defaults
+    manifest.name /= Project.core && Project.isDefault name
 
 
 problemOf : Syntax.Name -> Meaning -> Maybe Problem
@@ -322,19 +318,3 @@ problemOf name means =
 
         Several packages ->
             problem AmbiguousPackage ("`" ++ name.text ++ "` is a module of " ++ String.join " and of " packages ++ ". In `nuni.toml`, `modules = { " ++ name.text ++ " = \"…\" }` gives one of them another name for this project")
-
-
-{-| What every module imports, but for those of the library itself.
--}
-defaults : List Syntax.Import
-defaults =
-    (Syntax.Parse.parse """import Basics exposing (..)
-import Debug
-import List exposing ((::))
-import Maybe exposing (Maybe(..))
-import Result exposing (Result(..))
-import String exposing (String)
-import Char exposing (Char)
-import Tuple
-import Codec exposing (Encode, Decode)
-""").tree.imports

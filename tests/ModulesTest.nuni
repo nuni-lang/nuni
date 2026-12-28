@@ -247,6 +247,14 @@ projects =
                 in
                 with (package "p" [ { use | renamed = [ ( "B", "C" ) ] } ] []) [ { manifest = { manifest | exposed = [ "A", "No" ] }, sources = a.sources } ]
                     |> Expect.equal [ "p: a/a has no B, which is to be called C", "a/a: It exposes No, and there is no such module in src" ]
+        , test "none of its modules takes the place of one that everybody imports" <|
+            \_ ->
+                let
+                    use =
+                        uses "a/a"
+                in
+                List.map (\renamed -> with (package "p" [ { use | renamed = renamed } ] []) [ a ] |> List.length) [ [ ( "A", "Basics" ) ], [ ( "A", "Dict" ) ] ]
+                    |> Expect.equal [ 1, 0 ]
         , test "names of files" <|
             \_ ->
                 List.map Project.moduleName [ "A.nuni", "A/B1.nuni", "a.nuni", "A/b.nuni", "A.B.nuni", "A.txt", ".nuni", "A//B.nuni" ]
