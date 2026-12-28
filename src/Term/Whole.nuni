@@ -19,13 +19,19 @@ import Dict
 import Layout exposing (Projection(..))
 import Primitive exposing (Numbers(..), Primitive(..))
 import Runtime
-import Term exposing (Function, Local, Program, Term(..))
+import Set exposing (Set)
+import Term exposing (Function, Local, Program, Term(..), readLate)
+import Term.Simplify.Unused exposing (isQuiet)
 
 
 {-| -}
 wholeLists : Program -> Program
 wholeLists program =
-    { program | functions = List.map (\one -> counted one |> Maybe.map (\body -> { one | body = body }) |> Maybe.withDefault one) program.functions }
+    let
+        late =
+            readLate program.values
+    in
+    { program | functions = List.map (\one -> counted late one |> Maybe.map (\body -> { one | body = body }) |> Maybe.withDefault one) program.functions }
 
 
 {-| What a function computes that goes through a list and adds 1 for each element:
@@ -35,16 +41,16 @@ wholeLists program =
             [] -> n
             _ :: rest -> count (n + 1) rest
 
-It can have its two parameters in any order.
+It can have its two parameters in any order. `late` are the values that are computed when they are read.
 
 -}
-counted : Function -> Maybe Term
-counted { name, captures, parameters, body } =
+counted : Set Int -> Function -> Maybe Term
+counted late { name, captures, parameters, body } =
     let
         with number list =
             case body of
                 Switch (Primitive HasFirst [ Get asked ]) [ ( 0, Get result ), ( 1, next ) ] Nothing ->
-                    if asked.number == list.number && result.number == number.number && again number list (unfolded next) then
+                    if asked.number == list.number && result.number == number.number && again number list (unfolded late next) then
                         Runtime.find "List.size"
                             |> Maybe.map (\size -> Primitive (Add Ints) [ Get number, Primitive (Outside size Layout.Integer) [ Get list ] ])
 
@@ -93,15 +99,19 @@ isNext number list parameter given =
             False
 
 
-{-| The term with the names in front of it put in their places.
+{-| The term with the names in front of it put in their places. One that does something stays, as nobody goes through the elements any more once the list is asked for its size.
 -}
-unfolded : Term -> Term
-unfolded term =
+unfolded : Set Int -> Term -> Term
+unfolded late term =
     let
         go known rest =
             case rest of
                 Let local value body ->
-                    go (Dict.insert local.number value known) body
+                    if isQuiet { functions = Set.empty, onRead = late } value then
+                        go (Dict.insert local.number value known) body
+
+                    else
+                        rest
 
                 Call name layout arguments ->
                     Call name
