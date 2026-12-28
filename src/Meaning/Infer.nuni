@@ -38,10 +38,10 @@ import Set
 import State exposing (change, each, get, succeed)
 
 
-{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `given` is what the definitions around say of their variables.
+{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `given` is what the definitions around say of their variables. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
 -}
 type alias Scope =
-    { tops : Dict Global Scheme, locals : Dict Int Scheme, given : Given }
+    { tops : Dict Global Scheme, methods : Dict Global Scheme, locals : Dict Int Scheme, given : Given }
 
 
 {-| A definition whose names have their meaning, and whose types are to be found.
@@ -72,7 +72,7 @@ infer before { unions, classes, instances, groups } =
             Dict.union (Dict.fromList methods) (Dict.map (\_ scheme -> openScheme scheme) before.schemes)
 
         all =
-            List.foldl next { scope = { tops = tops, locals = Dict.empty, given = Set.empty }, types = start.types, problems = [], groups = [] } groups
+            List.foldl next { scope = { tops = tops, methods = tops, locals = Dict.empty, given = Set.empty }, types = start.types, problems = [], groups = [] } groups
 
         ( ofMethods, checked ) =
             State.run (Unknown.start { before | types = all.types } all.problems)
@@ -242,7 +242,7 @@ nameType scope name =
             Dict.get global scope.tops |> Maybe.withDefault (one wrong) |> instantiate
 
         OfClass class method ->
-            Dict.get (Class.valueOf class method) scope.tops |> Maybe.withDefault (one wrong) |> instantiate
+            Dict.get (Class.valueOf class method) scope.methods |> Maybe.withDefault (one wrong) |> instantiate
 
         Make { union, constructor } ->
             do

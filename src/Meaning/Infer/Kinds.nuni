@@ -50,29 +50,34 @@ byName things =
     List.map (\one -> ( one.name, one )) things |> Dict.fromList
 
 
-{-| All types and classes of a module together, as each can use the others, and then the instances and what is written above the definitions.
+{-| All types of a module together, as each can use the others, then its classes, and then the instances and what is written above the definitions.
 -}
 declarations : Declared -> Resolved -> Learning ( List ( Global, Kind ), Resolved )
 declarations declared program =
     let
         unions =
-            -- Any order does, but it has to be the same each time: if two places do not fit, it says which of them is told.
-            Dict.values program.unions |> List.sortBy .name
+            -- Any order does, but if two places do not fit, it says which of them is told: the later one.
+            Dict.values program.unions |> List.sortBy (\one -> one.span.from)
+
+        -- What a type or a class does with this parameter says nothing of its kind.
+        rest found =
+            do
+                open <- within (List.map Tuple.second found)
+                each (\i -> bind i values) open
     in
     do
         parameters <- each (\one -> each (\_ -> unknown) one.parameters) unions
         ofClasses <- each (\{ name } -> unknown |> State.map (Tuple.pair name)) program.classes
         let
-            own =
-                List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) unions parameters ++ ofClasses
+            ofTypes =
+                List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) unions parameters
 
             kinds =
-                Dict.union (Dict.fromList own) (Dict.map (\_ kind -> asType kind) declared.kinds)
+                Dict.union (Dict.fromList (ofTypes ++ ofClasses)) (Dict.map (\_ kind -> asType kind) declared.kinds)
         newUnions <- each (\( one, taken ) -> union kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one) (List.map2 Tuple.pair unions parameters)
+        _ <- rest ofTypes
         newClasses <- each (class kinds) program.classes
-        open <- within (List.map Tuple.second own)
-        -- What a type does with this parameter says nothing of its kind.
-        _ <- each (\i -> bind i values) open
+        _ <- rest ofClasses
         rightInstances <- each (instance kinds) program.instances
         let
             classes =
@@ -88,7 +93,7 @@ declarations declared program =
                         settled <- Unknown.settle type_
                         succeed ( name, asKind settled )
                 )
-                own
+                (ofTypes ++ ofClasses)
         succeed ( found, { unions = byName newUnions, classes = newClasses, instances = program.instances, groups = newGroups } )
 
 
@@ -285,17 +290,35 @@ kindOf kinds variables (Annotation span form) =
                 succeed values
 
         --  f : k -> l    a : k
-        -- ─────────────────────
+        -- ─────────────────────    k is * if f is a variable, or a variable with arguments
         --  f a : l
         Applied function ((Annotation place _) as argument) ->
             do
                 taker <- again function
                 given <- again argument
-                needed <- unknown
+                needed <-
+                    if startsWithVariable function then
+                        succeed values
+
+                    else
+                        unknown
                 result <- unknown
                 expect span taker (Unknown.function [ needed ] result)
                 expect place needed given
                 succeed result
+
+
+startsWithVariable : Annotation -> Bool
+startsWithVariable (Annotation _ form) =
+    case form of
+        Variable _ ->
+            True
+
+        Applied function _ ->
+            startsWithVariable function
+
+        _ ->
+            False
 
 
 expect : Span -> Type -> Type -> Learning ()

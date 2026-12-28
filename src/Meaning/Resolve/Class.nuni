@@ -219,16 +219,18 @@ headOf known ((Syntax.Type span form) as written) =
 distinctVariables : List Syntax.Type -> Bool
 distinctVariables types =
     let
-        names =
-            List.filterMap
-                (\(Syntax.Type _ form) ->
-                    case form of
-                        Syntax.TypeVariable name [] ->
-                            Just name
+        nameOf (Syntax.Type _ form) =
+            case form of
+                Syntax.TypeVariable name [] ->
+                    Just name
 
-                        _ ->
-                            Nothing
-                )
-                types
+                Syntax.ParenthesesType inner ->
+                    nameOf inner
+
+                _ ->
+                    Nothing
+
+        names =
+            List.filterMap nameOf types
     in
     List.length names == List.length types && List.length (List.unique names) == List.length names

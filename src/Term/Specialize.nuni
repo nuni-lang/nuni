@@ -34,7 +34,7 @@ import State exposing (State, change, each, get, succeed)
 import Term exposing (Term, fresh, freshNumber)
 import Term.Decide as Decide exposing (Row)
 import Term.Specialize.Pattern exposing (bound, wish)
-import Term.Specialize.Copy exposing (Copy, Inside, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, stop)
+import Term.Specialize.Copy exposing (Copy, Inside, Known, Making, Meant(..), Node, Wrong, chosen, concrete, demand, isInteger, layoutOf, made, named, placeOf, stop)
 
 
 {-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
@@ -52,7 +52,7 @@ specialize declared start { unions, groups } =
             }
 
         ( ( main, found ), { wrong } ) =
-            State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, wrong = Nothing }
+            State.run { names = Dict.empty, waiting = [], types = declared.types, next = 0, values = [], wrong = Nothing }
                 (do
                     name <- demand inside { from = 0, to = 0 } start []
                     copies <- translateWaiting inside []
@@ -64,7 +64,12 @@ specialize declared start { unions, groups } =
             Err reason
 
         Nothing ->
-            Ok { functions = List.filterMap functionOf found, values = inOrder found, main = main }
+            case List.filterMap (needsItself inside.program) (inOrder found) of
+                first :: _ ->
+                    Err first
+
+                [] ->
+                    Ok { functions = List.filterMap functionOf found, values = List.concatMap Graph.members (inOrder found) |> List.filterMap valueOf, main = main }
 
 
 {-| A definition that was translated.
@@ -89,7 +94,7 @@ translateWaiting outside done =
 
             ( next :: rest, Nothing ) ->
                 do
-                    change (\making -> { making | waiting = rest, next = 0 })
+                    change (\making -> { making | waiting = rest, next = 0, values = [] })
                     made <- translate outside next
                     translateWaiting outside (made :: done)
 
@@ -104,18 +109,28 @@ functionOf made =
             Nothing
 
 
-{-| Each value after those that it needs. It can need one through a function it calls, so the functions are put in order too, and then left out.
+valueOf : Made -> Maybe Term.Value
+valueOf made =
+    case made of
+        Value value ->
+            Just value
+
+        Function _ ->
+            Nothing
+
+
+{-| Each value after those that it needs. It can need one through a function it calls, so the functions are put in order too.
 -}
-inOrder : List Made -> List Term.Value
+inOrder : List Made -> List (Graph.Group Made)
 inOrder found =
     let
-        key made =
+        nameOf made =
             case made of
                 Function { name } ->
-                    name.number
+                    name
 
                 Value { name } ->
-                    name.number
+                    name
 
         bodyOf made =
             case made of
@@ -124,21 +139,30 @@ inOrder found =
 
                 Value { body } ->
                     body
-
-        needs made =
-            List.map .number (Term.names (bodyOf made))
-
-        valueOf made =
-            case made of
-                Value value ->
-                    Just value
-
-                Function _ ->
-                    Nothing
     in
-    Graph.groups key needs found
-        |> List.concatMap Graph.members
-        |> List.filterMap valueOf
+    Graph.groups (nameOf >> .number) (bodyOf >> Term.names >> List.map .number) found
+
+
+{-| A value that can be computed only after itself. `Meaning.Resolve` tells what the names say, but which instance a method is of is known only here.
+-}
+needsItself : Known -> Graph.Group Made -> Maybe Wrong
+needsItself { definitions } together =
+    let
+        wrong { name } =
+            { home = name.copyOf.home
+            , problem =
+                { kind = NotYet
+                , span = Dict.get name.copyOf definitions |> Maybe.map .span |> Maybe.withDefault { from = 0, to = 0 }
+                , message = "`" ++ name.copyOf.name ++ "` needs itself through a function, and I do not know that yet"
+                }
+            }
+    in
+    case together of
+        Graph.Cycle members ->
+            List.filterMap valueOf members |> List.head |> Maybe.map wrong
+
+        Graph.Single _ ->
+            Nothing
 
 
 translate : Inside -> Copy -> State Making Made
@@ -248,10 +272,27 @@ use inside whole name at =
                 Just (Held local) ->
                     succeed (Term.Get local)
 
-                Just (General { about, body }) ->
+                Just (General definition) ->
                     do
                         types <- each (concrete inside) at
-                        expression { inside | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair about.variables types) } body
+                        { values } <- get
+                        let
+                            key =
+                                List.map Type.number types
+                        case List.find (\one -> one.of_ == number && one.at == key) values of
+                            Just { local } ->
+                                succeed (Term.Get local)
+
+                            Nothing ->
+                                do
+                                    let
+                                        here =
+                                            { inside | types = List.foldl (\( n, type_ ) -> Dict.insert n type_) inside.types (List.map2 Tuple.pair definition.about.variables types) }
+                                    value <- expression here definition.body
+                                    held <- layoutOf here definition.body
+                                    local <- fresh definition.name.name held
+                                    change (\making -> { making | values = { of_ = number, at = key, local = local, value = value } :: making.values })
+                                    succeed (Term.Get local)
 
                 Nothing ->
                     impossible "a name within a definition is made before it is used"
@@ -471,33 +512,50 @@ copyFor inside ((Expression { span } _) as whole) name at =
 
 {-| The definitions of a `let` one after the other, and then its body.
 
-A general value is translated again at each use, for the types it has there. It is computed here too, as even one that nobody uses can name a value of the module, and that has to be computed then. Its open types are `_` here.
+A general value is computed here once for each type that the rest uses it at, and those are known when the rest is translated. That is right for one that is used in some branch only, as it calls nothing (`Meaning.Infer`). One that nobody uses is computed too, with `_` for its open types: it can name a value of the module, and
+that has to be computed then.
 
 -}
 letIn : Inside -> List (Definition Local Node Used (Scheme Type)) -> Expression Node Used (Scheme Type) -> State Making Term
 letIn inside definitions result =
+    let
+        after name known others =
+            letIn { inside | locals = Dict.insert name.number known inside.locals } others result
+
+        computed here { name, body } =
+            do
+                value <- expression here body
+                held <- layoutOf here body
+                local <- fresh name.name held
+                succeed ( local, value )
+    in
     case definitions of
         [] ->
             expression inside result
 
-        ({ name, about, body } as definition) :: others ->
-            do
-                nothing <- made Type.Unasked
-                let
-                    here =
-                        { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables }
-                value <- expression here body
-                held <- layoutOf here body
-                local <- fresh name.name held
-                let
-                    known =
-                        if List.isEmpty about.variables then
-                            Held local
+        ({ name, about } as definition) :: others ->
+            if List.isEmpty about.variables then
+                do
+                    ( local, value ) <- computed inside definition
+                    rest <- after name (Held local) others
+                    succeed (Term.Let local value rest)
 
-                        else
-                            General definition
-                rest <- letIn { inside | locals = Dict.insert name.number known inside.locals } others result
-                succeed (Term.Let local value rest)
+            else
+                do
+                    rest <- after name (General definition) others
+                    { values } <- get
+                    let
+                        ( own, further ) =
+                            List.partition (\one -> one.of_ == name.number) values
+                    change (\making -> { making | values = further })
+                    if List.isEmpty own then
+                        do
+                            nothing <- made Type.Unasked
+                            ( local, value ) <- computed { inside | types = List.foldl (\n -> Dict.insert n nothing) inside.types about.variables } definition
+                            succeed (Term.Let local value rest)
+
+                    else
+                        succeed (List.foldl (\one -> Term.Let one.local one.value) rest own)
 
 
 

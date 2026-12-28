@@ -114,7 +114,7 @@ instance Ord Char where
 """
 
         "List" ->
-            """module List exposing (nothingYet)
+            """module List exposing (..)
 
 import Basics exposing (..)
 import Nuni.Kernel.Basics
@@ -127,12 +127,10 @@ instance Ord a => Ord (List a) where
 
 instance Append (List a) where
     append a b = Nuni.Kernel.Basics.append a b
-
-nothingYet = ""
 """
 
         _ ->
-            "module " ++ name ++ " exposing (nothingYet)\n\n\nnothingYet = \"\"\n"
+            "module " ++ name ++ " exposing (..)\n\n\nnothingYet = \"\"\n"
 
 
 basics : String
