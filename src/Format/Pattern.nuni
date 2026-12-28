@@ -26,7 +26,7 @@ pattern place before (Pattern span form) =
     in
     case form of
         As inner name ->
-            pattern place start inner ++ following place indent (patternSpan inner).to [ ( { from = name.span.from, to = name.span.from }, \gap -> [ Next gap ] ), ( name.span, \gap -> [ Next gap ] ) ]
+            pattern place start inner ++ following place indent (patternSpan inner).to [ ( { from = name.span.from, to = name.span.from }, Format.Group.next ), ( name.span, Format.Group.next ) ]
 
         Construct _ _ parts ->
             Next start :: following place indent span.from (List.map (\one -> ( patternSpan one, part one )) parts)
@@ -44,7 +44,7 @@ pattern place before (Pattern span form) =
             listed place start span (List.map part parts)
 
         RecordPattern names ->
-            listed place start span (List.map (\_ gap -> [ Next gap ]) names)
+            listed place start span (List.map (\_ -> Format.Group.next) names)
 
         Conses parts ->
             let

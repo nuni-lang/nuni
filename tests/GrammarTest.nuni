@@ -145,6 +145,7 @@ grammar =
             , "f = do\n    x <-.y z\n    x"
             , "f = do\n    let\n      a = 1\n    in\n    a"
             , "f = do\n    let a = 1\n    in a\n    b"
+            , "f = do\n    let a = 1 in\n    a\n    b"
             , "f = do\n    case x of\n      1 -> 2\n    2"
             , "f = do x <- y\n       x"
             , "f = (do\n  a\n  b)"
@@ -152,6 +153,7 @@ grammar =
             , "f = do\n  as <- b\n  x"
             ]
             [ ( "f = do\n    1.5 <- x\n    y", "2:5" )
+            , ( "f = do\n    let a = 1 in\n  a", "3:3" )
             , ( "f = do\n    -1 <- x\n    y", "2:5" )
             , ( "f = do\n    x <- 1", "2:5" )
             , ( "f = do\n    let a = 1", "2:5" )

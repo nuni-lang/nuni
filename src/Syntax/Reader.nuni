@@ -143,7 +143,7 @@ continues token =
             False
 
 
-{-| Takes the next word, if there is one to see. After an `in` at the column of a `do`, the next one may be at that column as well.
+{-| Takes the next word, if there is one to see. In a line of a `do`, the one after an `in` may be at the column of the line.
 -}
 take : Reader ()
 take =
@@ -155,7 +155,7 @@ take =
                         after =
                             { reading | rest = rest, end = word.span.to }
                     in
-                    if reading.isDo && word.column == reading.indent && word.token == Mark In then
+                    if reading.isDo && word.token == Mark In && Maybe.map .column (List.head rest) == Just reading.indent then
                         joined after
 
                     else

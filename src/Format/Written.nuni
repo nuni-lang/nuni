@@ -18,22 +18,22 @@ type alias Written =
     { ends : List Int, commented : List Int }
 
 
-{-| Reads the words, each with its text.
+{-| Reads the words.
 
 The lines of a comment and of a text do not count, as they stay as they are. What comes after a `do` does, also if nobody began a new line there: the formatter will, and all around the `do` has several lines then.
 
 -}
-read : List ( Word, String ) -> Written
+read : List Word -> Written
 read words =
     { ends = endsOf words
     , commented = afterComments False words
     }
 
 
-endsOf : List ( Word, String ) -> List Int
+endsOf : List Word -> List Int
 endsOf words =
     case words of
-        ( { token, span }, text ) :: rest ->
+        { token, text, span } :: rest ->
             if token == Mark Dot || isEmpty token rest then
                 -- `r.do` is a field, and what is between `[` and `]` will be nothing.
                 endsOf (List.drop 1 rest)
@@ -50,9 +50,9 @@ endsOf words =
 
 {-| Whether this is a bracket that the next word closes, with a blank between them.
 -}
-isEmpty : Token -> List ( Word, String ) -> Bool
+isEmpty : Token -> List Word -> Bool
 isEmpty token words =
-    case List.take 2 words |> List.map (Tuple.first >> .token) of
+    case List.take 2 words |> List.map .token of
         [ Blank, close ] ->
             List.member ( token, close ) [ ( Mark Open, Mark Close ), ( Mark OpenList, Mark CloseList ), ( Mark OpenRecord, Mark CloseRecord ) ]
 
@@ -62,10 +62,10 @@ isEmpty token words =
 
 {-| Whether the word before these is the name of a field, as in `{ do = 1 }`.
 -}
-isField : List ( Word, String ) -> Bool
+isField : List Word -> Bool
 isField words =
     case words of
-        ( { token }, _ ) :: rest ->
+        { token } :: rest ->
             if token == Blank || token == Comment || token == Return then
                 isField rest
 
@@ -76,10 +76,10 @@ isField words =
             False
 
 
-afterComments : Bool -> List ( Word, String ) -> List Int
+afterComments : Bool -> List Word -> List Int
 afterComments isAfter words =
     case words of
-        ( { token, span }, _ ) :: rest ->
+        { token, span } :: rest ->
             if token == Comment then
                 afterComments True rest
 

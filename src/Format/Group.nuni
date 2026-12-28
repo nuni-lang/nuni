@@ -1,16 +1,35 @@
-module Format.Group exposing (following, listed, listedClosely, grouped, extended)
+module Format.Group exposing (next, optional, following, listed, listedClosely, grouped, extended)
 
 {-| What types, patterns and expressions have in common: parts that follow each other, and brackets.
 
 A part is given as a function of the gap before it.
 
-@docs following, listed, listedClosely, grouped, extended
+@docs next, optional, following, listed, listedClosely, grouped, extended
 
 -}
 
 import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, isLong, touching)
 import Format.Written as Written
 import Source exposing (Span)
+
+
+{-| A part that is one word.
+-}
+next : Gap -> List Piece
+next gap =
+    [ Next gap ]
+
+
+{-| Something that may be missing.
+-}
+optional : (a -> List b) -> Maybe a -> List b
+optional part a =
+    case a of
+        Just found ->
+            part found
+
+        Nothing ->
+            []
 
 
 {-| Parts that stand beside each other, as the arguments of a function do. One that has several lines, or that began a line, gets a line of its own.

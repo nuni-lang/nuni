@@ -11,41 +11,36 @@ The words come from the file and never from the tree, so nothing gets lost and n
 import Format.Gap exposing (Distance(..), Gap, Piece(..))
 import Impossible exposing (impossible)
 import Syntax.Token exposing (Token(..), spelling)
-import Syntax.Word as Word
+import Syntax.Word exposing (Word, cut)
 
 
-{-| The words of the file, each with its text, and the gap before each one that is neither blank nor a comment.
+{-| The words of the file, and the gap before each one that is neither blank nor a comment.
 -}
-write : List ( Word.Word, String ) -> List Piece -> String
+write : List Word -> List Piece -> String
 write words pieces =
     let
-        go found rest expected =
+        go written rest expected =
             let
                 ( between, next ) =
                     untilWord rest
             in
             case ( next, expected ) of
-                ( ( word, text ) :: more, piece :: others ) ->
-                    let
-                        ( gap, size ) =
-                            taken piece word text
-                    in
-                    go
-                        (String.left size text :: separation (List.isEmpty found) gap between ++ found)
-                        (if size < String.length text then
-                            ( word, String.dropLeft size text ) :: more
+                ( first :: more, (Next gap) :: others ) ->
+                    go (first.text :: separation (List.isEmpty written) gap between ++ written) more others
 
-                         else
-                            more
-                        )
-                        others
+                ( first :: more, (Sign mark gap) :: others ) ->
+                    let
+                        ( sign, after ) =
+                            split mark first
+                    in
+                    go (sign.text :: separation (List.isEmpty written) gap between ++ written) (after ++ more) others
 
                 ( [], [] ) ->
                     if List.isEmpty between.comments then
-                        found
+                        written
 
                     else
-                        List.drop 1 (separation (List.isEmpty found) end between) ++ found
+                        List.drop 1 (separation (List.isEmpty written) end between) ++ written
 
                 _ ->
                     impossible "there is a gap for each word"
@@ -54,33 +49,28 @@ write words pieces =
         [] ->
             ""
 
-        found ->
-            String.concat (List.reverse ("\n" :: found))
+        written ->
+            String.concat (List.reverse ("\n" :: written))
 
 
-{-| The gap of a piece, and how many characters of the word it takes. In `x=-1`, the word `=-` is an `=` and a `-`.
+{-| The word of this mark, and what is left of it. In `x=-1`, the word `=-` is an `=` and a `-`.
 -}
-taken : Piece -> Word.Word -> String -> ( Gap, Int )
-taken piece word text =
-    case piece of
-        Next gap ->
-            ( gap, String.length text )
+split : Syntax.Token.Mark -> Word -> ( Word, List Word )
+split mark word =
+    if word.token == Mark mark then
+        ( word, [] )
 
-        Sign mark gap ->
-            case ( spelling mark, word.token ) of
-                ( Just sign, Operator _ ) ->
-                    if String.startsWith sign text then
-                        ( gap, String.length sign )
+    else
+        case spelling mark of
+            Just sign ->
+                if String.startsWith sign word.text then
+                    Tuple.mapSecond List.singleton (cut (String.length sign) word)
 
-                    else
-                        impossible "a sign is where the tree has it"
+                else
+                    impossible "a sign is where the tree has it"
 
-                _ ->
-                    if word.token == Mark mark then
-                        ( gap, String.length text )
-
-                    else
-                        impossible "a sign is where the tree has it"
+            Nothing ->
+                impossible "a sign is where the tree has it"
 
 
 end : Gap
@@ -100,12 +90,12 @@ type alias Between =
 
 {-| What is before the next word, and the words from there.
 -}
-untilWord : List ( Word.Word, String ) -> ( Between, List ( Word.Word, String ) )
+untilWord : List Word -> ( Between, List Word )
 untilWord words =
     let
         go comments lines rest =
             case rest of
-                ( { token }, text ) :: more ->
+                { token, text } :: more ->
                     if token == Comment then
                         go (( lines, text ) :: comments) 0 more
 
@@ -134,9 +124,28 @@ separation : Bool -> Gap -> Between -> List String
 separation isFirst gap { comments, lines } =
     let
         wanted =
-            linesOf gap.distance
+            case gap.distance of
+                Lines n ->
+                    n
 
-        spaces n =
+                AfterHeader n ->
+                    n
+
+                NextStep ->
+                    1
+
+                _ ->
+                    0
+
+        -- If the last line before the word is blank.
+        apart =
+            if gap.distance == NextStep then
+                2
+
+            else
+                wanted
+
+        lineEnds n =
             if n > 0 then
                 String.repeat n "\n" ++ String.repeat (max gap.indent gap.least) " "
 
@@ -153,13 +162,13 @@ separation isFirst gap { comments, lines } =
                         go (text :: " " :: found) now others
 
                     else if wanted == 3 && isHeading text then
-                        go (text :: spaces 4 :: found) 3 others
+                        go (text :: lineEnds 4 :: found) 3 others
 
                     else
-                        go (text :: spaces (aboveComment gap.distance (List.isEmpty found) now before) :: found) 1 others
+                        go (text :: lineEnds (aboveComment gap.distance (List.isEmpty found) now before) :: found) 1 others
 
                 [] ->
-                    spaces
+                    lineEnds
                         (if lines == 0 then
                             now
 
@@ -167,39 +176,21 @@ separation isFirst gap { comments, lines } =
                             max now 1
 
                          else
-                            max now wanted
+                            max now apart
                         )
                         :: found
     in
-    case comments of
-        [] ->
-            if isFirst || gap.distance == Touching then
-                []
+    if not (List.isEmpty comments) then
+        go [] wanted comments
 
-            else if gap.distance == NextStep && lines > 1 then
-                [ spaces 2 ]
+    else if isFirst || gap.distance == Touching then
+        []
 
-            else
-                [ spaces wanted ]
+    else if lines > 1 then
+        [ lineEnds apart ]
 
-        _ ->
-            go [] wanted comments
-
-
-linesOf : Distance -> Int
-linesOf distance =
-    case distance of
-        Lines n ->
-            n
-
-        AfterHeader n ->
-            n
-
-        NextStep ->
-            1
-
-        _ ->
-            0
+    else
+        [ lineEnds wanted ]
 
 
 {-| How many lines end before a comment that had so many. A comment far from what is above it, and between two declarations, stays a bit farther than those are from each other.

@@ -434,7 +434,26 @@ f = \\y -> -y
 """
             ]
         , describe "a do has lines"
-            [ becomes """x = [do f, do g]
+            [ becomes """x = do
+    a
+    -- b
+
+
+    c
+
+    -- d
+    e
+""" """x =
+    do
+        a
+        -- b
+
+        c
+
+        -- d
+        e
+"""
+            , becomes """x = [do f, do g]
 """ """x =
     [ do
         f

@@ -1,0 +1,140 @@
+module Format.Declaration exposing (declaration)
+
+{-| The gaps in what a module declares.
+
+@docs declaration
+
+-}
+
+import Format.Expression exposing (definition, equation)
+import Format.Gap exposing (..)
+import Format.Group exposing (following, listedClosely, next, optional)
+import Format.Type exposing (constraint, context)
+import Source exposing (Span)
+import Syntax exposing (..)
+import Syntax.Token as Token
+
+
+{-| With the comment that describes it.
+-}
+declaration : Place -> Gap -> Declaration -> List Piece
+declaration place start { span, documentation, form } =
+    let
+        undocumented gap =
+            case form of
+                Define written ->
+                    definition place gap written
+
+                DeclareAlias written ->
+                    alias_ (item 0 place) gap span written
+
+                DeclareUnion written ->
+                    union (item 0 place) gap span written
+
+                DeclareClass written ->
+                    class_ (item 0 place) gap written
+
+                DeclareInstance written ->
+                    instance_ (item 0 place) gap written
+
+                BrokenDeclaration ->
+                    []
+    in
+    if documentation == Nothing then
+        undocumented start
+
+    else
+        Next start :: undocumented (aligned (Lines 1) 0)
+
+
+alias_ : Place -> Gap -> Span -> Alias -> List Piece
+alias_ place start span { parameters, type_ } =
+    let
+        space =
+            Next (beside place 0)
+    in
+    [ Next start, space, space ] ++ List.map (\_ -> space) parameters ++ Sign Token.Equals (beside place 0) :: Format.Type.type_ place (value place span start) type_
+
+
+{-| With a line for each constructor, or all on one.
+-}
+union : Place -> Gap -> Span -> Union -> List Piece
+union place start span { parameters, constructors, deriving } =
+    let
+        space =
+            Next (beside place 0)
+
+        gap =
+            value place span start
+
+        constructor sign one =
+            sign gap :: Next (beside place gap.indent) :: following place gap.indent one.span.from (List.map (\about -> ( typeSpan about, \first -> Format.Type.type_ place first about )) one.fields)
+
+        derived found =
+            Next gap :: listedClosely place (beside place gap.indent) found.span (List.map (\_ -> next) found.classes)
+    in
+    List.concat
+        [ [ Next start, space ]
+        , List.map (\_ -> space) parameters
+        , List.concat (List.map2 constructor (Sign Token.Equals :: List.map (\_ -> Next) constructors) constructors)
+        , optional derived deriving
+        ]
+
+
+class_ : Place -> Gap -> Class -> List Piece
+class_ place start written =
+    let
+        space =
+            beside place 0
+
+        method gap { annotation, default } =
+            Format.Expression.annotation place gap annotation ++ optional (equation place (aligned (Lines 1) gap.indent)) default
+    in
+    List.concat
+        [ [ Next start ]
+        , optional (context place space) written.context
+        , [ Next space, Next space ]
+        , methods place method written.methods
+        ]
+
+
+instance_ : Place -> Gap -> Instance -> List Piece
+instance_ place start written =
+    let
+        space =
+            beside place 0
+    in
+    List.concat
+        [ [ Next start ]
+        , optional (context place space) written.context
+        , constraint place space written.head
+        , methods place (equation place) written.methods
+        ]
+
+
+{-| `where` and what is below it.
+-}
+methods : Place -> (Gap -> a -> List Piece) -> List a -> List Piece
+methods place method written =
+    if List.isEmpty written then
+        []
+
+    else
+        Next (beside place 0)
+            :: List.concat
+                (List.indexedMap
+                    (\index one ->
+                        method
+                            (aligned
+                                (if index == 0 then
+                                    Lines 1
+
+                                 else
+                                    Lines 2
+                                )
+                                4
+                            )
+                            one
+                    )
+                    written
+                )

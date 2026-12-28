@@ -22,7 +22,7 @@ import Syntax.Word.Literal as Literal
 {-| `column` is that of its first character, and begins with 1. The layout of a file depends on it. `touches` says that nothing is between it and the word before, not even a comment, which tells `a -b` from `a - b`.
 -}
 type alias Word =
-    { token : Token, span : Span, column : Int, touches : Bool }
+    { token : Token, text : String, span : Span, column : Int, touches : Bool }
 
 
 {-| All words of a text, from the first to the last.
@@ -44,10 +44,13 @@ collect rest span column touches found =
             ( token, size ) =
                 next rest
 
+            text =
+                String.left size rest
+
             word =
-                { token = placed span.to token, span = { from = span.to, to = span.to + size }, column = column, touches = touches }
+                { token = placed span.to token, text = text, span = { from = span.to, to = span.to + size }, column = column, touches = touches }
         in
-        collect (String.dropLeft size rest) word.span (columnAfter token column (String.left size rest)) (touchesNext word) (word :: found)
+        collect (String.dropLeft size rest) word.span (columnAfter token column text) (touchesNext word) (word :: found)
 
 
 {-| The first signs of a word, this many, and those after them.
@@ -58,16 +61,14 @@ cut size word =
         place =
             word.span.from + size
 
-        part choose =
-            case word.token of
-                Operator row ->
-                    signs (choose size row)
+        first =
+            String.left size word.text
 
-                other ->
-                    other
+        second =
+            String.dropLeft size word.text
     in
-    ( { word | token = part String.left, span = { from = word.span.from, to = place } }
-    , { token = part String.dropLeft, span = { from = place, to = word.span.to }, column = word.column + size, touches = True }
+    ( { word | token = signs first, text = first, span = { from = word.span.from, to = place } }
+    , { token = signs second, text = second, span = { from = place, to = word.span.to }, column = word.column + size, touches = True }
     )
 
 
