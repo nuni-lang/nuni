@@ -1,11 +1,12 @@
-module Command.Project exposing (Places, read)
+module Command.Project exposing (read, library)
 
 {-| Reads all files of a project, and those of the packages it uses. What comes out is a `Project`, which knows of no disk any more.
 
-@docs Places, read
+@docs read, library
 
 -}
 
+import Command.Places exposing (Places)
 import Command.Read exposing (below)
 import Dict exposing (Dict)
 import File
@@ -17,25 +18,27 @@ import Syntax.Word.Character exposing (isCapital, isInName)
 import Task exposing (Task)
 
 
-{-| Where the library is, and the packages that were fetched: each in `owner/name/COMMIT`.
--}
-type alias Places =
-    { library : Path, fetched : Path }
-
-
 {-| The project in this directory.
 -}
 read : Places -> Path -> Task String Project
 read places directory =
     do
         root <- package directory [ ( "src", False ), ( "tests", True ), ( "benchmarks", True ) ]
-        core <- package (Path.join "core" places.library) [ ( "src", False ) ]
-        testing <- package (Path.join "test" places.library) [ ( "src", False ) ]
+        given <- library places
         lock <- lockIn directory
         packages <-
-            needed places lock (List.map (Tuple.pair directory) (root.manifest.dependencies ++ root.manifest.testDependencies)) <|
-                Dict.fromList [ ( Project.core, core ), ( Project.testing, testing ) ]
+            needed places lock (List.map (Tuple.pair directory) (root.manifest.dependencies ++ root.manifest.testDependencies)) given
         Task.succeed { root = root, packages = packages }
+
+
+{-| The packages that every project has.
+-}
+library : Places -> Task String (Dict String Package)
+library places =
+    do
+        core <- package (Path.join "core" places.library) [ ( "src", False ) ]
+        testing <- package (Path.join "test" places.library) [ ( "src", False ) ]
+        Task.succeed (Dict.fromList [ ( Project.core, core ), ( Project.testing, testing ) ])
 
 
 {-| Adds these packages and what they need themselves. Each comes with the directory of the one that asks for it. What the project asks for itself is first, and stands for that package everywhere.

@@ -1,0 +1,104 @@
+module Project.Check exposing (Outcome(..), check)
+
+{-| Checks the modules of a project one after the other, each with what is known of those it imports.
+
+    B       has a mistake       Rejected
+    A       imports B           Blocked, and is not looked at
+    Main    imports nothing     Accepted
+
+If `A` were checked nevertheless, what is wrong with `B` would be told once more, in other words and in a place where nobody can mend it. So there a note says which module to look at.
+
+@docs Outcome, check
+
+-}
+
+import Dict exposing (Dict)
+import Problem exposing (Kind(..), Problem)
+import Project.Modules exposing (Home, Import, Module)
+import State exposing (State, succeed)
+
+
+{-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked.
+-}
+type Outcome a
+    = Accepted a
+    | Rejected (List Problem)
+    | Blocked (List Problem)
+
+
+{-| The outcome of each module, in the same order. The first argument checks one, and is only asked if all that it imports was accepted. The modules have to be in the order of `Project.Modules`, each after those it imports.
+-}
+check : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> List Module -> State s (List ( Module, Outcome a ))
+check one modules =
+    let
+        go known done rest =
+            case rest of
+                [] ->
+                    succeed (List.reverse done)
+
+                next :: others ->
+                    do
+                        outcome <- outcomeOf one known next
+                        go
+                            (case outcome of
+                                Accepted found ->
+                                    Dict.insert next.home found known
+
+                                _ ->
+                                    known
+                            )
+                            (( next, outcome ) :: done)
+                            others
+    in
+    go Dict.empty [] modules
+
+
+{-| `known` has the modules that were accepted. What is wrong with the imports of a module itself is more than a note, and comes first.
+-}
+outcomeOf : (Module -> List ( Import, a ) -> State s (Result (List Problem) a)) -> Dict Home a -> Module -> State s (Outcome a)
+outcomeOf one known next =
+    let
+        found =
+            List.filterMap (\use -> Dict.get use.home known |> Maybe.map (Tuple.pair use)) next.imports
+
+        missing =
+            List.filter (\use -> not (Dict.member use.home known)) next.imports
+    in
+    if not (List.isEmpty next.problems) then
+        succeed (Rejected next.problems)
+
+    else if not (List.isEmpty missing) then
+        succeed (Blocked (notes missing))
+
+    else
+        do
+            result <- one next found
+            succeed
+                (case result of
+                    Ok accepted ->
+                        Accepted accepted
+
+                    Err problems ->
+                        Rejected problems
+                )
+
+
+{-| One for each module, at the first `import` of it. An import that is written nowhere is at the name of the module, which says less, so it is only taken if there is no other.
+-}
+notes : List Import -> List Problem
+notes missing =
+    let
+        ( implied, written ) =
+            List.partition .isDefault missing
+
+        add use ( seen, told ) =
+            if Dict.member use.home seen then
+                ( seen, told )
+
+            else
+                ( Dict.insert use.home () seen, note use :: told )
+
+        note use =
+            { kind = NotChecked, span = use.written.name.span, message = "`" ++ use.written.name.text ++ "` has problems, so this module is not checked" }
+    in
+    List.foldl add ( Dict.empty, [] ) (written ++ implied) |> Tuple.second |> List.reverse

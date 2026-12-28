@@ -7,19 +7,21 @@ module Main exposing (main)
     compiler build FILE OUT         makes a program
     compiler format …               lays out files: `Command.Format` has the rest
     compiler syntax FILE            shows the tree of a file, for our own tests
+    compiler modules PATH           what becomes of the modules of a project or a file, for our own tests
 
 -}
 
 import Command.Format
+import Command.Modules
+import Command.Places exposing (places)
 import Command.Read
 import Compile
 import Console
 import Env
 import File
-import Path exposing (Path)
+import Path
 import Problem exposing (Problem)
 import Process
-import Source
 import Syntax.Outline
 import Syntax.Parse
 import Task exposing (Task)
@@ -31,7 +33,7 @@ main =
         [ "check", "--short", file ] ->
             do
                 given <- read file
-                tell (short given.source) (Compile.check given)
+                tell (Problem.short given.source) (Compile.check given)
 
         [ "check", file ] ->
             do
@@ -53,8 +55,11 @@ main =
         [ "syntax", file ] ->
             do
                 given <- read file
-                tell (short given.source) (if List.isEmpty given.problems then Ok () else Err given.problems)
+                tell (Problem.short given.source) (if List.isEmpty given.problems then Ok () else Err given.problems)
                 Console.print (Syntax.Outline.outline given.tree)
+
+        [ "modules", path ] ->
+            Command.Modules.run (Path.from path)
 
         _ ->
             Task.fail "compiler check [--short] FILE\ncompiler build FILE OUT\ncompiler format [--check] [PATH…]"
@@ -79,19 +84,6 @@ tell toString result =
                 Process.exit 1
 
 
-short : String -> Problem -> String
-short source { kind, span } =
-    let
-        place at =
-            let
-                { line, column } =
-                    Source.position source at
-            in
-            String.fromInt line ++ ":" ++ String.fromInt column
-    in
-    String.fromInt (Problem.code kind) ++ " " ++ place span.from ++ "-" ++ place span.to
-
-
 {-| Writes the program in C beside `out`, and has the compiler of C make a program of it.
 -}
 build : String -> String -> Task String ()
@@ -101,7 +93,7 @@ build program out =
             out ++ ".c"
     in
     do
-        runtime <- runtimeDirectory
+        { runtime } <- places
         File.write (Path.from source) program |> Task.mapError File.errorToString
         { exit, stderr } <-
             Process.run "cc" (flags ++ [ "-I", Path.toString runtime, source, "-o", out, "-static-libgcc", "-lm" ])
@@ -118,17 +110,3 @@ build program out =
 flags : List String
 flags =
     [ "-std=c11", "-O2", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
-
-
-{-| Until this repository takes the place of `nuni`, the runtime is there, beside this one. The program is in `.nuni`.
--}
-runtimeDirectory : Task String Path
-runtimeDirectory =
-    do
-        program <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
-        case program of
-            Just file ->
-                Task.succeed (Path.parent file |> Path.parent |> Path.parent |> Path.join "nuni/runtime")
-
-            Nothing ->
-                Task.fail "I cannot find where I am"

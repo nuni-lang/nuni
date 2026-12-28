@@ -1,8 +1,8 @@
-module Problem exposing (Problem, Kind(..), code, toString)
+module Problem exposing (Problem, Kind(..), code, toString, short)
 
 {-| What is wrong with a program, as it is told to the person who wrote it.
 
-@docs Problem, Kind, code, toString
+@docs Problem, Kind, code, toString, short
 
 -}
 
@@ -236,3 +236,18 @@ toString { path, source } problem =
         , problem.message ++ "."
         , ""
         ]
+
+
+{-| For a program that reads it, on one line: `3001 7:5-7:9`.
+-}
+short : String -> Problem -> String
+short source { kind, span } =
+    let
+        place at =
+            let
+                { line, column } =
+                    Source.position source at
+            in
+            String.fromInt line ++ ":" ++ String.fromInt column
+    in
+    String.fromInt (code kind) ++ " " ++ place span.from ++ "-" ++ place span.to

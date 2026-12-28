@@ -1,12 +1,14 @@
-module ModulesTest exposing (modules)
+module ModulesTest exposing (modules, outcomes)
 
 import Bytes
 import Dict
 import Expect
 import Problem
 import Project exposing (Package)
+import Project.Check exposing (Outcome(..), check)
 import Project.Manifest exposing (Dependency, Origin(..))
 import Project.Modules exposing (Module, inOrder)
+import State
 import Test exposing (Test, describe, test)
 
 
@@ -59,17 +61,15 @@ found files needs others =
     let
         root =
             package "p" needs files
-
-        shown : Module -> String
-        shown { home, problems } =
-            String.join " " ((home.package ++ ":" ++ home.name) :: List.map (\{ kind, span } -> String.fromInt (Problem.code kind) ++ "@" ++ String.fromInt span.from) problems)
-
-        given =
-            { root = root, packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (library ++ others)) }
     in
-    inOrder given
-        |> Result.map (List.filter (\{ home } -> home.package /= Project.core) >> List.map shown)
-        |> Result.mapError (List.map shown)
+    inOrder { root = root, packages = Dict.fromList (List.map (\one -> ( one.manifest.name, one )) (library ++ others)) }
+        |> Result.map (List.filter (\{ home } -> home.package /= Project.core) >> List.map (\one -> shown one one.problems))
+        |> Result.mapError (List.map (\one -> shown one one.problems))
+
+
+shown : Module -> List Problem.Problem -> String
+shown { home } problems =
+    String.join " " ((home.package ++ ":" ++ home.name) :: List.map (\{ kind, span } -> String.fromInt (Problem.code kind) ++ "@" ++ String.fromInt span.from) problems)
 
 
 {-| The header of a module `M` takes the first 23 characters, and the first import has its name at 30.
@@ -129,4 +129,68 @@ modules =
                     |> Result.withDefault []
                     |> List.concatMap (.problems >> List.map (.kind >> Problem.code))
                     |> Expect.equal [ 1008, 1010 ]
+        ]
+
+
+{-| What becomes of these modules, if `Bad` has a mistake that is found when it is checked, and `Basics` of the library too if it is said. Each is given how many modules it imports, by which one sees that it got them all.
+-}
+outcomesOf : List String -> List ( String, String ) -> List String
+outcomesOf bad files =
+    let
+        one : Module -> List ( Project.Modules.Import, Int ) -> State.State (List String) (Result (List Problem.Problem) Int)
+        one { home } imports =
+            do
+                State.change ((::) home.name)
+                State.succeed
+                    (if List.member home.name bad then
+                        Err [ { kind = Problem.TypeMismatch, span = { from = 5, to = 6 }, message = "" } ]
+
+                     else
+                        Ok (List.length imports)
+                    )
+
+        said ( module_, outcome ) =
+            case outcome of
+                Accepted count ->
+                    "accepted " ++ shown module_ [] ++ " " ++ String.fromInt count
+
+                Rejected problems ->
+                    "rejected " ++ shown module_ problems
+
+                Blocked problems ->
+                    "blocked " ++ shown module_ problems
+    in
+    inOrder { root = package "p" [] files, packages = Dict.fromList (List.map (\part -> ( part.manifest.name, part )) library) }
+        |> Result.withDefault []
+        |> check one
+        |> State.run []
+        |> Tuple.first
+        |> List.filter (\( { home }, _ ) -> home.package == "p")
+        |> List.map said
+
+
+{-| Every module imports nine of the library.
+-}
+outcomes : Test
+outcomes =
+    describe "outcomes"
+        [ test "each is given what is known of all it imports" <|
+            \_ -> outcomesOf [] [ ( "M", "import A\nimport Dict" ), ( "A", "" ) ] |> Expect.equal [ "accepted p:A 9", "accepted p:M 11" ]
+        , test "one that needs a wrong one is not checked, nor one that needs that" <|
+            \_ ->
+                outcomesOf [ "Bad", "M" ] [ ( "M", "import A" ), ( "A", "import Bad" ), ( "Bad", "" ), ( "C", "" ) ]
+                    |> Expect.equal [ "rejected p:Bad 4001@5", "blocked p:A 2006@30", "blocked p:M 2006@30", "accepted p:C 9" ]
+        , test "a note for each module, at its first import" <|
+            \_ ->
+                outcomesOf [ "Bad", "Worse" ] [ ( "M", "import Worse\nimport Bad\nimport Worse as W" ), ( "Bad", "" ), ( "Worse", "" ) ]
+                    |> List.filter (String.contains "p:M")
+                    |> Expect.equal [ "blocked p:M 2006@30 2006@43" ]
+        , test "the syntax of an imported module" <|
+            \_ -> outcomesOf [] [ ( "M", "import A" ), ( "A", "y = (" ) ] |> Expect.equal [ "rejected p:A 1001@29", "blocked p:M 2006@30" ]
+        , test "what is wrong with its own imports is told, and no note" <|
+            \_ -> outcomesOf [ "Bad" ] [ ( "M", "import Bad\nimport No" ), ( "Bad", "" ) ] |> Expect.equal [ "rejected p:Bad 4001@5", "rejected p:M 2001@41" ]
+        , test "an import that nobody wrote is told at the name of the module" <|
+            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "" ) ] |> Expect.equal [ "blocked p:M 2006@7" ]
+        , test "and where it is written, if it is" <|
+            \_ -> outcomesOf [ "Tuple" ] [ ( "M", "import Tuple" ) ] |> Expect.equal [ "blocked p:M 2006@30" ]
         ]

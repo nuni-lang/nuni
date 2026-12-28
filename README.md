@@ -32,6 +32,9 @@ It knows one module `Main`, functions, whole numbers, texts, types with construc
 
 Of the first part, from the text to `Syntax`, it knows everything: it reads the whole language, and lays out any file.
 
+Of a whole project it knows which modules and packages there are, which one each `import` means, in which order they can be checked, and what cannot be checked because of another. `Project` and the modules in it do that. It is not joined to the
+rest yet, which still takes one file.
+
 The later parts do not know, and say so: other modules and the library (but `String.fromInt`), functions as values, `let` functions, lists, tuples, records, `Char`, `Float`, type classes, `do`. `==` and `<` are for whole numbers, texts and
 types whose constructors have no parts. It has no optimizations.
 
@@ -55,6 +58,7 @@ python3 tests/command.py .nuni/Main         # what `format` prints, how it ends 
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
 
 # Against the compiler in Rust:
+python3 tests/imports.py NUNI .nuni/Main            # which module an import means, and what becomes of each module
 python3 tests/compare.py NUNI .nuni/Main            # programs, and programs with mistakes
 python3 tests/trees.py NUNI .nuni/Main FILE…        # the tree of each file, or its first mistake
 python3 tests/formats.py NUNI .nuni/Main FILE…      # how it lays out each file

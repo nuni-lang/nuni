@@ -1,0 +1,86 @@
+module Command.Modules exposing (run)
+
+{-| `compiler modules PATH` finds the modules of a project, or of a file that is a program by itself, and says what becomes of each:
+
+    accept src/B.nuni
+    reject src/A.nuni
+    2001 3:8-3:15 src/A.nuni
+
+It is for our own tests, and looks no further than the imports so far.
+
+@docs run
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Command.Read
+import Console
+import File
+import Path exposing (Path)
+import Problem exposing (Problem)
+import Project
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import State
+import Task exposing (Task)
+
+
+{-| -}
+run : Path -> Task String ()
+run path =
+    do
+        known <- places
+        about <- File.info path |> Task.mapError File.errorToString
+        project <-
+            if about.kind == File.Directory then
+                Command.Project.read known path
+
+            else
+                Task.map2 (\library content -> Project.alone library (Path.toString path) content) (Command.Project.library known) (Command.Read.file path)
+        case Project.mistakes project of
+            [] ->
+                Console.print (String.join "\n" (outcomes project))
+
+            mistakes ->
+                Task.fail (String.join "\n" mistakes)
+
+
+{-| The library is right, so only what is not accepted is said of the packages.
+-}
+outcomes : Project.Project -> List String
+outcomes project =
+    let
+        isOwn { home } =
+            home.package == project.root.manifest.name
+
+        checked modules =
+            State.run () (Project.Check.check (\_ _ -> State.succeed (Ok ())) modules) |> Tuple.first
+    in
+    case Project.Modules.inOrder project of
+        Ok modules ->
+            checked modules
+                |> List.concatMap
+                    (\( one, outcome ) ->
+                        case outcome of
+                            Accepted () ->
+                                if isOwn one then
+                                    lines "accept" one []
+
+                                else
+                                    []
+
+                            Rejected problems ->
+                                lines "reject" one problems
+
+                            Blocked problems ->
+                                lines "blocked" one problems
+                    )
+
+        Err circular ->
+            List.concatMap (\one -> lines "cycle" one one.problems) circular
+
+
+lines : String -> Module -> List Problem -> List String
+lines outcome { path, file } problems =
+    (outcome ++ " " ++ path) :: List.map (\problem -> Problem.short file.source problem ++ " " ++ path) problems
