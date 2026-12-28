@@ -240,4 +240,5 @@ nothing until they have run. It says now that it is building.
 | No `List.uniqueBy` | 1 | open |
 | A comment cannot speak of the sign that begins one, as comments nest | 2 | open: only the message could say so |
 | `format` writes over the old file, so a full disk in that moment leaves half a program. `File.write` beside it and `File.rename` would be safe, but the new file would not have the permissions of the old one, and `File` does not know them | 1 | open: permissions in `File`, or one function that replaces a file and keeps them. The Rust compiler does the latter |
+| An argument is computed before the call, also where it is only a plan for later: `map2 f (step a) (step b)` makes the plan for `b`, with all below it, although `a` could have said that `b` is done already. It took twice as long for each level, and in `do` it does not happen | 1 | as decided. A `do` for steps that remember something |
 | A `let` runs at once, so a value that is only good after a check cannot be named above the check | 1 | as decided: the check comes first |

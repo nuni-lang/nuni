@@ -163,7 +163,7 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 Steps 1 to 3 are done (2026-12-27). Of step 4, two of its five parts are there: projects, imports and the order of modules; and programs of several modules, with one table of types for all and an interface for each module. What comes next,
 in this order: classes and types that take types; aliases, records, tuples, lists and numbers; functions as values, all patterns, `do`; the real library in place of `Meaning.Library`, packages, and the server for editors.
 
-`tests/conformance.py` counts how far it is: of the 422 cases of the specification 155 are right, 255 use something it does not know yet, 8 differ on purpose and 4 are wrong, which need classes or the real library.
+`tests/conformance.py` counts how far it is: of the 422 cases of the specification 157 are right, 253 use something it does not know yet, 8 differ on purpose and 4 are wrong, which need classes or the real library.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
@@ -185,6 +185,8 @@ It reads and lays out all 3,280 files of nuni here as the Rust compiler does, bu
 - No type variable is called `where` or `deriving`, also not in `{ where | x : Int }`. The specification says so, and Rust allows this one.
 - Files that Rust refuses to lay out, with an "internal error", are laid out: where a text or a comment of several lines ends too far to the left for what follows it, and where a comment and a blank line come before an element of a list or
   before the header.
+
+In names and types, the specification decides against the Rust compiler in one more case so far: a module cannot define a type `List`, as every module has the built-in one.
 
 ## What can be promised, and what not
 
