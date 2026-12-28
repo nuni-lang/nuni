@@ -129,6 +129,8 @@ each. Rémy's levels do without that, and the compiler has them.
    stays as its test.
 7. **Imports go one way**, from the back of the book to the front, and the compiler knows nothing of the editor or the command line. CI checks this, the format, and that what is exposed is documented.
 8. **Large programs are thought of**: what gets smaller at each step, and whether a list with a million parts needs a million places on the stack.
+9. **The type comes first, and says what a function means**, not who calls it today. What changes a thing gives back such a thing: `format : File -> File`, so that `format (format file) == format file` can be said and tested. Files, printing
+   and what to do with a result are for the command line.
 
 A machine cannot check whether something reads well. So each part goes to Astra, which gets the module alone and has to explain the idea and follow an example through it. What it cannot explain is not done. Then it
 goes to you.
