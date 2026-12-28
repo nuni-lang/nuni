@@ -104,7 +104,7 @@ walkOf : Function Step -> Maybe Walk
 walkOf { blocks } =
     do
         first <- List.head blocks
-        ( asked, full, empty ) <- waysOf first
+        ( asked, full ) <- waysOf first
         list <- List.find (\one -> one.number == asked) first.parameters
         let
             steps =
@@ -129,15 +129,13 @@ walkOf { blocks } =
             within =
                 reachable next [ full ]
 
-            after =
-                reachable next [ empty ]
-
             fits block =
                 if block.number == first.number then
                     List.all (\step -> asksFirst list step || List.all (isOther walk Set.empty) (atomsIn step)) block.steps
 
                 else if Set.member block.number within then
-                    not (Set.member block.number after) && isTurn walk block
+                    -- No block after the end of the list is among these: it would come to the end of the function or go on with a rest, and here is neither.
+                    isTurn walk block
 
                 else
                     isEnd walk block
@@ -148,15 +146,15 @@ walkOf { blocks } =
             Nothing
 
 
-{-| The number of the list that is asked for an element at the end of the first block, and where it goes on if there is one, and if there is none.
+{-| The number of the list that is asked for an element at the end of the first block, and where it goes on if there is one.
 -}
-waysOf : Block Step -> Maybe ( Int, Int, Int )
+waysOf : Block Step -> Maybe ( Int, Int )
 waysOf { steps, end } =
     case ( List.last steps, end ) of
         ( Just (Set asked (Primitive HasFirst [ Held list ])), Branch (Held answer) cases others ) ->
             let
-                way n =
-                    case List.find (\( number, _ ) -> number == n) cases of
+                full =
+                    case List.find (\( number, _ ) -> number == 1) cases of
                         Just ( _, target ) ->
                             Just target
 
@@ -164,7 +162,7 @@ waysOf { steps, end } =
                             others
             in
             if answer == asked then
-                Maybe.map2 (\full empty -> ( list.number, full, empty )) (way 1) (way 0)
+                Maybe.map (Tuple.pair list.number) full
 
             else
                 Nothing
