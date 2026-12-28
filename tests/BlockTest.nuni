@@ -99,6 +99,9 @@ printed result =
         Err Endless ->
             ""
 
+        Err (Stopped _) ->
+            ""
+
         Err (Broken message) ->
             message
 

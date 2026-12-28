@@ -46,4 +46,5 @@ main =
         ++ pair ( 'x', Just 'y' )
         ++ pair ( 'z', Just 'y' )
         ++ pair ( 'x', Nothing )
-        ++ (if compare 'a' 'b' == LT && max 'a' 'b' == 'b' && { c = 'a' } /= { c = 'b' } then "yes" else "no")
+        ++ (if compare 'a' 'b' == LT && max 'a' 'b' == 'b' && { c = 'a' } /= { c = 'b' } then "yes " else "no ")
+        ++ Debug.toString ( 'a', "b", '\n' )

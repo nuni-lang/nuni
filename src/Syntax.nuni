@@ -3,7 +3,7 @@ module Syntax exposing
     , Declaration, DeclarationForm(..), Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side(..)
     , Expression(..), Form(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
     , Qualified, Context, Constraint, ClassName, Type(..), TypeForm(..)
-    , expressionSpan, patternSpan, typeSpan, exposedSpan
+    , expressionSpan, patternSpan, typeSpan, exposedName
     )
 
 {-| The first language: what is written in a file.
@@ -38,7 +38,7 @@ Where the text makes no sense the tree says so and goes on: `Broken` stands for 
 
 # Spans
 
-@docs expressionSpan, patternSpan, typeSpan, exposedSpan
+@docs expressionSpan, patternSpan, typeSpan, exposedName
 
 -}
 
@@ -349,19 +349,19 @@ typeSpan (Type span _) =
     span
 
 
-{-| That of the name.
+{-| The name in an entry of a list of names.
 -}
-exposedSpan : Exposed -> Span
-exposedSpan exposed =
-    case exposed of
-        ExposedValue { span } ->
-            span
+exposedName : Exposed -> Name
+exposedName entry =
+    case entry of
+        ExposedValue name ->
+            name
 
-        ExposedOperator { span } ->
-            span
+        ExposedOperator name ->
+            name
 
-        ExposedType { span } ->
-            span
+        ExposedType name ->
+            name
 
-        ExposedUnion { span } ->
-            span
+        ExposedUnion name ->
+            name

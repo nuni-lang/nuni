@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), find, ambiguous, unknown, qualifierOf)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), find, ambiguous, unknown)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, Meant, find, ambiguous, unknown, qualifierOf
+@docs Imported, Names, imported, Meant, find, ambiguous, unknown
 
 -}
 
@@ -47,7 +47,13 @@ type Names a
 
 
 type alias Nearest a =
-    { nearness : Nearness, found : List ( Home, a ) }
+    { nearness : Nearness, found : List (Brought a) }
+
+
+{-| Something from another module, and the place of what brings it: an entry of a list, or its `(..)`, or the `import` itself for a name with that of the module before it.
+-}
+type alias Brought a =
+    { home : Home, from : Int, what : a }
 
 
 {-| The later ones are nearer.
@@ -67,39 +73,31 @@ type Meant a
     | Ambiguous (List Home)
 
 
-{-| What this name means. If an import brings it, that is noted as a use of it.
+{-| What this name means, with `Json` for `Json.encode`. The first argument has what the module defines itself. That comes before all else, and has nothing before its name.
+
+What an import brought is noted as used.
+
 -}
 find : Dict String a -> Names a -> Maybe String -> String -> State Naming (Meant a)
-find own names qualifier name =
-    do
-        if qualifier == Nothing && Dict.member name own then
-            succeed ()
-
-        else
-            change (\naming -> { naming | used = Set.insert ( Maybe.withDefault "" qualifier, name ) naming.used })
-        succeed (meaning own names qualifier name)
-
-
-{-| What this name means, with `Json` for `Json.encode`. The first argument has what the module defines itself. That comes before all else, and has nothing before its name.
--}
-meaning : Dict String a -> Names a -> Maybe String -> String -> Meant a
-meaning own (Names known) qualifier name =
+find own (Names known) qualifier name =
     let
-        imported_ =
+        brought =
             Dict.get ( Maybe.withDefault "" qualifier, name ) known |> Maybe.map .found |> Maybe.withDefault []
     in
-    case ( qualifier, Dict.get name own, imported_ ) of
+    case ( qualifier, Dict.get name own, brought ) of
         ( Nothing, Just found, _ ) ->
-            Means found
+            succeed (Means found)
 
         ( _, _, [] ) ->
-            Unknown
+            succeed Unknown
 
-        ( _, _, [ ( _, found ) ] ) ->
-            Means found
+        ( _, _, [ { from, what } ] ) ->
+            do
+                change (\naming -> { naming | used = Set.insert from naming.used })
+                succeed (Means what)
 
         ( _, _, several ) ->
-            Ambiguous (List.map Tuple.first several)
+            succeed (Ambiguous (List.map .home several))
 
 
 {-| The message for a name that means several things.
@@ -183,7 +181,21 @@ imported imports =
                         identity
 
                     else
-                        add ByName use.home (qualifierOf use) exposed
+                        add ByName use.home use.written.span.from (qualifierOf use) exposed
+
+                -- One at a time, so that each name knows which entry brought it.
+                entries list =
+                    case list of
+                        Syntax.Everything span ->
+                            [ ( span.from, list ) ]
+
+                        Syntax.Only span written ->
+                            List.map (\entry -> ( (Syntax.exposedName entry).span.from, Syntax.Only span [ entry ] )) written
+
+                bringEntry nearness ( from, entry ) =
+                    do
+                        chosen <- select (whose use) exposed entry
+                        succeed (add nearness use.home from "" chosen)
             in
             case use.written.exposed of
                 Nothing ->
@@ -191,8 +203,8 @@ imported imports =
 
                 Just list ->
                     do
-                        chosen <- select (whose use) exposed list
-                        succeed (qualified >> add (nearnessOf use list) use.home "" chosen)
+                        steps <- each (bringEntry (nearnessOf use list)) (entries list)
+                        succeed (\before -> List.foldl (\step -> step) (qualified before) steps)
     in
     do
         steps <- each bring imports
@@ -235,11 +247,11 @@ whose { written, isDefault } =
 
 {-| All of this can be written with that before it.
 -}
-add : Nearness -> Home -> String -> Exposed -> Imported -> Imported
-add nearness home qualifier exposed before =
+add : Nearness -> Home -> Int -> String -> Exposed -> Imported -> Imported
+add nearness home from qualifier exposed before =
     let
         with new names =
-            Dict.foldl (\name what -> addOne nearness ( qualifier, name ) ( home, what )) names new
+            Dict.foldl (\name what -> addOne nearness ( qualifier, name ) { home = home, from = from, what = what }) names new
     in
     { before
         | types = with exposed.types before.types
@@ -252,20 +264,20 @@ add nearness home qualifier exposed before =
 
 {-| What is nearer takes the place of what was there, and what is further away does not matter. A module that is imported twice brings the same thing twice, which is one.
 -}
-addOne : Nearness -> ( String, String ) -> ( Home, a ) -> Names a -> Names a
-addOne nearness key ( home, what ) (Names known) =
+addOne : Nearness -> ( String, String ) -> Brought a -> Names a -> Names a
+addOne nearness key brought (Names known) =
     let
         first =
-            { nearness = nearness, found = [ ( home, what ) ] }
+            { nearness = nearness, found = [ brought ] }
 
         merged before =
             if nearness > before.nearness then
                 first
 
-            else if nearness < before.nearness || List.any (\( other, _ ) -> other == home) before.found then
+            else if nearness < before.nearness || List.any (\other -> other.home == brought.home) before.found then
                 before
 
             else
-                { before | found = List.push ( home, what ) before.found }
+                { before | found = List.push brought before.found }
     in
     Names (Dict.update key (Maybe.map merged >> Maybe.withDefault first >> Just) known)

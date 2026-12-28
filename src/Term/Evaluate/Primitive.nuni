@@ -23,11 +23,12 @@ type Value
     | Closure Function (List Value)
 
 
-{-| Why a program can end without a result. `Endless` is a value that has to be there to be computed. `Broken` is a term that no program becomes, so then the compiler has a mistake.
+{-| Why a program can end without a result. `Endless` is a value that has to be there to be computed. `Stopped` is a `Debug.todo` with its message. `Broken` is a term that no program becomes, so then the compiler has a mistake.
 -}
 type Stop
     = DivisionByZero
     | Endless
+    | Stopped String
     | Broken String
 
 
@@ -236,6 +237,9 @@ ofInteger name a =
         "Debug.toString" ->
             Ok (Characters (String.fromInt a))
 
+        "Debug.fromChar" ->
+            Ok (Characters (Debug.toString (Char.fromCode a)))
+
         "Dict.hash" ->
             Ok (Integer (mix 0 a))
 
@@ -389,7 +393,7 @@ ofText name a =
             Ok (Integer (List.foldl (\c h -> mix h (Char.toCode c)) 0 (String.toList a)))
 
         "Debug.todo" ->
-            Err (Broken a)
+            Err (Stopped a)
 
         _ ->
             unknown name

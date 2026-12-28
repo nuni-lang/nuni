@@ -1,8 +1,8 @@
-module Source exposing (Span, Position, position, around)
+module Source exposing (Span, Position, position, around, Change, change)
 
-{-| Where something stands in a file.
+{-| Where something stands in a file, and how the file changes there.
 
-@docs Span, Position, position, around
+@docs Span, Position, position, around, Change, change
 
 -}
 
@@ -37,3 +37,19 @@ position source place =
 around : Span -> Span -> Span
 around first second =
     { from = first.from, to = second.to }
+
+
+{-| Another text for what stands at this place.
+-}
+type alias Change =
+    { span : Span, text : String }
+
+
+{-| The text after all these changes. Their places are those in the text before, and no two of them overlap.
+-}
+change : List Change -> String -> String
+change changes source =
+    -- From the last to the first, so that the places of the others stay right.
+    List.sortBy (\one -> one.span.from) changes
+        |> List.reverse
+        |> List.foldl (\{ span, text } before -> String.left span.from before ++ text ++ String.dropLeft span.to before) source

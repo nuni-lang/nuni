@@ -63,6 +63,16 @@ with tempfile.TemporaryDirectory() as directory:
     file.write_text(head + "import Dict exposing (Dict, empty)\nimport Set\nimport Bytes as B exposing (Bytes)\nimport Char exposing\n    ( isDigit -- why\n    )" + rest)
     for _ in range(2):
         subprocess.run([COMPILER, "check", "--fix", file], capture_output=True)
+    # `B` is asked for by name and wins, so nothing uses `(..)`.
+    won = here / "won"
+    (won / "src").mkdir(parents=True)
+    for name, text in {"nuni.toml": '[project]\nname = "won"\n', "src/A.nuni": "module A exposing (size)\n\nsize = 1\n", "src/B.nuni": "module B exposing (size)\n\nsize = 2\n",
+                       "src/Main.nuni": "module Main exposing (main)\n\nimport B exposing (size)\nimport A exposing (..)\n\nmain = String.fromInt size\n"}.items():
+        (won / name).write_text(text)
+    subprocess.run([COMPILER, "check", "--fix", won], capture_output=True)
+    if "import A" in (won / "src/Main.nuni").read_text() or "import B" not in (won / "src/Main.nuni").read_text():
+        failed += 1
+        print("check --fix:", (won / "src/Main.nuni").read_text())
     if file.read_text() != head + "import Dict exposing (Dict)\nimport Bytes as B\nimport Char exposing\n    ( isDigit -- why\n    )" + rest:
         failed += 1
         print("check --fix:", file.read_text())

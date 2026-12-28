@@ -226,7 +226,7 @@ names place start span exposed =
                 one :: more ->
                     let
                         here =
-                            exposedSpan one
+                            (exposedName one).span
 
                         comma =
                             if hasLines place { from = from, to = here.from } then
@@ -242,7 +242,7 @@ names place start span exposed =
     in
     case exposed of
         first :: rest ->
-            List.concat [ [ Next start ], name padding first, others (exposedSpan first).to rest, [ Next close ] ]
+            List.concat [ [ Next start ], name padding first, others (exposedName first).span.to rest, [ Next close ] ]
 
         [] ->
             []

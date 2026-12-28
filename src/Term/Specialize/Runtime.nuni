@@ -418,8 +418,8 @@ hashed given subject =
 show : Bool -> Maybe Type -> Maybe Global -> Answer
 show inside subject type_ =
     let
-        by c =
-            does (own "Debug.toString" c 1 Reference)
+        by name c =
+            does (own name c 1 Reference)
 
         -- These are written as a call, `Dict.fromList [ … ]`.
         collection name =
@@ -439,20 +439,21 @@ show inside subject type_ =
     in
     case Maybe.andThen nameOf subject of
         Nothing ->
-            by "nuni_debug_fn"
+            by "Debug.toString" "nuni_debug_fn"
 
         Just name ->
             if name == Global.int then
-                by "nuni_from_int"
+                by "Debug.toString" "nuni_from_int"
 
             else if name == Global.float then
-                by "nuni_from_float"
+                by "Debug.toString" "nuni_from_float"
 
             else if name == Global.string then
-                by "nuni_debug_string"
+                by "Debug.toString" "nuni_debug_string"
 
             else if name == Global.char then
-                by "nuni_debug_char"
+                -- It is held like a number, so only the name says what it is.
+                by "Debug.fromChar" "nuni_debug_char"
 
             else if name == Global.list then
                 calls (Global.inLibrary "Debug" "showList") subject Reference

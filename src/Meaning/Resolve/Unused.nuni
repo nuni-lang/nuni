@@ -1,123 +1,108 @@
-module Meaning.Resolve.Unused exposing (Unused, Edit(..), unused, canGo, without)
+module Meaning.Resolve.Unused exposing (Unused, unused)
 
-{-| Finds what a module imports and does not use, and takes it out of its text.
+{-| Finds what a module imports and does not use, and what its text is without that.
 
 This is no mistake: the program is right, and only says more than it needs. So it is told apart from the problems, and only of a module that has none, as a name that is written wrong is not used either.
 
-@docs Unused, Edit, unused, canGo, without
+@docs Unused, unused
 
 -}
 
-import Dict
-import Meaning.Exposed exposing (Exposed)
-import Meaning.Resolve.Exposing exposing (Whose(..), select)
-import Meaning.Resolve.Import exposing (qualifierOf)
-import Meaning.Resolve.Naming exposing (start)
 import Problem exposing (Kind(..), Problem, problem)
-import Project.Modules exposing (Import)
 import Set exposing (Set)
-import Source exposing (Span)
-import State
+import Source exposing (Change, Span)
 import Syntax
 
 
-{-| What is not used of one `import`, and how the text gets rid of it.
+{-| What is not used of one `import`, and how the text gets rid of it. There is no change if a comment would go with it, as only a person knows whether that is still needed.
 -}
 type alias Unused =
-    { problem : Problem, edit : Edit }
+    { problem : Problem, change : Maybe Change }
 
 
-{-| An import without a use goes with its line. Otherwise this text comes in the place of all that is behind the name of the module.
+{-| `used` has the places of what brought the names that the module uses (`Meaning.Resolve.Import`): an entry of a list, or its `(..)`, or the `import` itself for a name with that of the module before it.
+
+The first argument is the text that the imports are from.
+
 -}
-type Edit
-    = WithoutImport Span
-    | WithNames Span String
-
-
-{-| `used` has all names that were written and mean something from an import, with what stands before the point, or nothing. The imports have what their modules expose.
--}
-unused : Set ( String, String ) -> List ( Import, Exposed ) -> List Unused
-unused used imports =
+unused : String -> Set Int -> List Syntax.Import -> List Unused
+unused source used imports =
     let
-        isUsed qualifier exposed =
-            List.any (\name -> Set.member ( qualifier, name ) used) (namesOf exposed)
+        isUsed span =
+            Set.member span.from used
 
-        ofImport ( { written, isDefault } as use, exposed ) =
+        ofImport written =
             let
-                -- What an entry of the list brings was found before, and so were its mistakes.
-                bringsUsed entry =
-                    State.run start (select (OfImport written.name.text) exposed (Syntax.Only written.span [ entry ]))
-                        |> Tuple.first
-                        |> isUsed ""
-
                 ( needed, idle ) =
                     case written.exposed of
                         Just (Syntax.Only _ entries) ->
-                            List.partition bringsUsed entries
+                            List.partition (Syntax.exposedName >> .span >> isUsed) entries
 
                         _ ->
                             ( [], [] )
 
                 needsAll =
                     case written.exposed of
-                        Just (Syntax.Everything _) ->
-                            isUsed "" exposed
+                        Just (Syntax.Everything span) ->
+                            isUsed span
 
                         _ ->
                             False
 
-                after =
-                    { from = (Maybe.withDefault written.name written.alias).span.to, to = written.span.to }
-            in
-            if isDefault then
-                Nothing
+                idleNames =
+                    String.join ", " (List.map (\entry -> "`" ++ textOf entry ++ "`") idle)
 
-            else if not (needsAll || isUsed (qualifierOf use) exposed) && List.isEmpty needed then
+                -- The names that are left, in the place of all that is behind the name of the module.
+                fewer =
+                    { span = { from = (Maybe.withDefault written.name written.alias).span.to, to = written.span.to }
+                    , text =
+                        if List.isEmpty needed then
+                            ""
+
+                        else
+                            " exposing (" ++ String.join ", " (List.map textOf needed) ++ ")"
+                    }
+            in
+            if not (isUsed written.span || needsAll) && List.isEmpty needed then
                 Just
                     { problem = problem NotUsed written.span ("Nothing here uses the import of `" ++ written.name.text ++ "`")
-                    , edit = WithoutImport written.span
+                    , change = unlessComment source { span = withLineEnd source written.span, text = "" }
                     }
 
             else
-                case idle of
-                    [] ->
-                        Nothing
-
-                    first :: _ ->
-                        Just
-                            { problem = problem NotUsed (nameOf first).span ("Nothing here uses " ++ String.join ", " (List.map (\entry -> "`" ++ textOf entry ++ "`") idle) ++ " of `" ++ written.name.text ++ "`")
-                            , edit =
-                                WithNames after
-                                    (if List.isEmpty needed then
-                                        ""
-
-                                     else
-                                        " exposing (" ++ String.join ", " (List.map textOf needed) ++ ")"
-                                    )
+                List.head idle
+                    |> Maybe.map
+                        (\first ->
+                            { problem = problem NotUsed (Syntax.exposedName first).span ("Nothing here uses " ++ idleNames ++ " of `" ++ written.name.text ++ "`")
+                            , change = unlessComment source fewer
                             }
+                        )
     in
     List.filterMap ofImport imports
 
 
-namesOf : Exposed -> List String
-namesOf { types, classes, constructors, values, operators } =
-    Dict.keys types ++ Dict.keys classes ++ Dict.keys constructors ++ Dict.keys values ++ Dict.keys operators
+unlessComment : String -> Change -> Maybe Change
+unlessComment source change =
+    let
+        old =
+            String.slice change.span.from change.span.to source
+    in
+    if String.contains "--" old || String.contains "{-" old then
+        Nothing
+
+    else
+        Just change
 
 
-nameOf : Syntax.Exposed -> Syntax.Name
-nameOf entry =
-    case entry of
-        Syntax.ExposedValue name ->
-            name
+{-| The same with the end of the line, if nothing else is on it.
+-}
+withLineEnd : String -> Span -> Span
+withLineEnd source { from, to } =
+    if String.slice to (to + 1) source == "\n" then
+        { from = from, to = to + 1 }
 
-        Syntax.ExposedOperator name ->
-            name
-
-        Syntax.ExposedType name ->
-            name
-
-        Syntax.ExposedUnion name ->
-            name
+    else
+        { from = from, to = to }
 
 
 {-| As it is written in a list.
@@ -126,7 +111,7 @@ textOf : Syntax.Exposed -> String
 textOf entry =
     let
         { text } =
-            nameOf entry
+            Syntax.exposedName entry
     in
     case entry of
         Syntax.ExposedOperator _ ->
@@ -137,58 +122,3 @@ textOf entry =
 
         _ ->
             text
-
-
-{-| Whether this can go without a person. What has a comment in it cannot, as nobody else knows whether that is still needed.
--}
-canGo : String -> Edit -> Bool
-canGo source edit =
-    let
-        { from, to } =
-            spanOf edit
-
-        old =
-            String.left to source |> String.dropLeft from
-    in
-    not (String.contains "--" old || String.contains "{-" old)
-
-
-spanOf : Edit -> Span
-spanOf edit =
-    case edit of
-        WithoutImport span ->
-            span
-
-        WithNames span _ ->
-            span
-
-
-{-| The text of a module without what it does not use.
--}
-without : List Edit -> String -> String
-without edits source =
-    let
-        apply edit before =
-            let
-                { from, to } =
-                    spanOf edit
-
-                after =
-                    String.dropLeft to before
-
-                text =
-                    case edit of
-                        WithNames _ names ->
-                            names ++ after
-
-                        WithoutImport _ ->
-                            if String.startsWith "\n" after then
-                                String.dropLeft 1 after
-
-                            else
-                                after
-            in
-            String.left from before ++ text
-    in
-    -- From the last to the first, so that the places of the others stay right.
-    List.sortBy (spanOf >> .from) edits |> List.reverse |> List.foldl apply source

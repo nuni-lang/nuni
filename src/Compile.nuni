@@ -120,7 +120,7 @@ one { home, file } imports =
                 without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ kinds.problems ++ derived.problems ++ problems))
                 without (Meaning.Cover.check program)
                 without (Meaning.Main.check home program)
-                Ok { exposed = resolved.exposed, program = program, unused = resolved.unused }
+                Ok { exposed = resolved.exposed, program = program, unused = Meaning.Resolve.Unused.unused file.source resolved.used file.tree.imports }
             , declared
             )
         )

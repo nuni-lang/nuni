@@ -26,10 +26,10 @@ import State exposing (State, change, get, succeed)
 import Syntax
 
 
-{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the names that mean something from an import, each with what stands before the point, or nothing.
+{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the places of what brought the names that were used (`Meaning.Resolve.Import`).
 -}
 type alias Naming =
-    { next : Int, problems : List Problem, used : Set ( String, String ) }
+    { next : Int, problems : List Problem, used : Set Int }
 
 
 {-| -}

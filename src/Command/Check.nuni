@@ -11,12 +11,13 @@ import Command.Project
 import Compile
 import Console
 import File
-import Meaning.Resolve.Unused exposing (Edit, Unused, canGo, without)
+import Meaning.Resolve.Unused exposing (Unused)
 import Path exposing (Path)
 import Problem exposing (Problem)
 import Process
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Module)
+import Source exposing (Change)
 import Task exposing (Task)
 
 
@@ -35,46 +36,46 @@ run mends path =
 
             ( [], idle ) ->
                 let
-                    ( gone, left ) =
-                        if mends then
-                            ( only canGo idle, only (\source edit -> not (canGo source edit)) idle )
-
-                        else
-                            ( [], idle )
+                    changed =
+                        List.filterMap changesOf idle
                 in
-                do
-                    Task.forEach mend gone
-                    if List.isEmpty gone then
-                        Task.succeed ()
+                if mends && not (List.isEmpty changed) then
+                    do
+                        Task.forEach mend changed
+                        Console.print ("Removed what was not used of " ++ count (List.length (List.concatMap Tuple.second changed)) "import" ++ ".")
+                        -- What is left is at other places now.
+                        run False path
 
-                    else
-                        Console.print ("Removed what was not used of " ++ count (List.length (List.concatMap Tuple.second gone)) "import" ++ ".")
-                    Task.forEach Console.print (told (List.map (Tuple.mapSecond (List.map .problem)) left))
-                    Console.print
-                        (if mends || List.isEmpty (only canGo left) then
-                            "No mistakes."
+                else
+                    do
+                        Task.forEach Console.print (told (List.map (Tuple.mapSecond (List.map .problem)) idle))
+                        Console.print
+                            (if List.isEmpty changed then
+                                "No mistakes."
 
-                         else
-                            "No mistakes. `check --fix` removes what is not used."
-                        )
+                             else
+                                "No mistakes. `check --fix` removes what is not used."
+                            )
 
             ( wrong, _ ) ->
                 stop (told wrong ++ notChecked report ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ])
 
 
-{-| Those that this holds for, of each module that has one.
+{-| How a module gets rid of what it does not use, if it can.
 -}
-only : (String -> Edit -> Bool) -> List ( Module, List Unused ) -> List ( Module, List Unused )
-only holds all =
-    List.map (\( module_, idle ) -> ( module_, List.filter (\one -> holds module_.file.source one.edit) idle )) all
-        |> List.filter (\( _, idle ) -> not (List.isEmpty idle))
+changesOf : ( Module, List Unused ) -> Maybe ( Module, List Change )
+changesOf ( module_, idle ) =
+    case List.filterMap .change idle of
+        [] ->
+            Nothing
+
+        changes ->
+            Just ( module_, changes )
 
 
-{-| Writes a file without what it does not use.
--}
-mend : ( Module, List Unused ) -> Task String ()
-mend ( { path, file }, idle ) =
-    File.write (Path.from path) (without (List.map .edit idle) file.source) |> Task.mapError File.errorToString
+mend : ( Module, List Change ) -> Task String ()
+mend ( { path, file }, changes ) =
+    File.write (Path.from path) (Source.change changes file.source) |> Task.mapError File.errorToString
 
 
 {-| Tells these mistakes and ends the program, which has failed.

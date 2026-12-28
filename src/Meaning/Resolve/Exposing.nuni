@@ -173,18 +173,7 @@ twice before entries =
         first :: rest ->
             let
                 name =
-                    case first of
-                        Syntax.ExposedValue found ->
-                            found
-
-                        Syntax.ExposedOperator found ->
-                            found
-
-                        Syntax.ExposedType found ->
-                            found
-
-                        Syntax.ExposedUnion found ->
-                            found
+                    Syntax.exposedName first
             in
             do
                 if Set.member name.text before then
