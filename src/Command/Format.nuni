@@ -18,13 +18,11 @@ import Env
 import File exposing (Kind(..))
 import Bytes exposing (Bytes)
 import Command.Read
-import Syntax.Outline exposing (isAlike)
-import Syntax.Token exposing (Token(..))
-import Format exposing (format)
+import Format exposing (format, isSameProgram)
 import Path exposing (Path)
 import Problem
 import Process
-import Syntax.Parse exposing (File, parse)
+import Syntax.Parse exposing (parse)
 import Task exposing (Task)
 
 
@@ -86,32 +84,21 @@ outcomeOf name bytes =
                     parse source
             in
             if List.isEmpty file.problems then
-                changed name file (format file)
+                let
+                    new =
+                        format file
+                in
+                if new.source == source then
+                    Same source
+
+                else if isSameProgram file new then
+                    Changed new.source
+
+                else
+                    Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
 
             else
                 Wrong (List.map (Problem.toString { path = name, source = source }) file.problems |> String.join "\n")
-
-
-{-| Reads the new text again before anybody writes it over the old one. If it does not say the same, the formatter is wrong, and the program of somebody else must not suffer from that.
--}
-changed : String -> File -> String -> Outcome
-changed name old text =
-    if text == old.source then
-        Same text
-
-    else
-        let
-            new =
-                parse text
-
-            spelling { words } =
-                List.filter (\{ token } -> token /= Blank && token /= Return) words |> List.map .text |> String.concat
-        in
-        if List.isEmpty new.problems && isAlike old.tree new.tree && spelling old == spelling new then
-            Changed text
-
-        else
-            Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
 
 
 standardInput : Bool -> Task String ()

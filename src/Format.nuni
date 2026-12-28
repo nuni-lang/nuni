@@ -1,6 +1,6 @@
-module Format exposing (format)
+module Format exposing (format, isSameProgram)
 
-{-| Lays a file out as all files of nuni are.
+{-| Lays a file out as all files of nuni are: a file that was read goes in, and one that was read comes out. What becomes of it is for others to decide.
 
 Only what is between the words changes. Whether something stands on one line or on several was decided by whoever wrote it: if a line ends anywhere in a list, each of its elements gets one. So there is no longest line, and nothing to configure.
 
@@ -25,7 +25,7 @@ A text or a comment of several lines keeps them as they are. So its last line ma
 
 Only the third step sees that. Then the file is laid out once more, as if a line ended there.
 
-@docs format
+@docs format, isSameProgram
 
 -}
 
@@ -36,14 +36,35 @@ import Format.Write exposing (write)
 import Format.Written as Written
 import Source exposing (Span)
 import Syntax exposing (..)
-import Syntax.Parse exposing (File)
-import Syntax.Token as Token
+import Syntax.Parse exposing (File, parse)
+import Syntax.Outline exposing (isAlike)
+import Syntax.Token as Token exposing (Token(..))
 
 
-{-| The new text of a file that has no mistakes in its syntax.
+{-| The same program, laid out. To do it again changes nothing.
+
+Nearly every word gets another place, and the tree says where each one is. So the new text is read, which gives a tree that fits it. A file with a mistake in its syntax stays as it is, as its tree does not have all of its words.
+
 -}
-format : File -> String
-format { words, tree } =
+format : File -> File
+format given =
+    if List.isEmpty given.problems then
+        let
+            new =
+                textOf given
+        in
+        if new == given.source then
+            given
+
+        else
+            parse new
+
+    else
+        given
+
+
+textOf : File -> String
+textOf { words, tree } =
     let
         from written =
             let
@@ -57,6 +78,17 @@ format { words, tree } =
                 from (Written.withEnds ends written)
     in
     from (Written.read words)
+
+
+{-| Whether two files differ only in what is between their words. That is so for a file and its `format`, unless the formatter is wrong. Whoever writes over the program of somebody else asks this first.
+-}
+isSameProgram : File -> File -> Bool
+isSameProgram one other =
+    let
+        spelling { words } =
+            List.filter (\{ token } -> token /= Blank && token /= Return) words |> List.map .text |> String.concat
+    in
+    List.isEmpty other.problems == List.isEmpty one.problems && isAlike one.tree other.tree && spelling one == spelling other
 
 
 

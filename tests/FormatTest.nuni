@@ -1,7 +1,7 @@
 module FormatTest exposing (layout)
 
 import Expect
-import Format exposing (format)
+import Format exposing (format, isSameProgram)
 import Syntax.Parse exposing (parse)
 import Test exposing (Test, describe, test)
 
@@ -17,7 +17,7 @@ becomes given wanted =
                     List.map parse [ given, wanted ]
             in
             if List.all (.problems >> List.isEmpty) files then
-                List.map format files |> Expect.equal [ wanted, wanted ]
+                List.map (format >> .source) files |> Expect.equal [ wanted, wanted ]
 
             else
                 Expect.fail "This has a mistake in its syntax"
@@ -31,7 +31,15 @@ stays given =
 layout : Test
 layout =
     describe "layout"
-        [ describe "names patterns and operators"
+        [ test "what comes out is a file as if it had been read" <|
+            \_ -> format (parse "f=[1,\n 2]") |> Expect.equal (parse "f =\n    [ 1\n    , 2\n    ]\n")
+        , test "a file with a mistake stays as it is" <|
+            \_ -> format (parse "f=(") |> Expect.equal (parse "f=(")
+        , test "programs that differ in more than their layout" <|
+            \_ ->
+                List.map (\other -> isSameProgram (parse "f = a b -- c") (parse other)) [ "f=a\n b -- c", "f = ab -- c", "f = a b -- d", "f = a b", "f = a c -- c", "f = a b -- c\n)" ]
+                    |> Expect.equal [ True, False, False, False, False, False ]
+        , describe "names patterns and operators"
             [ becomes """module A exposing(T ( .. ),f,(|>))
 import B as C exposing(X(..))
 import D
