@@ -128,10 +128,17 @@ eachPart : (a -> State s b) -> Shape a -> State s (Shape b)
 eachPart step outside =
     case outside of
         Apply function argument ->
-            State.map2 Apply (step function) (step argument)
+            do
+                -- The second step is made after the first was done. Where one remembers what it has seen, there may be nothing left to do.
+                newFunction <- step function
+                newArgument <- step argument
+                succeed (Apply newFunction newArgument)
 
         Function from to ->
-            State.map2 Function (step from) (step to)
+            do
+                newFrom <- step from
+                newTo <- step to
+                succeed (Function newFrom newTo)
 
         Constructor name ->
             succeed (Constructor name)

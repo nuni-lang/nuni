@@ -26,8 +26,8 @@ If an unknown from further out becomes a type that has others in it, those are k
 
 import Dict exposing (Dict)
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
-import State exposing (each, get, succeed)
+import Meaning.Unknown exposing (Learned, Learning, Type(..), bind, known, levelOf, lower, opened, unknown, variables, within)
+import State exposing (State, change, each, get, succeed)
 
 
 {-| A type that holds for all types in the place of these variables.
@@ -81,11 +81,20 @@ instantiate scheme =
     else
         do
             at <- each (\_ -> unknown) scheme.variables
-            type_ <- replace (Dict.fromList (List.map2 Tuple.pair scheme.variables at)) scheme.type_
+            before <- get
+            let
+                ( type_, { learned } ) =
+                    State.run { learned = before, copies = Dict.empty } (replace (Dict.fromList (List.map2 Tuple.pair scheme.variables at)) scheme.type_)
+            change (\_ -> learned)
             succeed { type_ = type_, at = at }
 
 
-replace : Dict Int Type -> Type -> Learning Type
+{-| A type with these in the place of its variables.
+
+A type can have the same part in many places, as `P a a` in `P (P a a) (P a a)`, and thirty such steps would be a billion copies. So each part is copied once, and is an unknown that is this copy. Whoever walks through the type then remembers by its number that they have been there.
+
+-}
+replace : Dict Int Type -> Type -> State Copying Type
 replace images type_ =
     let
         inside shape =
@@ -96,18 +105,77 @@ replace images type_ =
                 _ ->
                     Type.eachPart (replace images) shape |> State.map Shaped
     in
+    case type_ of
+        Shaped shape ->
+            inside shape
+
+        Settled found ->
+            if Type.isClosed found then
+                succeed type_
+
+            else
+                once (OfType (Type.number found)) (\_ -> inside (opened found))
+
+        Unknown i ->
+            do
+                { learned } <- get
+                let
+                    ( outside, _ ) =
+                        State.run learned (known type_)
+                case outside of
+                    Unknown _ ->
+                        succeed outside
+
+                    _ ->
+                        once (OfUnknown i) (\_ -> replace images outside)
+
+
+{-| What was copied so far, by the number of the type or of the unknown.
+-}
+type alias Copying =
+    { learned : Learned, copies : Dict Part Type }
+
+
+type Part
+    = OfType Int
+    | OfUnknown Int
+    deriving (Eq, Ord)
+
+
+once : Part -> (() -> State Copying Type) -> State Copying Type
+once part make =
     do
-        outside <- known type_
-        case outside of
-            Unknown _ ->
-                succeed outside
+        { copies } <- get
+        case Dict.get part copies of
+            Just copy ->
+                succeed copy
 
-            Shaped shape ->
-                inside shape
+            Nothing ->
+                do
+                    made <- make ()
+                    { learned } <- get
+                    let
+                        ( copy, after ) =
+                            State.run learned (is made)
+                    change (\copying -> { learned = after, copies = Dict.insert part copy copying.copies })
+                    succeed copy
 
-            Settled found ->
-                if Type.isClosed found then
-                    succeed outside
 
-                else
-                    inside (opened found)
+{-| An unknown that is this type already.
+-}
+is : Type -> Learning Type
+is type_ =
+    case type_ of
+        Unknown _ ->
+            succeed type_
+
+        _ ->
+            do
+                new <- unknown
+                case new of
+                    Unknown i ->
+                        bind i type_
+
+                    _ ->
+                        succeed ()
+                succeed new

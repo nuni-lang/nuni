@@ -1,6 +1,5 @@
 module Meaning.Resolve.Naming exposing
     ( Naming, tell, once, fresh
-    , boolean, constructorsOf
     , plural, qualified
     )
 
@@ -12,11 +11,6 @@ module Meaning.Resolve.Naming exposing
 @docs Naming, tell, once, fresh
 
 
-# Constructors
-
-@docs boolean, constructorsOf
-
-
 # Words for messages
 
 @docs plural, qualified
@@ -24,8 +18,7 @@ module Meaning.Resolve.Naming exposing
 -}
 
 import Dict
-import Global
-import Meaning exposing (..)
+import Meaning exposing (Local)
 import Problem exposing (Kind(..), Problem)
 import Source exposing (Span)
 import State exposing (State, change, get, succeed)
@@ -74,38 +67,6 @@ fresh name =
         { next } <- get
         change (\naming -> { naming | next = next + 1 })
         succeed { number = next, name = name }
-
-
-
--- CONSTRUCTORS
-
-
-{-| `True` or `False`. The runtime has 1 for `True` and 0 for `False`.
--}
-boolean : Bool -> Constructed
-boolean value =
-    let
-        no =
-            { name = "False", fields = [] }
-
-        yes =
-            { name = "True", fields = [] }
-
-        union =
-            { name = Global.bool, parameters = [], constructors = [ no, yes ] }
-    in
-    if value then
-        { union = union, constructor = yes, tag = 1 }
-
-    else
-        { union = union, constructor = no, tag = 0 }
-
-
-{-| The constructors of a type by their names. They are numbered in the order they are written.
--}
-constructorsOf : Union -> List ( String, Constructed )
-constructorsOf known =
-    List.indexedMap (\tag constructor -> ( constructor.name, { union = known, constructor = constructor, tag = tag } )) known.constructors
 
 
 

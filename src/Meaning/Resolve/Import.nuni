@@ -1,4 +1,4 @@
-module Meaning.Resolve.Import exposing (Imported, Names, imported, meaning, unknown, ambiguous)
+module Meaning.Resolve.Import exposing (Imported, Names, imported, Meant(..), meaning, unknown, ambiguous)
 
 {-| What the imports of a module bring, and what a name from them means.
 
@@ -14,7 +14,7 @@ Here `size` is that of `Text`, though `List` may have one too: somebody has aske
 
 Of several that are equally near none is the right one. That is a mistake only where the name is used, and so all of them are kept.
 
-@docs Imported, Names, imported, meaning, unknown, ambiguous
+@docs Imported, Names, imported, Meant, meaning, unknown, ambiguous
 
 -}
 
@@ -22,6 +22,7 @@ import Dict exposing (Dict)
 import Global exposing (Home)
 import Meaning exposing (Constructed, Name)
 import Meaning.Interface exposing (Exposed, Interface, KnownType)
+import Meaning.Operator exposing (Operator)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Naming exposing (Naming, qualified)
 import Problem exposing (Kind(..))
@@ -34,7 +35,7 @@ import Syntax
 {-| `ofLibrary` has the names under which modules of the library are known here.
 -}
 type alias Imported =
-    { types : Names KnownType, constructors : Names Constructed, values : Names Name, ofLibrary : List String }
+    { types : Names KnownType, constructors : Names Constructed, values : Names Name, operators : Names Operator, ofLibrary : List String }
 
 
 {-| What each name means that can be written, by what stands before the point and by the name itself. Nothing stands before a name alone.
@@ -56,27 +57,41 @@ type Nearness
     deriving (Eq, Ord)
 
 
-{-| What this name means, with `Json` for `Json.encode`: nothing, one thing, or several of which none is nearer. The first argument has what the module defines itself. That comes before all else, and has nothing before its name. What is imported comes with the module it is from.
+{-| What a name means at some place, or the modules that have a thing of this name, of which none is nearer.
 -}
-meaning : Dict String a -> Names a -> Maybe String -> String -> List ( Maybe Home, a )
-meaning own (Names known) qualifier name =
-    case ( qualifier, Dict.get name own ) of
-        ( Nothing, Just found ) ->
-            [ ( Nothing, found ) ]
+type Meant a
+    = Unknown
+    | Means a
+    | Ambiguous (List Home)
 
-        _ ->
-            Dict.get ( Maybe.withDefault "" qualifier, name ) known |> Maybe.map (.found >> List.map (Tuple.mapFirst Just)) |> Maybe.withDefault []
+
+{-| What this name means, with `Json` for `Json.encode`. The first argument has what the module defines itself. That comes before all else, and has nothing before its name.
+-}
+meaning : Dict String a -> Names a -> Maybe String -> String -> Meant a
+meaning own (Names known) qualifier name =
+    let
+        imported_ =
+            Dict.get ( Maybe.withDefault "" qualifier, name ) known |> Maybe.map .found |> Maybe.withDefault []
+    in
+    case ( qualifier, Dict.get name own, imported_ ) of
+        ( Nothing, Just found, _ ) ->
+            Means found
+
+        ( _, _, [] ) ->
+            Unknown
+
+        ( _, _, [ ( _, found ) ] ) ->
+            Means found
+
+        ( _, _, several ) ->
+            Ambiguous (List.map Tuple.first several)
 
 
 {-| The message for a name that means several things.
 -}
-ambiguous : Maybe String -> String -> List ( Maybe Home, a ) -> String
-ambiguous qualifier name several =
-    let
-        origins =
-            List.filterMap Tuple.first several |> List.map (\home -> "`" ++ home.name ++ "`")
-    in
-    "`" ++ qualified qualifier name ++ "` can be that of " ++ String.join " or of " origins
+ambiguous : Maybe String -> String -> List Home -> String
+ambiguous qualifier name homes =
+    "`" ++ qualified qualifier name ++ "` can be that of " ++ String.join " or of " (List.map (\home -> "`" ++ home.name ++ "`") homes)
 
 
 {-| All imports of a module together. An entry of a list that its module does not expose is told, and brings nothing.
@@ -116,7 +131,7 @@ imported imports =
     in
     do
         steps <- each bring imports
-        succeed (List.foldl (\step before -> step before) { types = none, constructors = none, values = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
+        succeed (List.foldl (\step before -> step before) { types = none, constructors = none, values = none, operators = none, ofLibrary = List.map Tuple.first imports |> List.filter (\use -> isOfLibrary use && not (isDisplaced use)) |> List.map qualifierOf } steps)
 
 
 none : Names a
@@ -177,6 +192,7 @@ add nearness home qualifier exposed before =
         | types = with exposed.types before.types
         , constructors = with exposed.constructors before.constructors
         , values = with exposed.values before.values
+        , operators = with exposed.operators before.operators
     }
 
 

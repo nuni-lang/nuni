@@ -11,7 +11,7 @@ module Meaning.Interface exposing (Interface, Exposed, KnownType, nothing, and)
 import Dict exposing (Dict)
 import Global exposing (Global)
 import Meaning exposing (Constructed, Name, Scheme)
-import Set exposing (Set)
+import Meaning.Operator exposing (Operator)
 
 
 {-| -}
@@ -22,7 +22,7 @@ type alias Interface =
 {-| Names and what they mean. Types, constructors and values are apart, as `type Shape = Shape Int` makes a type and a constructor of one name.
 -}
 type alias Exposed =
-    { types : Dict String KnownType, constructors : Dict String Constructed, values : Dict String Name, operators : Set String }
+    { types : Dict String KnownType, constructors : Dict String Constructed, values : Dict String Name, operators : Dict String Operator }
 
 
 {-| How many parameters a type takes, and which constructors `Shape(..)` brings. There are none if the module keeps them to itself.
@@ -34,7 +34,7 @@ type alias KnownType =
 {-| -}
 nothing : Exposed
 nothing =
-    { types = Dict.empty, constructors = Dict.empty, values = Dict.empty, operators = Set.empty }
+    { types = Dict.empty, constructors = Dict.empty, values = Dict.empty, operators = Dict.empty }
 
 
 {-| What is in one or the other.
@@ -44,5 +44,5 @@ and one other =
     { types = Dict.union one.types other.types
     , constructors = Dict.union one.constructors other.constructors
     , values = Dict.union one.values other.values
-    , operators = Set.union one.operators other.operators
+    , operators = Dict.union one.operators other.operators
     }

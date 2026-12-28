@@ -13,6 +13,7 @@ A text becomes a program in C by going from one language to the next. Each has a
       | Meaning.Resolve     finds out what each name means
       | Meaning.Infer       finds the type of everything
       | Meaning.Cover       sees that no `case` forgets a value
+      | Meaning.Main        looks at `main`
     Meaning                 of each module, and then of all together
       | Meaning.Limits      refuses what comes next does not know yet
       | Term.Specialize     makes a copy for each type
@@ -48,13 +49,13 @@ import Meaning.Infer
 import Meaning.Interface exposing (Interface)
 import Meaning.Library
 import Meaning.Limits
+import Meaning.Main
 import Meaning.Resolve
-import Meaning.Type as Type exposing (Type, Types)
+import Meaning.Type as Type exposing (Types)
 import Problem exposing (Kind(..), Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
 import Project.Modules exposing (Import, Module)
-import Source exposing (Span)
 import State exposing (State(..))
 import Term
 import Term.Specialize
@@ -116,7 +117,7 @@ one { home, file } imports =
                     ( do
                         without (List.sortBy (\problem -> problem.span.from) (resolved.problems ++ problems))
                         without (Meaning.Cover.check program)
-                        without (mainProblems { home = home, name = "main" } program)
+                        without (Meaning.Main.check home program)
                         Ok { interface = { exposed = resolved.exposed, schemes = schemes }, program = program }
                     , types
                     )
@@ -130,39 +131,6 @@ without problems =
 
     else
         Err problems
-
-
-{-| A program is started by its `main`, which is a text to print. In another module than `Main`, a function may be called so too, such as an element of a page.
--}
-mainProblems : Global -> Typed -> List Problem
-mainProblems main_ { groups } =
-    case List.concat groups |> List.find (\{ name } -> name == main_) of
-        Nothing ->
-            []
-
-        Just { span, about } ->
-            case Type.shape about.type_ of
-                Type.Constructor found ->
-                    if found == Global.string then
-                        []
-
-                    else
-                        notText span about.type_
-
-                Type.Function _ _ ->
-                    if main_.home.name == "Main" then
-                        notText span about.type_
-
-                    else
-                        []
-
-                _ ->
-                    notText span about.type_
-
-
-notText : Span -> Type -> List Problem
-notText span type_ =
-    [ { kind = BadMain, span = span, message = "`main` has to be a `String`, and this is `" ++ Type.toString type_ ++ "`" } ]
 
 
 {-| What is wrong, with the module where it is. A module that was not checked because of another has nothing wrong.
@@ -230,24 +198,22 @@ stages start report =
         limits =
             List.map (Tuple.mapSecond (Meaning.Limits.check whole)) checked |> List.filter (\( _, problems ) -> not (List.isEmpty problems))
 
-        isThere =
-            List.concat whole.groups |> List.any (\{ name } -> name == start)
-
+        -- The module can have been left out because of another.
         noStart =
-            if isThere then
-                []
+            List.filter (\( { home }, _ ) -> home == start.home) report.modules
+                |> List.map (\( module_, _ ) -> ( module_, [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "` that is a `String`" } ] ))
+    in
+    case mistakes report ++ limits of
+        [] ->
+            if Meaning.Main.canStart start whole then
+                let
+                    term =
+                        Term.Specialize.specialize report.types start whole
+                in
+                Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
 
             else
-                List.filter (\( { home }, _ ) -> home == start.home) checked
-                    |> List.map (\( module_, _ ) -> ( module_, [ { kind = BadMain, span = { from = 0, to = 0 }, message = "The program has no `" ++ start.name ++ "`" } ] ))
-    in
-    case mistakes report ++ limits ++ noStart of
-        [] ->
-            let
-                term =
-                    Term.Specialize.specialize report.types start whole
-            in
-            Ok { term = term, block = Block.Sequence.sequence term |> Block.Count.count }
+                Err noStart
 
         wrong ->
             Err wrong

@@ -1,4 +1,4 @@
-module Graph exposing (Group(..), groups)
+module Graph exposing (Group(..), groups, members)
 
 {-| Puts things in an order in which each comes after what it needs.
 
@@ -11,7 +11,7 @@ Some need each other, and then no such order is possible. They become one group,
 This is Robert Tarjan's algorithm (_Depth-first search and linear graph algorithms_, 1972). It visits each thing once, and what that needs before it is done with it. Things get numbers in the order in which they are met. If from
 a thing nothing can be reached that was met before it and is not in a group yet, then it is the first of its group, and all that was met after it and is left belongs to it.
 
-@docs Group, groups
+@docs Group, groups, members
 
 -}
 
@@ -24,6 +24,18 @@ import State exposing (State, change, each, get, succeed)
 type Group a
     = Single a
     | Cycle (List a)
+
+
+{-| All that is in a group.
+-}
+members : Group a -> List a
+members group =
+    case group of
+        Single one ->
+            [ one ]
+
+        Cycle several ->
+            several
 
 
 {-| The groups of these things, by the key each has and the keys of what it needs. A key that none of them has is left out.
@@ -93,18 +105,18 @@ close needsItself key search =
         ( after, rest ) =
             List.span (\( other, _ ) -> other /= key) search.open
 
-        members =
+        together =
             after ++ List.take 1 rest
 
         group =
-            case ( List.reverse members, needsItself ) of
+            case ( List.reverse together, needsItself ) of
                 ( [ ( _, only ) ], False ) ->
                     Single only
 
                 ( several, _ ) ->
                     Cycle (List.map Tuple.second several)
     in
-    { numbers = List.foldl (\( other, _ ) -> Dict.insert other inAGroup) search.numbers members
+    { numbers = List.foldl (\( other, _ ) -> Dict.insert other inAGroup) search.numbers together
     , open = List.drop 1 rest
     , found = group :: search.found
     }

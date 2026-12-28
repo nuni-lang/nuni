@@ -1,0 +1,104 @@
+module Meaning.Resolve.Pattern exposing (pattern)
+
+{-| What the names in a pattern mean. A name with a capital letter is a constructor, and any other one is made here.
+
+@docs pattern
+
+-}
+
+import Meaning exposing (..)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Naming exposing (Naming, fresh, plural, qualified, tell)
+import Meaning.Resolve.Scope exposing (Scope)
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| -}
+pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
+pattern scope (Syntax.Pattern span form) =
+    let
+        make found =
+            succeed (Pattern span found)
+
+        -- The names in it are known nevertheless.
+        notYet what parts =
+            do
+                tell NotYet span ("I do not know " ++ what ++ " yet")
+                inner <- each (pattern scope) parts
+                make (Mistaken inner)
+
+        named name =
+            Syntax.Pattern name.span (Syntax.Bind name.text)
+    in
+    case form of
+        Syntax.ParenthesesPattern inner ->
+            pattern scope inner
+
+        Syntax.Anything ->
+            make Anything
+
+        Syntax.Bind name ->
+            do
+                made <- fresh name
+                make (Bind made)
+
+        Syntax.WholePattern n ->
+            make (Match (Whole n))
+
+        Syntax.TextPattern text ->
+            make (Match (Text text))
+
+        Syntax.Construct home name parts ->
+            do
+                inner <- each (pattern scope) parts
+                case meaning scope.own.constructors scope.imported.constructors home name of
+                    Means constructed ->
+                        let
+                            wanted =
+                                List.length constructed.constructor.fields
+                        in
+                        if wanted == List.length parts then
+                            make (Construct constructed inner)
+
+                        else
+                            do
+                                tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
+                                make (Mistaken inner)
+
+                    Unknown ->
+                        do
+                            -- What it is applied to is not wrong.
+                            tell (unknown UnknownConstructor scope.imported home) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
+                            make (Mistaken inner)
+
+                    Ambiguous homes ->
+                        do
+                            tell AmbiguousName span (ambiguous home name homes)
+                            make (Mistaken inner)
+
+        Syntax.BrokenPattern ->
+            make Anything
+
+        Syntax.As inner name ->
+            notYet "`as`" [ inner, named name ]
+
+        Syntax.CharacterPattern _ ->
+            notYet "single characters" []
+
+        Syntax.UnitPattern ->
+            notYet "`()`" []
+
+        Syntax.TuplePattern parts ->
+            notYet "tuples" parts
+
+        Syntax.ListPattern parts ->
+            notYet "lists" parts
+
+        Syntax.Conses parts ->
+            notYet "lists" parts
+
+        Syntax.RecordPattern names ->
+            notYet "records" (List.map named names)

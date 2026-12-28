@@ -14,8 +14,9 @@ import Global exposing (Global)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Operator as Operator exposing (Operator, Tree(..))
-import Meaning.Resolve.Import exposing (ambiguous, meaning, unknown)
-import Meaning.Resolve.Naming exposing (Naming, boolean, fresh, plural, qualified, tell)
+import Meaning.Resolve.Import exposing (Meant(..), ambiguous, meaning, unknown)
+import Meaning.Resolve.Naming exposing (Naming, fresh, qualified, tell)
+import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, bound, enter)
 import Meaning.Resolve.Type exposing (Known, annotated)
 import Primitive exposing (Primitive(..))
@@ -24,6 +25,7 @@ import Source exposing (Span)
 import State exposing (State, each, succeed)
 import Syntax
 import Syntax.Operator exposing (strength)
+import Syntax.Word.Character exposing (isCapital)
 
 
 {-| An expression whose names have their meaning. Nothing is known of its type.
@@ -122,97 +124,6 @@ locals { body } =
                         Nothing
             )
         |> List.sort
-
-
-
--- PATTERNS
-
-
-pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
-pattern scope (Syntax.Pattern span form) =
-    let
-        make found =
-            succeed (Pattern span found)
-
-        -- The names in it are known nevertheless.
-        notYet what parts =
-            do
-                tell NotYet span ("I do not know " ++ what ++ " yet")
-                inner <- each (pattern scope) parts
-                make (Mistaken inner)
-
-        named name =
-            Syntax.Pattern name.span (Syntax.Bind name.text)
-    in
-    case form of
-        Syntax.ParenthesesPattern inner ->
-            pattern scope inner
-
-        Syntax.Anything ->
-            make Anything
-
-        Syntax.Bind name ->
-            do
-                made <- fresh name
-                make (Bind made)
-
-        Syntax.WholePattern n ->
-            make (Match (Whole n))
-
-        Syntax.TextPattern text ->
-            make (Match (Text text))
-
-        Syntax.Construct home name parts ->
-            do
-                inner <- each (pattern scope) parts
-                case meaning scope.own.constructors scope.imported.constructors home name of
-                    [ ( _, constructed ) ] ->
-                        let
-                            wanted =
-                                List.length constructed.constructor.fields
-                        in
-                        if wanted == List.length parts then
-                            make (Construct constructed inner)
-
-                        else
-                            do
-                                tell NumberOfParts span ("`" ++ name ++ "` has " ++ plural wanted "part" ++ ", and here are " ++ String.fromInt (List.length parts))
-                                make (Mistaken inner)
-
-                    [] ->
-                        do
-                            -- What it is applied to is not wrong.
-                            tell (unknown UnknownConstructor scope.imported home) { from = span.from, to = span.from + String.length (qualified home name) } ("I cannot find a constructor `" ++ qualified home name ++ "`")
-                            make (Mistaken inner)
-
-                    several ->
-                        do
-                            tell AmbiguousName span (ambiguous home name several)
-                            make (Mistaken inner)
-
-        Syntax.BrokenPattern ->
-            make Anything
-
-        Syntax.As inner name ->
-            notYet "`as`" [ inner, named name ]
-
-        Syntax.CharacterPattern _ ->
-            notYet "single characters" []
-
-        Syntax.UnitPattern ->
-            notYet "`()`" []
-
-        Syntax.TuplePattern parts ->
-            notYet "tuples" parts
-
-        Syntax.ListPattern parts ->
-            notYet "lists" parts
-
-        Syntax.Conses parts ->
-            notYet "lists" parts
-
-        Syntax.RecordPattern names ->
-            notYet "records" (List.map named names)
 
 
 
@@ -344,24 +255,32 @@ variable : Scope -> Span -> Maybe String -> String -> State Naming (Form Span Na
 variable scope span home name =
     let
         isConstructor =
-            String.any Char.isUpper (String.left 1 name)
+            String.any isCapital (String.left 1 name)
 
         found =
             case ( isConstructor, home, Dict.get name scope.locals ) of
                 ( True, _, _ ) ->
-                    meaning scope.own.constructors scope.imported.constructors home name |> List.map (Tuple.mapSecond Make)
+                    case meaning scope.own.constructors scope.imported.constructors home name of
+                        Means constructed ->
+                            Means (Make constructed)
+
+                        Ambiguous homes ->
+                            Ambiguous homes
+
+                        Unknown ->
+                            Unknown
 
                 ( False, Nothing, Just local_ ) ->
-                    [ ( Nothing, Here local_ ) ]
+                    Means (Here local_)
 
                 _ ->
                     meaning scope.own.values scope.imported.values home name
     in
     case found of
-        [ ( _, one ) ] ->
+        Means one ->
             succeed (Use one)
 
-        [] ->
+        Unknown ->
             do
                 tell
                     (unknown
@@ -378,9 +297,9 @@ variable scope span home name =
                     ("I cannot find `" ++ qualified home name ++ "`")
                 succeed Mistake
 
-        several ->
+        Ambiguous homes ->
             do
-                tell AmbiguousName span (ambiguous home name several)
+                tell AmbiguousName span (ambiguous home name homes)
                 succeed Mistake
 
 
@@ -396,13 +315,18 @@ operators scope span first others =
         find ( name, operand ) =
             do
                 found <- expression scope operand
-                case Operator.find name.text of
-                    Just operator ->
+                case meaning Dict.empty scope.imported.operators Nothing name.text of
+                    Means operator ->
                         succeed (Just ( ( name, operator ), found ))
 
-                    Nothing ->
+                    Ambiguous homes ->
                         do
-                            if strength name.text /= Nothing then
+                            tell AmbiguousName name.span (ambiguous Nothing name.text homes)
+                            succeed Nothing
+
+                    Unknown ->
+                        do
+                            if strength name.text /= Nothing && unknown UnknownOperator scope.imported (Just "Basics") == NotYet then
                                 tell NotYet name.span ("I do not know the operator `" ++ name.text ++ "` yet")
 
                             else

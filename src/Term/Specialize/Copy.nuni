@@ -102,18 +102,44 @@ type Meant
 -}
 concrete : Inside -> Type -> State Making Type
 concrete inside type_ =
-    if Type.isClosed type_ then
-        succeed type_
+    let
+        walk part =
+            do
+                ( seen, _ ) <- get
+                case ( Type.isClosed part, Dict.get (Type.number part) seen ) of
+                    ( True, _ ) ->
+                        succeed part
 
-    else
-        case Type.shape type_ of
-            Type.Variable n ->
-                succeed (Dict.get n inside.types |> Maybe.withDefault type_)
+                    ( False, Just found ) ->
+                        succeed found
 
-            shape ->
-                do
-                    found <- Type.eachPart (concrete inside) shape
-                    made found
+                    ( False, Nothing ) ->
+                        do
+                            found <-
+                                case Type.shape part of
+                                    Type.Variable n ->
+                                        succeed (Dict.get n inside.types |> Maybe.withDefault part)
+
+                                    shape ->
+                                        do
+                                            outside <- Type.eachPart walk shape
+                                            ( _, types ) <- get
+                                            let
+                                                ( new, after ) =
+                                                    State.run types (Type.make outside)
+                                            change (\( known, _ ) -> ( known, after ))
+                                            succeed new
+                            change (\( known, types ) -> ( Dict.insert (Type.number part) found known, types ))
+                            succeed found
+    in
+    do
+        { types } <- get
+        let
+            -- The same part can be in many places, so what was found is kept.
+            ( found, ( _, after ) ) =
+                State.run ( Dict.empty, types ) (walk type_)
+        change (\making -> { making | types = after })
+        succeed found
 
 
 {-| The type of this shape.

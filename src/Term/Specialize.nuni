@@ -21,7 +21,7 @@ What this relies on: names have their meaning and types fit, every `case` covers
 
 import Dict
 import Global exposing (Global)
-import Graph exposing (Group(..))
+import Graph
 import Impossible exposing (impossible)
 import Layout exposing (Layout(..))
 import Meaning exposing (..)
@@ -120,15 +120,7 @@ inOrder found =
                     Nothing
     in
     Graph.groups key needs found
-        |> List.concatMap
-            (\group ->
-                case group of
-                    Single one ->
-                        [ one ]
-
-                    Cycle several ->
-                        several
-            )
+        |> List.concatMap Graph.members
         |> List.filterMap valueOf
 
 

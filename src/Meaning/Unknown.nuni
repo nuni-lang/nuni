@@ -2,7 +2,7 @@ module Meaning.Unknown exposing
     ( Type(..), function, applied
     , Learning, Learned, start, tell
     , unknown, deeper, variables
-    , known, opened, bind, levelOf, lower, within
+    , known, last, behind, opened, bind, levelOf, lower, within
     , settle, describe
     )
 
@@ -30,7 +30,7 @@ At first nobody knows the type of a parameter, so it is an `Unknown` with a numb
 
 # The table
 
-@docs known, opened, bind, levelOf, lower, within
+@docs known, last, behind, opened, bind, levelOf, lower, within
 
 
 # What was found
@@ -162,6 +162,39 @@ known type_ =
 
         _ ->
             succeed type_
+
+
+{-| The last unknown on the way to what is known, or the type itself if it is none.
+-}
+last : Type -> Learning Type
+last type_ =
+    case type_ of
+        Unknown i ->
+            do
+                next <- behind i
+                case next of
+                    Unknown _ ->
+                        last next
+
+                    _ ->
+                        succeed type_
+
+        _ ->
+            succeed type_
+
+
+{-| What an unknown was found to be, one step further. There is nothing behind an open one.
+-}
+behind : Int -> Learning Type
+behind i =
+    do
+        cell <- cellOf i
+        case cell of
+            Is other ->
+                succeed other
+
+            Open _ ->
+                succeed (Shaped Mistaken)
 
 
 {-| A settled type with its outside to see.

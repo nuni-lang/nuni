@@ -16,18 +16,17 @@ Afterwards no name has to be looked up again. The definitions are in groups, in 
 -}
 
 import Dict
-import Global exposing (Global, Home)
+import Global exposing (Global, Home, mainOf)
 import Graph exposing (Group(..))
 import Meaning exposing (..)
 import Meaning.Interface exposing (Exposed, Interface)
 import Meaning.Resolve.Exposing exposing (Whose(..), select)
 import Meaning.Resolve.Expression as Expression
 import Meaning.Resolve.Import exposing (Imported, imported)
-import Meaning.Resolve.Naming exposing (Naming, constructorsOf, once, tell)
+import Meaning.Resolve.Naming exposing (Naming, once, tell)
 import Meaning.Resolve.Type as Type
 import Problem exposing (Kind(..), Problem)
 import Project.Modules exposing (Import)
-import Set
 import Source exposing (Span)
 import State exposing (State, each, succeed)
 import Syntax
@@ -112,10 +111,20 @@ inModule home brought declarations =
 
         -- `List` is there without being defined, so it is not among what the module can expose.
         withBuiltIn =
-            { known | own = Dict.insert "List" (Dict.get "List" known.own |> Maybe.withDefault { global = Global.list, parameters = 1, constructors = [] }) known.own }
+            { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [] } known.own }
     in
     do
-        once NameClash "type" (List.map .name written)
+        once DuplicateType "type" (List.map .name written)
+        _ <-
+            each
+                (\{ name } ->
+                    if name.text == "List" then
+                        tell DuplicateType name.span "Every module has the type `List`, and none can define another one"
+
+                    else
+                        succeed ()
+                )
+                written
         once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written)
         once NameClash "value" (List.map (.equation >> .name) defined)
         unions <- each (\one -> Type.union withBuiltIn (global one.name) one) written
@@ -124,12 +133,14 @@ inModule home brought declarations =
                 { types = known.own
                 , constructors = Dict.fromList (List.concatMap constructorsOf unions)
                 , values = Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined)
-                , operators = Set.empty
+                , operators = Dict.empty
                 }
         definitions <- each (\one -> Expression.definition withBuiltIn { own = own, imported = brought, locals = Dict.empty } (global one.equation.name) one) defined
-        groups <- each group (Graph.groups .name needs definitions)
-        cycles definitions
-        succeed ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions), groups = groups }, own )
+        let
+            groups =
+                Graph.groups .name (needs identity) definitions
+        cycles home definitions groups
+        succeed ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) unions), groups = List.map Graph.members groups }, own )
 
 
 unionOf : Syntax.Declaration -> Maybe Syntax.Union
@@ -156,39 +167,13 @@ definitionOf { form } =
 -- WHAT NEEDS WHAT
 
 
-{-| What of the module a definition names, in the order it is written.
--}
-needs : Definition name note Name about -> List Global
-needs { body } =
-    uses body
-        |> List.filterMap
-            (\name ->
-                case name of
-                    Top global ->
-                        Just global
-
-                    _ ->
-                        Nothing
-            )
-
-
-group : Group (Definition Global Span Name about) -> State Naming (List (Definition Global Span Name about))
-group found =
-    case found of
-        Single one ->
-            succeed [ one ]
-
-        Cycle several ->
-            succeed several
-
-
 {-| Values that need each other could never be computed.
 
-If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. It takes a value that is computed when it is first read, which this compiler does not know.
+If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. It takes a value that is computed when it is first read, which this compiler does not know. A `main` that is a text must not do it, which is told once its type is known (`Meaning.Main`).
 
 -}
-cycles : List (Definition Global Span Name about) -> State Naming ()
-cycles definitions =
+cycles : Home -> List (Definition Global Span Name about) -> List (Group (Definition Global Span Name about)) -> State Naming ()
+cycles home definitions together =
     let
         isValue { parameters } =
             List.isEmpty parameters
@@ -209,6 +194,6 @@ cycles definitions =
                     succeed []
     in
     do
-        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name needs (List.filter isValue definitions))
-        _ <- each (told (List.concat direct) NotYet "` needs itself through a function, and I do not know that yet") (Graph.groups .name needs definitions)
+        direct <- each (told [] CyclicValue "` needs itself before it can be computed") (Graph.groups .name (needs identity) (List.filter isValue definitions))
+        _ <- each (told (mainOf home :: List.concat direct) NotYet "` needs itself through a function, and I do not know that yet") together
         succeed ()

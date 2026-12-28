@@ -5,6 +5,7 @@ module NamesTest exposing (names)
 
 import Compile
 import Expect exposing (Expectation)
+import Global exposing (mainOf)
 import Meaning.Type as Type
 import Problem
 import Project.Check exposing (Outcome(..))
@@ -40,6 +41,31 @@ last files =
 is : Result (List Int) (List String) -> List ( String, String ) -> (() -> Expectation)
 is expected files =
     \_ -> last files |> Expect.equal expected
+
+
+{-| What is wrong with a program in one file that starts with its `main`.
+-}
+starts : List Int -> ( String, String ) -> (() -> Expectation)
+starts expected ( name, text ) =
+    \_ ->
+        let
+            report =
+                Compile.check (Small.alone ("module " ++ name ++ " exposing (..)\n" ++ text))
+
+            wrong =
+                case List.last report.modules of
+                    Just ( { home }, _ ) ->
+                        case Compile.compile (mainOf home) report of
+                            Ok _ ->
+                                []
+
+                            Err found ->
+                                List.concatMap Tuple.second found |> List.map (.kind >> Problem.code)
+
+                    Nothing ->
+                        [ -1 ]
+        in
+        Expect.equal expected wrong
 
 
 names : Test
@@ -97,4 +123,22 @@ names =
             is (Ok [ "main : a -> a" ]) [ ( "Page", "main x = x" ) ]
         , test "but in `Main` it would have to" <|
             is (Err [ 6001 ]) [ ( "Main", "main x = x" ) ]
+        , test "a `main` that needs itself through a function" <|
+            is (Err [ 6003 ]) [ ( "Main", "main = f True\nf x = if x then \"\" else main" ) ]
+        , test "no program starts with a function" <|
+            starts [ 6001 ] ( "Page", "main x = x" )
+        , test "nor in a module that was left out" <|
+            starts [ 6001 ] ( "String", "main = \"\"" )
+        , test "nor where nothing is called so" <|
+            starts [ 6001 ] ( "Main", "x = \"\"" )
+        , test "a text does" <|
+            starts [] ( "Page", "main = \"\"" )
+        , test "`List` is of every module, and of none" <|
+            is (Err [ 3010, 3014 ]) [ ( "M", "import List exposing (List)\ntype List = Nil" ) ]
+        , test "a constructor of the library comes with its type" <|
+            is (Err [ 3011 ]) [ ( "M", "import Maybe exposing (Just)\nx = 1" ) ]
+        , test "every capital letter begins a constructor" <|
+            is (Ok [ "x : T" ]) [ ( "M", "type T = É\nx = É" ) ]
+        , test "an operator by its name" <|
+            is (Ok [ "x : Int" ]) [ ( "M", "import Basics exposing ((+))\nx = 1 + 2" ) ]
         ]

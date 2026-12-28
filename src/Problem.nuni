@@ -47,6 +47,7 @@ type Kind
     | NamedTwice
     | CyclicValue
     | NameClash
+    | DuplicateType
     | NotDefined
     | ExposedTwice
     | NotExposed
@@ -65,6 +66,7 @@ type Kind
     | MissingBranches
     | UnsafePattern
     | BadMain
+    | EndlessMain
     | NotYet
 
 
@@ -155,6 +157,9 @@ describe kind =
         NameClash ->
             ( 3005, "NAME CLASH" )
 
+        DuplicateType ->
+            ( 3014, "NAME CLASH" )
+
         NotDefined ->
             ( 3006, "BAD EXPOSING" )
 
@@ -214,6 +219,9 @@ describe kind =
 
         BadMain ->
             ( 6001, "BAD MAIN" )
+
+        EndlessMain ->
+            ( 6003, "BAD MAIN" )
 
         NotYet ->
             ( 0, "NOT YET" )

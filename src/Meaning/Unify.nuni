@@ -10,7 +10,7 @@ module Meaning.Unify exposing (Match(..), unify, poison)
 -}
 
 import Meaning.Type as Type exposing (Shape(..))
-import Meaning.Unknown exposing (Learning, Type(..), bind, known, levelOf, lower, opened, within)
+import Meaning.Unknown exposing (Learning, Type(..), behind, bind, last, known, levelOf, lower, opened, within)
 import State exposing (each, succeed)
 
 
@@ -38,10 +38,14 @@ unify left right =
                     learn i b
 
             ( Unknown i, _ ) ->
-                learn i b
+                do
+                    same <- last right
+                    learn i same
 
             ( _, Unknown i ) ->
-                learn i a
+                do
+                    same <- last left
+                    learn i same
 
             ( Settled x, Settled y ) ->
                 if Type.number x == Type.number y then
@@ -115,7 +119,7 @@ fitsIf isSame =
         Differs
 
 
-{-| An open unknown is this type from now on, unless it is a part of it.
+{-| An open unknown is this type from now on, unless it is a part of it. If the type is known by an unknown, that is what it becomes, so that `poison` finds all who share it.
 
 Whoever knows the unknown then knows what is open in the type as well. So that is known as far out as the unknown is, and no definition further in may make it general (`Meaning.Scheme`).
 
@@ -135,13 +139,16 @@ learn i type_ =
                 succeed Fits
 
 
-{-| After a mistake, what was expected is wrong as well: whoever else has the same unknown would only tell a consequence.
+{-| After a mistake, what was expected is wrong as well: whoever else has the same unknown would only tell a consequence. That holds for each unknown on the way to what is known. In `same True ""`, where `same : a -> a -> a`, the second parameter is `a`, and with it the result.
 -}
 poison : Type -> Learning ()
 poison type_ =
     case type_ of
         Unknown i ->
-            bind i (Shaped Mistaken)
+            do
+                next <- behind i
+                bind i (Shaped Mistaken)
+                poison next
 
         _ ->
             succeed ()

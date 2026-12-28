@@ -96,10 +96,16 @@ types =
                 typesOf "type M a = N | J a\ni x = x\ng =\n  let\n    n = i N\n  in\n  if n == J 1 then 1 else if n == J \"\" then 2 else 3"
                     |> Expect.equal (Err [ TypeMismatch ])
         , test "one mistake is told once" <| \_ -> typesOf "f x = g (x + \"a\") x 1\ng a b c = a" |> Expect.equal (Err [ TypeMismatch ])
+        , test "nor by those who have the same variable" <|
+            \_ -> typesOf "same : a -> a -> a\nsame a b = a\nx : String\nx = same True \"\"" |> Expect.equal (Err [ TypeMismatch ])
         , test "of itself" <| \_ -> typesOf "f x = x x" |> Expect.equal (Err [ InfiniteType ])
         , test "a type with a billion parts" <|
             \_ ->
                 typesOf ("type P a b = P a b\nx0 = 1\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)))
+                    |> Expect.ok
+        , test "or with a billion places for one variable" <|
+            \_ ->
+                typesOf ("type P a b = P a b\ng0 x = x\n" ++ String.concat (List.map (\i -> "g" ++ String.fromInt i ++ " x = P (g" ++ String.fromInt (i - 1) ++ " x) (g" ++ String.fromInt (i - 1) ++ " x)\n") (List.range 1 30)))
                     |> Expect.ok
         , test "the same within a definition" <|
             \_ ->

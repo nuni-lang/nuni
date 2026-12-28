@@ -3,9 +3,9 @@ module Main exposing (main)
 -- A mistake is told once, and not again where the definition with it is used, or where a type is wrong.
 
 
-type List a
+type Row a
     = Empty
-    | Cons a (List a)
+    | Cons a (Row a)
 
 
 numbers =
@@ -20,7 +20,7 @@ upTo n =
         Cons n (upTo (n - 1))
 
 
-sum : List Int -> Int
+sum : Row Int -> Int
 sum list =
     case list of
         Empty ->

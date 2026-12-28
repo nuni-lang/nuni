@@ -2,7 +2,8 @@ module Meaning exposing
     ( Program, Definition, Annotation(..), Union, Constructor, Constructed
     , Expression(..), Form(..), Name(..), Local, Pattern(..), PatternForm(..), Literal(..)
     , Resolved, Typed, Used, Scheme
-    , walkDefinition, Steps, uses
+    , boolean, constructorsOf
+    , walkDefinition, Steps, uses, needs
     )
 
 {-| The second language: what a program means.
@@ -29,9 +30,14 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 @docs Resolved, Typed, Used, Scheme
 
 
+# Constructors
+
+@docs boolean, constructorsOf
+
+
 # Walking through a tree
 
-@docs walkDefinition, Steps, uses
+@docs walkDefinition, Steps, uses, needs
 
 -}
 
@@ -160,6 +166,42 @@ type alias Used =
     { name : Name, at : List Type }
 
 
+
+-- CONSTRUCTORS
+
+
+{-| `True` or `False`. The runtime has 1 for `True` and 0 for `False`.
+-}
+boolean : Bool -> Constructed
+boolean value =
+    let
+        no =
+            { name = "False", fields = [] }
+
+        yes =
+            { name = "True", fields = [] }
+
+        union =
+            { name = Global.bool, parameters = [], constructors = [ no, yes ] }
+    in
+    if value then
+        { union = union, constructor = yes, tag = 1 }
+
+    else
+        { union = union, constructor = no, tag = 0 }
+
+
+{-| The constructors of a type by their names. They are numbered in the order they are written.
+-}
+constructorsOf : Union -> List ( String, Constructed )
+constructorsOf known =
+    List.indexedMap (\tag constructor -> ( constructor.name, { union = known, constructor = constructor, tag = tag } )) known.constructors
+
+
+
+-- WALKING THROUGH A TREE
+
+
 walk : Steps s a b use used about said -> Expression a use about -> State s (Expression b used said)
 walk steps (Expression a form) =
     let
@@ -235,6 +277,23 @@ walkDefinition steps { name, span, about, parameters, body } =
 uses : Expression note use about -> List use
 uses body =
     State.run [] (walk { note = succeed, use = \use -> State.change ((::) use), about = succeed } body) |> Tuple.second |> List.reverse
+
+
+{-| The definitions of modules that this one names, in the order it is written.
+-}
+needs : (use -> Name) -> Definition name note use about -> List Global
+needs nameOf { body } =
+    uses body
+        |> List.map nameOf
+        |> List.filterMap
+            (\name ->
+                case name of
+                    Top global ->
+                        Just global
+
+                    _ ->
+                        Nothing
+            )
 
 
 {-| -}

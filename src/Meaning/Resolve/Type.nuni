@@ -11,7 +11,7 @@ import Global exposing (Global)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Interface exposing (KnownType)
-import Meaning.Resolve.Import exposing (Imported, ambiguous, meaning, unknown)
+import Meaning.Resolve.Import exposing (Imported, Meant(..), ambiguous, meaning, unknown)
 import Meaning.Resolve.Naming exposing (Naming, once, plural, qualified, tell)
 import Problem exposing (Kind(..))
 import Source exposing (Span)
@@ -92,18 +92,18 @@ annotation known variables (Syntax.Type span form) =
             do
                 found <- each again arguments
                 case meaning known.own known.imported.types home name of
-                    [ ( _, { global, parameters } ) ] ->
+                    Means { global, parameters } ->
                         if parameters == List.length arguments then
                             succeed (Named global found)
 
                         else
                             mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
 
-                    [] ->
+                    Unknown ->
                         mistaken (unknown UnknownType known.imported home) span ("I cannot find a type `" ++ qualified home name ++ "`")
 
-                    several ->
-                        mistaken AmbiguousName span (ambiguous home name several)
+                    Ambiguous homes ->
+                        mistaken AmbiguousName span (ambiguous home name homes)
 
         Syntax.BrokenType ->
             succeed Unclear

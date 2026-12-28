@@ -1,0 +1,74 @@
+module Meaning.Main exposing (check, canStart)
+
+{-| What the `main` of a module has to be. A program is started by it, and prints the text that it is.
+
+@docs check, canStart
+
+-}
+
+import Global exposing (Global, Home, mainOf)
+import Graph exposing (Group(..))
+import Meaning exposing (Typed, needs)
+import Meaning.Type as Type exposing (Type)
+import Problem exposing (Kind(..), Problem)
+
+
+{-| In another module than `Main`, a function may be called `main` too, such as an element of a page.
+-}
+check : Home -> Typed -> List Problem
+check home program =
+    case List.concat program.groups |> List.find (\{ name } -> name == mainOf home) of
+        Nothing ->
+            []
+
+        Just { name, span, about } ->
+            if isText about.type_ then
+                if needsItself name program then
+                    [ { kind = EndlessMain, span = span, message = "`main` is a text, and needs itself to be computed" } ]
+
+                else
+                    []
+
+            else if isFunction about.type_ && home.name /= "Main" then
+                []
+
+            else
+                [ { kind = BadMain, span = span, message = "`main` has to be a `String`, and this is `" ++ Type.toString about.type_ ++ "`" } ]
+
+
+{-| Whether a program can start with this definition.
+-}
+canStart : Global -> Typed -> Bool
+canStart start { groups } =
+    List.concat groups |> List.any (\{ name, about } -> name == start && isText about.type_)
+
+
+isText : Type -> Bool
+isText type_ =
+    Type.shape type_ == Type.Constructor Global.string
+
+
+isFunction : Type -> Bool
+isFunction type_ =
+    case Type.shape type_ of
+        Type.Function _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether it is reached again from itself, also through functions.
+-}
+needsItself : Global -> Typed -> Bool
+needsItself name { groups } =
+    Graph.groups .name (needs .name) (List.concat groups)
+        |> List.any
+            (\group ->
+                case group of
+                    Cycle members ->
+                        List.any (\one -> one.name == name) members
+
+                    Single _ ->
+                        False
+            )

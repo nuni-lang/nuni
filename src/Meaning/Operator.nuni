@@ -1,4 +1,4 @@
-module Meaning.Operator exposing (Operator, Effect(..), find, tree, Tree(..), clash)
+module Meaning.Operator exposing (Operator, Effect(..), tree, Tree(..), clash)
 
 {-| Which operands belong to which operator.
 
@@ -8,14 +8,13 @@ module Meaning.Operator exposing (Operator, Effect(..), find, tree, Tree(..), cl
     a ++ b ++ c     a ++ (b ++ c)       right
     a == b == c     nobody knows        neither
 
-@docs Operator, Effect, find, tree, Tree, clash
+@docs Operator, Effect, tree, Tree, clash
 
 -}
 
 import Meaning exposing (Name(..))
-import Primitive exposing (Primitive(..), Relation(..))
 import Syntax exposing (Side(..))
-import Syntax.Operator exposing (Strength, strength)
+import Syntax.Operator exposing (Strength)
 
 
 {-| -}
@@ -29,59 +28,6 @@ type Effect
     = Function Name
     | And
     | Or
-
-
-{-| The library will say what an operator does once there are imports.
--}
-find : String -> Maybe Operator
-find text =
-    Maybe.map2 (\binds does -> { strength = binds, effect = does }) (strength text) (effectOf text)
-
-
-effectOf : String -> Maybe Effect
-effectOf text =
-    case text of
-        "||" ->
-            Just Or
-
-        "&&" ->
-            Just And
-
-        "==" ->
-            Just (Function (Compared Equal))
-
-        "/=" ->
-            Just (Function (Compared Unequal))
-
-        "<" ->
-            Just (Function (Compared Less))
-
-        "<=" ->
-            Just (Function (Compared AtMost))
-
-        ">" ->
-            Just (Function (Compared Greater))
-
-        ">=" ->
-            Just (Function (Compared AtLeast))
-
-        "++" ->
-            Just (Function (Primitive Append))
-
-        "+" ->
-            Just (Function (Primitive Add))
-
-        "-" ->
-            Just (Function (Primitive Subtract))
-
-        "*" ->
-            Just (Function (Primitive Multiply))
-
-        "//" ->
-            Just (Function (Primitive Quotient))
-
-        _ ->
-            Nothing
 
 
 {-| -}

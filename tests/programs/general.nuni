@@ -3,9 +3,9 @@ module Main exposing (main)
 -- One definition at several types, and values that need each other in another order than they are written.
 
 
-type List a
+type Row a
     = Empty
-    | Cons a (List a)
+    | Cons a (Row a)
 
 
 type Tree a b
@@ -58,7 +58,7 @@ length list =
             1 + length rest
 
 
-total : Int -> List Int -> Int
+total : Int -> Row Int -> Int
 total before list =
     case list of
         Empty ->
@@ -68,7 +68,7 @@ total before list =
             total (before + n) rest
 
 
-append : List a -> List a -> List a
+append : Row a -> Row a -> Row a
 append a b =
     case a of
         Empty ->

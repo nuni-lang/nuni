@@ -10,10 +10,10 @@ import Dict exposing (Dict)
 import Global exposing (Global, Home)
 import Meaning exposing (..)
 import Meaning.Interface as Interface exposing (Exposed, Interface)
-import Meaning.Resolve.Naming exposing (boolean, constructorsOf)
-import Primitive
+import Meaning.Operator exposing (Effect(..), Operator)
+import Primitive exposing (Relation(..))
 import Project
-import Set
+import Syntax.Operator exposing (strength)
 
 
 {-| What others can know of a module of the library, if it is one.
@@ -70,7 +70,11 @@ exposed home =
     withUnions <|
         case home.name of
             "Basics" ->
-                simple [ "Int", "Float" ]
+                let
+                    types =
+                        simple [ "Int", "Float" ]
+                in
+                { types | operators = operators }
 
             "String" ->
                 let
@@ -82,8 +86,25 @@ exposed home =
             "Char" ->
                 simple [ "Char" ]
 
-            "List" ->
-                { nothing | operators = Set.singleton "::" }
-
             _ ->
                 nothing
+
+
+operators : Dict String Operator
+operators =
+    List.filterMap (\( text, effect ) -> strength text |> Maybe.map (\binds -> ( text, { strength = binds, effect = effect } )))
+        [ ( "||", Or )
+        , ( "&&", And )
+        , ( "==", Function (Compared Equal) )
+        , ( "/=", Function (Compared Unequal) )
+        , ( "<", Function (Compared Less) )
+        , ( "<=", Function (Compared AtMost) )
+        , ( ">", Function (Compared Greater) )
+        , ( ">=", Function (Compared AtLeast) )
+        , ( "++", Function (Primitive Primitive.Append) )
+        , ( "+", Function (Primitive Primitive.Add) )
+        , ( "-", Function (Primitive Primitive.Subtract) )
+        , ( "*", Function (Primitive Primitive.Multiply) )
+        , ( "//", Function (Primitive Primitive.Quotient) )
+        ]
+        |> Dict.fromList

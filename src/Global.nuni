@@ -1,10 +1,10 @@
-module Global exposing (Global, Home, bool, int, string, list)
+module Global exposing (Global, Home, mainOf, bool, int, string, list)
 
 {-| The full names of what modules define.
 
 Two modules may both have a `size`, and two packages may both have a module `Html`. So what is defined at the top of a module is known by three names, `nuni/core`, `List` and `size`, and wherever a program uses it, in whatever words, it is known by the same three.
 
-@docs Global, Home
+@docs Global, Home, mainOf
 
 
 # What the language itself speaks of
@@ -25,6 +25,13 @@ type alias Global =
 -}
 type alias Home =
     { package : String, name : String }
+
+
+{-| Where a program starts, if this module is one.
+-}
+mainOf : Home -> Global
+mainOf home =
+    { home = home, name = "main" }
 
 
 {-| -}

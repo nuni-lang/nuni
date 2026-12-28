@@ -1,4 +1,4 @@
-module State exposing (State(..), run, succeed, get, change, map, map2, each)
+module State exposing (State(..), run, succeed, get, change, map, each)
 
 {-| Steps that share something which changes.
 
@@ -18,7 +18,7 @@ programming_, 1992.)
 
 Each translation has what it remembers as its own type. There is no state of the whole compiler.
 
-@docs State, run, succeed, get, change, map, map2, each
+@docs State, run, succeed, get, change, map, each
 
 -}
 
@@ -74,16 +74,6 @@ map f step =
     do
         a <- step
         succeed (f a)
-
-
-{-| Two steps, the left one first, and one result of both.
--}
-map2 : (a -> b -> c) -> State s a -> State s b -> State s c
-map2 f left right =
-    do
-        a <- left
-        b <- right
-        succeed (f a b)
 
 
 {-| A step for each element, from the first to the last, and all results.

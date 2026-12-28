@@ -106,10 +106,9 @@ expression scope expected (Expression span form) =
         --  f x : b
         Call function arguments ->
             do
-                parameters <- each (\_ -> unknown) arguments
-                result <- unknown
-                called <- expression scope (Unknown.function parameters result) function
-                given <- each (\( parameter, argument ) -> expression scope parameter argument) (List.map2 Tuple.pair parameters arguments)
+                whole <- unknown
+                called <- expression scope whole function
+                ( given, result ) <- apply scope (spanOf function) whole arguments
                 expect span expected result
                 found (Call called given)
 
@@ -146,6 +145,29 @@ expression scope expected (Expression span form) =
             do
                 poison expected
                 found Mistake
+
+
+{-| Takes the arguments one at a time, as a function does: this one has the type of the next parameter, and what is left is a function for the others. The result is what is left at the end.
+-}
+apply : Scope -> Span -> Type -> List (Expression Span Name (Maybe Annotation)) -> Learning ( List Open.Expression, Type )
+apply scope span function arguments =
+    case arguments of
+        [] ->
+            succeed ( [], function )
+
+        first :: others ->
+            do
+                parameter <- unknown
+                rest <- unknown
+                expect span (Unknown.function [ parameter ] rest) function
+                given <- expression scope parameter first
+                ( after, result ) <- apply scope span rest others
+                succeed ( given :: after, result )
+
+
+spanOf : Expression Span use about -> Span
+spanOf (Expression span _) =
+    span
 
 
 branch : Scope -> Type -> Type -> ( Pattern Span, Expression Span Name (Maybe Annotation) ) -> Learning ( Open.Pattern, Open.Expression )

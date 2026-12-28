@@ -86,11 +86,12 @@ entry whose all written =
                     missing name
 
         Syntax.ExposedOperator name ->
-            if Set.member name.text all.operators then
-                succeed { nothing | operators = Set.singleton name.text }
+            case Dict.get name.text all.operators of
+                Just operator ->
+                    succeed { nothing | operators = Dict.singleton name.text operator }
 
-            else
-                missing name
+                Nothing ->
+                    missing name
 
         Syntax.ExposedType name ->
             typeWith (\_ -> []) name
@@ -103,23 +104,25 @@ entry whose all written =
 -}
 notThere : Whose -> Exposed -> Syntax.Name -> State Naming ()
 notThere whose all { span, text } =
-    case whose of
-        OfHeader ->
+    case ( whose, Dict.get text all.constructors ) of
+        ( OfHeader, _ ) ->
             tell NotDefined span ("This module exposes `" ++ text ++ "`, and does not define it")
 
-        OfEveryModule ->
+        ( OfEveryModule, _ ) ->
             succeed ()
 
-        OfLibrary module_ ->
-            tell NotYet span ("I do not know `" ++ text ++ "` of the module `" ++ module_ ++ "` yet")
+        ( _, Just { union } ) ->
+            tell ConstructorAlone span ("`" ++ text ++ "` is a constructor. `" ++ union.name.name ++ "(..)` brings it, with the others of its type")
 
-        OfImport module_ ->
-            case Dict.get text all.constructors of
-                Just { union } ->
-                    tell ConstructorAlone span ("`" ++ text ++ "` is a constructor. `" ++ union.name.name ++ "(..)` brings it, with the others of its type")
+        ( OfLibrary module_, Nothing ) ->
+            if text == "List" then
+                tell NotExposed span "Every module has the type `List` already, and none exposes it"
 
-                Nothing ->
-                    tell NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`")
+            else
+                tell NotYet span ("I do not know `" ++ text ++ "` of the module `" ++ module_ ++ "` yet")
+
+        ( OfImport module_, Nothing ) ->
+            tell NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`")
 
 
 {-| Tells of each name that the list had before. A value, a type and an operator never look the same, so the text is enough.
