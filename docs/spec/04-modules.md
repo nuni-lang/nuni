@@ -34,7 +34,8 @@ means that of `P`; if several dependencies have the name, that of a package and 
 (a module for tests, a dependency for them) counts only in those. Each package still uses its
 own, so what the library or a package gains takes no name away from a program. The modules that are imported by default are the
 exception: a module of `P` with the name of one is never read, an import of that name is an error on the importer
-(`AMBIGUOUS IMPORT`), and the module itself is not compiled (blocked), whatever its contents.
+(`AMBIGUOUS IMPORT`), and the module itself is not compiled (blocked), whatever its contents. A module of a dependency that has the name of one
+in `P`, by itself or because `P` calls it so, is an error of the project.
 
 <a id="imports.kernel"></a>
 **[imports.kernel]** `import Nuni.Kernel.X` is allowed only in nuni's own packages, `nuni/core` and
