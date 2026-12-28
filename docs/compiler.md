@@ -161,7 +161,7 @@ It takes the place of the Rust compiler when nothing of this is open, on both pr
 | 7 | Installing and publishing packages, `doc`, `bench`; it compiles itself | the replacement |
 
 Steps 1 to 3 are done (2026-12-27). Of step 4, these parts are there: projects, imports and the order of modules; programs of several modules, with one table of types for all; and type classes, with `deriving`. The rest of
-the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. What comes next: better messages, and the server for editors.
+the language and the real library are there too, and it compiles itself to the same C twice (2026-12-28). Programs with SQLite, cryptography and compression are linked, too. Messages say why a type is needed and what may have been meant, and imports without a use are told and removed by `check --fix`. What comes next: the server for editors.
 Six programs of `tests/core` and `tests/host` wait for step 6: a function that ends in `x :: again …` needs a place on the stack for each element, and a list in a `Dict` is copied when it changes.
 
 For the classes it was decided:
@@ -195,6 +195,28 @@ For what comes next it is decided, after a review by Codex:
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
 organization, while changing it still costs little.
+
+## The server for editors
+
+`check : Project -> Report` stays as it is, and the server is one more reader of the report. A check of everything takes less than a second, so nothing is kept from one check to the next.
+
+| Module | What it does |
+| --- | --- |
+| `Meaning.Facts` | which names are written where, what each means, and where it can be seen. Noted while names are resolved, as a later tree no longer has imports, aliases or annotations |
+| `Editor` | pure: what can be said about a place: its type, its definition, its uses, what can be written there |
+| `Editor.Change` | pure: the changes of the text that rename, format or remove something |
+| `Command.Server` | which project and which open files, and when to check them |
+| `Command.Lsp` | the only one that knows of JSON, of the protocol and of its way to count characters |
+
+The report has to keep what was learned of a module with mistakes too, or the editor knows nothing just while somebody types. The first step is going to a definition in a program with a mistake.
+The tests of today's server (`crates/nuni/tests/lsp.rs`) say what the new one has to do at least.
+
+Still open from the review of the messages (Astra, 2026-12-28):
+
+- A mistake in the syntax is shown at the next word. It should be where something is missing: after `2` in a list that is not closed.
+- A problem should be able to show a second place, such as the definition that already has a name.
+- `1 == 2 == 3` needs a hint of its own, as parentheses do not solve it. `String.toInt` as a hint should say that it can give `Nothing`.
+- `Meaning.Infer` finds out from places in the text whether something was an operator or a negation. The resolved tree should say it.
 
 ## To decide on the way
 
