@@ -19,7 +19,7 @@ A value of several words is in an object of its own there (`C.Pack`).
 -}
 
 import C.Function exposing (Function, parametersOf)
-import C.Value exposing (asWord, entranceName, field, global, ofWord, typeOf, variable)
+import C.Value exposing (asWord, entranceName, field, global, ofWord, packing, typeOf, variable)
 import Layout exposing (arranged, isCounted)
 
 
@@ -43,10 +43,11 @@ entrance count one =
         given =
             List.map variable held ++ List.indexedMap (\i local -> ofWord local.layout ("args[" ++ String.fromInt i ++ "]")) arguments
 
+        -- A function that has only some of its arguments holds them as words, and counts those that are objects. Of several numbers there are no holders, but as one word they are an object.
         pointers =
             List.map
                 (\{ layout } ->
-                    if isCounted layout then
+                    if isCounted layout || packing layout /= Nothing then
                         "1"
 
                     else

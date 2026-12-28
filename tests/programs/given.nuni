@@ -1,0 +1,49 @@
+module Main exposing (main)
+
+{-| Functions that nobody knows get a value without references first, and the rest later, more than once. As one word it is an object all the same, which somebody has to count.
+-}
+
+
+add : Maybe Int -> Int -> Int
+add m n =
+    if n > 100 then
+        add m (n - 7)
+
+    else
+        case m of
+            Just k ->
+                k + n
+
+            Nothing ->
+                n
+
+
+both : Maybe Int -> Int -> Int
+both m n =
+    if n > 200 then
+        both m (n - 9)
+
+    else
+        case m of
+            Just k ->
+                k * n
+
+            Nothing ->
+                0
+
+
+given : List (Maybe Int -> Int -> Int) -> List (Int -> Int)
+given functions =
+    List.indexedMap (\i f -> f (Just (i + 1000))) functions
+
+
+main : String
+main =
+    let
+        fs =
+            given [ add, both, add ]
+
+        once =
+            given [ add, both ]
+    in
+    Debug.toString (List.map (\f -> f 1 + f 2 + f 300) fs) ++ Debug.toString (List.map (\f -> f 3) fs) ++ String.fromInt (List.length once)
