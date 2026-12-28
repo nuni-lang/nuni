@@ -171,6 +171,14 @@ For the classes it was decided:
 - A definition that needs copies at larger and larger types is found by following each line of uses: 32 times deeper is too often. The specification (types.termination) looks at the uses alone, and also refuses such a line that
   ends by itself, as the Rust compiler does. So a few programs are accepted here that it refuses. That is to be made the same before this compiler takes over.
 
+For what comes next it is decided, after a review by Codex:
+
+- The order: aliases, `()`, records without and then with a rest, pairs and triples, lists, `Char`, `Float`. Each goes the whole way to a running program before the next begins.
+- An alias is known by its kind while kinds are checked, and is gone after that. No later part knows of one.
+- A record is one more shape of a type: its fields in the order of their names, and a rest that is `Closed` or an ordinary part of the type. So a rest can be an unknown, a variable or another record, and nothing needs a second kind of variable. `Meaning.Type.make` puts a record into the one form it has, so that equal records have one number.
+- `Eq` of a record is `Eq` of each field and of the rest, which are ordinary needs. The instance is made for each concrete record, and compares fields by their own instances.
+- The order in which fields are written is that in which they are computed, and stays in the tree. Only the type sorts them.
+
 `tests/conformance.py` counts how far it is: of the 422 cases of the specification 211 are right, 200 use something it does not know yet, 11 differ on purpose and none is wrong.
 
 Step 2 is not a sketch to throw away: it has the final four languages, the real runtime and the real way of counting, and only knows fewer words. It comes this early because after it you see the whole
