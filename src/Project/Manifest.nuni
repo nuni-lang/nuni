@@ -1,0 +1,284 @@
+module Project.Manifest exposing (Manifest, Dependency, Origin(..), Wanted(..), decode)
+
+{-| What a project says of itself, in its file `nuni.toml`:
+
+    [project]
+    name = "me/shop"
+    nuni = "0.1.0-alpha.3"
+    exposed = ["Shop"]
+
+    [dependencies]
+    "you/csv" = { git = "https://github.com/you/csv", version = "1.2.0" }
+    "me/money" = { path = "../money", modules = { Decimal = "MoneyDecimal" } }
+
+What it does not know is a mistake: a key that is only misspelled would be ignored otherwise.
+
+@docs Manifest, Dependency, Origin, Wanted, decode
+
+-}
+
+import Project.Version as Version exposing (Release, Version)
+import Syntax.Word.Character exposing (isCapital, isInName)
+import Toml
+import Toml.Value as Value exposing (Value(..))
+
+
+{-| `exposed` are the modules that others may import, and `since` is the first nuni it works with. Only its tests and benchmarks see the packages in `testDependencies`.
+-}
+type alias Manifest =
+    { name : String
+    , since : Maybe Release
+    , exposed : List String
+    , dependencies : List Dependency
+    , testDependencies : List Dependency
+    }
+
+
+{-| `renamed` has the modules that get another name in this project: the one they have there, and the one they have here.
+-}
+type alias Dependency =
+    { name : String, origin : Origin, renamed : List ( String, String ) }
+
+
+{-| Where a package is: in a directory, which is written as seen from the project, or in a repository of git at this address.
+-}
+type Origin
+    = Directory String
+    | Repository String Wanted
+
+
+{-| This version or a later one that is like it, or exactly this commit.
+-}
+type Wanted
+    = AtLeast Version
+    | Commit String
+
+
+{-| What the text of the file says, or what is wrong with it.
+-}
+decode : String -> Result String Manifest
+decode text =
+    do
+        file <- Toml.toValue text |> Result.mapError Toml.errorToString
+        top <- table [ "project", "dependencies", "dev-dependencies" ] file
+        project <- optional top "project" (table [ "name", "nuni", "exposed" ]) |> Result.map (Maybe.withDefault [])
+        name <- required project "name" (string |> such isProjectName "is no name: a part or `owner/name`, of small letters, digits and `-`")
+        since <- optional project "nuni" (string |> as_ Version.releaseFromString "is no version of nuni, such as 0.1.0 or 0.1.0-alpha.2")
+        exposed <- optional project "exposed" (list moduleName)
+        dependencies <- optional top "dependencies" packages
+        testDependencies <- optional top "dev-dependencies" packages
+        let
+            inBoth =
+                List.filterMap identity [ dependencies, testDependencies ]
+                    |> List.concatMap (List.map .name)
+        case List.find (\one -> List.length (List.filter ((==) one) inBoth) > 1) inBoth of
+            Just twice ->
+                Err ("`" ++ twice ++ "` is in both tables of dependencies")
+
+            Nothing ->
+                Ok
+                    { name = name
+                    , since = since
+                    , exposed = Maybe.withDefault [] exposed
+                    , dependencies = Maybe.withDefault [] dependencies
+                    , testDependencies = Maybe.withDefault [] testDependencies
+                    }
+
+
+
+-- DEPENDENCIES
+
+
+packages : Value -> Result String (List Dependency)
+packages value =
+    entries value |> Result.andThen (List.map (\( name, about ) -> dependency name about |> at name) >> Result.sequence)
+
+
+dependency : String -> Value -> Result String Dependency
+dependency name value =
+    do
+        _ <-
+            if not (isProjectName name && String.contains "/" name) then
+                Err "this is no name of a package, `owner/name`"
+
+            else if List.member name [ "nuni/core", "nuni/test" ] then
+                Err "this is part of nuni, and nothing has to depend on it"
+
+            else
+                Ok ()
+        fields <- table [ "path", "git", "version", "rev", "modules" ] value
+        path <- optional fields "path" string
+        address <- optional fields "git" (string |> such isAddress "is no address of a repository: https://…, ssh://…, git@host:… or file:///…")
+        version <- optional fields "version" (string |> as_ Version.versionFromString "is no version, such as 1.2.0")
+        commit <- optional fields "rev" (string |> such isCommit "is not the full name of a commit")
+        renamed <- optional fields "modules" (entries >> Result.andThen (List.map newName >> Result.sequence))
+        origin <-
+            case ( path, address, ( version, commit ) ) of
+                ( Just directory, Nothing, ( Nothing, Nothing ) ) ->
+                    Ok (Directory directory)
+
+                ( Nothing, Just repository, ( Just found, Nothing ) ) ->
+                    Ok (Repository repository (AtLeast found))
+
+                ( Nothing, Just repository, ( Nothing, Just found ) ) ->
+                    Ok (Repository repository (Commit found))
+
+                ( Nothing, Just _, _ ) ->
+                    Err "a repository needs a `version` or a `rev`, and only one of them"
+
+                _ ->
+                    Err "a dependency has a `path`, or `git` with a `version` or a `rev`"
+        Ok { name = name, origin = origin, renamed = Maybe.withDefault [] renamed }
+
+
+newName : ( String, Value ) -> Result String ( String, String )
+newName ( theirs, value ) =
+    do
+        before <- moduleName (String theirs)
+        after <- moduleName value
+        Ok ( before, after )
+
+
+
+-- NAMES AND ADDRESSES
+
+
+{-| `owner/name`, or one part, which is enough for a program.
+-}
+isProjectName : String -> Bool
+isProjectName name =
+    let
+        isPart part =
+            String.any isSmallLetter (String.left 1 part) && String.all (\c -> isSmallLetter c || Char.isDigit c || c == '-') part
+    in
+    List.length (String.split "/" name) <= 2 && List.all isPart (String.split "/" name)
+
+
+isSmallLetter : Char -> Bool
+isSmallLetter c =
+    c >= 'a' && c <= 'z'
+
+
+moduleName : Value -> Result String String
+moduleName =
+    string |> such (String.split "." >> List.all (\part -> String.any isCapital (String.left 1 part) && String.all isInName part)) "is no name of a module"
+
+
+isCommit : String -> Bool
+isCommit name =
+    List.member (String.length name) [ 40, 64 ] && String.all (\c -> Char.isDigit c || c >= 'a' && c <= 'f') name
+
+
+{-| The address becomes an argument of `git`, which would run a program for some: `ext::sh -c …` is one, and what begins with `-` is an option. So only these forms are let through.
+-}
+isAddress : String -> Bool
+isAddress address =
+    let
+        isPlain =
+            address /= "" && String.all (\c -> Char.toCode c > 32 && Char.toCode c /= 127) address
+
+        isHost part =
+            part /= "" && not (String.startsWith "-" part) && String.all (\c -> Char.isAlphaNum c || String.contains (String.fromChar c) "-._") part
+
+        isOfSsh =
+            case String.split "@" address of
+                user :: host :: _ ->
+                    String.contains ":" host && isHost user && List.all isHost (List.take 1 (String.split ":" host))
+
+                _ ->
+                    False
+    in
+    isPlain && (List.any (\start -> String.startsWith start address) [ "https://", "ssh://", "file:///" ] || isOfSsh)
+
+
+
+-- READING VALUES
+
+
+{-| Says where a mistake is.
+-}
+at : String -> Result String a -> Result String a
+at name =
+    Result.mapError (\message -> name ++ ": " ++ message)
+
+
+string : Value -> Result String String
+string value =
+    case value of
+        String text ->
+            Ok text
+
+        _ ->
+            Err "this has to be a text in quotes"
+
+
+list : (Value -> Result String a) -> Value -> Result String (List a)
+list one value =
+    case value of
+        List values ->
+            List.map one values |> Result.sequence
+
+        _ ->
+            Err "this has to be a list"
+
+
+entries : Value -> Result String (List ( String, Value ))
+entries value =
+    case value of
+        Table found ->
+            Ok found
+
+        _ ->
+            Err "this has to be a table"
+
+
+{-| One with no other keys than these.
+-}
+table : List String -> Value -> Result String (List ( String, Value ))
+table keys value =
+    do
+        found <- entries value
+        case List.find (\( key, _ ) -> not (List.member key keys)) found of
+            Just ( key, _ ) ->
+                Err ("I do not know `" ++ key ++ "`. There are " ++ String.join ", " (List.map (\known -> "`" ++ known ++ "`") keys))
+
+            Nothing ->
+                Ok found
+
+
+optional : List ( String, Value ) -> String -> (Value -> Result String a) -> Result String (Maybe a)
+optional found name read =
+    case Value.get [ name ] (Table found) of
+        Just value ->
+            read value |> Result.map Just |> at name
+
+        Nothing ->
+            Ok Nothing
+
+
+required : List ( String, Value ) -> String -> (Value -> Result String a) -> Result String a
+required found name read =
+    optional found name read |> Result.andThen (Result.fromMaybe ("`" ++ name ++ "` is missing in `[project]`"))
+
+
+{-| Only a text for which this is so.
+-}
+such : (String -> Bool) -> String -> (Value -> Result String String) -> Value -> Result String String
+such isFine =
+    as_
+        (\text ->
+            if isFine text then
+                Just text
+
+            else
+                Nothing
+        )
+
+
+{-| What a text stands for.
+-}
+as_ : (String -> Maybe a) -> String -> (Value -> Result String String) -> Value -> Result String a
+as_ meaning message read value =
+    do
+        text <- read value
+        meaning text |> Result.fromMaybe ("`" ++ text ++ "` " ++ message)

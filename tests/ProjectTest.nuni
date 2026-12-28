@@ -1,0 +1,119 @@
+module ProjectTest exposing (manifests, versions)
+
+import Expect
+import Project.Manifest as Manifest exposing (Origin(..), Wanted(..))
+import Project.Version as Version
+import Test exposing (Test, describe, test)
+
+
+manifests : Test
+manifests =
+    describe "nuni.toml"
+        [ test "all there is" <|
+            \_ ->
+                Manifest.decode """[project]
+name = "me/shop"
+nuni = "0.1.0-alpha.3"
+exposed = ["Shop", "Shop.Größe"]
+
+[dependencies]
+"you/csv" = { git = "https://github.com/you/csv", version = "1.2.0" }
+"me/money" = { path = "../money", modules = { Decimal = "MoneyDecimal" } }
+
+[dev-dependencies]
+"you/pdf" = { git = "git@example.com:you/pdf", rev = "0123456789abcdef0123456789abcdef01234567" }
+"""
+                    |> Result.map
+                        (\{ name, since, exposed, dependencies, testDependencies } ->
+                            ( ( name, Maybe.map Version.releaseToString since, exposed ), dependencies, testDependencies )
+                        )
+                    |> Expect.equal
+                        (do
+                            wanted <- Version.versionFromString "1.2.0" |> Result.fromMaybe "no version"
+                            Ok
+                                ( ( "me/shop", Just "0.1.0-alpha.3", [ "Shop", "Shop.Größe" ] )
+                                , [ { name = "you/csv", origin = Repository "https://github.com/you/csv" (AtLeast wanted), renamed = [] }
+                                  , { name = "me/money", origin = Directory "../money", renamed = [ ( "Decimal", "MoneyDecimal" ) ] }
+                                  ]
+                                , [ { name = "you/pdf", origin = Repository "git@example.com:you/pdf" (Commit "0123456789abcdef0123456789abcdef01234567"), renamed = [] } ]
+                                )
+                        )
+        , test "a program needs only a name" <|
+            \_ -> Manifest.decode "[project]\nname = \"a\"" |> Result.map .exposed |> Expect.equal (Ok [])
+        , describe "what is wrong"
+            (List.map refused
+                [ ( "", "`name` is missing in `[project]`" )
+                , ( "[project]\nname = 1", "name: this has to be a text in quotes" )
+                , ( "[project]\nname = \"A\"", "name: `A` is no name: " )
+                , ( "[project]\nname = \"a/b/c\"", "name: `a/b/c` is no name: " )
+                , ( "[project]\nname = \"a/\"", "name: `a/` is no name: " )
+                , ( "[project]\nnmae = \"a\"", "project: I do not know `nmae`. There are `name`, `nuni`, `exposed`" )
+                , ( "name = \"a\"", "I do not know `name`. " )
+                , ( "[tools]\nx = 1", "I do not know `tools`. " )
+                , ( "[project", "line 1, " )
+                , ( app "nuni = \">=0.1.0\"", "nuni: `>=0.1.0` is no version of nuni" )
+                , ( app "exposed = [\"a\"]", "exposed: `a` is no name of a module" )
+                , ( app "exposed = [\"A.\"]", "exposed: `A.` is no name of a module" )
+                , ( needs "\"b\" = { path = \"b\" }", "dependencies: b: this is no name of a package" )
+                , ( needs "\"nuni/core\" = { path = \"b\" }", "dependencies: nuni/core: this is part of nuni" )
+                , ( needs "\"b/c\" = \"1.0.0\"", "dependencies: b/c: this has to be a table" )
+                , ( needs "\"b/c\" = {}", "dependencies: b/c: a dependency has a `path`, or" )
+                , ( needs "\"b/c\" = { git = \"https://x\" }", "dependencies: b/c: a repository needs a `version` or a `rev`" )
+                , ( needs "\"b/c\" = { path = \"x\", version = \"1.0.0\" }", "dependencies: b/c: a dependency has a `path`, or" )
+                , ( needs "\"b/c\" = { git = \"https://x\", version = \"1.02.0\" }", "dependencies: b/c: version: `1.02.0` is no version" )
+                , ( needs "\"b/c\" = { git = \"https://x\", rev = \"abc\" }", "dependencies: b/c: rev: `abc` is not the full name" )
+                , ( needs "\"b/c\" = { path = \"x\", modules = { a = \"B\" } }", "dependencies: b/c: modules: `a` is no name of a module" )
+                , ( needs "\"b/c\" = { path = \"x\" }\n[dev-dependencies]\n\"b/c\" = { path = \"x\" }", "`b/c` is in both tables" )
+                ]
+            )
+        , describe "addresses that git would run or take for an option"
+            (List.map (\address -> refused ( needs ("\"b/c\" = { git = \"" ++ address ++ "\", version = \"1.0.0\" }"), "dependencies: b/c: git: `" ++ address ++ "` is no address" ))
+                [ "ext::sh -c x", "ext::sh@a:b", "http://x", "-x@y:z", "x@-y:z", "--upload-pack=x", "https://x y", "/etc", "" ]
+            )
+        ]
+
+
+app : String -> String
+app more =
+    "[project]\nname = \"a\"\n" ++ more
+
+
+needs : String -> String
+needs dependency =
+    app ("[dependencies]\n" ++ dependency)
+
+
+{-| Only the beginning of the message.
+-}
+refused : ( String, String ) -> Test
+refused ( text, message ) =
+    test text <|
+        \_ ->
+            case Manifest.decode text of
+                Err told ->
+                    String.left (String.length message) told |> Expect.equal message
+
+                Ok _ ->
+                    Expect.fail "This was taken"
+
+
+versions : Test
+versions =
+    describe "versions"
+        [ test "are written in one way" <|
+            \_ -> List.filterMap Version.versionFromString [ "1.2.3", "01.2.3", "1.2", "1.2.3.4", "1.-2.3", "+1.2.3", "a.b.c", "" ] |> List.map Version.versionToString |> Expect.equal [ "1.2.3" ]
+        , test "have an order" <|
+            \_ ->
+                List.filterMap Version.versionFromString [ "0.10.0", "0.9.9", "1.0.0" ] |> List.sort |> List.map Version.versionToString |> Expect.equal [ "0.9.9", "0.10.0", "1.0.0" ]
+        , test "of nuni too, and an alpha comes before what is finished" <|
+            \_ ->
+                List.filterMap Version.releaseFromString [ "0.1.0", "0.1.0-beta.1", "0.1.0-alpha.10", "0.1.0-alpha.9", "0.1.0-alpha", "0.1.0-.1", "0.1.0-alpha.1-b" ]
+                    |> List.sort
+                    |> List.map Version.releaseToString
+                    |> Expect.equal [ "0.1.0-alpha.9", "0.1.0-alpha.10", "0.1.0-beta.1", "0.1.0" ]
+        , test "are alike up to the first number that is not 0" <|
+            \_ ->
+                List.map (\( one, other ) -> Maybe.map2 Version.isLike (Version.versionFromString one) (Version.versionFromString other))
+                    [ ( "1.2.0", "1.3.4" ), ( "1.2.0", "2.2.0" ), ( "0.1.0", "0.1.4" ), ( "0.1.0", "0.2.0" ), ( "0.0.1", "0.0.2" ), ( "0.0.1", "0.0.1" ) ]
+                    |> Expect.equal (List.map Just [ True, False, True, False, False, True ])
+        ]

@@ -15,6 +15,8 @@ text -> Syntax -> Meaning -> Term -> Block -> C
 
 What a language cannot say, no later part has to think about.
 
+Each arrow is a function: here is the input, and here is the output. Only `Main` and the modules in `Command` read files, write them or print.
+
 ## Where to begin
 
 1. [`Compile`](src/Compile.nuni): the whole way on one page.
@@ -48,6 +50,7 @@ nuni build                                  # makes .nuni/Main with the nuni of 
 
 ```sh
 nuni test                                   # each part by itself
+python3 tests/pure.py                       # only `Main` and `Command` touch anything outside
 python3 tests/command.py .nuni/Main         # what `format` prints, how it ends and what it changes
 python3 tests/random_layouts.py .nuni/Main  # programs made at random are laid out, and once more
 
