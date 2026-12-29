@@ -21,7 +21,7 @@ type alias Question =
 -- VALUES
 
 
-{-| What a value can be. A `Figure` is a type of the program.
+{-| What a value can be. A `Figure` is a type of the program. A record has a number as well, so in `{ x = n, z = 1 } | { y = n, z = 2 }` something decides what `n` is.
 -}
 type Shape
     = Number
@@ -54,7 +54,7 @@ makers shape =
             [ ( ",", [ a, b ] ) ]
 
         Record a b ->
-            [ ( "{", [ a, b ] ) ]
+            [ ( "{", [ a, b, Number ] ) ]
 
         Figure ->
             [ ( "Nowhere", [] ), ( "Circle", [ Number ] ), ( "Square", [ Number ] ), ( "Named", [ Word ] ), ( "Both", [ Figure, Figure ] ), ( "Labelled", [ Word, Number ] ) ]
@@ -87,7 +87,7 @@ typeOf shape =
             "( " ++ typeOf a ++ ", " ++ typeOf b ++ " )"
 
         Record a b ->
-            "{ x : " ++ typeOf a ++ ", y : " ++ typeOf b ++ " }"
+            "{ x : " ++ typeOf a ++ ", y : " ++ typeOf b ++ ", z : Int }"
 
         Figure ->
             "Figure"
@@ -120,7 +120,7 @@ made maker parts =
             "( " ++ String.join ", " parts ++ " )"
 
         ( "{", _ ) ->
-            "{ " ++ String.join ", " (List.map2 (\name part -> name ++ " = " ++ part) [ "x", "y" ] parts) ++ " }"
+            "{ " ++ String.join ", " (List.map2 (\name part -> name ++ " = " ++ part) [ "x", "y", "z" ] parts) ++ " }"
 
         ( _, [] ) ->
             maker
@@ -469,17 +469,24 @@ patternOf depth shape =
             simple shape
 
         else if kind < 45 then
-            do
-                first <- patternOf (depth - 1) shape
-                n <- below 3
-                others <- times (n + 1) (varied (depth - 1) shape first)
-                succeed (OneOf (first :: others))
+            alternatives (depth - 1) (patternOf (depth - 1) shape) shape
 
         else if kind < 52 && isSimple shape then
             both Same (patternOf (depth - 1) shape) (fresh "n")
 
         else
             apart depth shape
+
+
+{-| Up to four patterns with the names of the first.
+-}
+alternatives : Int -> Random Pattern -> Shape -> Random Pattern
+alternatives depth one shape =
+    do
+        first <- one
+        n <- below 3
+        others <- times (n + 1) (varied depth shape first)
+        succeed (OneOf (first :: others))
 
 
 isSimple : Shape -> Bool
@@ -546,7 +553,17 @@ varied depth shape pattern =
                 in
                 do
                     other <- chosen maker alike
-                    State.each (\( one, part ) -> varied depth one part) (List.map2 Tuple.pair shapes parts) |> State.map (Made other)
+                    isTurned <- often 50
+                    let
+                        -- So a name can stand for another part, as in `( n, 1 ) | ( 2, n )`.
+                        same =
+                            case ( shapes, parts ) of
+                                ( a :: b :: _, one :: two :: more ) if isTurned, a == b ->
+                                    two :: one :: more
+
+                                _ ->
+                                    parts
+                    State.each (\( one, part ) -> varied depth one part) (List.map2 Tuple.pair shapes same) |> State.map (Made other)
 
             ( Listed parts, Row inner ) ->
                 State.each (varied depth inner) parts |> State.map Listed
@@ -745,10 +762,11 @@ question : Random Question
 question =
     do
         depth <- below 3
-        shape <- shapeAt depth
+        -- Of a record there are most ways to write patterns that say nearly the same.
+        shape <- oneOf (shapeAt depth) [ shapeAt depth, State.map (\inner -> Record inner inner) (shapeAt 0) ]
         n <- below 7
         branches <- times (n + 1) (branch shape)
-        wanted <- State.each (\one -> times 2 (wantedBy shape one.pattern)) branches
+        wanted <- State.each (\one -> times 4 (wantedBy shape one.pattern)) branches
         others <- times 8 (valueOfShape 2 shape)
         let
             values =
@@ -786,10 +804,12 @@ question =
             }
 
 
+{-| Its pattern asks for something, or nothing would come to the branches after it.
+-}
 branch : Shape -> Random Branch
 branch shape =
     do
-        pattern <- patternOf 3 shape
+        pattern <- oneOf (apart 3 shape) [ alternatives 2 (apart 2 shape) shape ]
         ( asked, names ) <- conditions 3 (namesOf shape pattern)
         succeed { pattern = pattern, conditions = asked, names = List.map Tuple.first names }
 
