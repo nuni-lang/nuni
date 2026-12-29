@@ -1,12 +1,13 @@
-module WholeTest exposing (counting, others)
+module WholeTest exposing (counting, others, byHand)
 
 {-| `Term.Whole` asks a list for its size instead of counting, and only where nobody can tell.
 -}
 
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..), Projection(..))
 import Passes exposing (keeps, optimized, primitives, termsOf)
-import Primitive exposing (Primitive(..))
-import Term exposing (Program)
+import Primitive exposing (Numbers(..), Primitive(..))
+import Term exposing (Local, Program, Term(..))
 import Term.Simplify exposing (simplify)
 import Term.Whole exposing (wholeLists)
 import Test exposing (Test, describe, test)
@@ -94,6 +95,79 @@ others =
             \_ -> "count n list =\n  case list of\n    [] -> 0\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (count 1 [ 1, 2 ])" |> gives False
         , test "it ends with what is left of the list" <|
             \_ -> "count : Int -> List Int -> List Int\ncount n list =\n  case list of\n    [] -> list\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (List.sum (count 1 [ 1, 2 ]))" |> gives False
+        , test "it adds one to the element" <|
+            \_ -> counter "count (x + 1) rest" |> gives False
+        , test "it goes on with another function" <|
+            \_ -> (counter "other (n + 1) rest" ++ "other n list =\n  case list of\n    [] -> n\n    x :: rest -> if x == 0 then other n rest else count (n + x) rest\n") |> gives False
+        , test "it reads a value that is computed when somebody reads it" <|
+            \_ -> (counter "let unused = b in count (n + 1) rest" ++ "type S = S Int (Int -> S)\na : S\na = S 1 (\\_ -> b)\nb : S\nb = S (Debug.log \"b\" 2) (\\_ -> a)\n") |> gives False
         , test "it adds a fraction" <|
             \_ -> "count n list =\n  case list of\n    [] -> n\n    _ :: rest -> count (n + 1.5) rest\nmain = String.fromFloat (count 1 [ 1, 2 ])" |> gives False
+        ]
+
+
+
+-- BY HAND
+
+
+{-| Whether this function asks for a size: it has a number and a list, and asks this name for an element, and goes on with these.
+-}
+walks : Local -> List Term -> Bool
+walks asked arguments =
+    let
+        turn body =
+            case body of
+                Switch _ [ ( 0, last ), ( 1, Call name layout _ ) ] none ->
+                    Switch (Primitive HasFirst [ Get asked ]) [ ( 0, last ), ( 1, Call name layout arguments ) ] none
+
+                _ ->
+                    body
+
+        changed one =
+            if one.name.copyOf.name == "count" then
+                { one | captures = [], parameters = [ number, list ], body = turn (Switch (Primitive HasFirst [ Get list ]) [ ( 0, Get number ), ( 1, Call one.name Integer [] ) ] Nothing) }
+
+            else
+                one
+    in
+    termsOf (counter "count (n + 1) rest")
+        |> Result.map (\program -> asksSize (wholeLists { program | functions = List.map changed program.functions }))
+        |> Result.withDefault False
+
+
+number : Local
+number =
+    { number = 0, text = "n", layout = Integer }
+
+
+list : Local
+list =
+    { number = 1, text = "list", layout = Slice }
+
+
+more : Term
+more =
+    Primitive (Add Ints) [ Get number, Whole 1 ]
+
+
+rest : Term
+rest =
+    Part Tail (Get list)
+
+
+{-| What no program says, as the types would be wrong, or a part be read that nobody has asked for.
+-}
+byHand : Test
+byHand =
+    describe "each parameter gets its own"
+        [ test "as it is here" <|
+            \_ -> walks list [ more, rest ] |> Expect.equal True
+        , test "and not the number twice" <|
+            \_ -> walks list [ more, more ] |> Expect.equal False
+        , test "nor the list" <|
+            \_ -> walks list [ rest, rest ] |> Expect.equal False
+        , test "nor the rest of another list" <|
+            \_ -> walks list [ more, Part Tail (Get { list | number = 7 }) ] |> Expect.equal False
+        , test "and it is the list that is asked for an element" <|
+            \_ -> walks { list | number = 7 } [ more, rest ] |> Expect.equal False
         ]

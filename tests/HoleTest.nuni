@@ -1,12 +1,14 @@
-module HoleTest exposing (holes, whole)
+module HoleTest exposing (holes, whole, byHand)
 
 {-| `Term.Hole` takes an element out of its list while it is changed, if nobody looks at the list before there is another one.
 -}
 
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..))
 import Passes exposing (keeps, primitives, termsOf)
-import Primitive exposing (Primitive(..))
-import Term exposing (Program)
+import Primitive exposing (Numbers(..), Primitive(..))
+import Runtime
+import Term exposing (Local, Name, Program, Term(..))
 import Term.Copy exposing (forFunctions)
 import Term.Hole exposing (withHoles)
 import Term.Optimize exposing (optimize)
@@ -86,6 +88,8 @@ whole =
     describe "the list stays as it is"
         [ test "if the elements are numbers" <|
             \_ -> "f : Int -> List Int -> List Int\nf i xs = if i < 0 then xs else f (i - 1) (List.update i (\\one -> one + i) xs)\nmain = Debug.toString (f 2 [ 1, 2, 3 ])" |> makes 0
+        , test "if the elements are numbers that are read by a name first" <|
+            \_ -> "f : Int -> List Int -> List Int\nf i xs =\n  if i < 0 then xs else\n  f (i - 1) (case List.get i xs of\n    Just one -> List.set i (one + i) xs\n    Nothing -> xs)\nmain = Debug.toString (f 2 [ 1, 2, 3 ])" |> makes 0
         , test "if the change looks at the list" <|
             \_ -> changing "List.update i (\\one -> List.push (List.sum (List.map List.length xs)) one) xs" |> makes 0
         , test "if the change writes the list" <|
@@ -98,4 +102,155 @@ whole =
             \_ -> changing "case List.get i xs of\n    Just one -> List.set (i - 1) (List.push i one) xs\n    Nothing -> xs" |> makes 0
         , test "if one way puts nothing back" <|
             \_ -> changing "case List.get i xs of\n    Just one -> if List.isEmpty one then xs else List.set i (List.push i one) xs\n    Nothing -> xs" |> keeps optimize
+        ]
+
+
+
+-- BY HAND
+
+
+{-| A list, a place in it, an element, and another list.
+-}
+xs : Local
+xs =
+    { number = 0, text = "xs", layout = Slice }
+
+
+place : Local
+place =
+    { number = 1, text = "i", layout = Integer }
+
+
+part : Local
+part =
+    { number = 2, text = "part", layout = Reference }
+
+
+others : Local
+others =
+    { number = 3, text = "others", layout = Slice }
+
+
+ys : Local
+ys =
+    { number = 4, text = "ys", layout = Slice }
+
+
+{-| A function whose body is this, after the pass.
+-}
+after : Term -> Term
+after body =
+    let
+        name : Name
+        name =
+            { number = 0, copyOf = { home = { package = "program", name = "Main" }, name = "f" } }
+    in
+    (withHoles { functions = [ { name = name, size = 9, captures = [], parameters = [ xs, place, others ], result = Slice, body = body } ], values = [], main = name }).functions
+        |> List.head
+        |> Maybe.map .body
+        |> Maybe.withDefault (Whole 0)
+
+
+{-| `part` is read, and then this is done.
+-}
+reading : Term -> Term
+reading =
+    Let part (Primitive (At Reference) [ Get xs, Get place ])
+
+
+{-| Puts something made of `part` into this list, at this place.
+-}
+put : Local -> Term -> Term
+put into at =
+    Primitive (Put Reference) [ Get into, at, Primitive Append [ Get part, Text "a" ] ]
+
+
+sizeOf : Local -> Term
+sizeOf from =
+    case Runtime.find "List.size" of
+        Just function ->
+            Primitive (Outside function Integer) [ Get from ]
+
+        Nothing ->
+            Whole 0
+
+
+{-| `else` is what the second way does.
+-}
+choice : Term -> Term -> Term
+choice one other =
+    Switch (Get place) [ ( 1, one ) ] (Just other)
+
+
+{-| The list with the hole has the name of the list.
+-}
+isHole : Term -> Bool
+isHole term =
+    case term of
+        Let { text } (Primitive (Put _) _) _ ->
+            text == "xs"
+
+        _ ->
+            False
+
+
+{-| Where there are holes: after `part` is read, and at the start of each way if there are two.
+-}
+type Holes
+    = None
+    | AtOnce
+    | InWays Bool Bool
+
+
+holesIn : Term -> Holes
+holesIn body =
+    case after (reading body) of
+        Let _ _ inner ->
+            case inner of
+                Switch _ [ ( _, one ) ] (Just other) ->
+                    InWays (isHole one) (isHole other)
+
+                _ ->
+                    if isHole inner then
+                        AtOnce
+
+                    else
+                        None
+
+        _ ->
+            None
+
+
+byHand : Test
+byHand =
+    describe "a hole is made where the next thing is to fill it"
+        [ test "at once" <|
+            \_ -> put xs (Get place) |> holesIn |> Expect.equal AtOnce
+        , test "also if the new list has a name and is used" <|
+            \_ -> Let ys (put xs (Get place)) (sizeOf ys) |> holesIn |> Expect.equal AtOnce
+        , test "not if the old list is used after it" <|
+            \_ -> Let ys (put xs (Get place)) (Primitive (Add Ints) [ sizeOf xs, sizeOf ys ]) |> holesIn |> Expect.equal None
+        , test "in both ways at once" <|
+            \_ -> choice (put xs (Get place)) (put xs (Get place)) |> holesIn |> Expect.equal AtOnce
+        , test "in the one that fills it" <|
+            \_ -> choice (put xs (Get place)) (Get others) |> holesIn |> Expect.equal (InWays True False)
+        , test "not if the element goes to another list" <|
+            \_ -> put others (Get place) |> holesIn |> Expect.equal None
+        , test "nor to another place" <|
+            \_ -> put xs (Whole 1) |> holesIn |> Expect.equal None
+        , test "not if the old list is used where the ways have met" <|
+            \_ -> Join 8 [ ys ] (Primitive (Add Ints) [ sizeOf xs, sizeOf ys ]) (Go 8 [ put xs (Get place) ]) |> holesIn |> Expect.equal None
+        , test "but if only the new one is" <|
+            \_ -> Join 8 [ ys ] (sizeOf ys) (Go 8 [ put xs (Get place) ]) |> holesIn |> Expect.equal AtOnce
+        , test "not if the place is computed each time" <|
+            \_ ->
+                let
+                    next =
+                        Primitive (Add Ints) [ Get place, Whole 1 ]
+                in
+                [ Let part (Primitive (At Reference) [ Get xs, next ]) (put xs next)
+                , Primitive (Put Reference) [ Get xs, next, Primitive Append [ Primitive (At Reference) [ Get xs, next ], Text "a" ] ]
+                ]
+                    |> List.filter (\body -> after body /= body)
+                    |> Expect.equal []
         ]

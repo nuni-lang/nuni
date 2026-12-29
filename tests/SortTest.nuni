@@ -1,4 +1,4 @@
-module SortTest exposing (known, unknown)
+module SortTest exposing (known, unknown, atOnce)
 
 {-| `Term.Sort` leaves a sort by one number to the runtime, if the comparison does nothing else.
 -}
@@ -6,7 +6,7 @@ module SortTest exposing (known, unknown)
 import Expect exposing (Expectation)
 import Passes exposing (keeps, primitives, termsOf)
 import Primitive exposing (Primitive(..))
-import Term exposing (Program)
+import Term exposing (Program, Term(..))
 import Term.Simplify exposing (simplifyBut)
 import Term.Sort exposing (byNumbers, isSort)
 import Test exposing (Test, describe, test)
@@ -29,17 +29,18 @@ pairs =
     "[ ( 3, 1 ), ( 1, 2 ), ( 3, 0 ), ( 2, 3 ), ( 1, 1 ) ]"
 
 
+isByNumber : Primitive -> Bool
+isByNumber primitive =
+    case primitive of
+        SortBy _ _ ->
+            True
+
+        _ ->
+            False
+
+
 gives : Bool -> String -> Expectation
 gives expected source =
-    let
-        isByNumber primitive =
-            case primitive of
-                SortBy _ _ ->
-                    True
-
-                _ ->
-                    False
-    in
     Expect.all
         [ \_ -> keeps pass source
         , \_ -> termsOf source |> Result.map (pass >> primitives isByNumber >> (\n -> n > 0)) |> Expect.equal (Ok expected)
@@ -84,4 +85,32 @@ unknown =
             \_ -> sorting "" "[ 1 ]" "let x = Debug.log \"a\" a in compare a b" |> gives False
         , test "with one that can stop" <|
             \_ -> sorting "" "[ 1 ]" "let x = 10 // a in compare a b" |> gives False
+        , test "with one that calls itself" <|
+            \_ -> sorting "loop : Int -> Int\nloop n = loop n" "[ 1 ]" "compare (loop a) (loop b)" |> gives False
+        , test "with another function than that of the library" <|
+            \_ -> "largest : (Int -> Int -> Order) -> List Int -> List Int\nlargest by list =\n  case list of\n    a :: b :: rest -> if by a b == LT then largest by (b :: rest) else largest by (a :: rest)\n    _ -> list\nmain = Debug.toString (largest (\\a b -> compare a b) [ 3, 1, 2 ])\n" |> gives False
         ]
+
+
+{-| Each element has a function, and `at` gives that. With two arguments it gives what this function gives. The simplifying before the pass would say that in another way, so here only the joins go that have nothing to join.
+-}
+atOnce : Test
+atOnce =
+    test "a function that gets more than it takes gives something else" <|
+        \_ ->
+            let
+                source =
+                    "type E = E (E -> Int) Int\nof_ (E f _) = f\nby a b =\n  let at = of_ in\n  compare (at a a) (at b b)\nnumber (E _ n) = n\nmain = List.foldl (\\e text -> text ++ String.fromInt (number e)) \"\" (List.sortWith by [ E number 3, E (\\_ -> 0) 7, E number 1 ])"
+
+                straight term =
+                    case term of
+                        Join _ parameters body (Go _ arguments) ->
+                            List.foldr (\( local, value ) rest -> Let local value rest) body (List.map2 Tuple.pair parameters arguments)
+
+                        _ ->
+                            term
+
+                prepared program =
+                    { program | functions = List.map (\one -> { one | body = straight one.body }) program.functions }
+            in
+            Expect.all [ \_ -> keeps (prepared >> byNumbers) source, \_ -> termsOf source |> Result.map (prepared >> byNumbers >> primitives isByNumber) |> Expect.equal (Ok 0) ] ()

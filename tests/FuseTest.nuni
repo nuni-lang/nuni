@@ -1,13 +1,16 @@
-module FuseTest exposing (joined, separate)
+module FuseTest exposing (joined, separate, makers, takers, once, limited, results)
 
 {-| `Term.Fuse` joins what makes a list with what takes it apart, but only if nobody can tell that the elements are made one by one.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (keeps, optimized, primitives)
+import Dict
+import Passes exposing (bodyOf, keeps, lets, numberOf, optimized, primitives, same, termsOf)
 import Primitive exposing (Primitive(..))
-import Term exposing (Program)
+import Term exposing (Program, Term(..))
+import Term.Fuse as Fuse exposing (Fused, fuse)
 import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplifyBut)
 import Test exposing (Test, describe, test)
 
 
@@ -64,4 +67,189 @@ separate =
             \_ -> "g n m = if List.any (\\x -> x < 0) (List.map (\\x -> 10 // (x - 2)) (List.range 1 n)) then 1 else 2" |> makesList True
         , test "if it is needed twice" <|
             \_ -> "g n m =\n  let list = count n in\n  List.sum list * List.foldl (\\x y -> x + y * 2) m list" |> makesList True
+        ]
+
+
+
+-- ONE LINK
+
+
+{-| A few functions, and `g` with this body. `count` makes a list, `writes` does so and says it, and `total` takes one apart.
+-}
+with : String -> String
+with body =
+    """type L = E | C Int L
+count n = if n <= 0 then [] else n :: count (n - 1)
+writes n = if n <= 0 then [] else Debug.log "made" n :: writes (n - 1)
+total : Int -> List Int -> Int
+total m list =
+  case list of
+    [] -> m
+    x :: rest -> total (m + x) rest
+sum : Int -> L -> Int
+sum m l =
+  case l of
+    E -> m
+    C x more -> sum (m + x) more
+"""
+        ++ body
+        ++ "\nmain = String.fromInt (g 3 1)\n"
+
+
+{-| The program with all of its functions, before and after one link is joined, and how many functions that makes. `before` says what was made earlier.
+-}
+link : (Program -> Fused) -> (( Program, Program, Int ) -> Expectation) -> String -> Expectation
+link before check body =
+    case termsOf (with body) |> Result.map (simplifyBut (\_ -> True)) of
+        Err message ->
+            Expect.fail message
+
+        Ok program ->
+            let
+                after =
+                    (fuse (before program) program).program
+            in
+            Expect.all [ \_ -> same program after, \_ -> check ( program, after, List.length after.functions - List.length program.functions ) ] ()
+
+
+joins : Int -> String -> Expectation
+joins expected =
+    link (\_ -> Fuse.none) (\( _, _, count ) -> Expect.equal expected count)
+
+
+makers : Test
+makers =
+    describe "a function makes a list if there is its own call in the rest"
+        [ test "behind one element" <|
+            \_ -> "g n m = total m (count n)" |> joins 1
+        , test "behind two" <|
+            \_ -> "twice n = if n <= 0 then [] else n :: n + 1 :: twice (n - 1)\ng n m = total m (twice n)" |> joins 1
+        , test "by a name" <|
+            \_ -> "some n =\n  if n <= 0 then [] else\n  let rest = some (n - 1) in\n  if n == 2 then 7 :: rest else n :: rest\ng n m = total m (some n)" |> joins 1
+        , test "but not if the name is of something else" <|
+            \_ -> "pick n = if n > 9 then pick (n - 1) else [ n, 2 ]\nsome n =\n  let rest = pick n in\n  if n == 2 then 7 :: rest else n :: rest\ng n m = total m (some n)" |> joins 0
+        , test "or in an object" <|
+            \_ -> "make n = if n <= 0 then E else C n (make (n - 1))\ng n m = sum m (make n)" |> joins 1
+        , test "but not if it only makes one object" <|
+            \_ -> "make n = if n <= 0 then E else C n E\ng n m = sum m (make n)" |> joins 0
+        , test "nor if it gives a list at once" <|
+            \_ -> "pick n = if n > 9 then pick (n - 1) else [ n, 2 ]\ng n m = total m (pick n)" |> joins 0
+        , test "nor if it says what it makes" <|
+            \_ -> "add n list =\n  case list of\n    [] -> n\n    x :: rest -> add (Debug.log \"add\" (n + x)) rest\ng n m = add m (writes n)" |> joins 0
+        ]
+
+
+takers : Test
+takers =
+    describe "a function takes a list apart"
+        [ test "if it begins with a question about it, and not about another one" <|
+            \_ -> "walk : List Int -> List Int -> Int\nwalk list other =\n  case list of\n    [] -> total 0 other\n    _ :: rest -> walk rest other\ng n m = walk [ m ] (count n)" |> joins 0
+        , test "and this is that one" <|
+            \_ -> "walk : List Int -> List Int -> Int\nwalk list other =\n  case list of\n    [] -> total 0 other\n    _ :: rest -> walk rest other\ng n m = walk (count n) [ m ]" |> joins 1
+        ]
+
+
+{-| The names in `g` after one link is joined, which there is in each of these.
+-}
+keepsNames : List String -> String -> Expectation
+keepsNames expected =
+    link (\_ -> Fuse.none) (\( _, after, count ) -> Expect.equal ( 1, Just expected ) ( count, bodyOf "g" after |> Maybe.map lets ))
+
+
+once : Test
+once =
+    describe "a list with a name is made where it is taken apart"
+        [ test "if that is all that is done with it" <|
+            \_ -> "g n m =\n  let list = count n in\n  total m list" |> keepsNames []
+        , test "but not if its size is asked too" <|
+            \_ -> "g n m =\n  let list = count n in\n  total m list + List.length list" |> joins 0
+        , test "but not if it is taken apart before a choice and in one of its ways" <|
+            \_ -> "g n m =\n  let list = count n in\n  if total m list == 3 then total 1 list else 0" |> joins 0
+        , test "but not if it is only a part of what is taken apart" <|
+            \_ -> "g n m =\n  let list = count n in\n  total m [ total 0 (count m), List.length list, List.length list ]" |> keepsNames [ "list" ]
+        , test "but not if another function gets it, which does not take it apart" <|
+            \_ -> "size : Int -> List Int -> Int\nsize n list = if n == 0 then List.length list else size (n - 1) list\ng n m =\n  let list = count n in\n  size m list + total m (count m)" |> keepsNames [ "list" ]
+        , test "but not if something is written while it is made" <|
+            \_ -> "g n m =\n  let list = writes n in\n  total (Debug.log \"m\" m) list + total 0 (count n)" |> keepsNames [ "list" ]
+        ]
+
+
+{-| What was made earlier: the functions that this one is made of, by the names of these here, or by numbers that no other has.
+-}
+madeOf : List ( String, List String ) -> Program -> Fused
+madeOf list program =
+    let
+        partOf name =
+            case String.toInt name of
+                Just number ->
+                    1000 + number
+
+                Nothing ->
+                    numberOf name program
+    in
+    { names = Dict.empty, parts = List.map (\( name, parts ) -> ( numberOf name program, List.map partOf parts )) list |> Dict.fromList }
+
+
+joinsAfter : Int -> List ( String, List String ) -> String -> Expectation
+joinsAfter expected list =
+    link (madeOf list) (\( _, _, count ) -> Expect.equal expected count)
+
+
+limited : Test
+limited =
+    describe "this has an end"
+        [ test "as one is made of a few functions" <|
+            \_ -> "g n m = total m (count n)" |> joinsAfter 1 [ ( "total", List.map String.fromInt (List.range 1 11) ) ]
+        , test "and not of more" <|
+            \_ -> "g n m = total m (count n)" |> joinsAfter 0 [ ( "total", List.map String.fromInt (List.range 1 12) ) ]
+        , test "and what is refused stays as it was" <|
+            \_ -> "g n m =\n  let list = count n in\n  total m list" |> link (madeOf [ ( "total", List.map String.fromInt (List.range 1 12) ) ]) (\( before, after, _ ) -> Expect.equal before after)
+        , test "as a function does not ask for one that has all of its own parts and more" <|
+            \_ -> "g n m = total m (count n)" |> joinsAfter 0 [ ( "g", [ "total", "count" ] ), ( "total", [ "total", "1" ] ) ]
+        , test "but it can ask for one of the same parts" <|
+            \_ -> "g n m = total m (count n)" |> joinsAfter 1 [ ( "g", [ "total", "count" ] ) ]
+        , test "or for one that lacks one of its parts" <|
+            \_ -> "g n m = total m (count n)" |> joinsAfter 1 [ ( "g", [ "total", "2" ] ), ( "total", [ "total", "1" ] ) ]
+        , test "and a function that gets too large is not made" <|
+            \_ ->
+                let
+                    step count =
+                        "large m list =\n  case list of\n    [] -> m\n    x :: rest -> large (" ++ String.join " + " (List.repeat count "m * x") ++ ") rest\nmany n = if n <= 0 then [] else if n == 1 then 1 :: many (n - 1) else if n == 2 then 2 :: many (n - 1) else n :: many (n - 1)\ng n m = large m (many n)"
+                in
+                Expect.all [ \_ -> step 100 |> joins 1, \_ -> step 400 |> joins 0 ] ()
+        , test "and one that was made earlier is not asked for when it is gone" <|
+            \_ ->
+                let
+                    gone program =
+                        { names = Dict.singleton ( numberOf "total" program, 1, numberOf "count" program ) { number = 1000, copyOf = program.main.copyOf }, parts = Dict.empty }
+                in
+                "g n m = total m (count n)" |> link gone (\( _, _, count ) -> Expect.equal 1 count)
+        ]
+
+
+results : Test
+results =
+    describe "what a function gives that makes a list"
+        [ test "can be what another one gives" <|
+            \_ -> "other n = if n > 9 then other (n - 1) else [ n, 5 ]\nsome n = if n <= 1 then other n else n :: some (n - 1)\ng n m = total m (some (n - 2))" |> joins 1
+        , test "or its own call, which is one of the new function then" <|
+            \_ ->
+                let
+                    isItself ( _, after, _ ) =
+                        case List.last after.functions of
+                            Just { name, body } ->
+                                List.any (\end -> callOf end == Just name.number) (Term.ends body)
+
+                            Nothing ->
+                                False
+
+                    callOf end =
+                        case end of
+                            Call { number } _ _ ->
+                                Just number
+
+                            _ ->
+                                Nothing
+                in
+                "odd n = if n <= 0 then [] else if n == 2 then odd (n - 1) else n :: odd (n - 1)\ng n m = total m (odd n)" |> link (\_ -> Fuse.none) (isItself >> Expect.equal True)
         ]

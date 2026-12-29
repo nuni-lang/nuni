@@ -1,10 +1,10 @@
-module ArityTest exposing (together, apart)
+module ArityTest exposing (together, apart, cheap, dear, uses)
 
 {-| `Term.Arity` lets a function take the arguments of the one that it gives, but only where nobody can tell when each of them arrives.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (keeps, termsOf)
+import Passes exposing (bodyOf, keeps, lets, termsOf)
 import Term.Arity exposing (atOnce)
 import Term exposing (Program)
 import Term.Simplify exposing (simplify, simplifyBut)
@@ -105,3 +105,100 @@ first =
 slow : String
 slow =
     first ++ "curried : Int -> Int -> Int\ncurried = if Debug.log \"init\" True then first else \\x y -> x + y\nf : Bool -> Int -> Int -> Int\nf b = if b then \\x y -> x + y else curried\n"
+
+
+{-| How often a function that gives one is given some of its arguments and called twice: `f` with these, which gets a number each time.
+-}
+someOf : String -> String -> String
+someOf arguments definition =
+    definition ++ "\nmain = String.fromInt (List.sum (List.map (f " ++ arguments ++ ") [ 1, 2 ]))"
+
+
+{-| A tree that takes so many constructors to make. The first number in it is `a`.
+-}
+objects : Int -> String
+objects count =
+    if count == 1 then
+        "L"
+
+    else
+        "N a (" ++ objects (count - 1) ++ ")"
+
+
+treeOf : Int -> String -> String
+treeOf count result =
+    someOf "9" ("type T = L | N Int T\nh : T -> Int -> Int\nh t =\n  \\b -> case t of\n    N n _ -> n + b\n    L -> b\nf : Int -> Int -> Int\nf a =\n  let t = " ++ objects count ++ " in " ++ result)
+
+
+cheap : Test
+cheap =
+    describe "all at once, though it is used with some of them, as it costs little"
+        [ test "to pass on a function that takes one" <|
+            \_ -> someOf "True (\\x -> x * 2)" "f : Bool -> (Int -> Int) -> Int -> Int\nf b g = if b then \\x -> g (x + 1) else g" |> gives 3
+        , test "to hold a text that it was given" <|
+            \_ -> someOf "\"a\"" "f : String -> Int -> Int\nf s = \\b -> if s == \"a\" then b else 0" |> gives 2
+        , test "to give what another cheap one gives" <|
+            \_ -> someOf "3" "h : Int -> Int -> Int\nh a = \\b -> a - b\nf : Int -> Int -> Int\nf a = h (a + 1)" |> gives 2
+        , test "to compute a product" <|
+            \_ -> someOf "3" "f : Int -> Int -> Int\nf a =\n  let k = a * 2 in \\b -> k + b + k" |> gives 2
+        , test "to make three objects" <|
+            \_ -> treeOf 3 "\\b -> case t of\n    N n _ -> n + b\n    L -> b" |> gives 2
+        , test "to make many values that are no objects" <|
+            \_ -> someOf "3" "f : Int -> Int -> Int\nf a =\n  let\n    p = ( a, 1 )\n    q = ( a, 2 )\n    r = ( a, 3 )\n    s = ( a, 4 )\n    t = ( a, 5 )\n  in\n  \\b -> if p == q || q == r || r == s || s == t then a else b" |> gives 2
+        ]
+
+
+dear : Test
+dear =
+    describe "not at once if it is used with some of them, as something would be held or done again"
+        [ test "a list of which only one thing is needed" <|
+            \_ -> someOf "[ 1 ]" "f : List Int -> Int -> Int\nf list =\n  case list of\n    [] -> \\b -> b\n    _ -> \\b -> b + 1" |> gives 1
+        , test "also if it is asked in what is given on" <|
+            \_ -> someOf "[ 1 ]" "h : Bool -> Int -> Int\nh e b = if e then b else b + 1\nf : List Int -> Int -> Int\nf list = h (case list of\n    [] -> True\n    _ -> False)" |> gives 1
+        , test "four objects" <|
+            \_ -> treeOf 4 "\\b -> case t of\n    N n _ -> n + b\n    L -> b" |> gives 1
+        , test "three objects and what another one makes" <|
+            \_ -> treeOf 4 "h t" |> gives 1
+        , test "what a function does that nobody knows" <|
+            \_ -> someOf "(\\x -> x + 1) 3" "f : (Int -> Int) -> Int -> Int -> Int\nf go a =\n  let k = go a in \\b -> k + b * go a" |> gives 2
+        , test "a value that is computed when it is read" <|
+            \_ -> "type S = S Int (Int -> S)\nf : Int -> Int -> Int\nf n =\n  let s = b in \\m -> case s of\n    S k _ -> k + n + m\na : S\na = S 1 (\\_ -> b)\nb : S\nb = S (Debug.log \"b\" 2) (\\_ -> a)\nmain =\n  let\n    g = f 1\n    k = Debug.log \"k\" 3\n  in String.fromInt (g k + g 4)" |> gives 1
+        , test "the one of two functions that comes first, if the other takes more" <|
+            \_ -> "f : Int -> Int -> Int -> Int\nf a =\n  if a > 5 then \\b c -> a + b + c else\n  \\b ->\n    let k = Debug.log \"b\" b in\n    \\c -> k + c\nmain = String.fromInt (List.sum (List.map (f 1 2) [ 3, 4 ]))" |> gives 2
+        ]
+
+
+{-| `f a` is something that is written, and a function.
+-}
+says : String
+says =
+    "f : Int -> Int -> Int\nf a =\n  let big = Debug.log \"a\" a in \\b -> big + b\n"
+
+
+uses : Test
+uses =
+    describe "one that does much has to get all of its arguments"
+        [ test "also through another one that gives what it gives" <|
+            \_ -> (says ++ "h : Int -> Int -> Int\nh a = f (a + 1)\nmain = String.fromInt (h 1 2 + h 3 4)") |> gives 2
+        , test "and that one has to get them too" <|
+            \_ -> (says ++ "h : Int -> Int -> Int\nh a = f (a + 1)\nmain = String.fromInt (List.sum (List.map (h 1) [ 2, 3 ]))") |> gives 1
+        , test "and that one has to take as many" <|
+            \_ -> "f : Int -> Int -> Int -> Int\nf a =\n  let big = Debug.log \"a\" a in \\b c -> big + b + c\nh : Bool -> Int -> Int -> Int -> Int\nh k a =\n  if k then f a else\n  \\b ->\n    let z = Debug.log \"b\" b in\n    \\c -> z + c\nmain = String.fromInt (h True 1 2 3 + h False 1 2 3)" |> gives 1
+        , test "but not if its result is only used by such a one" <|
+            \_ -> (says ++ "h : Int -> Int -> Int\nh a =\n  let g = f a in \\b -> g b + g 1\nmain = String.fromInt (h 1 2)") |> gives 1
+        , test "but not if its result is somewhere else too" <|
+            \_ -> (says ++ "main =\n  let\n    g = f 1\n    gs = [ g, g ]\n    x = g 2\n  in String.fromInt (x + List.length gs)") |> gives 1
+        , test "but not if its result is called again" <|
+            \_ -> (says ++ "main =\n  let\n    g = f 1\n    x = g 2\n  in String.fromInt (x + g 3)") |> gives 1
+        , test "but not if another function is called" <|
+            \_ -> (says ++ "use : (Int -> Int) -> Int\nuse o =\n  let g = f 1 in\n  o 2\nmain = String.fromInt (use (\\x -> x) + f 1 2)") |> gives 1
+        , test "but not if an argument is computed after it was made" <|
+            \_ -> (says ++ "main =\n  let\n    g = f 1\n    x = g (Debug.log \"b\" 2)\n  in String.fromInt x") |> gives 1
+        , test "and another one that is only called stays as it is" <|
+            \_ ->
+                let
+                    source =
+                        says ++ "h : Int -> Int -> Int\nh a =\n  let k = Debug.log \"h\" a in \\b -> k + b\nuse : Int -> Int\nuse n =\n  let g = h n in\n  g 1\nmain = String.fromInt (use 1 + f 1 2 + List.sum (List.map (h 1) [ 1, 2 ]))"
+                in
+                termsOf source |> Result.map (pass >> bodyOf "use" >> Maybe.map lets) |> Expect.equal (Ok (Just [ "g" ]))
+        ]

@@ -1,4 +1,4 @@
-module Passes exposing (termsOf, optimized, blocksOf, means, keeps, every, primitives, calls, bodyOf)
+module Passes exposing (termsOf, optimized, blocksOf, means, keeps, same, every, all, primitives, calls, bodyOf, numberOf, lets)
 
 {-| What the tests of the passes have in common: from the text of a small program to its terms, and questions about them.
 
@@ -7,12 +7,12 @@ A pass may do what it likes as long as nobody can tell. So most tests ask two th
 
 # Programs
 
-@docs termsOf, optimized, blocksOf, means, keeps
+@docs termsOf, optimized, blocksOf, means, keeps, same
 
 
 # Questions
 
-@docs every, primitives, calls, bodyOf
+@docs every, all, primitives, calls, bodyOf, numberOf, lets
 
 -}
 
@@ -69,14 +69,21 @@ keeps pass source =
             Expect.fail message
 
         Ok program ->
-            case observe program of
-                { result } as before ->
-                    case result of
-                        Err (Broken message) ->
-                            Expect.fail message
+            same program (pass program)
 
-                        _ ->
-                            Expect.equal before (observe (pass program))
+
+{-| Whether the second program does the same as the first.
+-}
+same : Program -> Program -> Expectation
+same program after =
+    case observe program of
+        { result } as before ->
+            case result of
+                Err (Broken message) ->
+                    Expect.fail message
+
+                _ ->
+                    Expect.equal before (observe after)
 
 
 
@@ -90,6 +97,8 @@ every { functions, values } =
     List.concatMap all (List.map .body functions ++ List.map .body values)
 
 
+{-| A term with those that it is made of.
+-}
 all : Term -> List Term
 all term =
     term :: List.concatMap all (Term.within term)
@@ -134,3 +143,26 @@ calls wanted program =
 bodyOf : String -> Program -> Maybe Term
 bodyOf wanted { functions } =
     List.find (\one -> one.name.copyOf.name == wanted) functions |> Maybe.map .body
+
+
+{-| The number of the first function of this name, or -1.
+-}
+numberOf : String -> Program -> Int
+numberOf wanted { functions } =
+    List.find (\one -> one.name.copyOf.name == wanted) functions |> Maybe.map (.name >> .number) |> Maybe.withDefault -1
+
+
+{-| The names that are given to something in this term.
+-}
+lets : Term -> List String
+lets term =
+    all term
+        |> List.filterMap
+            (\one ->
+                case one of
+                    Let { text } _ _ ->
+                        Just text
+
+                    _ ->
+                        Nothing
+            )
