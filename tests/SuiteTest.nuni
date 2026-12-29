@@ -205,7 +205,7 @@ running =
                     left <- Files.names (Path.join ".nuni" here) |> Task.attempt
                     Task.succeed
                         (Expect.equal
-                            ( Ok (), [ Err "No test has `nothing` in its name.", Err ("There is no test in " ++ Path.toString (Path.join "src" here) ++ "."), Err "I do not know the option `--fast`" ], Ok [] )
+                            ( Ok (), [ Err "No test has `nothing` in its name.", Err ("There is no test in " ++ Path.toString (Path.join "src" here) ++ "."), Err "I do not know the option `--fast`" ], Ok [ "objects" ] )
                             ( right, [ wrong, none, unknown ], left )
                         )
             )
