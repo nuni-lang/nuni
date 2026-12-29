@@ -132,7 +132,7 @@ releaseFromString text =
 -}
 ours : Release
 ours =
-    Release (Version 0 1 0) (Before "alpha" 3)
+    Release (Version 0 1 0) (Before "alpha" 4)
 
 
 {-| As `nuni --version` says it.
