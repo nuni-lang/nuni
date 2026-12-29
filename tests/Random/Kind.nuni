@@ -95,10 +95,7 @@ toText kind =
         Function one other ->
             "(" ++ toText one ++ " -> " ++ toText other ++ ")"
 
-        Union name _ ->
-            name
-
-        Fields name _ ->
+        Union name _ | Fields name _ ->
             name
 
 
@@ -107,10 +104,7 @@ toText kind =
 isOrdered : Kind -> Bool
 isOrdered kind =
     case kind of
-        Lists one ->
-            isOrdered one
-
-        Perhaps one ->
+        Lists one | Perhaps one ->
             isOrdered one
 
         Pair one other ->
@@ -131,13 +125,7 @@ isOrdered kind =
 isSized : Kind -> Bool
 isSized kind =
     case kind of
-        Lists one ->
-            isSized one
-
-        Perhaps one ->
-            isSized one
-
-        Box one ->
+        Lists one | Perhaps one | Box one ->
             isSized one
 
         _ ->

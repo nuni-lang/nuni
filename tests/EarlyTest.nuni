@@ -26,10 +26,7 @@ readsAfter blocks =
 
         isRead (Set _ operation) =
             case operation of
-                Part _ _ ->
-                    True
-
-                Primitive HasFirst _ ->
+                Part _ _ | Primitive HasFirst _ ->
                     True
 
                 _ ->

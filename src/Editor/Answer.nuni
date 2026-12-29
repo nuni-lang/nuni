@@ -267,10 +267,7 @@ diagnostics unit project report =
                 Accepted { unused } ->
                     List.map .problem unused
 
-                Rejected problems ->
-                    problems
-
-                Blocked problems ->
+                Rejected problems | Blocked problems ->
                     problems
     in
     List.filter (\( { home }, _ ) -> home.package == project.root.manifest.name) report.modules

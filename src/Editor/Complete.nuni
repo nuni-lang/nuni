@@ -213,10 +213,7 @@ notImported project { home, file, imports } begun before isForType =
 isType : Symbol -> Bool
 isType symbol =
     case symbol of
-        Type _ ->
-            True
-
-        Class _ ->
+        Type _ | Class _ ->
             True
 
         _ ->

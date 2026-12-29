@@ -909,10 +909,7 @@ function scope span expected parameters body =
                     ( _, Annotated name ) ->
                         ( Parameter name, Annotated name )
 
-                    ( _, Argument { called } ) ->
-                        ( OfPattern, Gives { called = called } )
-
-                    ( _, Operand { called } ) ->
+                    ( _, Argument { called } | Operand { called } ) ->
                         ( OfPattern, Gives { called = called } )
 
                     _ ->
@@ -973,16 +970,10 @@ ofValue body =
 callsNothing : Expression note Name about -> Bool
 callsNothing (Expression _ form) =
     case form of
-        Literal _ ->
+        Literal _ | Use _ ->
             True
 
-        Use _ ->
-            True
-
-        Call (Expression _ (Use (Make _))) arguments ->
-            List.all callsNothing arguments
-
-        Call (Expression _ (Use (MakeRecord _))) arguments ->
+        Call (Expression _ (Use (Make _ | MakeRecord _))) arguments ->
             List.all callsNothing arguments
 
         Record fields ->
@@ -991,10 +982,7 @@ callsNothing (Expression _ form) =
         ListOf elements ->
             List.all callsNothing elements
 
-        Accessor _ ->
-            True
-
-        Lambda _ _ ->
+        Accessor _ | Lambda _ _ ->
             True
 
         _ ->

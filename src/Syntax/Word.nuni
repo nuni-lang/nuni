@@ -87,10 +87,7 @@ placed at token =
 touchesNext : Word -> Bool
 touchesNext { token, touches } =
     case token of
-        Blank ->
-            False
-
-        Comment ->
+        Blank | Comment ->
             False
 
         Return ->
@@ -264,35 +261,34 @@ upper before text =
 -}
 comment : Token -> String -> Int -> Int -> ( Token, Int )
 comment kind text depth size =
-    if depth == 0 then
-        ( kind, size )
+    case text of
+        _ if depth == 0 ->
+            ( kind, size )
 
-    else if String.startsWith "{-" text then
-        comment kind (String.dropLeft 2 text) (depth + 1) (size + 2)
+        "{-" ++ rest ->
+            comment kind rest (depth + 1) (size + 2)
 
-    else if String.startsWith "-}" text then
-        comment kind (String.dropLeft 2 text) (depth - 1) (size + 2)
+        "-}" ++ rest ->
+            comment kind rest (depth - 1) (size + 2)
 
-    else
-        case String.uncons text of
-            Just ( '\t', rest ) ->
-                let
-                    -- The first one is told.
-                    wrongKind =
-                        case kind of
-                            Unreadable _ ->
-                                kind
+        "\t" ++ rest ->
+            let
+                -- The first one is told.
+                wrongKind =
+                    case kind of
+                        Unreadable _ ->
+                            kind
 
-                            _ ->
-                                unreadable Tab { from = size, to = size + 1 } "There is a tab in this comment, and I only know spaces"
-                in
-                comment wrongKind rest depth (size + 1)
+                        _ ->
+                            unreadable Tab { from = size, to = size + 1 } "There is a tab in this comment, and I only know spaces"
+            in
+            comment wrongKind rest depth (size + 1)
 
-            Just ( _, rest ) ->
-                comment kind rest depth (size + 1)
+        "" ->
+            wrong EndlessComment "This comment has no end: `-}` is missing" size
 
-            Nothing ->
-                wrong EndlessComment "This comment has no end: `-}` is missing" size
+        _ ->
+            comment kind (String.dropLeft 1 text) depth (size + 1)
 
 
 {-| A row of signs is one word, also if `--` is in it: `+--` is an operator, which nobody has defined. Only after what holds others together it is a comment, as in

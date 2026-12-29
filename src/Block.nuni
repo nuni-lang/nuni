@@ -139,10 +139,7 @@ atomsOf operation =
         Make _ parts ->
             parts
 
-        Tag value ->
-            [ value ]
-
-        Part _ value ->
+        Tag value | Part _ value ->
             [ value ]
 
 
@@ -239,10 +236,7 @@ layoutOf atom =
         Text _ ->
             Reference
 
-        Read _ layout ->
-            layout
-
-        Constant _ layout ->
+        Read _ layout | Constant _ layout ->
             layout
 
 

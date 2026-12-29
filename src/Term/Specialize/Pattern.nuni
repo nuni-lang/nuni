@@ -125,12 +125,8 @@ constructed inside whole union tag parts =
 made : Int -> Shape -> List Wish -> Wish
 made among shape inner =
     case inner of
-        [ only ] ->
-            if isBare among shape then
-                only
-
-            else
-                Asks (IsMade { shape = shape, among = among } inner)
+        [ only ] if isBare among shape ->
+            only
 
         _ ->
             Asks (IsMade { shape = shape, among = among } inner)

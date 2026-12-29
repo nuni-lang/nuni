@@ -157,18 +157,16 @@ goTo rows =
         [] ->
             succeed Nothing
 
-        first :: others ->
-            case ( first.questions, first.conditions ) of
-                ( [], [] ) ->
-                    succeed (Just { term = Go first.branch (List.map (valueOf first.bindings) first.parameters), left = [] })
+        { questions = [], conditions = [], branch, bindings, parameters } :: _ ->
+            succeed (Just { term = Go branch (List.map (valueOf bindings) parameters), left = [] })
 
-                ( ( value, IsOneOf _ ) :: _, _ ) ->
-                    goTo (apart value first ++ others)
+        ({ questions = ( value, IsOneOf _ ) :: _ } as first) :: others ->
+            goTo (apart value first ++ others)
 
-                _ ->
-                    do
-                        number <- freshNumber
-                        succeed (Just { term = Go number [], left = [ { number = number, rows = rows } ] })
+        _ ->
+            do
+                number <- freshNumber
+                succeed (Just { term = Go number [], left = [ { number = number, rows = rows } ] })
 
 
 {-| Puts the places around the term that belong here, each once, and leaves the others for whoever is further out. What a place goes to stands around it.
@@ -238,29 +236,24 @@ naming names open =
 step : List (Row { shared | next : Int }) -> Numbering shared (Open { shared | next : Int })
 step rows =
     case rows of
-        [] ->
-            impossible "a place has rows"
+        { questions = ( value, question ) :: _ } :: _ ->
+            ask value question (List.concatMap (apart value) rows)
 
-        first :: others ->
-            case ( first.questions, first.conditions ) of
-                ( ( value, question ) :: _, _ ) ->
-                    ask value question (List.concatMap (apart value) rows)
+        ({ conditions = (Holds condition) :: later } as first) :: others ->
+            do
+                asked <- condition first.bindings
+                yes <- goTo ({ first | conditions = later } :: others)
+                no <- goTo others
+                succeed (switch asked [ ( 1, yes ) ] no)
 
-                ( [], (Holds condition) :: later ) ->
-                    do
-                        asked <- condition first.bindings
-                        yes <- goTo ({ first | conditions = later } :: others)
-                        no <- goTo others
-                        succeed (switch asked [ ( 1, yes ) ] no)
+        ({ conditions = (Matches given wish) :: later } as first) :: others ->
+            do
+                ( value, term ) <- given first.bindings
+                found <- goTo (wanting [ ( value, wish ) ] { first | conditions = later } :: others)
+                naming [ ( value, term ) ] (present found)
 
-                ( [], (Matches given wish) :: later ) ->
-                    do
-                        ( value, term ) <- given first.bindings
-                        found <- goTo (wanting [ ( value, wish ) ] { first | conditions = later } :: others)
-                        naming [ ( value, term ) ] (present found)
-
-                ( [], [] ) ->
-                    impossible "a row that wants nothing is gone to"
+        _ ->
+            impossible "the first row of a place wants something"
 
 
 present : Maybe a -> a
@@ -473,10 +466,7 @@ unlessSo isSo a =
 isPossible : Question -> Question -> Bool
 isPossible known question =
     case ( known, question ) of
-        ( IsText text, Begins first _ ) ->
-            String.startsWith first text
-
-        ( Begins first _, IsText text ) ->
+        ( IsText text, Begins first _ ) | ( Begins first _, IsText text ) ->
             String.startsWith first text
 
         ( Begins one _, Begins other _ ) ->
@@ -491,16 +481,10 @@ isPossible known question =
 isSame : Question -> Question -> Bool
 isSame one other =
     case ( one, other ) of
-        ( IsText a, IsText b ) ->
+        ( IsText a, IsText b ) | ( Begins a _, Begins b _ ) ->
             a == b
 
-        ( Begins a _, Begins b _ ) ->
-            a == b
-
-        ( IsText _, Begins _ _ ) ->
-            False
-
-        ( Begins _ _, IsText _ ) ->
+        ( IsText _, Begins _ _ ) | ( Begins _ _, IsText _ ) ->
             False
 
         _ ->

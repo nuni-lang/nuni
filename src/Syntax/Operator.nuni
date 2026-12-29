@@ -38,43 +38,16 @@ strength operator =
         "&&" ->
             binds ToTheRight 3
 
-        "==" ->
+        "==" | "/=" | "<" | ">" | "<=" | ">=" ->
             binds ToNeither 4
 
-        "/=" ->
-            binds ToNeither 4
-
-        "<" ->
-            binds ToNeither 4
-
-        ">" ->
-            binds ToNeither 4
-
-        "<=" ->
-            binds ToNeither 4
-
-        ">=" ->
-            binds ToNeither 4
-
-        "++" ->
+        "++" | "::" ->
             binds ToTheRight 5
 
-        "::" ->
-            binds ToTheRight 5
-
-        "+" ->
+        "+" | "-" ->
             binds ToTheLeft 6
 
-        "-" ->
-            binds ToTheLeft 6
-
-        "*" ->
-            binds ToTheLeft 7
-
-        "/" ->
-            binds ToTheLeft 7
-
-        "//" ->
+        "*" | "/" | "//" ->
             binds ToTheLeft 7
 
         "^" ->

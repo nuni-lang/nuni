@@ -106,12 +106,8 @@ find blocks =
 
         whole place atom found =
             case atom of
-                Held local ->
-                    if isCounted local.layout then
-                        use local (\uses -> { uses | others = place :: uses.others }) found
-
-                    else
-                        found
+                Held local if isCounted local.layout ->
+                    use local (\uses -> { uses | others = place :: uses.others }) found
 
                 _ ->
                     found
@@ -161,17 +157,12 @@ find blocks =
 onlyAsked : Operation -> Maybe Local
 onlyAsked operation =
     case operation of
-        Primitive primitive arguments ->
-            case List.filter isHeld arguments of
-                [ Held object ] ->
-                    if isCounted object.layout && not (Primitive.takes primitive) && not (isCounted (Primitive.result primitive)) && isStill primitive then
-                        Just object
+        Primitive primitive arguments if [ Held object ] <- List.filter isHeld arguments ->
+            if isCounted object.layout && not (Primitive.takes primitive) && not (isCounted (Primitive.result primitive)) && isStill primitive then
+                Just object
 
-                    else
-                        Nothing
-
-                _ ->
-                    Nothing
+            else
+                Nothing
 
         _ ->
             Nothing
@@ -205,12 +196,8 @@ isStill primitive =
 countedIn : Atom -> Maybe Local
 countedIn atom =
     case atom of
-        Held local ->
-            if isCounted local.layout then
-                Just local
-
-            else
-                Nothing
+        Held local if isCounted local.layout ->
+            Just local
 
         _ ->
             Nothing

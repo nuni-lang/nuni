@@ -34,10 +34,7 @@ type_ place before (Type span form) =
             type_ place gap one
     in
     case form of
-        TypeVariable _ arguments ->
-            Next start :: following place indent span.from (List.map (\one -> ( typeSpan one, part one )) arguments)
-
-        Named _ _ arguments ->
+        TypeVariable _ arguments | Named _ _ arguments ->
             Next start :: following place indent span.from (List.map (\one -> ( typeSpan one, part one )) arguments)
 
         Arrows parts ->

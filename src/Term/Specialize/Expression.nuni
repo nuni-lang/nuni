@@ -332,32 +332,13 @@ ofProgram inside ((Expression { span } _) as whole) name at given arguments =
     do
         { definition, types } <- meant inside name at
         held <- layoutOf inside whole
-        case ( definition.parameters, definition.body ) of
+        case definition of
             -- `add` is another name for `Nuni.Kernel.Basics.add`. So `1 + 2` is an addition, and no call of a function that adds.
-            ( [], Expression _ (Use used) ) ->
-                case kernelOf used.name of
-                    Just kernel ->
-                        if List.length given == arity kernel then
-                            runtime inside whole kernel given arguments
-
-                        else
-                            reach inside span definition types held given
-
-                    Nothing ->
-                        reach inside span definition types held given
+            { parameters = [], body = Expression _ (Use { name = Kernel kernel }) } if List.length given == arity kernel ->
+                runtime inside whole kernel given arguments
 
             _ ->
                 reach inside span definition types held given
-
-
-kernelOf : Name -> Maybe String
-kernelOf name =
-    case name of
-        Kernel kernel ->
-            Just kernel
-
-        _ ->
-            Nothing
 
 
 {-| The copy of a definition with these arguments. `held` is how the result is held.
@@ -511,14 +492,10 @@ meant inside =
                 case chosen inside.program name types of
                     Just ({ definition } as found) ->
                         case ( definition.parameters, definition.body ) of
-                            ( [], Expression _ (Use used) ) ->
-                                if isOfProgram used.name && not (List.member definition.name seen) then
-                                    do
-                                        next <- each (concrete { inside | types = List.map2 Tuple.pair definition.about.variables found.types |> Dict.fromList }) used.at
-                                        follow (definition.name :: seen) used.name next
-
-                                else
-                                    succeed found
+                            ( [], Expression _ (Use used) ) if isOfProgram used.name && not (List.member definition.name seen) ->
+                                do
+                                    next <- each (concrete { inside | types = List.map2 Tuple.pair definition.about.variables found.types |> Dict.fromList }) used.at
+                                    follow (definition.name :: seen) used.name next
 
                             _ ->
                                 succeed found
@@ -532,10 +509,7 @@ meant inside =
 isOfProgram : Name -> Bool
 isOfProgram name =
     case name of
-        Top _ ->
-            True
-
-        OfClass _ _ ->
+        Top _ | OfClass _ _ ->
             True
 
         _ ->

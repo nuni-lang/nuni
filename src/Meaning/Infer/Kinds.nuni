@@ -395,13 +395,7 @@ extending name arguments =
     let
         isRecord aliases type_ =
             case outside aliases (view type_) of
-                View _ (Annotation _ (RecordType _ _)) ->
-                    True
-
-                View _ (Annotation _ (Variable _)) ->
-                    True
-
-                View _ (Annotation _ Unclear) ->
+                View _ (Annotation _ (RecordType _ _ | Variable _ | Unclear)) ->
                     True
 
                 _ ->

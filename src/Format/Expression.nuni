@@ -125,10 +125,7 @@ expression place before ((Expression span form) as whole) =
         Parentheses inner ->
             grouped place start span ( expressionSpan inner, part inner )
 
-        Tuple parts ->
-            listed place start span (List.map part parts)
-
-        ListOf parts ->
+        Tuple parts | ListOf parts ->
             listed place start span (List.map part parts)
 
         Record fields ->

@@ -48,13 +48,7 @@ symbol report home what =
         Module there ->
             moduleOf report there |> Maybe.map (\{ file } -> { code = "module " ++ there.name, documentation = documentationIn file.source (Maybe.andThen .documentation file.tree.header) })
 
-        Value { name } ->
-            typeOf report home what |> Maybe.map (typed name)
-
-        Method _ name ->
-            typeOf report home what |> Maybe.map (typed name)
-
-        Constructor { name } ->
+        Value { name } | Method _ name | Constructor { name } ->
             typeOf report home what |> Maybe.map (typed name)
 
         Within { number, name } ->
@@ -63,10 +57,7 @@ symbol report home what =
         Field _ ->
             Nothing
 
-        Type _ ->
-            written
-
-        Class _ ->
+        Type _ | Class _ ->
             written
 
 
@@ -130,12 +121,8 @@ annotationOf report { home, name } =
     let
         typeIn source { form } =
             case form of
-                Syntax.Define { annotation, equation } ->
-                    if equation.name.text == name then
-                        Maybe.andThen (annotationText source) annotation
-
-                    else
-                        Nothing
+                Syntax.Define { annotation, equation } if equation.name.text == name ->
+                    Maybe.andThen (annotationText source) annotation
 
                 _ ->
                     Nothing

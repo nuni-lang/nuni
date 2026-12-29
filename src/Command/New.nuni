@@ -18,12 +18,11 @@ import Task exposing (Task)
 run : List String -> Task String ()
 run arguments =
     case arguments of
-        [ place ] ->
-            if String.startsWith "-" place then
-                Task.fail ("I do not know the option `" ++ place ++ "`")
+        [ ("-" ++ _) as option ] ->
+            Task.fail ("I do not know the option `" ++ option ++ "`")
 
-            else
-                make place
+        [ place ] ->
+            make place
 
         _ ->
             Task.fail "In which directory? `.` is this one"

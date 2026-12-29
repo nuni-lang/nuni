@@ -75,22 +75,7 @@ nameOf symbol =
         Field _ ->
             Err "Other records can have a field of this name, and nobody can tell which are meant"
 
-        Type { name } ->
-            Ok name
-
-        Class { name } ->
-            Ok name
-
-        Constructor { name } ->
-            Ok name
-
-        Value { name } ->
-            Ok name
-
-        Method _ name ->
-            Ok name
-
-        Within { name } ->
+        Type { name } | Class { name } | Constructor { name } | Value { name } | Method _ name | Within { name } ->
             Ok name
 
 
@@ -157,13 +142,7 @@ changesOf project report home symbol old new =
 isListed : Symbol -> Bool
 isListed symbol =
     case symbol of
-        Value _ ->
-            True
-
-        Type _ ->
-            True
-
-        Class _ ->
+        Value _ | Type _ | Class _ ->
             True
 
         _ ->
@@ -255,10 +234,7 @@ renamed symbol new other =
 withName : String -> Symbol -> Symbol
 withName new symbol =
     case symbol of
-        Module _ ->
-            symbol
-
-        Field _ ->
+        Module _ | Field _ ->
             symbol
 
         Type global ->
@@ -343,23 +319,14 @@ importsFor project { home, file, imports } one =
 
         fits { symbol } =
             case ( one.kind, symbol ) of
-                ( UnknownType, Type _ ) ->
-                    True
-
-                ( UnknownClass, Class _ ) ->
-                    True
-
-                ( UnknownConstructor, Constructor _ ) ->
+                ( UnknownType, Type _ ) | ( UnknownClass, Class _ ) | ( UnknownConstructor, Constructor _ ) ->
                     True
 
                 ( UnknownConstructor, Type _ ) ->
                     -- An alias of a record is one too.
                     True
 
-                ( UnknownName, Value _ ) ->
-                    True
-
-                ( UnknownName, Method _ _ ) ->
+                ( UnknownName, Value _ | Method _ _ ) ->
                     True
 
                 _ ->

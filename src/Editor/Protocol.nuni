@@ -82,22 +82,17 @@ type Notice
 read : String -> Message
 read text =
     case decodeString envelope text of
-        Ok { id, method, params } ->
-            case ( id, method ) of
-                ( Just number, Just asked ) ->
-                    Asks number (question asked params)
+        Ok { id = Just number, method = Just asked, params } ->
+            Asks number (question asked params)
 
-                ( Nothing, Just told ) ->
-                    Tells (notice told params)
+        Ok { method = Just told, params } ->
+            Tells (notice told params)
 
-                -- The answer to something that was asked here. Nothing is.
-                ( Just _, Nothing ) ->
-                    Tells Other
+        -- The answer to something that was asked here. Nothing is.
+        Ok { id = Just _ } ->
+            Tells Other
 
-                ( Nothing, Nothing ) ->
-                    Unreadable
-
-        Err _ ->
+        _ ->
             Unreadable
 
 
@@ -285,11 +280,12 @@ abilities unit =
 -}
 pathOf : String -> Maybe String
 pathOf uri =
-    if String.startsWith "file://" uri then
-        String.dropLeft 7 uri |> Url.percentDecode |> Maybe.andThen (\found -> if String.startsWith "/" found then Just found else Nothing)
+    case uri of
+        "file://" ++ written if Just (("/" ++ _) as found) <- Url.percentDecode written ->
+            Just found
 
-    else
-        Nothing
+        _ ->
+            Nothing
 
 
 {-| -}

@@ -128,10 +128,7 @@ agreeOutside left right =
 unifyShapes : Shape Type -> Shape Type -> Learning Match
 unifyShapes left right =
     case ( left, right ) of
-        ( Mistaken, _ ) ->
-            succeed Fits
-
-        ( _, Mistaken ) ->
+        ( Mistaken, _ ) | ( _, Mistaken ) ->
             succeed Fits
 
         ( Apply function argument, Apply other given ) ->
@@ -195,19 +192,14 @@ unifyRows left right =
                 ( Nothing, Nothing ) ->
                     succeed (fitsIf (List.isEmpty onlyLeft && List.isEmpty onlyRight))
 
-                ( Just rest, Nothing ) ->
-                    if List.isEmpty onlyLeft then
-                        agree rest (Shaped (Record onlyRight Nothing))
+                ( Just rest, Nothing ) if List.isEmpty onlyLeft ->
+                    agree rest (Shaped (Record onlyRight Nothing))
 
-                    else
-                        succeed Differs
+                ( Nothing, Just rest ) if List.isEmpty onlyRight ->
+                    agree rest (Shaped (Record onlyLeft Nothing))
 
-                ( Nothing, Just rest ) ->
-                    if List.isEmpty onlyRight then
-                        agree rest (Shaped (Record onlyLeft Nothing))
-
-                    else
-                        succeed Differs
+                ( Just _, Nothing ) | ( Nothing, Just _ ) ->
+                    succeed Differs
 
                 ( Just rest, Just end ) ->
                     do
@@ -240,10 +232,7 @@ isOneRest left right =
         b <- known right
         succeed
             (case ( a, b ) of
-                ( Unknown i, Unknown j ) ->
-                    i == j
-
-                ( Shaped (Variable i), Shaped (Variable j) ) ->
+                ( Unknown i, Unknown j ) | ( Shaped (Variable i), Shaped (Variable j) ) ->
                     i == j
 
                 _ ->
@@ -402,16 +391,7 @@ canBe sort type_ =
                     ( OfNumbers, Constructor name ) ->
                         succeed (Dict.member ( Global.num, name ) declared.instances)
 
-                    ( OfRecords, Record _ _ ) ->
-                        succeed True
-
-                    ( _, Variable _ ) ->
-                        succeed True
-
-                    ( _, Mistaken ) ->
-                        succeed True
-
-                    ( _, Unasked ) ->
+                    ( OfRecords, Record _ _ ) | ( _, Variable _ | Mistaken | Unasked ) ->
                         succeed True
 
                     _ ->

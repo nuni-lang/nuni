@@ -125,14 +125,10 @@ split mark word =
 
     else
         case spelling mark of
-            Just sign ->
-                if String.startsWith sign word.text then
-                    Tuple.mapSecond List.singleton (cut (String.length sign) word)
+            Just sign if String.startsWith sign word.text ->
+                Tuple.mapSecond List.singleton (cut (String.length sign) word)
 
-                else
-                    impossible "a sign is where the tree has it"
-
-            Nothing ->
+            _ ->
                 impossible "a sign is where the tree has it"
 
 
@@ -188,10 +184,7 @@ separation isFirst gap { comments, lines } =
     let
         wanted =
             case gap.distance of
-                Lines n ->
-                    n
-
-                AfterHeader n ->
+                Lines n | AfterHeader n ->
                     n
 
                 NextStep ->

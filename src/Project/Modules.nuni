@@ -408,10 +408,7 @@ problemOf name means =
             Just (problem kind name.span message)
     in
     case means of
-        Means _ _ ->
-            Nothing
-
-        OfRuntime ->
+        Means _ _ | OfRuntime ->
             Nothing
 
         Unknown meant ->

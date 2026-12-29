@@ -141,12 +141,8 @@ isEntry name line =
 headerOf : String -> Maybe String
 headerOf line =
     case String.split "]" (String.trimLeft line) of
-        start :: _ :: _ ->
-            if String.startsWith "[" start then
-                Just (String.trim (String.dropLeft 1 start))
-
-            else
-                Nothing
+        start :: _ :: _ if String.startsWith "[" start ->
+            Just (String.trim (String.dropLeft 1 start))
 
         _ ->
             Nothing
@@ -190,10 +186,7 @@ commentOf line =
         -- How many characters are before the comment. The first argument is the quote of the text that we are in.
         before quote count rest =
             case ( quote, rest ) of
-                ( _, [] ) ->
-                    count
-
-                ( Nothing, '#' :: _ ) ->
+                ( _, [] ) | ( Nothing, '#' :: _ ) ->
                     count
 
                 ( Nothing, c :: others ) ->

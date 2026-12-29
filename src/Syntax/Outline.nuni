@@ -184,19 +184,7 @@ expressionOf (Expression span form) =
             Node kind span (List.map expressionOf inner)
     in
     case form of
-        Whole _ ->
-            node "Literal" []
-
-        Smallest ->
-            node "Literal" []
-
-        Fraction _ ->
-            node "Literal" []
-
-        Text _ ->
-            node "Literal" []
-
-        Character _ ->
+        Whole _ | Smallest | Fraction _ | Text _ | Character _ ->
             node "Literal" []
 
         Variable _ _ ->
@@ -327,16 +315,7 @@ patternOf (Pattern span form) =
         Construct _ _ parts ->
             node "Construct" parts
 
-        WholePattern _ ->
-            node "LiteralPattern" []
-
-        NegativePattern _ ->
-            node "LiteralPattern" []
-
-        TextPattern _ ->
-            node "LiteralPattern" []
-
-        CharacterPattern _ ->
+        WholePattern _ | NegativePattern _ | TextPattern _ | CharacterPattern _ ->
             node "LiteralPattern" []
 
         UnitPattern ->

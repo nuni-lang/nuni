@@ -89,12 +89,11 @@ options arguments =
         "--release" :: others ->
             options others |> Result.map (\asked -> { asked | isRelease = True })
 
-        path :: others ->
-            if String.startsWith "-" path then
-                Err ("I do not know the option `" ++ path ++ "`")
+        (("-" ++ _) as option) :: _ ->
+            Err ("I do not know the option `" ++ option ++ "`")
 
-            else
-                options others |> Result.map (\asked -> { asked | paths = fromHere path :: asked.paths })
+        path :: others ->
+            options others |> Result.map (\asked -> { asked | paths = fromHere path :: asked.paths })
 
 
 {-| The first path among these arguments, whose project it is.

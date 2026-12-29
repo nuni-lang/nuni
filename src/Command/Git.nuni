@@ -50,7 +50,7 @@ versionsIn list =
             String.lines list |> List.filterMap tag |> List.sortBy (Tuple.second >> Tuple.first) |> List.map (Tuple.mapSecond Tuple.second) |> Dict.fromList
 
         version ( name, commit ) =
-            Version.versionFromString (if String.startsWith "v" name then String.dropLeft 1 name else name) |> Maybe.map (\found -> ( found, commit ))
+            Version.versionFromTag name |> Maybe.map (\found -> ( found, commit ))
 
         add ( found, commit ) before =
             before

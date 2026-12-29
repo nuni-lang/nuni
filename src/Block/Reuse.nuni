@@ -74,12 +74,8 @@ opened lent block =
 open : Lent -> Counted -> Reading -> Reading
 open lent step reading =
     case step of
-        Share local ->
-            if Dict.member local.number reading.parts && not (Dict.member local.number reading.waiting) then
-                { reading | waiting = Dict.insert local.number local reading.waiting }
-
-            else
-                write step reading
+        Share local if Dict.member local.number reading.parts && not (Dict.member local.number reading.waiting) ->
+            { reading | waiting = Dict.insert local.number local reading.waiting }
 
         Release local ->
             release local (share (\number _ -> number == local.number) reading)

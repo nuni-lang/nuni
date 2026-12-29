@@ -52,12 +52,8 @@ lengthIn header =
     let
         length line =
             case String.split ":" line of
-                [ name, value ] ->
-                    if String.toLower (String.trim name) == "content-length" then
-                        String.toInt (String.trim value) |> Maybe.andThen (\n -> if n >= 0 then Just n else Nothing)
-
-                    else
-                        Nothing
+                [ name, value ] if String.toLower (String.trim name) == "content-length" ->
+                    String.toInt (String.trim value) |> Maybe.andThen (\n -> if n >= 0 then Just n else Nothing)
 
                 _ ->
                     Nothing

@@ -117,35 +117,26 @@ calls here term =
                 _ ->
                     everywhere ()
 
-        Apply (Call name _ arguments) layout values ->
-            case Dict.get name.number here.extended of
-                Just { parameters, result } ->
-                    let
-                        all =
-                            inside (arguments ++ values)
+        Apply (Call name _ arguments) layout values if Just { parameters, result } <- Dict.get name.number here.extended ->
+            let
+                all =
+                    inside (arguments ++ values)
 
-                        wanted =
-                            List.length arguments + List.length parameters
-                    in
-                    case compare (List.length all) wanted of
-                        LT ->
-                            Close name all
+                wanted =
+                    List.length arguments + List.length parameters
+            in
+            case compare (List.length all) wanted of
+                LT ->
+                    Close name all
 
-                        EQ ->
-                            Call name layout all
+                EQ ->
+                    Call name layout all
 
-                        GT ->
-                            Apply (Call name result (List.take wanted all)) layout (List.drop wanted all)
+                GT ->
+                    Apply (Call name result (List.take wanted all)) layout (List.drop wanted all)
 
-                Nothing ->
-                    everywhere ()
-
-        Call name _ arguments ->
-            if Dict.member name.number here.extended then
-                Close name (inside arguments)
-
-            else
-                everywhere ()
+        Call name _ arguments if Dict.member name.number here.extended ->
+            Close name (inside arguments)
 
         _ ->
             everywhere ()

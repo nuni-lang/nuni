@@ -67,10 +67,7 @@ wrongIn { home, file, imports } =
 
         isDebug { token } =
             case token of
-                Upper (Just "Debug") _ ->
-                    True
-
-                Lower (Just "Debug") _ ->
+                Upper (Just "Debug") _ | Lower (Just "Debug") _ ->
                     True
 
                 _ ->

@@ -100,19 +100,7 @@ result primitive =
                     Floating
     in
     case primitive of
-        Add numbers ->
-            held numbers
-
-        Subtract numbers ->
-            held numbers
-
-        Multiply numbers ->
-            held numbers
-
-        Power numbers ->
-            held numbers
-
-        Negate numbers ->
+        Add numbers | Subtract numbers | Multiply numbers | Power numbers | Negate numbers ->
             held numbers
 
         Divide ->
@@ -124,70 +112,31 @@ result primitive =
         At element ->
             element
 
-        Put _ ->
+        Put _ | Push _ ->
             Slice
 
-        Push _ ->
-            Slice
-
-        Begin ->
+        Begin | Extend _ ->
             Reference
 
-        Extend _ ->
-            Reference
-
-        Finish ->
+        Finish | SortBy _ _ ->
             Slice
 
-        SortBy _ _ ->
-            Slice
-
-        PlaceIn _ _ ->
-            Integer
-
-        Fill ->
-            Integer
-
-        IsAlone ->
-            Integer
-
-        Position ->
-            Integer
-
-        HasMore ->
+        PlaceIn _ _ | Fill | IsAlone | Position | HasMore ->
             Integer
 
         TakeFirst element ->
             element
 
-        Past ->
-            Slice
-
-        Write _ ->
-            Slice
-
-        Cut ->
+        Past | Write _ | Cut ->
             Slice
 
         Outside _ layout ->
             layout
 
-        MakeList _ ->
+        MakeList _ | Cons _ ->
             Slice
 
-        Cons _ ->
-            Slice
-
-        Quotient ->
-            Integer
-
-        Compare _ _ ->
-            Integer
-
-        Order _ ->
-            Integer
-
-        HasFirst ->
+        Quotient | Compare _ _ | Order _ | HasFirst ->
             Integer
 
 
@@ -196,40 +145,7 @@ result primitive =
 takes : Primitive -> Bool
 takes primitive =
     case primitive of
-        Append ->
-            True
-
-        MakeList _ ->
-            True
-
-        Cons _ ->
-            True
-
-        Put _ ->
-            True
-
-        Push _ ->
-            True
-
-        Extend _ ->
-            True
-
-        Finish ->
-            True
-
-        SortBy _ _ ->
-            True
-
-        Fill ->
-            True
-
-        Past ->
-            True
-
-        Write _ ->
-            True
-
-        Cut ->
+        Append | MakeList _ | Cons _ | Put _ | Push _ | Extend _ | Finish | SortBy _ _ | Fill | Past | Write _ | Cut ->
             True
 
         Outside function _ ->

@@ -128,18 +128,12 @@ inOrder named_ found =
     let
         nameOf made =
             case made of
-                OfFunction { name } ->
-                    name
-
-                OfValue { name } ->
+                OfFunction { name } | OfValue { name } ->
                     name
 
         bodyOf made =
             case made of
-                OfFunction { body } ->
-                    body
-
-                OfValue { body } ->
+                OfFunction { body } | OfValue { body } ->
                     body
 
         needs made =

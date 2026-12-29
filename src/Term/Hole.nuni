@@ -103,10 +103,7 @@ exchanged old new term =
 isAtom : Term -> Bool
 isAtom term =
     case term of
-        Get _ ->
-            True
-
-        Whole _ ->
+        Get _ | Whole _ ->
             True
 
         _ ->
@@ -202,12 +199,8 @@ useOf place joins term =
             else
                 None
 
-        Primitive (Put _) [ Get { number }, at, value ] ->
-            if number == place.list.number && at == place.place then
-                and Fills (go value)
-
-            else
-                foldWithin (\one before -> and (go one) before) None term
+        Primitive (Put _) [ Get { number }, at, value ] if number == place.list.number && at == place.place ->
+            and Fills (go value)
 
         Let _ value body ->
             and (go body) (go value)

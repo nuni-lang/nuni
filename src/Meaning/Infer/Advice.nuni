@@ -98,16 +98,7 @@ difference field is wanted =
 
     else
         case ( shape is, shape wanted ) of
-            ( Unasked, _ ) ->
-                Nothing
-
-            ( _, Unasked ) ->
-                Nothing
-
-            ( Mistaken, _ ) ->
-                Nothing
-
-            ( _, Mistaken ) ->
+            ( Unasked, _ ) | ( _, Unasked ) | ( Mistaken, _ ) | ( _, Mistaken ) ->
                 Nothing
 
             ( Function from to, Function takes gives ) ->
@@ -141,12 +132,8 @@ difference field is wanted =
 
             _ ->
                 case ( applied is, applied wanted ) of
-                    ( Just ( name, arguments ), Just ( other, needed ) ) ->
-                        if name == other then
-                            first (List.map2 (\one another _ -> difference field one another) arguments needed)
-
-                        else
-                            here
+                    ( Just ( name, arguments ), Just ( other, needed ) ) if name == other ->
+                        first (List.map2 (\one another _ -> difference field one another) arguments needed)
 
                     _ ->
                         here
@@ -219,10 +206,7 @@ remedy is wanted =
                 ( Function _ to, _ ) ->
                     Just ("This is a function that still waits for " ++ arguments_ (1 + parametersOf to) ++ ".")
 
-                ( Variable _, _ ) ->
-                    Just anyType
-
-                ( _, Variable _ ) ->
+                ( Variable _, _ ) | ( _, Variable _ ) ->
                     Just anyType
 
                 _ ->

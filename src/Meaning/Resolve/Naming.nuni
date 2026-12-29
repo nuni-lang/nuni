@@ -117,10 +117,7 @@ fieldsOf short written =
     let
         nameOf one =
             case one of
-                Syntax.Assigned name _ ->
-                    name
-
-                Syntax.Shared name ->
+                Syntax.Assigned name _ | Syntax.Shared name ->
                     name
 
         isAlone name one =

@@ -124,13 +124,7 @@ names term =
         add one found =
             foldWithin add
                 (case one of
-                    Call name _ _ ->
-                        name :: found
-
-                    Close name _ ->
-                        name :: found
-
-                    Read name _ ->
+                    Call name _ _ | Close name _ | Read name _ ->
                         name :: found
 
                     _ ->
@@ -168,10 +162,7 @@ within term =
         Make _ parts ->
             parts
 
-        Tag value ->
-            [ value ]
-
-        Part _ value ->
+        Tag value | Part _ value ->
             [ value ]
 
         Let _ value body ->
@@ -198,10 +189,7 @@ foldWithin step start term =
         Let _ value body ->
             step value start |> step body
 
-        Part _ value ->
-            step value start
-
-        Tag value ->
+        Part _ value | Tag value ->
             step value start
 
         Join _ _ body rest ->
@@ -401,13 +389,7 @@ layoutOf term =
         Text _ ->
             Reference
 
-        Get { layout } ->
-            layout
-
-        Read _ layout ->
-            layout
-
-        Call _ layout _ ->
+        Get { layout } | Read _ layout | Call _ layout _ ->
             layout
 
         Close _ _ ->
@@ -428,10 +410,7 @@ layoutOf term =
         Part projection _ ->
             Layout.given projection
 
-        Let _ _ body ->
-            layoutOf body
-
-        Join _ _ body _ ->
+        Let _ _ body | Join _ _ body _ ->
             layoutOf body
 
         -- All cases have the same, but one that goes to a `Join` does not say it. That one is asked before.

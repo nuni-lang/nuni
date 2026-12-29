@@ -121,10 +121,7 @@ go events state =
             Nothing ->
                 fresh state |> Task.andThen (go events)
 
-            Just (Said (Tells Leaves)) ->
-                finish state
-
-            Just Gone ->
+            Just (Said (Tells Leaves) | Gone) ->
                 finish state
 
             Just (Said (Tells notice)) ->
@@ -169,10 +166,7 @@ noticed notice state =
         Changed ->
             { state | since = More }
 
-        Leaves ->
-            state
-
-        Other ->
+        Leaves | Other ->
             state
 
 

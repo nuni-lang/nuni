@@ -20,12 +20,8 @@ writes expected body =
     let
         label (Set _ operation) =
             case operation of
-                Primitive (Outside { name } _) ((Text text) :: _) ->
-                    if name == "Debug.log" then
-                        Just text
-
-                    else
-                        Nothing
+                Primitive (Outside { name } _) ((Text text) :: _) if name == "Debug.log" ->
+                    Just text
 
                 _ ->
                     Nothing

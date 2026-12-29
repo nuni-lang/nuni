@@ -115,25 +115,7 @@ term expression =
 hasFields : Form -> Bool
 hasFields form =
     case form of
-        Variable _ _ ->
-            True
-
-        Record _ ->
-            True
-
-        Update _ _ ->
-            True
-
-        Unit ->
-            True
-
-        OperatorName _ ->
-            True
-
-        Parentheses _ ->
-            True
-
-        Tuple _ ->
+        Variable _ _ | Record _ | Update _ _ | Unit | OperatorName _ | Parentheses _ | Tuple _ ->
             True
 
         _ ->
@@ -175,10 +157,7 @@ simple expression =
     do
         found <- look
         case found of
-            Just (Lower home name) ->
-                taking (Variable home name)
-
-            Just (Upper home name) ->
+            Just (Lower home name | Upper home name) ->
                 taking (Variable home name)
 
             Just (Number n) ->
@@ -281,25 +260,13 @@ record expression =
 startsTerm : Token -> Bool
 startsTerm token =
     case token of
-        Lower _ _ ->
-            True
-
-        Upper _ _ ->
-            True
-
-        Number _ ->
-            True
-
-        Syntax.Token.Smallest ->
-            True
-
-        Syntax.Token.Fraction _ ->
-            True
-
-        Quoted _ ->
-            True
-
-        Syntax.Token.Character _ ->
+        Lower _ _
+            | Upper _ _
+            | Number _
+            | Syntax.Token.Smallest
+            | Syntax.Token.Fraction _
+            | Quoted _
+            | Syntax.Token.Character _ ->
             True
 
         Mark other ->

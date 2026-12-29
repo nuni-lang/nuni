@@ -153,12 +153,8 @@ typeApplication =
             Just (Upper home name) ->
                 applied (Named home name)
 
-            Just ((Lower Nothing name) as token) ->
-                if isVariable token then
-                    applied (TypeVariable name)
-
-                else
-                    typeTerm
+            Just ((Lower Nothing name) as token) if isVariable token ->
+                applied (TypeVariable name)
 
             _ ->
                 typeTerm

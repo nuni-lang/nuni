@@ -56,10 +56,7 @@ function own data kind one =
     let
         made step =
             case step of
-                Do (Set local _) ->
-                    Just local
-
-                Reuse local _ _ _ ->
+                Do (Set local _) | Reuse local _ _ _ ->
                     Just local
 
                 _ ->

@@ -339,16 +339,7 @@ parts here value next =
 isAtom : Here -> Term -> Bool
 isAtom here term =
     case term of
-        Whole _ ->
-            True
-
-        Fraction _ ->
-            True
-
-        Text _ ->
-            True
-
-        Get _ ->
+        Whole _ | Fraction _ | Text _ | Get _ ->
             True
 
         Read { number } _ ->
@@ -384,12 +375,8 @@ knownOf here value =
         Make shape terms ->
             Just (Answers (Just shape.tag) (List.indexedMap (\i part -> ( Field shape i, part )) terms |> List.filter (Tuple.second >> isAtom here)))
 
-        Close name captured ->
-            if List.all (isAtom here) captured then
-                Just (Does name captured)
-
-            else
-                Nothing
+        Close name captured if List.all (isAtom here) captured ->
+            Just (Does name captured)
 
         Primitive (Cons element) [ first, rest ] ->
             Just (Answers (Just 1) (List.filter (Tuple.second >> isAtom here) [ ( Head element, first ), ( Tail, rest ) ]))
@@ -636,13 +623,7 @@ choose here question cases others =
     let
         knowing answer =
             case question of
-                Get { number } ->
-                    learnAnswer number answer
-
-                Tag (Get { number }) ->
-                    learnAnswer number answer
-
-                Primitive HasFirst [ Get { number } ] ->
+                Get { number } | Tag (Get { number }) | Primitive HasFirst [ Get { number } ] ->
                     learnAnswer number answer
 
                 _ ->
@@ -674,10 +655,7 @@ choose here question cases others =
                 State.map (Switch question written) (optional (rewrite here) others)
     in
     case ( question, answerOf here question ) of
-        ( Whole n, _ ) ->
-            oneOf n
-
-        ( Get _, Just n ) ->
+        ( Whole n, _ ) | ( Get _, Just n ) ->
             oneOf n
 
         _ ->
@@ -698,10 +676,7 @@ meets here question written =
                 Let _ _ body ->
                     isChoice body
 
-                Switch _ _ _ ->
-                    True
-
-                Join _ _ _ _ ->
+                Switch _ _ _ | Join _ _ _ _ ->
                     True
 
                 _ ->
@@ -805,14 +780,7 @@ readsOf value isAnswered term =
                     []
                 )
 
-        Tag (Get local) ->
-            if isValue local && not isAnswered then
-                Nothing
-
-            else
-                Just []
-
-        Primitive HasFirst [ Get local ] ->
+        Tag (Get local) | Primitive HasFirst [ Get local ] ->
             if isValue local && not isAnswered then
                 Nothing
 

@@ -171,12 +171,8 @@ isBare among { parts, held } =
 whole : Int -> Shape -> List Term -> Term
 whole among shape parts =
     case parts of
-        [ part ] ->
-            if isBare among shape then
-                part
-
-            else
-                Make shape parts
+        [ part ] if isBare among shape ->
+            part
 
         _ ->
             Make shape parts
@@ -331,12 +327,8 @@ heldIf holdsArgument known (Annotation _ form) =
             heldIf holdsArgument known
     in
     case form of
-        Named name ->
-            if Set.member name known then
-                [ name ]
-
-            else
-                []
+        Named name if Set.member name known ->
+            [ name ]
 
         Applied function argument ->
             let

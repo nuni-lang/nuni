@@ -182,10 +182,7 @@ explain { written, show } reason { is, wanted } =
                         )
             in
             case ( written called, functions is wanted, isLeft ) of
-                ( "|>", Just types, False ) ->
-                    piped show types
-
-                ( "<|", Just types, True ) ->
+                ( "|>", Just types, False ) | ( "<|", Just types, True ) ->
                     piped show types
 
                 ( "|>", Nothing, False ) ->

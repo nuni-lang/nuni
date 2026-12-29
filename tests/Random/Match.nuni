@@ -352,12 +352,8 @@ holds condition names =
     case condition of
         Above name n ->
             case valueOf name of
-                Whole value ->
-                    if value > n then
-                        Just names
-
-                    else
-                        Nothing
+                Whole value if value > n ->
+                    Just names
 
                 _ ->
                     Nothing
@@ -372,12 +368,8 @@ holds condition names =
 half : Value -> Value
 half value =
     case value of
-        Whole n ->
-            if modBy 2 n == 0 then
-                Make "Just" [ Whole (n // 2) ]
-
-            else
-                Make "Nothing" []
+        Whole n if modBy 2 n == 0 ->
+            Make "Just" [ Whole (n // 2) ]
 
         _ ->
             Make "Nothing" []

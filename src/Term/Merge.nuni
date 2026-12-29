@@ -200,15 +200,10 @@ inOne known locals { function, places } =
 turns : Known -> Term -> Numbering {} Term
 turns known term =
     case term of
-        Call { number } _ values ->
-            case Dict.get number known.members of
-                Just member ->
-                    do
-                        given <- each (\value -> State.map (\local -> ( local, value )) (fresh "" (Term.layoutOf value))) values
-                        succeed (List.foldr (\( local, value ) rest -> Let local value rest) (calling known member (List.map (Tuple.first >> Get) given)) given)
-
-                Nothing ->
-                    succeed term
+        Call { number } _ values if Just member <- Dict.get number known.members ->
+            do
+                given <- each (\value -> State.map (\local -> ( local, value )) (fresh "" (Term.layoutOf value))) values
+                succeed (List.foldr (\( local, value ) rest -> Let local value rest) (calling known member (List.map (Tuple.first >> Get) given)) given)
 
         Let local value body ->
             State.map (Let local value) (turns known body)

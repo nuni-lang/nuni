@@ -245,14 +245,10 @@ term scope whole =
             do
                 given <- all (term scope) arguments
                 case ( primitive, given ) of
-                    ( Outside { name } _, [ Characters label, Characters text ] ) ->
-                        if name == "Debug.log" then
-                            do
-                                write (label ++ ": " ++ text)
-                                from (Ok (Integer 0))
-
-                        else
-                            computed primitive given
+                    ( Outside { name } _, [ Characters label, Characters text ] ) if name == "Debug.log" ->
+                        do
+                            write (label ++ ": " ++ text)
+                            from (Ok (Integer 0))
 
                     _ ->
                         computed primitive given

@@ -86,10 +86,7 @@ counted late { name, captures, parameters, body } =
 isNext : Local -> Local -> Local -> Term -> Bool
 isNext number list parameter given =
     case given of
-        Primitive (Add Ints) [ Get before, Whole 1 ] ->
-            parameter.number == number.number && before.number == number.number
-
-        Primitive (Add Ints) [ Whole 1, Get before ] ->
+        Primitive (Add Ints) ([ Get before, Whole 1 ] | [ Whole 1, Get before ]) ->
             parameter.number == number.number && before.number == number.number
 
         Part Tail (Get before) ->
@@ -106,12 +103,8 @@ unfolded late term =
     let
         go known rest =
             case rest of
-                Let local value body ->
-                    if isQuiet { functions = Set.empty, onRead = late } value then
-                        go (Dict.insert local.number value known) body
-
-                    else
-                        rest
+                Let local value body if isQuiet { functions = Set.empty, onRead = late } value ->
+                    go (Dict.insert local.number value known) body
 
                 Call name layout arguments ->
                     Call name

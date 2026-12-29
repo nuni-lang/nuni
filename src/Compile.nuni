@@ -227,12 +227,8 @@ debugIn isFetched occurrences =
     let
         wrong { span, symbol } =
             case symbol of
-                Value { home } ->
-                    if home == { package = Project.core, name = "Debug" } then
-                        Just (problem DebugInPackage span "A package cannot use `Debug`, which is for a program while it is being written")
-
-                    else
-                        Nothing
+                Value { home } if home == { package = Project.core, name = "Debug" } ->
+                    Just (problem DebugInPackage span "A package cannot use `Debug`, which is for a program while it is being written")
 
                 _ ->
                     Nothing
@@ -271,10 +267,7 @@ mistakes { modules } =
                 Rejected problems ->
                     Just ( module_, problems )
 
-                Accepted _ ->
-                    Nothing
-
-                Blocked _ ->
+                Accepted _ | Blocked _ ->
                     Nothing
         )
         modules
@@ -287,12 +280,8 @@ unused { root } { modules } =
     List.filterMap
         (\( module_, outcome ) ->
             case outcome of
-                Accepted found ->
-                    if module_.home.package == root.manifest.name && not (List.isEmpty found.unused) then
-                        Just ( module_, found.unused )
-
-                    else
-                        Nothing
+                Accepted found if module_.home.package == root.manifest.name && not (List.isEmpty found.unused) ->
+                    Just ( module_, found.unused )
 
                 _ ->
                     Nothing

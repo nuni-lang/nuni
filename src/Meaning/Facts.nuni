@@ -97,28 +97,10 @@ type alias Missing =
 homeOf : Symbol -> Maybe Home
 homeOf symbol =
     case symbol of
-        Module home ->
+        Module home | Type { home } | Class { home } | Constructor { home } | Value { home } | Method { home } _ ->
             Just home
 
-        Type { home } ->
-            Just home
-
-        Class { home } ->
-            Just home
-
-        Constructor { home } ->
-            Just home
-
-        Value { home } ->
-            Just home
-
-        Method { home } _ ->
-            Just home
-
-        Within _ ->
-            Nothing
-
-        Field _ ->
+        Within _ | Field _ ->
             Nothing
 
 

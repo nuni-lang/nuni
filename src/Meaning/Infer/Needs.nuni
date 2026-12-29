@@ -239,13 +239,7 @@ tellLeft places all =
 needOf : Left -> Need
 needOf left =
     case left of
-        Waiting need ->
-            need
-
-        Without need ->
-            need
-
-        Unsaid need ->
+        Waiting need | Without need | Unsaid need ->
             need
 
 

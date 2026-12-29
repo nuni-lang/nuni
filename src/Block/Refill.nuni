@@ -180,10 +180,7 @@ soFarIn parameters (Set _ operation) =
             List.find (\one -> atom == Held one) parameters
     in
     case operation of
-        Primitive (Extend _) (list :: _) ->
-            found list
-
-        Primitive Finish (list :: _) ->
+        Primitive (Extend _ | Finish) (list :: _) ->
             found list
 
         _ ->
@@ -193,12 +190,8 @@ soFarIn parameters (Set _ operation) =
 partIn : Local -> (Projection -> Bool) -> Step -> Maybe Local
 partIn list wanted (Set local operation) =
     case operation of
-        Part projection (Held whole) ->
-            if whole == list && wanted projection then
-                Just local
-
-            else
-                Nothing
+        Part projection (Held whole) if whole == list && wanted projection ->
+            Just local
 
         _ ->
             Nothing
@@ -373,12 +366,8 @@ inPlace name { done, list, places, start, full, first, rest } function =
                     else
                         [ same ]
 
-                Part _ whole ->
-                    if whole == Held list then
-                        []
-
-                    else
-                        [ same ]
+                Part _ whole if whole == Held list ->
+                    []
 
                 Primitive (Extend element) [ one, value ] ->
                     if one == Held done then
@@ -389,12 +378,8 @@ inPlace name { done, list, places, start, full, first, rest } function =
                     else
                         [ same ]
 
-                Primitive Finish [ one, others ] ->
-                    if one == Held done then
-                        [ Set local (Primitive Cut [ Held list, Held to, others ]) ]
-
-                    else
-                        [ same ]
+                Primitive Finish [ one, others ] if one == Held done ->
+                    [ Set local (Primitive Cut [ Held list, Held to, others ]) ]
 
                 _ ->
                     [ same ]
@@ -452,12 +437,8 @@ inPlace name { done, list, places, start, full, first, rest } function =
                         steps
                 , end =
                     case one.end of
-                        Jump target atoms ->
-                            if target == start then
-                                Jump target (List.indexedMap (turn grown) atoms)
-
-                            else
-                                one.end
+                        Jump target atoms if target == start ->
+                            Jump target (List.indexedMap (turn grown) atoms)
 
                         _ ->
                             one.end
@@ -530,18 +511,13 @@ begins known steps =
 
         beginning (Set local operation) =
             case operation of
-                Call { number } arguments ->
-                    case Dict.get number known of
-                        Just { walk, names } ->
-                            do
-                                list <- List.get walk.places.done arguments
-                                if List.member list empty then
-                                    Just ( list, Set local (Call names.asks (without walk.places.done arguments)) )
+                Call { number } arguments if Just { walk, names } <- Dict.get number known ->
+                    do
+                        list <- List.get walk.places.done arguments
+                        if List.member list empty then
+                            Just ( list, Set local (Call names.asks (without walk.places.done arguments)) )
 
-                                else
-                                    Nothing
-
-                        Nothing ->
+                        else
                             Nothing
 
                 _ ->

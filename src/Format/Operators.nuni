@@ -88,10 +88,7 @@ afterOperator place inner operator (Expression span form) =
     let
         isBelow =
             case form of
-                Call _ _ ->
-                    False
-
-                Lambda _ _ ->
+                Call _ _ | Lambda _ _ ->
                     False
 
                 Parentheses _ ->

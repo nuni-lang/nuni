@@ -105,10 +105,7 @@ restOfText =
     do
         found <- look
         case found of
-            Just (Lower Nothing _) ->
-                patternTerm
-
-            Just (Mark Underscore) ->
+            Just (Lower Nothing _ | Mark Underscore) ->
                 patternTerm
 
             _ ->
@@ -240,28 +237,7 @@ startsPattern token =
         Mark other ->
             List.member other [ Underscore, Open, OpenList, OpenRecord ]
 
-        Lower Nothing _ ->
-            True
-
-        Upper _ _ ->
-            True
-
-        Number _ ->
-            True
-
-        Smallest ->
-            True
-
-        Operator "-" ->
-            True
-
-        Fraction _ ->
-            True
-
-        Quoted _ ->
-            True
-
-        Character _ ->
+        Lower Nothing _ | Upper _ _ | Number _ | Smallest | Operator "-" | Fraction _ | Quoted _ | Character _ ->
             True
 
         _ ->

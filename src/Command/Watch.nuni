@@ -70,10 +70,7 @@ inputOf arguments =
         "run" :: others ->
             Command.Build.forProgram others |> Tuple.first |> Command.Build.input
 
-        "test" :: others ->
-            Command.Suite.input others
-
-        "bench" :: others ->
+        ("test" | "bench") :: others ->
             Command.Suite.input others
 
         _ ->

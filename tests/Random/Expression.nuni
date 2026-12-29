@@ -366,10 +366,7 @@ partially depth scope kind =
                                     Whole ->
                                         parens a ++ " + " ++ parens b
 
-                                    Words ->
-                                        parens a ++ " ++ " ++ parens b
-
-                                    Lists _ ->
+                                    Words | Lists _ ->
                                         parens a ++ " ++ " ++ parens b
 
                                     _ ->

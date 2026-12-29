@@ -59,13 +59,8 @@ calls known names term =
         Let local ((Close _ _) as value) body ->
             Let local value (calls known (follow known names value |> Maybe.map (\found -> Dict.insert local.number found names) |> Maybe.withDefault names) body)
 
-        Call name _ [ comparison, list ] ->
-            case sortedBy name comparison of
-                Just primitive ->
-                    Primitive primitive [ calls known names list ]
-
-                Nothing ->
-                    mapWithin (calls known names) term
+        Call name _ [ comparison, list ] if Just primitive <- sortedBy name comparison ->
+            Primitive primitive [ calls known names list ]
 
         _ ->
             mapWithin (calls known names) term
@@ -112,12 +107,8 @@ compared known names body =
                 a <- follow known names one
                 b <- follow known names other
                 case ( a, b ) of
-                    ( In First path, In Second same ) ->
-                        if path == same && List.all isBeside path then
-                            Just (SortBy numbers path)
-
-                        else
-                            Nothing
+                    ( In First path, In Second same ) if path == same && List.all isBeside path ->
+                        Just (SortBy numbers path)
 
                     _ ->
                         Nothing
@@ -186,13 +177,8 @@ follow known names term =
         Close name captured ->
             List.map (follow known names) captured |> Maybe.sequence |> Maybe.map (Known name)
 
-        Part projection whole ->
-            case follow known names whole of
-                Just (In side path) ->
-                    Just (In side (List.push projection path))
-
-                _ ->
-                    Nothing
+        Part projection whole if Just (In side path) <- follow known names whole ->
+            Just (In side (List.push projection path))
 
         Let { number } value body ->
             do

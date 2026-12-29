@@ -51,19 +51,13 @@ pattern place before (Pattern span form) =
         ParenthesesPattern inner ->
             grouped place start span ( patternSpan inner, part inner )
 
-        TuplePattern parts ->
-            listed place start span (List.map part parts)
-
-        ListPattern parts ->
+        TuplePattern parts | ListPattern parts ->
             listed place start span (List.map part parts)
 
         RecordPattern fields ->
             listed place start span (List.map (field patternSpan pattern place) fields)
 
-        Conses parts ->
-            withFirst (pattern place start) (\one -> Next sign :: pattern place (beside place indent) one) parts
-
-        Either parts ->
+        Conses parts | Either parts ->
             withFirst (pattern place start) (\one -> Next sign :: pattern place (beside place indent) one) parts
 
         Beginning _ rest ->

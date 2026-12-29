@@ -197,13 +197,7 @@ ofOperation known operation before =
     let
         kind =
             case operation of
-                Call name _ ->
-                    ofName known name
-
-                Close name _ ->
-                    ofName known name
-
-                Force name ->
+                Call name _ | Close name _ | Force name ->
                     ofName known name
 
                 Make { tag } _ ->

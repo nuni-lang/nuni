@@ -27,26 +27,15 @@ plain path =
 
         add part before =
             case ( part, before ) of
-                ( "", _ ) ->
+                ( "" | ".", _ ) ->
                     before
 
-                ( ".", _ ) ->
-                    before
+                -- Above `/` there is nothing.
+                ( "..", [] ) if isWhole ->
+                    []
 
-                ( "..", [] ) ->
-                    -- Above `/` there is nothing.
-                    if isWhole then
-                        []
-
-                    else
-                        [ ".." ]
-
-                ( "..", last :: others ) ->
-                    if last == ".." then
-                        part :: before
-
-                    else
-                        others
+                ( "..", last :: others ) if last /= ".." ->
+                    others
 
                 _ ->
                     part :: before
@@ -84,12 +73,8 @@ between from to =
     let
         go here there =
             case ( here, there ) of
-                ( a :: hereAfter, b :: thereAfter ) ->
-                    if a == b then
-                        go hereAfter thereAfter
-
-                    else
-                        List.map (\_ -> "..") here ++ there
+                ( a :: hereAfter, b :: thereAfter ) if a == b ->
+                    go hereAfter thereAfter
 
                 _ ->
                     List.map (\_ -> "..") here ++ there

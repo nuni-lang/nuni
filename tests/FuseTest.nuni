@@ -18,13 +18,7 @@ elements =
     primitives
         (\primitive ->
             case primitive of
-                Cons _ ->
-                    True
-
-                Extend _ ->
-                    True
-
-                MakeList _ ->
+                Cons _ | Extend _ | MakeList _ ->
                     True
 
                 _ ->

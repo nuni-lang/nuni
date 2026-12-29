@@ -164,12 +164,8 @@ harmless onRead functions =
 joined : Here -> Term -> State Work Term
 joined here term =
     case term of
-        Let local value body ->
-            if isMade here value && usesOf here local body == Once then
-                joined here (instead local value body)
-
-            else
-                rebuild (joined here) term
+        Let local value body if isMade here value && usesOf here local body == Once ->
+            joined here (instead local value body)
 
         Call name layout arguments ->
             case List.indexedMap Tuple.pair arguments |> List.find (\( i, one ) -> isMade here one && takesApart here name i) of
@@ -269,10 +265,7 @@ takenApart { name, captures, parameters, body } =
 asksFirst : Local -> Term -> Bool
 asksFirst local body =
     case body of
-        Switch (Primitive HasFirst [ Get { number } ]) _ _ ->
-            number == local.number
-
-        Switch (Tag (Get { number })) _ _ ->
+        Switch (Primitive HasFirst [ Get { number } ] | Tag (Get { number })) _ _ ->
             number == local.number
 
         _ ->
@@ -452,13 +445,7 @@ pieces term =
 isPiece : Term -> Bool
 isPiece term =
     case term of
-        Primitive (Cons _) _ ->
-            True
-
-        Primitive (MakeList _) _ ->
-            True
-
-        Make _ _ ->
+        Primitive (Cons _ | MakeList _) _ | Make _ _ ->
             True
 
         _ ->

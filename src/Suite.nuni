@@ -74,35 +74,31 @@ found suite isWanted { modules } =
     let
         inModule ( module_, outcome ) =
             case outcome of
-                Accepted { exposed, program } ->
-                    if isWanted module_ then
-                        let
-                            all =
-                                List.concat program.groups
+                Accepted { exposed, program } if isWanted module_ ->
+                    let
+                        all =
+                            List.concat program.groups
 
-                            used =
-                                List.concatMap (.body >> uses) all |> List.map .name
+                        used =
+                            List.concatMap (.body >> uses) all |> List.map .name
 
-                            isShown name =
-                                Dict.member name.name exposed.values
-                        in
-                        List.filter (\{ about } -> isOne about.type_) all
-                            |> List.sortBy (\{ span } -> span.from)
-                            |> List.map .name
-                            |> List.filterMap
-                                (\name ->
-                                    if isShown name then
-                                        Just ( True, name )
+                        isShown name =
+                            Dict.member name.name exposed.values
+                    in
+                    List.filter (\{ about } -> isOne about.type_) all
+                        |> List.sortBy (\{ span } -> span.from)
+                        |> List.map .name
+                        |> List.filterMap
+                            (\name ->
+                                if isShown name then
+                                    Just ( True, name )
 
-                                    else if List.member (Top name) used then
-                                        Nothing
+                                else if List.member (Top name) used then
+                                    Nothing
 
-                                    else
-                                        Just ( False, name )
-                                )
-
-                    else
-                        []
+                                else
+                                    Just ( False, name )
+                            )
 
                 _ ->
                     []

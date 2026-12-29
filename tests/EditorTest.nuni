@@ -432,10 +432,7 @@ editor =
                             Accepted { unused } ->
                                 List.map .problem unused
 
-                            Rejected problems ->
-                                problems
-
-                            Blocked problems ->
+                            Rejected problems | Blocked problems ->
                                 problems
 
                     said { modules, facts, declared } =

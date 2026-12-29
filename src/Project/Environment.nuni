@@ -28,11 +28,12 @@ decode text =
     let
         whole =
             String.toList
-                (if String.startsWith "\u{FEFF}" text then
-                    String.dropLeft 1 text
+                (case text of
+                    "\u{FEFF}" ++ rest ->
+                        rest
 
-                 else
-                    text
+                    _ ->
+                        text
                 )
 
         wrong rest message =
@@ -160,10 +161,7 @@ beforeComment line =
     let
         go before chars =
             case ( before, chars ) of
-                ( _, [] ) ->
-                    before
-
-                ( [], '#' :: _ ) ->
+                ( _, [] ) | ( [], '#' :: _ ) ->
                     before
 
                 ( last :: _, '#' :: rest ) ->
@@ -182,12 +180,8 @@ beforeComment line =
 withoutExport : List Char -> List Char
 withoutExport chars =
     case List.span isInName chars of
-        ( [ 'e', 'x', 'p', 'o', 'r', 't' ], (c :: _) as rest ) ->
-            if isBlank c then
-                List.dropWhile isBlank rest
-
-            else
-                chars
+        ( [ 'e', 'x', 'p', 'o', 'r', 't' ], (c :: _) as rest ) if isBlank c ->
+            List.dropWhile isBlank rest
 
         _ ->
             chars

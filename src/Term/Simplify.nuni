@@ -78,16 +78,7 @@ simplifyThose meant { functions, values, main } =
     let
         literal { name, body } =
             case body of
-                Whole _ ->
-                    Just ( name.number, body )
-
-                Fraction _ ->
-                    Just ( name.number, body )
-
-                Text _ ->
-                    Just ( name.number, body )
-
-                Close _ [] ->
+                Whole _ | Fraction _ | Text _ | Close _ [] ->
                     Just ( name.number, body )
 
                 _ ->

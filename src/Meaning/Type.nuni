@@ -151,16 +151,7 @@ parts outside =
         Record fields rest ->
             List.map Tuple.second fields ++ List.filterMap identity [ rest ]
 
-        Constructor _ ->
-            []
-
-        Variable _ ->
-            []
-
-        Unasked ->
-            []
-
-        Mistaken ->
+        Constructor _ | Variable _ | Unasked | Mistaken ->
             []
 
 
@@ -229,13 +220,8 @@ none =
 flat : Shape Type -> Shape Type
 flat outside =
     case outside of
-        Record fields (Just rest) ->
-            case shape rest of
-                Record others further ->
-                    Record (Row.inOrder (fields ++ others)) further
-
-                _ ->
-                    outside
+        Record fields (Just rest) if Record others further <- shape rest ->
+            Record (Row.inOrder (fields ++ others)) further
 
         _ ->
             outside
@@ -246,12 +232,8 @@ flat outside =
 withoutUnasked : Shape Type -> Shape Type
 withoutUnasked outside =
     case outside of
-        Record fields (Just rest) ->
-            if shape rest == Unasked then
-                Record fields Nothing
-
-            else
-                outside
+        Record fields (Just rest) if shape rest == Unasked ->
+            Record fields Nothing
 
         _ ->
             outside
@@ -303,10 +285,7 @@ make new =
 closes : Shape Type -> Bool
 closes outside =
     case outside of
-        Variable _ ->
-            False
-
-        Mistaken ->
+        Variable _ | Mistaken ->
             False
 
         _ ->
@@ -409,10 +388,7 @@ asArgument names left type_ =
             else
                 inParentheses names left type_
 
-        ( Nothing, Apply _ _ ) ->
-            inParentheses names left type_
-
-        ( Nothing, Function _ _ ) ->
+        ( Nothing, Apply _ _ | Function _ _ ) ->
             inParentheses names left type_
 
         _ ->

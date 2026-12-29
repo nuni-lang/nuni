@@ -85,12 +85,8 @@ isOwn name term =
 together : Term -> Term
 together term =
     case term of
-        Let local ((Call _ _ _) as value) (Primitive (Cons element) [ (Get _) as given, Get rest ]) ->
-            if rest.number == local.number then
-                Primitive (Cons element) [ given, value ]
-
-            else
-                term
+        Let local ((Call _ _ _) as value) (Primitive (Cons element) [ (Get _) as given, Get rest ]) if rest.number == local.number ->
+            Primitive (Cons element) [ given, value ]
 
         _ ->
             term
@@ -155,12 +151,8 @@ after name worker done term =
                 more <- fresh "done" Reference
                 State.map (Let more (Primitive (Extend element) [ Get done, first ])) (after name worker more (Primitive (MakeList element) rest))
 
-        Call { number } _ arguments ->
-            if number == name.number then
-                succeed (Call worker Slice (Get done :: arguments))
-
-            else
-                end term
+        Call { number } _ arguments if number == name.number ->
+            succeed (Call worker Slice (Get done :: arguments))
 
         _ ->
             end term

@@ -112,10 +112,7 @@ split defined texts =
 
         inSource item =
             case item of
-                Both text ->
-                    text
-
-                OnlySource text ->
+                Both text | OnlySource text ->
                     text
 
                 Shared { source } ->
@@ -132,20 +129,19 @@ items lines done =
         [] ->
             List.reverse done
 
+        -- They are large, and only the runtime needs them.
+        (("#include <openssl/" ++ _) as first) :: others ->
+            items others (OnlySource first :: done)
+
+        first :: others if isDefinition first ->
+            let
+                ( text, rest ) =
+                    definition first others first
+            in
+            items rest (itemOf text :: done)
+
         first :: others ->
-            if String.startsWith "#include <openssl/" first then
-                -- They are large, and only the runtime needs them.
-                items others (OnlySource first :: done)
-
-            else if isDefinition first then
-                let
-                    ( text, rest ) =
-                        definition first others first
-                in
-                items rest (itemOf text :: done)
-
-            else
-                items others (Both first :: done)
+            items others (Both first :: done)
 
 
 isDefinition : String -> Bool
@@ -181,21 +177,19 @@ definition text others last =
 itemOf : String -> Item
 itemOf text =
     let
-        -- One of these is a variable that each thread has for itself.
-        ( isOwn, isMain ) =
-            ( String.startsWith "NUNI_OWN " text, String.startsWith "int main(" text )
-
         shared =
-            if isOwn then
-                "_Thread_local" ++ String.dropLeft (String.length "NUNI_OWN") text
+            case text of
+                -- A variable that each thread has for itself.
+                "NUNI_OWN " ++ variable ->
+                    "_Thread_local " ++ variable
 
-            else
-                without "static " text
+                _ ->
+                    without "static " text
     in
     if String.startsWith "static inline" text || String.contains "always_inline" text then
         Both text
 
-    else if isMain then
+    else if String.startsWith "int main(" text then
         OnlySource text
 
     else

@@ -115,10 +115,7 @@ variablesOf annotation =
                 Short _ arguments ->
                     List.foldl add known arguments
 
-                Named _ ->
-                    known
-
-                Unclear ->
+                Named _ | Unclear ->
                     known
     in
     add annotation []
@@ -144,10 +141,7 @@ replace images ((Annotation span form) as annotation) =
         Short name arguments ->
             Annotation span (Short name (List.map (replace images) arguments))
 
-        Named _ ->
-            annotation
-
-        Unclear ->
+        Named _ | Unclear ->
             annotation
 
 
@@ -190,23 +184,18 @@ outside aliases ((View variables (Annotation _ form)) as whole) =
         Variable name ->
             Dict.get name variables |> Maybe.map (outside aliases) |> Maybe.withDefault whole
 
-        Short name arguments ->
-            case Dict.get name aliases of
-                Just { parameters, only, type_ } ->
-                    let
-                        given =
-                            List.map2 (\parameter argument -> ( parameter, View variables argument )) parameters arguments |> Dict.fromList
-                    in
-                    -- Without this short cut, `type alias B a = A (A a)` would go through `A` twice, and thirty such lines a billion times.
-                    case Maybe.andThen (\parameter -> Dict.get parameter given) only of
-                        Just argument ->
-                            outside aliases argument
-
-                        Nothing ->
-                            outside aliases (View given type_)
+        Short name arguments if Just { parameters, only, type_ } <- Dict.get name aliases ->
+            let
+                given =
+                    List.map2 (\parameter argument -> ( parameter, View variables argument )) parameters arguments |> Dict.fromList
+            in
+            -- Without this short cut, `type alias B a = A (A a)` would go through `A` twice, and thirty such lines a billion times.
+            case Maybe.andThen (\parameter -> Dict.get parameter given) only of
+                Just argument ->
+                    outside aliases argument
 
                 Nothing ->
-                    whole
+                    outside aliases (View given type_)
 
         _ ->
             whole
@@ -381,19 +370,10 @@ partsOf (Pattern _ form) =
         Beginning _ rest ->
             [ rest ]
 
-        Either inner ->
+        Either inner | Mistaken inner ->
             inner
 
-        Mistaken inner ->
-            inner
-
-        Anything ->
-            []
-
-        Bind _ ->
-            []
-
-        Match _ ->
+        Anything | Bind _ | Match _ ->
             []
 
 
@@ -427,10 +407,7 @@ bound (Pattern note form) =
         Mistaken parts ->
             List.concatMap bound parts
 
-        Anything ->
-            []
-
-        Match _ ->
+        Anything | Match _ ->
             []
 
 
@@ -706,10 +683,7 @@ patternsOf (Expression _ form) =
         Choose _ branches ->
             List.concatMap (\{ wanted, conditions } -> wanted :: List.filterMap matched conditions) branches
 
-        Take _ taken _ _ ->
-            [ taken ]
-
-        Chain _ taken _ _ ->
+        Take _ taken _ _ | Chain _ taken _ _ ->
             [ taken ]
 
         Let definitions _ ->
@@ -722,10 +696,7 @@ patternsOf (Expression _ form) =
 asked : Condition note use about -> Expression note use about
 asked condition =
     case condition of
-        Holds value ->
-            value
-
-        Matches _ value ->
+        Holds value | Matches _ value ->
             value
 
 

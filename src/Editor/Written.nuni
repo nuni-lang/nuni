@@ -54,24 +54,16 @@ nearest { modules, declared } home =
 
         exposedBy ( module_, outcome ) =
             case outcome of
-                Accepted { exposed } ->
-                    if List.member module_.home imported then
-                        Dict.values exposed.types |> List.filter .isAlias |> List.map .global
-
-                    else
-                        []
+                Accepted { exposed } if List.member module_.home imported ->
+                    Dict.values exposed.types |> List.filter .isAlias |> List.map .global
 
                 _ ->
                     []
 
         known name =
             case ( Dict.get name declared.aliases, Dict.get name declared.synonyms ) of
-                ( Just { parameters }, Just type_ ) ->
-                    if isRecord type_ then
-                        Just { name = name, parameters = List.length parameters, type_ = type_ }
-
-                    else
-                        Nothing
+                ( Just { parameters }, Just type_ ) if isRecord type_ ->
+                    Just { name = name, parameters = List.length parameters, type_ = type_ }
 
                 _ ->
                     Nothing

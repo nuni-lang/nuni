@@ -75,7 +75,7 @@ add places directory arguments =
             from place Nothing
 
         [ place, version ] ->
-            case Version.versionFromString (withoutV version) of
+            case Version.versionFromTag version of
                 Just found ->
                     from place (Just found)
 
@@ -84,15 +84,6 @@ add places directory arguments =
 
         _ ->
             Task.fail "Which package? Its directory or its address, such as `github.com/you/csv`"
-
-
-withoutV : String -> String
-withoutV version =
-    if String.startsWith "v" version then
-        String.dropLeft 1 version
-
-    else
-        version
 
 
 {-| What was found for `add`, and what else there is to say.

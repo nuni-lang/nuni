@@ -254,12 +254,8 @@ habitsOf lent one =
             List.filterMap
                 (\atom ->
                     case atom of
-                        Held { number, layout } ->
-                            if isCounted layout then
-                                Just number
-
-                            else
-                                Nothing
+                        Held { number, layout } if isCounted layout ->
+                            Just number
 
                         _ ->
                             Nothing
@@ -369,12 +365,8 @@ opened { kept } one =
                     else
                         ( widths, found )
 
-                Part (Head _) (Held whole) ->
-                    if goesOn local kept then
-                        ( widths, Set.insert whole.number found )
-
-                    else
-                        ( widths, found )
+                Part (Head _) (Held whole) if goesOn local kept ->
+                    ( widths, Set.insert whole.number found )
 
                 _ ->
                     ( widths, found )
@@ -475,10 +467,7 @@ usesOf lent operation =
         Primitive primitive _ ->
             takes (Primitive.takes primitive)
 
-        Tag _ ->
-            takes False
-
-        Part _ _ ->
+        Tag _ | Part _ _ ->
             takes False
 
         _ ->

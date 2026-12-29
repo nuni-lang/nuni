@@ -22,15 +22,10 @@ usesIn body =
             let
                 here =
                     case form of
-                        Use ({ name } as used) ->
-                            case name of
-                                Kernel _ ->
-                                    [ ( span, { used | at = parametersOf type_ } ) ]
+                        Use ({ name = Kernel _ } as used) ->
+                            [ ( span, { used | at = parametersOf type_ } ) ]
 
-                                _ ->
-                                    [ ( span, used ) ]
-
-                        Chain used _ _ _ ->
+                        Use used | Chain used _ _ _ ->
                             [ ( span, used ) ]
 
                         Literal (Whole _) ->

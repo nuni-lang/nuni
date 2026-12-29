@@ -257,10 +257,7 @@ needsOf { locals } body =
                         Just (Held _) ->
                             [ number ]
 
-                        Just (General { needs }) ->
-                            needs
-
-                        Just (Function { needs }) ->
+                        Just (General { needs } | Function { needs }) ->
                             needs
 
                         Nothing ->

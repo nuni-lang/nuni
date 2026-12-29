@@ -89,10 +89,7 @@ both one other =
 question : Counted -> Maybe ( Int, Int )
 question counted =
     case counted of
-        Do (Set local (Tag (Held { number }))) ->
-            Just ( local.number, number )
-
-        Do (Set local (Primitive HasFirst [ Held { number } ])) ->
+        Do (Set local (Tag (Held { number }) | Primitive HasFirst [ Held { number } ])) ->
             Just ( local.number, number )
 
         _ ->

@@ -373,14 +373,5 @@ typeSpan (Type span _) =
 exposedName : Exposed -> Name
 exposedName entry =
     case entry of
-        ExposedValue name ->
-            name
-
-        ExposedOperator name ->
-            name
-
-        ExposedType name ->
-            name
-
-        ExposedUnion name ->
+        ExposedValue name | ExposedOperator name | ExposedType name | ExposedUnion name ->
             name

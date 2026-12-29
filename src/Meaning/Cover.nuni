@@ -55,10 +55,7 @@ expression ((Expression { span } form) as whole) =
                 Lambda parameters _ ->
                     List.concatMap (single "parameter") parameters
 
-                Take _ taken _ _ ->
-                    single "pattern" taken
-
-                Chain _ taken _ _ ->
+                Take _ taken _ _ | Chain _ taken _ _ ->
                     single "pattern" taken
 
                 _ ->
@@ -203,10 +200,7 @@ alternativesIn (Pattern _ form) =
 outline : Pattern note -> Exhaustive.Pattern
 outline (Pattern _ form) =
     case form of
-        Anything ->
-            Exhaustive.Anything
-
-        Bind _ ->
+        Anything | Bind _ ->
             Exhaustive.Anything
 
         Fields fields ->

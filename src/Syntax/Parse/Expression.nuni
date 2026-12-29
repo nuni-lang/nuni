@@ -122,25 +122,24 @@ operators =
     do
         next <- look
         case next of
+            -- After a condition, `->-1` is an arrow and a number.
+            Just (Operator ("->" ++ _)) ->
+                succeed []
+
             Just (Operator text) ->
-                -- After a condition, `->-1` is an arrow and a number.
-                if String.startsWith "->" text then
-                    succeed []
+                do
+                    unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
+                    ( span, _ ) <- spanned take
+                    found <- openEnded
+                    case found of
+                        Just last ->
+                            succeed [ ( { span = span, text = text }, last ) ]
 
-                else
-                    do
-                        unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
-                        ( span, _ ) <- spanned take
-                        found <- openEnded
-                        case found of
-                            Just last ->
-                                succeed [ ( { span = span, text = text }, last ) ]
-
-                            Nothing ->
-                                do
-                                    right <- application expression
-                                    others <- operators
-                                    succeed (( { span = span, text = text }, right ) :: others)
+                        Nothing ->
+                            do
+                                right <- application expression
+                                others <- operators
+                                succeed (( { span = span, text = text }, right ) :: others)
 
             _ ->
                 succeed []
@@ -394,10 +393,7 @@ step =
 stepSpan : Step -> Span
 stepSpan found =
     case found of
-        BindStep span _ _ ->
-            span
-
-        LetStep span _ ->
+        BindStep span _ _ | LetStep span _ ->
             span
 
         RunStep inner ->

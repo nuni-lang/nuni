@@ -162,13 +162,7 @@ derived scope kind =
                 ( Words, Person ) ->
                     Just (name ++ ".name")
 
-                ( Words, Table _ ) ->
-                    Nothing
-
-                ( Words, Step _ ) ->
-                    Nothing
-
-                ( Words, Function _ _ ) ->
+                ( Words, Table _ | Step _ | Function _ _ ) ->
                     Nothing
 
                 ( Words, _ ) ->
@@ -197,12 +191,8 @@ derived scope kind =
                     else
                         Nothing
 
-                ( Perhaps inner, _ ) ->
-                    if inner == one then
-                        Just ("Just " ++ name)
-
-                    else
-                        Nothing
+                ( Perhaps inner, _ ) if inner == one ->
+                    Just ("Just " ++ name)
 
                 _ ->
                     Nothing

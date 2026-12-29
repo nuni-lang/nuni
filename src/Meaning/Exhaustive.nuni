@@ -218,10 +218,7 @@ textsIn rows =
     let
         textOf row =
             case row of
-                (Literal (Text text)) :: _ ->
-                    Just text
-
-                (Beginning text) :: _ ->
+                (Literal (Text text) | Beginning text) :: _ ->
                     Just text
 
                 _ ->
@@ -303,12 +300,8 @@ assume constructor row =
         Anything :: rest ->
             Just (anythings constructor ++ rest)
 
-        Constructed _ other arguments :: rest ->
-            if other.name == constructor.name then
-                Just (arguments ++ rest)
-
-            else
-                Nothing
+        Constructed _ other arguments :: rest if other.name == constructor.name ->
+            Just (arguments ++ rest)
 
         _ ->
             Nothing

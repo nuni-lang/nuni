@@ -80,12 +80,8 @@ operator source declarations infix_ =
     let
         found { documentation, form } =
             case form of
-                Define { annotation, equation } ->
-                    if equation.name.text == infix_.function.text then
-                        Maybe.map (typed documentation "") annotation
-
-                    else
-                        Nothing
+                Define { annotation, equation } if equation.name.text == infix_.function.text ->
+                    Maybe.map (typed documentation "") annotation
 
                 DeclareClass { name, parameter, methods } ->
                     List.find (\method -> method.annotation.name.text == infix_.function.text) methods
@@ -129,21 +125,12 @@ declared home source { span, documentation, form } =
         DeclareUnion { name, parameters } ->
             Just { text = name.text, open = code span, closed = String.join " " ("type" :: name.text :: List.map .text parameters), about = about }
 
-        DeclareAlias { name, parameters, type_ } ->
-            case type_ of
-                Type _ (Named (Just "Host") _ _) ->
-                    if home.package == Project.core then
-                        -- Nobody can import this module of the library, so for everybody else that is a type of its own.
-                        always name.text (String.join " " ("type" :: name.text :: List.map .text parameters))
+        -- Nobody can import this module of the library, so for everybody else that is a type of its own.
+        DeclareAlias { name, parameters, type_ = Type _ (Named (Just "Host") _ _) } if home.package == Project.core ->
+            always name.text (String.join " " ("type" :: name.text :: List.map .text parameters))
 
-                    else
-                        always name.text (code span)
-
-                _ ->
-                    always name.text (code span)
-
-        -- An instance needs the methods, whether or not others can call them.
-        DeclareClass { name } ->
+        -- An instance needs the methods of a class, whether or not others can call them.
+        DeclareAlias { name } | DeclareClass { name } ->
             always name.text (code span)
 
         _ ->

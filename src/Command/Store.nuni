@@ -106,10 +106,7 @@ fetch places asked state =
 nameIn : String -> Result String String
 nameIn text =
     case Manifest.read text of
-        Ok { name } ->
-            Ok name
-
-        Err (Requires { name }) ->
+        Ok { name } | Err (Requires { name }) ->
             Ok name
 
         Err (Invalid message) ->
@@ -159,12 +156,8 @@ keptIn directory =
         now <- hashOf directory |> Task.attempt
         Task.succeed
             (case ( written, now ) of
-                ( Ok before, Ok hash ) ->
-                    if before == hash then
-                        Just hash
-
-                    else
-                        Nothing
+                ( Ok before, Ok hash ) if before == hash ->
+                    Just hash
 
                 _ ->
                     Nothing

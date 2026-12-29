@@ -325,10 +325,7 @@ assign data local operation =
                 -- The runtime knows no values that are flat, only the object of such a one.
                 isPacked held =
                     case held of
-                        Several _ ->
-                            True
-
-                        OneOf _ ->
+                        Several _ | OneOf _ ->
                             True
 
                         _ ->
@@ -548,22 +545,7 @@ primitive one arguments =
         HasFirst ->
             "!" ++ call "nuni_list_empty"
 
-        MakeList _ ->
-            impossible "`assign` writes it"
-
-        Cons _ ->
-            impossible "`assign` writes it"
-
-        At _ ->
-            impossible "`assign` writes it"
-
-        Put _ ->
-            impossible "`assign` writes it"
-
-        Push _ ->
-            impossible "`assign` writes it"
-
-        Extend _ ->
+        MakeList _ | Cons _ | At _ | Put _ | Push _ | Extend _ ->
             impossible "`assign` writes it"
 
         Begin ->
@@ -572,10 +554,7 @@ primitive one arguments =
         Finish ->
             call "nuni_list_end"
 
-        SortBy _ _ ->
-            impossible "`assign` writes it"
-
-        PlaceIn _ _ ->
+        SortBy _ _ | PlaceIn _ _ ->
             impossible "`assign` writes it"
 
         -- As an expression in C, this is also what was written. Nobody asks for that.

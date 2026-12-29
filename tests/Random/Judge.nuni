@@ -127,10 +127,7 @@ judged { packages, earlier } source =
 
                 _ ->
                     case ( Term.Optimize.watched see Nothing term |> Tuple.second, miscounted simple block, meant.result ) of
-                        ( Just message, _, _ ) ->
-                            Wrong message
-
-                        ( Nothing, Just message, _ ) ->
+                        ( Just message, _, _ ) | ( Nothing, Just message, _ ) ->
                             Wrong message
 
                         ( Nothing, Nothing, Ok (Characters text) ) ->

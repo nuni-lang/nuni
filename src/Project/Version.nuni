@@ -1,5 +1,5 @@
 module Project.Version exposing
-    ( Version, versionFromString, versionToString, isLike
+    ( Version, versionFromString, versionFromTag, versionToString, isLike
     , Release, releaseFromString, releaseToString, ours
     )
 
@@ -8,7 +8,7 @@ module Project.Version exposing
 
 # Of a package
 
-@docs Version, versionFromString, versionToString, isLike
+@docs Version, versionFromString, versionFromTag, versionToString, isLike
 
 
 # Of nuni
@@ -35,6 +35,18 @@ versionFromString text =
 
         _ ->
             Nothing
+
+
+{-| The version that a tag names: `v1.2.0`, or without the `v`.
+-}
+versionFromTag : String -> Maybe Version
+versionFromTag tag =
+    case tag of
+        "v" ++ version ->
+            versionFromString version
+
+        _ ->
+            versionFromString tag
 
 
 number : String -> Maybe Int
@@ -99,12 +111,8 @@ releaseFromString text =
     let
         stage written =
             case String.split "." written of
-                [ name, count ] ->
-                    if name /= "" && String.all (\c -> c >= 'a' && c <= 'z') name then
-                        Maybe.map (Before name) (number count)
-
-                    else
-                        Nothing
+                [ name, count ] if name /= "" && String.all (\c -> c >= 'a' && c <= 'z') name ->
+                    Maybe.map (Before name) (number count)
 
                 _ ->
                     Nothing

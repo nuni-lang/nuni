@@ -80,10 +80,7 @@ width layout =
 words : Layout -> { counted : Int, others : Int }
 words layout =
     case layout of
-        Integer ->
-            { counted = 0, others = 1 }
-
-        Floating ->
+        Integer | Floating ->
             { counted = 0, others = 1 }
 
         Reference ->

@@ -49,10 +49,12 @@ An editor learns from the same check what is wrong, what something is and where 
 It needs the runtime in C, which it looks for in a clone of `nuni` beside this directory, and a compiler of C called `cc`.
 
 ```sh
-nuni build                  # makes .nuni/Main; the first time with the nuni of today, and then `.nuni/Main build` does it
+nuni build                  # makes .nuni/Main, with the compiler that was made here before
 .nuni/Main help             # every command
 .nuni/Main help build       # one of them
 ```
+
+Each version is built with the one before, as the source uses what the language has since then: several patterns for a branch, conditions, and the rest of `docs/patterns.md` in `nuni`. The compiler in Rust does not know that. The last commit whose `src` it can build is `61f57fe`, and what comes out of that builds all that follow.
 
 For an editor, the language server of nuni is the absolute path of `.nuni/Main` with the argument `lsp`.
 

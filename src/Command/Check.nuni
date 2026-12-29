@@ -38,18 +38,17 @@ options arguments =
         "--json" :: others ->
             options others |> Result.map (\asked -> { asked | isJson = True })
 
+        (("-" ++ _) as option) :: _ ->
+            Err ("I do not know the option `" ++ option ++ "`")
+
         path :: others ->
-            if String.startsWith "-" path then
-                Err ("I do not know the option `" ++ path ++ "`")
+            do
+                asked <- options others
+                if asked.path == Nothing then
+                    Ok { asked | path = Just path }
 
-            else
-                do
-                    asked <- options others
-                    if asked.path == Nothing then
-                        Ok { asked | path = Just path }
-
-                    else
-                        Err "Only one project or file at a time"
+                else
+                    Err "Only one project or file at a time"
 
 
 {-| The path among these arguments.

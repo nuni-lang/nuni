@@ -261,10 +261,7 @@ ofInteger name a =
         "Basics.toFloat" ->
             Ok (Floating (toFloat a))
 
-        "String.fromInt" ->
-            Ok (Characters (String.fromInt a))
-
-        "Debug.toString" ->
+        "String.fromInt" | "Debug.toString" ->
             Ok (Characters (String.fromInt a))
 
         "Debug.fromChar" ->
@@ -358,10 +355,7 @@ ofFloating name x =
         "Basics.truncate" ->
             int truncate
 
-        "String.fromFloat" ->
-            Ok (Characters (String.fromFloat x))
-
-        "Debug.toString" ->
+        "String.fromFloat" | "Debug.toString" ->
             Ok (Characters (String.fromFloat x))
 
         "Dict.hash" ->

@@ -29,15 +29,10 @@ pages document =
     let
         page part =
             case String.lines part of
-                head :: rest ->
-                    case String.split " " head of
-                        code :: ((_ :: _) as title) ->
-                            Just { code = code, title = String.join " " title, text = String.trim (String.join "\n" rest) }
+                head :: rest if code :: ((_ :: _) as title) <- String.split " " head ->
+                    Just { code = code, title = String.join " " title, text = String.trim (String.join "\n" rest) }
 
-                        _ ->
-                            Nothing
-
-                [] ->
+                _ ->
                     Nothing
     in
     String.split "\n## " document |> List.drop 1 |> List.filterMap page
