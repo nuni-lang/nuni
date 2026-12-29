@@ -628,3 +628,17 @@ and the next one had its pages cleared again. The runtime now has it keep up to 
 With `-O2`, GCC 16.2.1 took a parameter for 0 in all calls when it is 0 in one and the others come from `if (from < 0) from = 0;`. `Bytes.slice 1 2` of two bytes gave both, without a word. It is its
 knowledge of bits across functions; `-fno-ipa-bit-cp` turns that off (`Command.Cc`, `runtime/tests/across.c`). Of 900 small random C programs 327 were wrong before and none after. Other versions of GCC were not
 tried. It costs CSV 5 to 6 %, HTML 4 % and XML 2 %; TOML, YAML and Markdown take the same time within 1.5 %. All releases up to alpha.4 have the mistake in what they build with `--release`.
+
+## Bytes joined at once, and HTML (2026-12-29)
+
+`++` of `Bytes` is now the primitive one, as that of `String`, so several in a row are one step (`Host.nuni`). A search for one byte is `memchr`, and names of sets of 4 to 8 bytes are compared
+as two words. With what changed in `html` (the current element is looked up once for each token, and what is written goes straight to the end of the page), in ms, best of 3 rounds:
+
+| | Before | Library | And `html` |
+|---|---:|---:|---:|
+| Read wiki.html | 6.76 | 6.50 | 6.22 |
+| Read parsing.html | 13.42 | 13.07 | 12.35 |
+| Write parsing.html | 3.69 | | 2.74 |
+| Markdown to HTML | 2.41 | 2.24 | 2.23 |
+
+CSV, XML, TOML and YAML differ by less than 5 %, which is hardly more than between two runs.

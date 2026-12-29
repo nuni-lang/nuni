@@ -1,0 +1,27 @@
+module Main exposing (main)
+
+{-| The same slice can occur more than once while its source is still in use.
+-}
+
+import Bytes
+
+
+main : String
+main =
+    let
+        input =
+            List.range 0 255
+
+        raw =
+            Bytes.fromList input
+
+        middle =
+            Bytes.slice 64 192 raw
+
+        part =
+            List.range 64 191
+
+        result =
+            middle ++ raw ++ Bytes.empty ++ middle ++ raw ++ middle
+    in
+    Debug.toString (Bytes.toList result == part ++ input ++ part ++ input ++ part)

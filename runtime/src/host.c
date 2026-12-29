@@ -2675,6 +2675,8 @@ NUNI_OWN struct {
 /* Whether two names of a set are the same. Most are of a few bytes, for which a call takes longer than the rest. */
 static inline int nuni_same_name(const char *a, const char *b, int64_t n) {
     if (n > 8) return memcmp(a, b, (size_t)n) == 0;
+    /* Two overlapping words cover a name of four to eight bytes. */
+    if (n >= 4) return memcmp(a, b, 4) == 0 && memcmp(a + n - 4, b + n - 4, 4) == 0;
     for (int64_t i = 0; i < n; i++)
         if (a[i] != b[i]) return 0;
     return 1;
@@ -2720,6 +2722,11 @@ static int64_t nuni_bytes_find_any(nuni_w any, nuni_w s, int64_t from, int64_t n
     const unsigned char *b = (const unsigned char *)nuni_str_bytes(s);
     const char *name = nuni_str_bytes(any);
     if (from < 0) from = 0;
+    if (from >= n) return -1;
+    if (size == 1 && !none) {
+        const unsigned char *at = memchr(b + from, *name, (size_t)(n - from));
+        return at ? at - b : -1;
+    }
     const nuni_byte_set *set = NULL;
     for (int i = 0; i < NUNI_SETS && set == NULL; i++) {
         const nuni_byte_set *it = &nuni_sets.sets[i];
@@ -2736,6 +2743,8 @@ static int64_t nuni_bytes_find_any(nuni_w any, nuni_w s, int64_t from, int64_t n
             nuni_v16 x, found = {0};
             uint64_t half[2];
             memcpy(&x, b + i, 16);
+            /* At most NUNI_RANGES comparisons per block. */
+            #pragma GCC unroll 8
             for (int k = 0; k < set->ranges; k++) found |= (nuni_v16)((nuni_v16)(x - set->from[k]) <= set->span[k]);
             memcpy(half, &found, 16);
             if (half[0]) return i + __builtin_ctzll(half[0]) / 8;

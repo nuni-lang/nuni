@@ -1,7 +1,6 @@
 # Reading HTML
 
-Proposed and built on 2026-12-27, in the package [`html`](https://github.com/nuni-lang/html). It gives the tree of browsers in all 1,955 of the test cases they share that need no script, but
-for four on the copy of the chosen option in `selectedcontent`, which is left out as it would double that text; and the 7,042 for tags and texts alone.
+Proposed and built on 2026-12-27, in the package [`html`](https://github.com/nuni-lang/html). The tree builder passes 1,955 of the 1,959 browser cases without scripting. The other four expect the selected option to be copied into `selectedcontent`, which the package omits. The tokenizer passes 7,042 UTF-8 cases. These comparisons check the resulting trees and tokens. They do not check parse error positions.
 
 ```nuni
 import Html.Parser as Parser exposing (childOf, class, tag)
@@ -27,8 +26,8 @@ type Node
     | Text String
     | Comment String
 
-page : String -> Node                          -- the element html, always with a head and a body
-fragment : String -> List Node                 -- a part, such as a comment's text
+page : String -> Node                          -- the html element, with a head and a body or frameset
+fragment : String -> List Node                 -- a part read in a template context
 toHtml : Node -> Html                          -- to put it in a page of one's own. It is not made safe by it
 
 text : Node -> String                          -- all text in it
@@ -43,10 +42,9 @@ inside, childOf : List Selector -> Selector    -- in, or directly in, one like t
 **Reading never fails.** The standard says what every text means as HTML, wrong or not, and browsers do the same with it. So there is no
 `Result`.
 
-**All of the standard, or only what is common?** All: end tags left out, what is out of place in a table, `<b><i></b></i>`, SVG. A parser that does
-most of it gives another tree than a browser for some pages, which nobody notices until something is missing. The tests that browsers
-use (`html5lib-tests`) say whether it is right. The first are in
-`tests/browsers` of the package. It is a large module, some 3,000 lines, with a table of 2,231 names such as `&eacute;`.
+The reader handles omitted end tags, misplaced table content, `<b><i></b></i>` and SVG. The tree cases in `tests/browsers` exercise the internal tree, including namespaces and the doctype. The public `Node` omits both, and represents processing instructions as comments. A page is read with scripting disabled.
+
+`toHtml` can change the tree on another read. For example, the obsolete `plaintext` element treats every closing tag after it as text.
 
 **Selectors are functions, not CSS in a text.** `select "main > article.story"` is shorter, and can be copied from a browser. But a mistake in it is
 found only when it runs, and then every use needs an answer to it. Functions cannot be wrong, and can be named and put together. A function that reads

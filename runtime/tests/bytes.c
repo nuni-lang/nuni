@@ -122,17 +122,16 @@ static void where_text_ends(size_t n) {
     free(b);
 }
 
-/* More sets than are kept, of all sizes. Two each are the same but for their last byte. */
+/* More sets than are kept, of all sizes. Two each are the same but for their first byte, or their last one. */
 static void first_of_a_set(void) {
     char names[24][140], b[70];
     int sizes[24];
     for (int s = 0; s < 24; s++) {
-        sizes[s] = s < 12 ? s : (int)rnd(140);
+        sizes[s] = s < 20 ? s / 2 : (int)rnd(140);
         for (int i = 0; i < sizes[s]; i++) names[s][i] = (char)(s % 3 ? 'a' + i : (int)rnd(256));
         if (s % 2 && s < 20) {
-            sizes[s] = sizes[s - 1];
             memcpy(names[s], names[s - 1], sizeof names[s]);
-            if (sizes[s]) names[s][sizes[s] - 1] = 'z';
+            if (sizes[s]) names[s][s % 4 == 1 ? 0 : sizes[s] - 1] = 'z';
         }
     }
     for (int round = 0; round < 40000; round++) {

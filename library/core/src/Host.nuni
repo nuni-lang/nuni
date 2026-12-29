@@ -8,6 +8,7 @@ which step comes then (`Nuni.Kernel.Host`), or nothing, and the fiber ends.
 
 import Basics exposing (..)
 import Char
+import Nuni.Kernel.Basics
 import Nuni.Kernel.Host
 import Maybe exposing (Maybe(..))
 import Result exposing (Result(..))
@@ -99,9 +100,10 @@ type Connection
     = Connection Int
 
 
+-- Bytes has the same representation as String. The primitive lets the compiler combine adjacent appends.
 instance Append Bytes where
-    append (Bytes a) (Bytes b) =
-        Bytes (a ++ b)
+    append =
+        Nuni.Kernel.Basics.append
 
 
 {-| An address of IPv4 or IPv6, as `Net.Address`, written the way the runtime does.
