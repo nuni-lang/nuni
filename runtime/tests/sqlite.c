@@ -80,6 +80,11 @@ static void values(void) {
         if (nuni_sql_find(r, name) != find[i].at) printf("\"%s\" is at %ld\n", find[i].name, (long)nuni_sql_find(r, name));
         nuni_drop(name);
     }
+    /* Two that are like it, and neither is it: which one is meant? */
+    expect(sql(NUNI_SQL_QUERY, 0, "select 1 as created_at, 2 as createdAt") == 0, "two like it");
+    nuni_w name = text("created-at");
+    expect(nuni_sql_find(f.text, name) == -2, "one of two that are like it");
+    nuni_drop(name);
     expect(sql(NUNI_SQL_QUERY, 0, "select 1 where 0") == 0 && nuni_sql_count(f.text, 0) == 0, "no rows");
     printf("values\n");
 }
@@ -112,11 +117,11 @@ static void mistakes(void) {
     expect(number(0, "select count(*) from t") == 1, "a mistake left something");
 }
 
-/* All at once, one of them wrong: it alone fails, and the others are kept. */
+/* All at once, two of them wrong, one only when all is to be kept: they alone fail, and the others are kept. */
 static void writers(void) {
     expect(sql(NUNI_SQL_SCRIPT, 0, "create table n (n integer primary key)") == 0, "a table");
     for (int i = 0; i < MANY; i++)
-        ask(&all[i], NUNI_SQL_EXECUTE, 0, "insert into n values (:n)", nuni_sql_push_int(nuni_str_of("", 0), text("n"), NUNI_SQL_INT, i == 50 ? 49 : i));
+        ask(&all[i], NUNI_SQL_EXECUTE, 0, i == 70 ? "insert into u values (:n)" : "insert into n values (:n)", nuni_sql_push_int(nuni_str_of("", 0), text("n"), NUNI_SQL_INT, i == 50 ? 49 : i));
     int bad = 0;
     for (int i = 0; i < MANY; i++) {
         int64_t code = answer(&all[i]);
@@ -126,7 +131,7 @@ static void writers(void) {
     printf("%d of %d fail, %ld are kept\n", bad, MANY, (long)number(0, "select count(*) from n"));
     for (int i = 0; i < MANY; i++) ask(&all[i], NUNI_SQL_FIRST, 0, "select count(*) from n", nuni_no_text());
     for (int i = 0; i < MANY; i++) {
-        expect(answer(&all[i]) == 0 && nuni_sql_int(all[i].text, 1) == MANY - 1, "a reader");
+        expect(answer(&all[i]) == 0 && nuni_sql_int(all[i].text, 1) == MANY - 2, "a reader");
         done(&all[i]);
     }
 }

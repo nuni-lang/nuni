@@ -39,6 +39,7 @@ programs =
     , ( "lines", [] )
     , ( "lists", [] )
     , ( "memory", [] )
+    , ( "parallel", [ Team ] )
     , ( "primitives", [] )
     , ( "process", [] )
     , ( "receive_into", [] )
@@ -47,6 +48,7 @@ programs =
     , ( "streams", [] )
     , ( "texts", [] )
     , ( "transfer", [] )
+    , ( "udp", [ Udp ] )
     , ( "write_pair", [] )
     ]
 

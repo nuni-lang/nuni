@@ -1,0 +1,7 @@
+127.0.0.1 to 127.0.0.1: 80
+127.0.0.1 port 9, 1 bytes
+2001:db8::1 port 65535, 0 bytes
+fe80::2%7 port 1, 2 bytes
+too large: Message too long
+closed: Bad file descriptor
+0 left
