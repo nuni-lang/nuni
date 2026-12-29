@@ -44,7 +44,7 @@ Files and not one binary, because then they can be read: "go to definition" on `
 `nuni-version` in the root names the release that builds this source, for example `0.1.0-alpha.4`. CI and people download that one and run `nuni build --release`. The source may
 use only what that release knows, and of the library and the runtime only what that release has with it. When it should use something newer, there is a release first, and then the file is changed.
 
-**The first time there is no such release**, as alpha.3 cannot read this source. So once, by hand:
+**The first time there is no such release**, as alpha.3 cannot read this source. So once, by a workflow of its own (`.github/workflows/bootstrap.yml`):
 
 1. The compiler in Rust builds `61f57fe` of `compiler`, the last commit it can read.
 2. That one builds the source of the switch, on x86-64 and on ARM.

@@ -1,0 +1,19 @@
+module Main exposing (main)
+
+{-| To join, to split and to search a text takes a time that grows with its length and no faster, also where what is looked for is nearly there at each place.
+-}
+
+
+pieces : List String
+pieces =
+    List.map String.fromInt (List.range 1 100000)
+
+
+main : String
+main =
+    String.join " "
+        [ String.fromInt (String.length (String.join "," pieces))
+        , String.fromInt (String.length (String.concat pieces))
+        , String.fromInt (List.length (String.split "," (String.repeat 500000 "a,")))
+        , if String.contains (String.repeat 1000 "a" ++ "b") (String.repeat 500000 "a") then "found" else "absent"
+        ]

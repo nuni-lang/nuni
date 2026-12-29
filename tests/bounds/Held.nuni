@@ -1,0 +1,18 @@
+module Main exposing (main)
+
+{-| A list of as many triples as it is told to make. Each is used twice, so all of them have to be there at once.
+-}
+
+import Env
+
+
+main : String
+main =
+    let
+        size =
+            List.head Env.arguments |> Maybe.andThen String.toInt |> Maybe.withDefault 0
+
+        triples =
+            List.map (\i -> ( i, i, i )) (List.range 1 size)
+    in
+    String.fromInt (List.length triples + List.foldl (\( x, y, z ) least -> min least (min x (min y z))) 0 triples)

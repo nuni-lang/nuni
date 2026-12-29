@@ -158,14 +158,22 @@ alternativesIn (Pattern _ form) =
         with whole one =
             { one | this = whole one.this, before = List.map whole one.before }
 
-        -- Each part in turn, where the others are as they are.
+        -- Each part in turn, where the others are as they are. Most patterns have no `|`, and to outline what is in a long list again at each of its elements would take forever.
         inParts make parts =
             let
-                outlines =
-                    List.map outline parts
+                found =
+                    List.map alternativesIn parts
             in
-            List.indexedMap (\i part -> List.map (with (\one -> make (List.take i outlines ++ one :: List.drop (i + 1) outlines))) (alternativesIn part)) parts
-                |> List.concat
+            if List.all List.isEmpty found then
+                []
+
+            else
+                let
+                    outlines =
+                        List.map outline parts
+                in
+                List.indexedMap (\i -> List.map (with (\one -> make (List.take i outlines ++ one :: List.drop (i + 1) outlines)))) found
+                    |> List.concat
     in
     case form of
         Construct constructed parts ->

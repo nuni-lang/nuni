@@ -37,10 +37,10 @@ copy before/compiler "$readable"
 copy nuni "$wanted"
 
 echo "1. The compiler in Rust"
-(cd before/nuni && cargo build --locked --release -j "${JOBS:-4}" -p nuni)
+(cd before/nuni && { command -v rustup > /dev/null && rustup toolchain install; cargo build --locked --release -j "${JOBS:-4}" -p nuni; })
 echo "2. The first one in nuni"
 # Without --release: the one in Rust writes that as a single file of C, for which the compiler of C needs more than 6 GB.
-(cd before/compiler && "$here/before/nuni/target/release/nuni" build)
+(cd before/compiler && NUNI_CC=cc "$here/before/nuni/target/release/nuni" build)
 echo "3. $wanted"
 (cd nuni && NUNI_CC="${NUNI_CC:-cc}" "$here/before/compiler/.nuni/Main" build --release)
 nuni/.nuni/Main --version

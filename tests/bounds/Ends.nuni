@@ -1,0 +1,44 @@
+module Main exposing (main)
+
+
+both : Int -> List Int -> List Int
+both n xs =
+    if n <= 0 then
+        xs
+
+    else
+        both (n - 1) (List.push n (n :: xs))
+
+
+before : Int -> List String -> List String
+before n xs =
+    if n <= 0 then
+        xs
+
+    else
+        before (n - 1) ([ "a", "b" ] ++ xs)
+
+
+queue : Int -> List Int -> List Int
+queue n xs =
+    case xs of
+        x :: rest ->
+            if n <= 0 then
+                xs
+
+            else
+                queue (n - 1) (rest ++ [ x + n ])
+
+        [] ->
+            xs
+
+
+main : String
+main =
+    String.join " "
+        (List.map String.fromInt
+            [ List.sum (both 400000 [])
+            , List.length (before 400000 [])
+            , List.sum (queue 20000000 (List.range 1 10))
+            ]
+        )

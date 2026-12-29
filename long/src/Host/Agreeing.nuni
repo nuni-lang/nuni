@@ -42,7 +42,7 @@ inEachWay : Place -> String -> List String -> String -> Task String ()
 inEachWay place name arguments root =
     let
         variables =
-            [ ( "SSL_CERT_FILE", root ), ( "NUNI_TEST", "yes" ), ( "NUNI_MEMORY", "256M" ) ]
+            [ ( "SSL_CERT_FILE", root ), ( "NUNI_TEST", "yes" ), ( "NUNI_MEMORY", "256M" ), withoutFakeStack ]
 
         inOne way =
             do
@@ -57,6 +57,13 @@ inEachWay place name arguments root =
                 Expecting.equal (name ++ ", " ++ Debug.toString way) ( expected, "" ) ( Bytes.toStringLossy stdout ++ Expecting.ending exit, Bytes.toStringLossy stderr )
     in
     Task.forEach inOne Making.ways
+
+
+{-| What a function has on its stack is not looked at after it returned. On ARM, GCC takes a hundred times as long for that where a program calls the runtime millions of times, and `Library` does it for all other programs.
+-}
+withoutFakeStack : ( String, String )
+withoutFakeStack =
+    ( "ASAN_OPTIONS", "detect_stack_use_after_return=0" )
 
 
 {-| Tasks on six cores that share connections, channels, cells or lists. They write the same as always, and nothing is found by what looks for two threads at the same memory, nor by what looks for errors and leaks.
@@ -87,7 +94,7 @@ sixCores name more variables place =
                 port <- Serving.freePort
                 { exit, stdout, stderr } <-
                     Running.command program (String.fromInt port :: more)
-                        |> Running.with (( "NUNI_CORES", "6" ) :: variables)
+                        |> Running.with (( "NUNI_CORES", "6" ) :: withoutFakeStack :: variables)
                         |> Running.at place.directory
                         |> Running.ended (Duration.seconds 100)
                 Expecting.equal (name ++ ", " ++ Debug.toString way) ( expected, "", Exited 0 ) ( Bytes.toStringLossy stdout, Bytes.toStringLossy stderr, exit )

@@ -442,7 +442,7 @@ names =
 # errors.md: 3018
 type alias Named =
     { name : String, value : a }
-=> 3017 2:30-2:31 The type has no parameter `a`
+=> 3018 2:30-2:31 The type has no parameter `a`
 
 # errors.md: 3018, and made right
 type alias Named a =
@@ -739,7 +739,7 @@ total counts prices =
             List.foldl (+) 0
     in
     String.fromInt (add counts) ++ ": " ++ String.fromFloat (add prices)
-=> 4009 4:24-4:35 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+=> 4013 4:24-4:35 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
 
 # errors.md: 4013, and made right
 total : List Int -> List Float -> String

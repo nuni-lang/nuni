@@ -1,7 +1,16 @@
-module ExplanationTest exposing (looking)
+module ExplanationTest exposing (looking, documented)
 
+import Bytes
+import Command.Places exposing (places)
+import Command.Project
+import Compile
 import Expect
 import Explanation exposing (look, pages)
+import File
+import Path
+import Problem
+import Project
+import Task
 import Test exposing (Test, describe, test)
 
 
@@ -24,3 +33,86 @@ looking =
         , begins "9007" (Err "No mistake is called `9007`")
         , begins "shadowin" (Err "No mistake is called `SHADOWIN`. Did you mean `SHADOWING`?")
         ]
+
+
+{-| What the documentation says of each mistake is so: whatever number the compiler tells has a page, and of the two examples there the first has that mistake and the second has none.
+-}
+documented : Test
+documented =
+    Test.task "docs/errors.md is right"
+        (do
+            known <- places
+            library <- Command.Project.library known
+            document <- File.read (Path.from "docs/errors.md") |> Task.mapError File.errorToString
+            kinds <- File.read (Path.from "src/Problem.nuni") |> Task.mapError File.errorToString
+            let
+                all =
+                    pages document
+
+                -- The library is checked once for all of them.
+                next { code, text } earlier =
+                    List.foldl
+                        (\example ( found, before ) ->
+                            let
+                                project =
+                                    Project.alone library "Main.nuni" (Bytes.fromString example)
+
+                                ( report, after ) =
+                                    Compile.checkAfter before project
+
+                                told =
+                                    List.concatMap Tuple.second (Compile.mistakes report) ++ List.map .problem (List.concatMap Tuple.second (Compile.unused project report))
+                            in
+                            ( List.push (List.map (.kind >> Problem.code >> String.fromInt) told) found, after )
+                        )
+                        ( [], earlier )
+                        (examples text)
+                        |> Tuple.mapFirst (wrongIn code)
+
+                wrong =
+                    List.foldl (\page ( found, earlier ) -> next page earlier |> Tuple.mapFirst (\one -> found ++ one)) ( [], Compile.nothingYet ) all |> Tuple.first
+            Task.succeed <|
+                Expect.equal { without = [], wrong = [] }
+                    { without = numbers kinds |> List.filter (\number -> isErr (look number all))
+                    , wrong = wrong
+                    }
+        )
+
+
+{-| The codes that the examples of a page have, if they are not those they should have.
+-}
+wrongIn : String -> List (List String) -> List ( String, List (List String) )
+wrongIn code found =
+    case found of
+        [] ->
+            []
+
+        [ wrong, [] ] if List.member code wrong ->
+            []
+
+        _ ->
+            [ ( code, found ) ]
+
+
+{-| What is between the fences of Markdown.
+-}
+examples : String -> List String
+examples text =
+    String.split "```nuni\n" text |> List.drop 1 |> List.map (String.split "```" >> List.head >> Maybe.withDefault "")
+
+
+{-| The numbers in `Problem.describe`, where each kind has a line like `( 3001, "UNKNOWN NAME" )`.
+-}
+numbers : String -> List String
+numbers source =
+    String.split "            ( " source |> List.map (String.left 4) |> List.filter (\word -> String.length word == 4 && String.all Char.isDigit word)
+
+
+isErr : Result x a -> Bool
+isErr result =
+    case result of
+        Err _ ->
+            True
+
+        Ok _ ->
+            False

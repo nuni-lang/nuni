@@ -25,4 +25,5 @@ A commit may use only what the version in `nuni-version` knows. When that file c
 
 ## `bootstrap-1`
 
-The first version in `nuni-version` is no release of nuni but the program of the third step, for both processors. It is on GitHub as a pre-release of that name, which `install.sh` never takes.
+The first version in `nuni-version` is no release of nuni but the program of the third step, for both processors. GitHub made it with this script when the tag of that name was pushed (`.github/workflows/bootstrap.yml`), and let it make itself once more, which had to give the same program.
+It is a pre-release, which `install.sh` never takes, and its page has the checksums.

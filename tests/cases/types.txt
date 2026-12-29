@@ -345,7 +345,7 @@ f =
         c = identity []
     in
     c
-=> 4009 3:13-3:19 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+=> 4013 3:13-3:19 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
 
 # types.let.once: the value of an operator
 f =
@@ -976,7 +976,7 @@ f =
         c = 1
     in
     ( c + 1.5, c )
-=> 4009 3:22-3:23 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+=> 4013 3:22-3:23 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
 
 # types.ambiguity: a number where there is no instance for `Int`
 class C a where

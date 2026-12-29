@@ -1,8 +1,8 @@
 module Main exposing (main)
 
 -- Steps that take a state and give the next, `State -> Step a`, and rules of a parser: written as functions that
--- return functions, they run without closures, and what the state holds is changed in place. The suite runs this
--- with 100 times as many turns too (`steps_change_their_state_in_place`), which copying the lists would make long.
+-- return functions, they run without closures, and what the state holds is changed in place. `Host.Bounds` in
+-- `long` runs this with 100 times as many turns too, which copying the lists would make long.
 
 
 type alias State =

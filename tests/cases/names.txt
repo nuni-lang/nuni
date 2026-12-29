@@ -375,7 +375,7 @@ type alias T a = Int
 
 # names.decl.alias: a variable that is no parameter
 type alias T = List a
-=> 3017 1:21-1:22 The type has no parameter `a`
+=> 3018 1:21-1:22 The type has no parameter `a`
 
 # names.decl.alias: one of itself
 type alias T = { next : Maybe T }

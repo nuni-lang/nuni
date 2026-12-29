@@ -1,0 +1,141 @@
+module Host.Bounds exposing (quick, grown, memory, stack)
+
+{-| Does a program take no more time and memory than its work needs, and does it end well where there is not enough?
+
+The programs are in `nuni/tests/bounds`. All of them do so much that a list that is copied at each step, or a text that is searched again from its beginning, takes minutes and not a moment. So the time they get is long, and still finds that.
+
+@docs quick, grown, memory, stack
+
+-}
+
+import Bytes
+import Duration
+import Expecting
+import File
+import Making exposing (Place, Way(..))
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Running
+import Task exposing (Task)
+
+
+{-| Lists that grow at either end or within a record, texts that are joined, split and searched, a state that is passed on, work that is done once, and recursion that needs no stack. `Rounds` makes 18 GB in all of these 64 MB.
+-}
+quick : Place -> Task String ()
+quick place =
+    let
+        each name =
+            do
+                expected <- read (source (name ++ ".out"))
+                Task.forEach
+                    (\way ->
+                        do
+                            program <- Making.programFrom place way (source (name ++ ".nuni"))
+                            limited "64M" program [] |> Task.andThen (Expecting.equal (name ++ Debug.toString way) ( expected, "", Exited 0 ))
+                    )
+                    [ Release, Development ]
+    in
+    Task.forEach each [ "Ends", "Fields", "Once", "Passed", "Texts", "Flat", "Rounds" ]
+
+
+{-| Programs of `nuni/tests/run` with many more turns than there. Each says how its text is changed, and how what it writes begins.
+-}
+grown : Place -> Task String ()
+grown place =
+    let
+        each ( name, changes, expected ) =
+            do
+                text <- read (Path.from ("tests/run/" ++ name ++ ".nuni"))
+                Expecting.that (name ++ " is not as it was, so no turns are added") (List.all (\( from, _ ) -> String.contains from text) changes)
+                let
+                    larger =
+                        Path.join (name ++ ".nuni") place.directory
+                File.write larger (List.foldl (\( from, to ) -> String.replace from to) text changes) |> Task.mapError File.errorToString
+                program <- Making.programFrom place Release larger
+                ( found, _, exit ) <- limited "2G" program []
+                Expecting.equal name ( expected, Exited 0 ) ( String.left (String.length expected) found, exit )
+
+        often =
+            [ ( "1000", "200000" ) ]
+    in
+    Task.forEach each
+        [ ( "StepsInPlace", [ ( "(full 8)", "(full 16)" ), ( "rules 2000 start", "rules 200000 start" ) ], "done 131070 with 131071\ndone 46 with 47\nfailed 2 0 with 16\n200000 399995 199999,199996\n" )
+        , -- Its first two lines still copy a list of 20,000 elements at each turn, so they keep their 500.
+          ( "NaturalOrder", [ ( "\n    500\n", "\n    2000000\n" ), ( "inCall turns", "inCall 500" ), ( "bound turns", "bound 500" ) ], "145250\n145250\n1275\n2000001020000 0 2000000\n0:0,1,2,3,4,15,6,17,18,19\n" )
+        , ( "OncePushed", often, "1\n" )
+        , ( "OnceMeasured", often, "200016\n" )
+        , ( "OnceHeld", often, "400000\n" )
+        , ( "OnceWorkedOut", often, "20000300000\n" )
+        , ( "OnceTaken", often, "200000\n" )
+        ]
+
+
+{-| `NUNI_MEMORY` is what a program may take, and one that needs more says so and ends. It also does if the system gives it less.
+-}
+memory : Place -> Task String ()
+memory place =
+    do
+        let
+            full =
+                ( "", "nuni: trap out-of-memory\n", Exited 21 )
+        Task.forEach
+            (\way ->
+                do
+                    program <- Making.programFrom place way (source "Held.nuni")
+                    limited "64M" program [ "1000000" ] |> Task.andThen (Expecting.equal "a million triples" ( "1000000\n", "", Exited 0 ))
+                    limited "64M" program [ "3000000" ] |> Task.andThen (Expecting.equal "three million triples" full)
+                    limited "256M" program [ "1000000000000" ] |> Task.andThen (Expecting.equal "a list without an end" full)
+            )
+            [ Release, Development ]
+        program <- Making.programFrom place Release (source "Held.nuni")
+        let
+            refused size why =
+                limited size program [ "1" ] |> Task.andThen (Expecting.equal ("NUNI_MEMORY=" ++ size) ( "", "nuni: NUNI_MEMORY: " ++ why ++ "\n", Exited 2 ))
+
+            within size given =
+                Running.command "sh" [ "-c", "ulimit -v " ++ size ++ "; exec \"$0\" 1", program ] |> Running.with [ ( "NUNI_MEMORY", given ) ] |> Running.ended (Duration.seconds 10) |> Task.map texts
+        Task.forEach (\size -> refused size "not a size (bytes, or a count of K, M or G)") [ "12x", "G", "-1", " 1G" ]
+        Task.forEach (\size -> refused size "zero") [ "0", "0K" ]
+        Task.forEach (\size -> refused size "too large") [ "99999999999999999999", "17179869184G" ]
+        -- One that is set to nothing is not set.
+        limited "" program [ "1" ] |> Task.andThen (Expecting.equal "NUNI_MEMORY=" ( "1\n", "", Exited 0 ))
+        Task.forEach (\( size, given ) -> within size given |> Task.andThen (Expecting.equal ("ulimit -v " ++ size) ( "1\n", "", Exited 0 ))) [ ( "1000000", "" ), ( "100000", "8G" ) ]
+        Task.forEach (\( size, given ) -> within size given |> Task.andThen (Expecting.equal ("ulimit -v " ++ size) full)) [ ( "8000", "" ), ( "6000", "8G" ) ]
+
+
+{-| The stack is an eighth of the memory, so a recursion can be deep. One that goes deeper ends the program and says why, also where the memory is watched.
+-}
+stack : Place -> Task String ()
+stack place =
+    do
+        Task.forEach
+            (\way ->
+                do
+                    program <- Making.programFrom place way (source "Deep.nuni")
+                    limited "64M" program [ "1000000000" ] |> Task.andThen (Expecting.equal ("a recursion without an end" ++ Debug.toString way) ( "", "nuni: trap stack\n", Exited 20 ))
+            )
+            Making.ways
+        program <- Making.programFrom place Release (source "Deep.nuni")
+        limited "2G" program [ "3000000" ] |> Task.andThen (Expecting.equal "three million calls" ( "272977\n", "", Exited 0 ))
+
+
+{-| What it wrote and how it ended, with this much memory.
+-}
+limited : String -> String -> List String -> Task String ( String, String, Exit )
+limited size program arguments =
+    Running.command program arguments |> Running.with [ ( "NUNI_MEMORY", size ) ] |> Running.ended (Duration.seconds 20) |> Task.map texts
+
+
+texts : Running.Ended -> ( String, String, Exit )
+texts { stdout, stderr, exit } =
+    ( Bytes.toStringLossy stdout, Bytes.toStringLossy (Expecting.told stderr), exit )
+
+
+source : String -> Path
+source name =
+    Path.from ("tests/bounds/" ++ name)
+
+
+read : Path -> Task String String
+read path =
+    File.read path |> Task.mapError File.errorToString
