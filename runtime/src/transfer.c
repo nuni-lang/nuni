@@ -180,6 +180,7 @@ static int64_t nuni_host_transfer(int64_t source, int64_t dest, int64_t limit, n
     struct nuni_transfer t = {.in = in, .out = out, .limit = limit < 0 ? INT64_MAX : limit};
     if (in < 0) error = -EBADF;
     else if (out < 0) error = -1000 - EBADF;
+    else if (out < 3 && nuni_status.owner) error = -ENOSYS; /* Piece by piece, as the status has to be out of the way. */
     else if (nuni_file_of(in)->reader) error = -EBUSY;
     else if (nuni_file_of(out)->writer) error = -1000 - EBUSY;
     else if (limit) error = nuni_transfer_prepare(&t);

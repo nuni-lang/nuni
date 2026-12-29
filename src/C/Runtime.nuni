@@ -29,7 +29,7 @@ signs parts =
 -}
 files : List Part -> List String
 files parts =
-    [ "include/nuni.h", "src/trap.c", "src/where.c", "src/memory.c", "src/alloc.c", "src/rc.c", "src/list.c", "src/double.c", "src/runtime.c", "src/host.c", "src/text.c", "src/transfer.c", "src/process.c", "src/files.c", "src/json.c", "src/copy.c", "src/cells.c", "src/cores.c", "src/streams.c" ]
+    [ "include/nuni.h", "src/trap.c", "src/terminal.c", "src/where.c", "src/memory.c", "src/alloc.c", "src/rc.c", "src/list.c", "src/double.c", "src/runtime.c", "src/host.c", "src/text.c", "src/transfer.c", "src/process.c", "src/files.c", "src/json.c", "src/copy.c", "src/cells.c", "src/cores.c", "src/streams.c" ]
         ++ List.unique (List.sort parts |> List.filterMap (partOf >> .file))
 
 

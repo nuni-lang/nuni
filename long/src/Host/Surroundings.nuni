@@ -1,8 +1,8 @@
-module Host.Surroundings exposing (terminal, input, silent)
+module Host.Surroundings exposing (terminal, keys, input, silent)
 
 {-| Is a program right in unusual surroundings: at a terminal, without its standard input and output, among servers that never answer?
 
-@docs terminal, input, silent
+@docs terminal, keys, input, silent
 
 -}
 
@@ -43,6 +43,65 @@ terminal place =
         run shows program "half" [ "exit" ] ((==) "then it is shown\nexit 3\n")
         run shows program "half" [ "timeout" ] ((==) "then it is shown\nexit 0\n")
         run shows program "half" [ "todo" ] (\rest -> String.contains "nuni: trap todo" rest && String.endsWith "then it is shown\nexit 12\n" rest)
+
+
+{-| Keys come one by one, and the terminal is as before however the program ends, also while Ctrl-Z has it stopped. The line at the bottom stays below all that is printed.
+-}
+keys : Place -> Task String ()
+keys place =
+    let
+        run person program how acts expected =
+            do
+                { stdout } <- Running.command person (program :: how :: acts) |> Running.ended (Duration.seconds 15)
+                Expecting.equal ("The terminal after " ++ Debug.toString ( how, acts )) expected (Bytes.toStringLossy stdout |> String.replace "\\x0d\n" "\n")
+
+        shown text =
+            "\\x0d\\x1b[K\\x1b[?7l" ++ text ++ "\\x1b[0m\\x1b[?7h"
+
+        line text =
+            shown text ++ "\\x0d\\x1b[K"
+    in
+    do
+        program <- Making.program place Release "Keys"
+        person <- Making.helper place [] "keys"
+        let
+            sees =
+                run person program
+        sees "size" [] "(Just { columns = 20, rows = 10 },Just { columns = 20, rows = 10 })\n[lines, exit 0]\n"
+        sees "keys" [ "ready", "@how", "", "a", "97]", "\u{001B}[A", "65]", "\u{000D}", "13]", "\u{0013}" ] "[keys]\nready\n[97]\n[27,91,65]\n[13]\n[19]\ndone\n[lines, exit 0]\n"
+        sees "keys" [ "ready", "@stop", "", "ab", "98]", "c", "99]", "d", "100]", "e" ] "[keys, stopped T: lines, on: keys]\nready\n[97,98]\n[99]\n[100]\n[101]\ndone\n[lines, exit 0]\n"
+        sees "keys" [ "ready", "\u{0003}" ] "ready\n[lines, exit 102]\n"
+        sees "wait" [ "ready", "x", "", "@term" ] "ready\n[lines, exit 115]\n"
+        sees "exit" [ "ready", "x" ] "ready\n[lines, exit 3]\n"
+        sees "fail" [ "ready", "x" ] "ready\nfailed\n[lines, exit 1]\n"
+        sees "busy" [] "Err Busy\nNothing\n[lines, exit 0]\n"
+        sees "background" [] "Err NoTerminal\n[lines, exit 0]\n"
+        sees "expired" [] "Err \"The terminal cannot be read: the task that read it has ended\"\n[lines, exit 0]\n"
+        sees "become" [ "ready", "@how", "no such program", "@how", "", "q" ] "[keys]\n[keys]\nready\nno such program\n[113]\n[lines, exit 0]\n"
+        sees "status"
+            []
+            (String.join "\n"
+                [ line "one" ++ "printed"
+                , shown "one" ++ line "\\x1b[1mtwo\\x1b[0m?three?[2J?" ++ "an error"
+                , line "\\x1b[1mtwo\\x1b[0m?three?[2J?" ++ "half a line"
+                , line "three" ++ "keys"
+                , line "three" ++ "sink"
+                , shown "three" ++ line (String.repeat 300 "x") ++ "end"
+                , "[lines, exit 0]\n"
+                ]
+            )
+        sees "aside" [] ("(Nothing,Just { columns = 20, rows = 10 })\n" ++ line "one" ++ "[lines, exit 0]\n")
+        sees "many" [] (String.repeat 200 (line "all" ++ ".\n") ++ line "all" ++ "[lines, exit 0]\n")
+        Task.forEach
+            (\( how, says, code ) ->
+                do
+                    { stdout } <- Running.command person [ program, how, "ready", "x" ] |> Running.ended (Duration.seconds 15)
+                    let
+                        said =
+                            Bytes.toStringLossy stdout
+                    Expecting.that (how ++ " says " ++ Debug.toString said) (String.contains says said && String.endsWith ("[lines, exit " ++ code ++ "]\n") said)
+            )
+            [ ( "todo", "nuni: trap todo: a mistake", "12" ), ( "stack", "nuni: trap stack", "20" ) ]
 
 
 {-| Input that cannot be read is not at its end, and a file that is opened does not take the place of an output that was closed.

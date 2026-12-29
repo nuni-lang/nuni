@@ -53,6 +53,7 @@ elsewhere =
         , "Contended"
         , "Busy"
         , "Input"
+        , "Keys"
         , "ParallelExit"
         , "ParallelForever"
         , "ParallelLimits"

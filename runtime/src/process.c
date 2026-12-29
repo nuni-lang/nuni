@@ -141,7 +141,7 @@ static int64_t nuni_host_become(nuni_w path, nuni_w args, nuni_w more) {
     }
     envp[n] = NULL;
     nuni_turn();
-    nuni_show();
+    nuni_leave();
     nuni_flush();
     sigset_t none, before;
     sigemptyset(&none);
@@ -151,6 +151,7 @@ static int64_t nuni_host_become(nuni_w path, nuni_w args, nuni_w more) {
     int error = errno;
     signal(SIGPIPE, pipes);
     pthread_sigmask(SIG_SETMASK, &before, NULL);
+    nuni_stay();
     free(name), free(argv), free(envp);
     return -(int64_t)error;
 }

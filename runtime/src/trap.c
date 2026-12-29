@@ -9,18 +9,8 @@ static void nuni_write(int fd, const char *bytes, size_t n) {
     }
 }
 
-/* Writes the `count` parts of one line together, so that threads do not mix theirs. */
-static void nuni_write_line(int fd, struct iovec *part, int count) {
-    while (count > 0) {
-        ssize_t k = writev(fd, part, count);
-        if (k < 0) return;
-        for (; count > 0 && (size_t)k >= part->iov_len; count--) k -= (ssize_t)(part++)->iov_len;
-        if (count == 0) return;
-        if (k == 0 && part->iov_len == 0) continue;
-        part->iov_base = (char *)part->iov_base + k;
-        part->iov_len -= (size_t)k;
-    }
-}
+/* Writes the `count` parts of one line together, so that threads do not mix theirs (terminal.c). */
+static void nuni_write_line(int fd, struct iovec *part, int count);
 
 /* `nuni: <prefix><what>`, `what` being `n` bytes, as one line on stderr. */
 static void nuni_say(const char *prefix, const char *what, size_t n) {
@@ -31,8 +21,8 @@ static void nuni_say(const char *prefix, const char *what, size_t n) {
 /* Writes what the program printed (host.c). */
 static void nuni_flush(void);
 static void nuni_flush_last(void);
-/* Has the terminal show what is typed again, if it does not (host.c). */
-static void nuni_show(void);
+/* Gives the terminal back as it was (terminal.c). */
+static void nuni_leave(void);
 
 /* Waits until this thread's part of a list comes first (parallel.c). */
 #ifdef NUNI_TEAM
@@ -48,7 +38,7 @@ static _Noreturn void nuni_trap_now(const char *kind, int code) {
     /* Several threads may run out of memory together: one says so, and ends the others. */
     static atomic_flag ending = ATOMIC_FLAG_INIT;
     while (atomic_flag_test_and_set(&ending)) pause();
-    nuni_show();
+    nuni_leave();
     nuni_flush();
     nuni_say("trap ", kind, strlen(kind));
     nuni_say_where();
@@ -68,7 +58,7 @@ static _Noreturn nuni_w nuni_fail(void) { nuni_trap("incomplete-match", 13); }
 
 /* Code no Low program reaches: a broken invariant, never a trap. */
 static _Noreturn void nuni_internal(const char *what) {
-    nuni_show();
+    nuni_leave();
     nuni_say("internal error: ", what, strlen(what));
     abort();
 }

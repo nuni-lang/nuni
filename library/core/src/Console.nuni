@@ -1,11 +1,19 @@
-module Console exposing (print, write, printError, readLine, readSecret, readAll, size, stdin, stdout, stderr)
+module Console exposing
+    ( print, write, printError, readLine, readSecret, readAll, stdin, stdout, stderr
+    , size, errorSize, withStatusLine, withKeys, Error(..), errorToString
+    )
 
 {-| The terminal, or what stands for it.
 
 If standard output cannot be written, the program ends: quietly if its reader has gone, as in `program | head`. It ends as well if standard
 input cannot be read, as when it is a directory.
 
-@docs print, write, printError, readLine, readSecret, readAll, size, stdin, stdout, stderr
+@docs print, write, printError, readLine, readSecret, readAll, stdin, stdout, stderr
+
+
+# With a person at it
+
+@docs size, errorSize, withStatusLine, withKeys, Error, errorToString
 
 -}
 
@@ -88,18 +96,133 @@ It shows it again afterwards, also if the task is cancelled or the program is en
 -}
 readSecret : Task x (Maybe String)
 readSecret =
-    Task.bracket (hiding 1) (\_ -> hiding 0) (\_ -> readLine)
+    Task.bracket (told (\_ -> Host.hide 1))
+        (\hidden ->
+            if hidden > 0 then
+                told (\_ -> Host.hide 0) |> Task.map (\_ -> ())
+
+            else
+                Task.succeed ()
+        )
+        (\hidden ->
+            if hidden < 0 then
+                Task.succeed Nothing
+
+            else
+                readLine
+        )
 
 
-hiding : Int -> Task x ()
-hiding hides =
-    Host.Task
-        (\ok _ ->
-            let
-                _ =
-                    Host.hide hides
-            in
-            ok ()
+{-| What the system says to something that is done at once.
+-}
+told : (() -> Int) -> Task x Int
+told act =
+    Task.defer (\_ -> Task.succeed (act ()))
+
+
+{-| Why there are no keys to read: nobody sits at a terminal, or others read them already.
+-}
+type Error
+    = NoTerminal
+    | Busy
+    | Failed String
+
+
+{-| -}
+errorToString : Error -> String
+errorToString error =
+    case error of
+        NoTerminal ->
+            "There is no terminal to read keys from"
+
+        Busy ->
+            "The keys of the terminal are read already"
+
+        Failed reason ->
+            "The terminal cannot be read: " ++ reason
+
+
+{-| The keys that are pressed, each at once, and the terminal does not show them. The function says what an error is for the task.
+
+    Console.withKeys Console.errorToString Stream.first
+
+They are bytes as the terminal sends them, in pieces of any size: a letter is itself in UTF-8, Enter is `\u{000D}`, and the arrow up is
+`\u{001B}[A` in most. One key may come in two pieces, and two keys in one. The package `terminal` makes questions of them.
+
+They come from the terminal itself, also if standard input is something else, as in `ls | program`. Without one, or in the background of a shell, it is
+`NoTerminal`, and if others read keys, `Busy`. If the terminal goes away meanwhile, the stream fails. It gives keys only as long as the task of the
+function runs.
+
+The terminal is as before when that task ends, also if it fails or is cancelled, and if the program ends in any way but SIGKILL. Ctrl-C and Ctrl-Z do what
+they always do.
+
+-}
+withKeys : (Error -> x) -> (Stream x Bytes -> Task x a) -> Task x a
+withKeys failure use =
+    Task.bracket
+        (told (\_ -> Host.keys 0)
+            |> Task.andThen
+                (\keys ->
+                    if keys >= 0 then
+                        Task.succeed keys
+
+                    else
+                        Task.fail (failure (errorOf (negate keys)))
+                )
+        )
+        (\keys -> told (\_ -> Host.keys keys) |> Task.map (\_ -> ()))
+        (\keys -> use (Descriptor.keys keys (\code -> failure (errorOf code))))
+
+
+errorOf : Int -> Error
+errorOf code =
+    -- EBUSY, ENOTTY
+    if code == 16 then
+        Busy
+
+    else if code == 25 then
+        NoTerminal
+
+    else if code == 9 then
+        -- EBADF
+        Failed "the task that read it has ended"
+
+    else
+        Failed (Host.message code)
+
+
+{-| A line below all that is printed, for as long as a task runs, as for how far it is. The function gets another one that changes the line.
+
+    Console.withStatusLine
+        (\status ->
+            Task.forEach
+                (\file ->
+                    do
+                        status ("sending " ++ file)
+                        send file
+                )
+                files
+        )
+
+What the program prints meanwhile, on standard output or error, comes above it. It is one line, on standard error, that the terminal cuts if it is too
+long: only colors and the like get through of what a terminal obeys, and all else, as the end of a line, becomes `?`. The package `terminal` makes such texts.
+
+Without a terminal nothing is shown and the task runs as usual, and so it is if there is such a line already.
+
+-}
+withStatusLine : ((String -> Task x ()) -> Task x a) -> Task x a
+withStatusLine use =
+    Task.bracket (told (\_ -> Host.status 0 ""))
+        (\owner -> told (\_ -> Host.status (negate owner) "") |> Task.map (\_ -> ()))
+        (\owner ->
+            use
+                (\line ->
+                    if owner == 0 then
+                        Task.succeed ()
+
+                    else
+                        told (\_ -> Host.status owner line) |> Task.map (\_ -> ())
+                )
         )
 
 
@@ -108,7 +231,19 @@ elsewhere, such as to a file. It takes `()` because the window may change.
 -}
 size : () -> Maybe { columns : Int, rows : Int }
 size _ =
-    case Host.terminal 0 of
+    sizeOf 1
+
+
+{-| The same of standard error, where questions and errors go. So this says whether anybody sees them, also in `name=$(program)`.
+-}
+errorSize : () -> Maybe { columns : Int, rows : Int }
+errorSize _ =
+    sizeOf 2
+
+
+sizeOf : Int -> Maybe { columns : Int, rows : Int }
+sizeOf stream =
+    case Host.terminal stream of
         0 ->
             Nothing
 

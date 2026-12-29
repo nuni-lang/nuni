@@ -64,6 +64,7 @@ tests =
     , ( "Memory", Bounds.memory )
     , ( "Stack", Bounds.stack )
     , ( "Terminal", Surroundings.terminal )
+    , ( "Keys", Surroundings.keys )
     , ( "Input", Surroundings.input )
     , ( "Busy", Signals.busy )
     , ( "Entries", Entries.entries )

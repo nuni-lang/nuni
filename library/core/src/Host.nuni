@@ -402,7 +402,7 @@ changes =
     Nuni.Kernel.Host.changes
 
 
-{-| The columns of the terminal at standard output, times 65,536, and its rows; 0 if it is none.
+{-| The columns of the terminal at standard output (1) or error (2), times 65,536, and its rows; 0 if it is none.
 -}
 terminal : Int -> Int
 terminal =
@@ -414,6 +414,20 @@ terminal =
 hide : Int -> Int
 hide =
     Nuni.Kernel.Host.hide
+
+
+{-| A descriptor for the keys of the terminal (0), or the end of one (runtime/src/terminal.c).
+-}
+keys : Int -> Int
+keys =
+    Nuni.Kernel.Host.keys
+
+
+{-| The line below all that is printed: for whom (0), its text, or its end (runtime/src/terminal.c).
+-}
+status : Int -> String -> Int
+status =
+    Nuni.Kernel.Host.status
 
 
 {-| Milliseconds since some moment, never going back.

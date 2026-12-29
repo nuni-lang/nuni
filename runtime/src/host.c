@@ -18,20 +18,17 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
 #include <spawn.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
-#include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
-#include <termios.h>
 #include <time.h>
 
 extern char **environ;
@@ -170,30 +167,19 @@ static struct {
 static _Noreturn void nuni_quit(int code);
 
 static void nuni_put(const char *b, size_t n) {
-    while (n > 0) {
-        ssize_t k = write(1, b, n);
-        if (k < 0 && errno == EINTR) continue;
-        if (k < 0 && errno == EAGAIN) {
-            struct pollfd p = {.fd = 1, .events = POLLOUT};
-            poll(&p, 1, -1);
-            continue;
-        }
-        if (k < 0) {
-            nuni_out.len = 0;
-            int error = errno;
-            nuni_show();
-            if (error == EPIPE) { /* As any program whose reader has gone. */
-                signal(SIGPIPE, SIG_DFL);
-                raise(SIGPIPE);
-                _exit(141);
-            }
-            const char *why = strerror(error);
-            nuni_say("cannot write to standard output: ", why, strlen(why));
-            _exit(1);
-        }
-        b += k;
-        n -= (size_t)k;
+    struct iovec all = {(char *)b, n};
+    int error = nuni_out.terminal ? nuni_write_above(1, &all, 1) : nuni_write_all(1, &all, 1);
+    if (!error) return;
+    nuni_out.len = 0;
+    nuni_leave();
+    if (error == EPIPE) { /* As any program whose reader has gone. */
+        signal(SIGPIPE, SIG_DFL);
+        raise(SIGPIPE);
+        _exit(141);
     }
+    const char *why = strerror(error);
+    nuni_say("cannot write to standard output: ", why, strlen(why));
+    _exit(1);
 }
 
 static void nuni_flush_held(void) {
@@ -264,42 +250,9 @@ static int64_t nuni_host_print_line(int64_t fd, nuni_w s) {
     return 0;
 }
 
-/* The terminal as it was before it hid what is typed. */
-static struct termios nuni_shown;
-static atomic_int nuni_hidden;
-
-/* Has the terminal show what is typed again. A signal handler may call it. */
-static void nuni_show(void) {
-    if (atomic_exchange(&nuni_hidden, 0)) tcsetattr(0, TCSAFLUSH, &nuni_shown);
-}
-
-/* Hides what is typed (1), but for the end of the line, or shows it again (0). Nothing if standard input is no
- * terminal. */
-static int64_t nuni_host_hide(int64_t hides) {
-    if (!hides) {
-        nuni_show();
-        return 0;
-    }
-    if (nuni_hidden || tcgetattr(0, &nuni_shown) != 0) return 0;
-    struct termios hidden = nuni_shown;
-    hidden.c_lflag &= ~(tcflag_t)ECHO;
-    hidden.c_lflag |= ECHONL;
-    nuni_hidden = 1;
-    if (tcsetattr(0, TCSAFLUSH, &hidden) != 0) nuni_hidden = 0;
-    return 0;
-}
-
-/* The columns of the terminal at standard output, times 65,536, and its rows; 0 if it is none. */
-static int64_t nuni_host_terminal(int64_t unused) {
-    (void)unused;
-    struct winsize size;
-    if (ioctl(1, TIOCGWINSZ, &size) != 0 || size.ws_col == 0 || size.ws_row == 0) return 0;
-    return (int64_t)size.ws_col << 16 | size.ws_row;
-}
-
 static _Noreturn void nuni_quit(int code) {
     nuni_turn();
-    nuni_show();
+    nuni_leave();
     nuni_flush();
     _exit(code);
 }
@@ -307,7 +260,7 @@ static _Noreturn void nuni_quit(int code) {
 /* Standard input that cannot be read is not its end: what came of it is not all there was. */
 static _Noreturn void nuni_unread(int error) {
     nuni_turn();
-    nuni_show();
+    nuni_leave();
     nuni_flush();
     const char *why = strerror(error);
     nuni_say("cannot read standard input: ", why, strlen(why));
@@ -1172,7 +1125,15 @@ static int64_t nuni_host_send(int64_t fd, nuni_w bytes, nuni_w then) {
         nuni_answers(then, 0, nuni_no_text());
         return 0;
     }
+    int64_t n = nuni_str_len(bytes);
     if (fd == 2) nuni_flush();
+    if (fd == 2 && n > 0) nuni_status.open = nuni_str_bytes(bytes)[n - 1] != '\n';
+    if (fd == 2 && nuni_status.owner) { /* The status has to be out of the way for it. */
+        nuni_print(2, bytes, "");
+        nuni_drop(bytes);
+        nuni_answers(then, 0, nuni_no_text());
+        return 0;
+    }
     nuni_operate(fd, NUNI_SEND, 0, bytes, then);
     return 0;
 }
@@ -2218,7 +2179,7 @@ static int64_t nuni_host_stopping(int64_t unused) {
 
 static void nuni_on_deaf(int alarm_) {
     (void)alarm_;
-    nuni_show();
+    nuni_leave();
     signal(nuni_signal, SIG_DFL);
     /* The alarm may come to a thread that others' signals do not. */
     kill(getpid(), nuni_signal);
@@ -2228,7 +2189,7 @@ static void nuni_on_signal(int signal_) {
     int saved = errno;
     int first = 0;
     if (!atomic_compare_exchange_strong(&nuni_signal, &first, signal_)) {
-        nuni_show();
+        nuni_leave();
         signal(signal_, SIG_DFL);
         raise(signal_);
         return;

@@ -233,6 +233,8 @@ host =
     , looks "Host.changes" 1 "nuni_host_changes"
     , looks "Host.terminal" 1 "nuni_host_terminal"
     , looks "Host.hide" 1 "nuni_host_hide"
+    , looks "Host.keys" 1 "nuni_host_keys"
+    , looks "Host.status" 2 "nuni_host_status"
     , looks "Host.close" 1 "nuni_host_close"
     , looks "Host.listen" 2 "nuni_host_listen"
     , looks "Host.listenAt" 1 "nuni_host_listen_at"

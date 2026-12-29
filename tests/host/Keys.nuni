@@ -1,0 +1,153 @@
+module Main exposing (main)
+
+import Bytes exposing (Bytes)
+import Console
+import Duration
+import Env
+import Process
+import Stream
+import Task exposing (Task)
+
+
+{-| The keys of a terminal and the line below what is printed. The test types, and looks at what the terminal shows. Its argument says how it goes on.
+-}
+main : Task String ()
+main =
+    case Env.arguments of
+        [ "keys" ] ->
+            do
+                Console.withKeys Console.errorToString (\keys -> ready |> Task.andThen (\_ -> keys |> Stream.take 4 |> Stream.forEach shown))
+                Console.print "done"
+
+        [ "status" ] ->
+            status
+
+        [ "size" ] ->
+            Console.print (Debug.toString ( Console.size (), Console.errorSize () ))
+
+        [ "aside" ] ->
+            do
+                Console.printError (Debug.toString ( Console.size (), Console.errorSize () ))
+                Console.withStatusLine
+                    (\line ->
+                        do
+                            line "one"
+                            Console.print "to a file"
+                            line ""
+                    )
+
+        [ "busy" ] ->
+            Console.withKeys Console.errorToString
+                (\_ ->
+                    do
+                        second <- Console.withKeys identity Stream.first |> Task.attempt
+                        Console.print (Debug.toString second)
+                        secret <- Console.readSecret
+                        Console.print (Debug.toString secret)
+                )
+
+        [ "background" ] ->
+            do
+                keys <- Console.withKeys identity Stream.first |> Task.attempt
+                Console.withStatusLine (\line -> line "not seen")
+                Console.print (Debug.toString keys)
+
+        [ "many" ] ->
+            Console.withStatusLine
+                (\line ->
+                    do
+                        line "all"
+                        Task.concurrent (List.range 1 200 |> List.map (\n -> Task.compute (\_ -> n) |> Task.andThen (\_ -> Console.printError "."))) |> Task.map (\_ -> ())
+                )
+
+        [ "expired" ] ->
+            do
+                keys <- Console.withKeys Console.errorToString Task.succeed
+                first <- Console.withKeys Console.errorToString (\_ -> Stream.first keys |> Task.attempt)
+                Console.print (Debug.toString first)
+
+        [ "become" ] ->
+            Console.withKeys Console.errorToString
+                (\keys ->
+                    do
+                        ready
+                        failed <- Process.become { program = "/no/such/program", arguments = [], environment = [] } |> Task.attempt
+                        Console.print (if failed == Ok () then "?" else "no such program")
+                        Stream.take 1 keys |> Stream.forEach shown
+                )
+
+        [ how ] ->
+            Console.withKeys Console.errorToString
+                (\keys ->
+                    do
+                        ready
+                        Stream.take 1 keys |> Stream.forEach (\_ -> end how)
+                )
+
+        _ ->
+            Task.fail "How?"
+
+
+ready : Task x ()
+ready =
+    Console.print "ready"
+
+
+shown : Bytes -> Task x ()
+shown key =
+    Console.print (Debug.toString (Bytes.toList key))
+
+
+end : String -> Task String ()
+end how =
+    case how of
+        "exit" ->
+            Process.exit 3
+
+        "fail" ->
+            Task.fail "failed"
+
+        "todo" ->
+            Debug.todo "a mistake"
+
+        "wait" ->
+            Task.sleep (Duration.seconds 20)
+
+        _ ->
+            Console.print (String.fromInt (deep 1))
+
+
+{-| Runs out of stack. What it does with the result keeps the compiler of C from making a loop of it.
+-}
+deep : Int -> Int
+deep n =
+    let
+        below =
+            deep (n + 1)
+    in
+    if modBy 7 below == 3 then
+        n
+
+    else
+        below + n
+
+
+status : Task String ()
+status =
+    do
+        Console.withStatusLine
+            (\line ->
+                do
+                    line "one"
+                    Console.print "printed"
+                    line "\u{001B}[1mtwo\u{001B}[0m\nthree\u{001B}[2J\u{000D}"
+                    Console.printError "an error"
+                    Console.write "half"
+                    line "three"
+                    Console.print " a line"
+                    Console.withStatusLine (\other -> other "not seen")
+                    Console.withKeys Console.errorToString (\_ -> Console.print "keys")
+                    Stream.fromList [ Bytes.fromString "sink\n" ] |> Stream.into Console.stderr
+                    line (String.repeat 300 "x")
+            )
+        Console.print "end"

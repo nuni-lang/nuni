@@ -1,4 +1,4 @@
-module Descriptor exposing (errorOf, netErrorOf, dial, closing, input, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
+module Descriptor exposing (errorOf, netErrorOf, dial, closing, input, keys, output, stdin, printing, drain, pieces, openFile, closeFile, part, partOf)
 
 {-| Streams and sinks of the system's descriptors. A program cannot import it.
 -}
@@ -109,6 +109,29 @@ dialAt until address port =
 input : Int -> Stream Error Bytes
 input fd =
     Plain (Task.succeed (bulk fd (\code -> Just (errorOf code))))
+
+
+{-| The keys of the terminal. They do not end, so their end is that of the terminal.
+-}
+keys : Int -> (Int -> x) -> Stream x Bytes
+keys fd failure =
+    Plain (keysFrom fd failure)
+
+
+keysFrom : Int -> (Int -> x) -> Task x (Step x Bytes)
+keysFrom fd failure =
+    Host.ask
+        (\then_ ->
+            Host.receive fd
+                4096
+                0
+                (\count text ->
+                    -- EIO
+                    then_ (if count == 0 then -5 else count) text
+                )
+        )
+        failure
+        (\_ text -> More [ Host.Bytes text ] (keysFrom fd failure))
 
 
 {-| Standard input: if it cannot be read, the program ends.

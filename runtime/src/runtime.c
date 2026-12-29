@@ -993,10 +993,10 @@ static int64_t nuni_debug_log(nuni_w label, nuni_w value) {
 /* `Debug.todo message`. */
 static _Noreturn nuni_w nuni_todo(nuni_w message) {
     nuni_turn();
+    nuni_leave();
     nuni_flush();
     nuni_say("trap todo: ", nuni_str_bytes(message), (size_t)nuni_str_len(message));
     nuni_say_where();
-    nuni_show();
     _exit(12);
 }
 
@@ -1084,12 +1084,13 @@ NUNI_UNINSTRUMENTED static void nuni_on_fault(int sig, siginfo_t *info, void *co
     char *at = info->si_addr;
     if (at >= nuni_guard && at < nuni_guard + NUNI_GUARD) {
         static const char line[] = "nuni: trap stack\n";
-        nuni_show();
+        nuni_leave();
         nuni_flush_last();
         nuni_write(2, line, sizeof line - 1);
         nuni_say_where();
         _exit(20);
     }
+    nuni_leave();
     signal(sig, SIG_DFL);
 }
 
