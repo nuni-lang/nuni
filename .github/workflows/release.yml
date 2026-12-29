@@ -20,33 +20,33 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      TARGET: ${{ matrix.arch }}-unknown-linux-gnu
       NAME: nuni-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      # With all of the C library inside, so that it runs on any Linux.
+      - run: tools/fetch-nuni.sh "$RUNNER_TEMP/before"
+      # Twice: what is published was made by itself. With all of the C library inside, so that it runs on any Linux.
       - name: Build
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-          CARGO_PROFILE_RELEASE_STRIP: "true"
-        run: cargo build --locked --release -p nuni --target "$TARGET"
-      - name: Pack
         run: |
-          mkdir "$NAME"
-          cp "target/$TARGET/release/nuni" LICENSE-MIT LICENSE-APACHE "$NAME"
-          "$NAME/nuni" licenses > "$NAME/LICENSES.txt"
-          tar -czf "$NAME.tar.gz" "$NAME"
-          sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+          "$RUNNER_TEMP/before/nuni" build --release
+          cp .nuni/Main .nuni/first
+          NUNI_CC="$PWD/tools/static-cc.sh" .nuni/first build --release
+      - name: Pack
+        run: tools/pack.sh .nuni/Main "$NAME"
+      # From the archive, and away from the source, as somebody has it who installs it.
       - name: Try it
         run: |
-          nuni="$PWD/$NAME/nuni"
+          mkdir "$RUNNER_TEMP/tried"
+          tar -xzf "$NAME.tar.gz" -C "$RUNNER_TEMP/tried"
+          nuni="$RUNNER_TEMP/tried/$NAME/nuni"
           cd "$RUNNER_TEMP"
           "$nuni" new hello
           cd hello
           test "$("$nuni" run)" = "Hello!"
           "$nuni" test
           "$nuni" build --release
+          "$nuni" doc List.map
+          "$nuni" explain shadowing
+          "$nuni" licenses > /dev/null
       - name: Compare its version with the tag
         if: github.ref_type == 'tag'
         run: test "v$("$NAME/nuni" --version | cut -d' ' -f2)" = "$GITHUB_REF_NAME"

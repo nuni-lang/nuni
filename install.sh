@@ -3,7 +3,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/nuni-lang/nuni/master/install.sh | bash
 #
-# NUNI_VERSION=0.1.0-alpha.1 takes that version, and NUNI_INSTALL=DIRECTORY puts it there instead of in ~/.local/bin.
+# Each version is a directory in ~/.local/share/nuni, with the library and the runtime beside the program, and ~/.local/bin/nuni is a link to
+# the one that is used. So the versions before stay, and installing one again only moves the link.
+#
+# NUNI_VERSION=0.1.0-alpha.1 takes that version. NUNI_INSTALL=DIRECTORY puts the link there, and NUNI_HOME=DIRECTORY the versions.
 set -eu
 
 fail() {
@@ -31,6 +34,7 @@ main() {
     esac
 
     to=${NUNI_INSTALL:-$HOME/.local/bin}
+    home=${NUNI_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/nuni}
     name=nuni-linux-$arch
     from=https://github.com/nuni-lang/nuni/releases
     if [ -n "${NUNI_VERSION:-}" ]; then
@@ -46,10 +50,25 @@ main() {
     (cd "$dir" && sha256sum -c "$name.tar.gz.sha256" > /dev/null 2>&1) || fail "the download is damaged: its checksum is another"
     tar -xzf "$dir/$name.tar.gz" -C "$dir"
 
-    # Moved into place at once, so that it can replace one that runs.
+    # All is moved into place at once, so that it can replace one that runs, and half a version is never there.
     mkdir -p "$to"
-    cp "$dir/$name/nuni" "$to/.nuni-new"
-    chmod 755 "$to/.nuni-new"
+    rm -f "$to/.nuni-new"
+    if [ -d "$dir/$name/library" ]; then
+        version=$("$dir/$name/nuni" --version | cut -d' ' -f2)
+        [ -n "$version" ] || fail "what was downloaded does not run here"
+        mkdir -p "$home"
+        home=$(cd "$home" && pwd)
+        rm -rf "$home/.new" "$home/.old"
+        cp -R "$dir/$name" "$home/.new"
+        if [ -e "$home/$version" ]; then mv "$home/$version" "$home/.old"; fi
+        mv "$home/.new" "$home/$version"
+        rm -rf "$home/.old"
+        ln -s "$home/$version/nuni" "$to/.nuni-new"
+    else
+        # Up to 0.1.0-alpha.3 all of it was in the program.
+        cp "$dir/$name/nuni" "$to/.nuni-new"
+        chmod 755 "$to/.nuni-new"
+    fi
     mv -f "$to/.nuni-new" "$to/nuni"
     echo "$("$to/nuni" --version) is in $to"
 

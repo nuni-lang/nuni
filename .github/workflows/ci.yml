@@ -1,9 +1,9 @@
-# Builds nuni and runs the whole suite, in parts beside each other.
+# Builds nuni with the version before it, and runs all tests, in parts beside each other.
 name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, self-hosted]
   pull_request:
 
 permissions:
@@ -20,13 +20,12 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-        part: [compiler, programs, host]
+        # `tests`: each part of the compiler, and the cases of the specification. The others are in `long`: the compiler makes itself twice, the
+        # programs that use the library, and those with servers, a terminal and signals.
+        part: [tests, itself, library, host]
         include:
           - { arch: x86_64, runner: ubuntu-24.04 }
           - { arch: aarch64, runner: ubuntu-24.04-arm }
-          - { part: compiler, tests: --workspace --exclude nuni_suite }
-          - { part: programs, tests: -p nuni_suite }
-          - { part: host, tests: -p nuni_suite --test host }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -35,23 +34,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc libssl-dev openssl sqlite3 zstd tzdata
-          rustup toolchain install
-      # The C libraries, as the compiler keeps them once they are compiled.
+      # The C libraries, as nuni keeps them once they are compiled.
       - uses: actions/cache@v6
         with:
-          path: ~/.cache/nuni
+          path: ~/.cache/nuni/built
           key: libraries-${{ matrix.arch }}-${{ matrix.part }}-${{ hashFiles('runtime/vendor/**') }}
+      - name: Fetch the version before
+        run: tools/fetch-nuni.sh "$RUNNER_TEMP/before"
+      - name: Build
+        run: |
+          "$RUNNER_TEMP/before/nuni" build --release
+          .nuni/Main --version
       - name: Test
         run: |
-          tests="${{ matrix.tests }}"
-          if [ "${{ matrix.part }}" = programs ]; then
-            for file in crates/nuni_suite/tests/*.rs; do
-              name=$(basename "$file" .rs)
-              [ "$name" = host ] || tests="$tests --test $name"
-            done
-            tests="$tests --lib"
-          fi
-          cargo test --locked --no-fail-fast --profile gate $tests
+          case ${{ matrix.part }} in
+            tests) .nuni/Main test ;;
+            itself) .nuni/Main run long/src/Itself.nuni .nuni/Main ;;
+            library) .nuni/Main run long/src/Library.nuni .nuni/Main ;;
+            host) .nuni/Main run long/src/Host.nuni .nuni/Main ;;
+          esac
 
   # Whether the packages, which have repositories of their own, still work.
   packages:
@@ -79,6 +80,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc libssl-dev tzdata
-          rustup toolchain install
-      - run: cargo build --locked --profile gate -p nuni
-      - run: python3 tests/packages/run.py target/gate/nuni "$RUNNER_TEMP/packages"
+      - run: tools/fetch-nuni.sh "$RUNNER_TEMP/before"
+      - run: '"$RUNNER_TEMP/before/nuni" build --release'
+      - run: python3 tests/packages/run.py .nuni/Main "$RUNNER_TEMP/packages"
