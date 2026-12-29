@@ -90,7 +90,7 @@ inPlace =
         , test "but how long the list is that grows, also in one of two branches" <|
             \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let new = List.push n r.list in\n  if n > 2 then f (n - 1) { r | list = new, a = r.a + List.size r.list } else f (n - 1) { r | list = new }\nmain = String.fromInt (f 5 r0)" |> leaves 0
         , test "but not how long one is that is only put into another, as that can take a while" <|
-            \_ -> "f : Int -> List Int -> Int\nf n xs =\n  let box = List.push xs [] in\n  if n < 1 then List.size xs else\n  case box of\n    (_ :: rest) :: _ -> f (n - 1) rest\n    _ -> 0\nmain = String.fromInt (f 5 [ 1, 2 ])" |> leaves 1
+            \_ -> "f : Int -> List Int -> Int\nf n xs =\n  let box = List.push xs [] in\n  if n < 1 then List.size xs else\n  case box of\n    (_ :: rest) :: _ -> f (n - 1) rest\n    _ -> 0\nmain = String.fromInt (f 5 [ 1, 2 ])" |> leaves 5
         , test "but not if it is asked in one of two branches" <|
             \_ -> question "if n < 3 then f (n - 1) { r | list = new } else " |> leaves 1
         , test "if the object is needed as a whole anyway" <|
