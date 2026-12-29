@@ -1,12 +1,13 @@
-module ConstantTest exposing (constants, computed, apart)
+module ConstantTest exposing (constants, computed, apart, byHand)
 
 {-| `Block.Constant` makes an object once, before the program starts, if nothing in it has to be computed.
 -}
 
-import Block exposing (Atom(..), Operation(..), Step(..), atomsOf)
+import Block exposing (Atom(..), End(..), Operation(..), Step(..), atomsOf)
 import Block.Constant exposing (constant)
-import Blocks exposing (after, counts, functionsOf, right)
+import Blocks exposing (after, blockOf, counts, functionsOf, nameFor, only, pair, right, runs, side, sound)
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..))
 import Primitive exposing (Primitive(..))
 import Test exposing (Test, describe, test)
 
@@ -91,3 +92,74 @@ apart =
                         (atomsOf operation)
             in
             after constant source |> Result.map (\program -> List.concatMap (\name -> functionsOf name program) [ "g", "h" ] |> List.concatMap .blocks |> List.concatMap .steps |> List.concatMap fixed) |> Expect.equal (Ok [])
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| What is left of a function that makes this and puts it into a list with `n`, and what it puts there: a constant, or the name.
+-}
+puts : Layout -> Operation -> { constants : Int, isMadeHere : Bool }
+puts layout operation =
+    let
+        n =
+            nameFor 1 "n" layout
+
+        made =
+            nameFor 2 "made" layout
+
+        program =
+            only Slice [ blockOf 0 [ n ] [ Set made operation, Set (nameFor 3 "list" Slice) (Primitive (MakeList layout) [ Held n, Held made ]) ] (Return (Held (nameFor 3 "list" Slice))) ]
+
+        after_ =
+            constant program
+    in
+    { constants = List.length after_.constants, isMadeHere = counts (\(Set _ one) -> List.member (Held made) (atomsOf one)) after_ > 0 }
+
+
+byHand : Test
+byHand =
+    describe "what an object would be made for is a constant, and all else is made where it is used"
+        [ test "an object" <|
+            \_ -> puts Reference (Make pair [ Text "a", Whole 1 ]) |> Expect.equal { constants = 1, isMadeHere = False }
+        , test "a list with elements" <|
+            \_ -> puts Slice (Primitive (MakeList Integer) [ Whole 1 ]) |> Expect.equal { constants = 1, isMadeHere = False }
+        , test "but not an empty list" <|
+            \_ -> puts Slice (Primitive (MakeList Integer) []) |> .isMadeHere |> Expect.equal True
+        , test "nor a constructor without parts" <|
+            \_ -> puts Reference (Make { tag = 0, parts = [], held = Reference } []) |> .isMadeHere |> Expect.equal True
+        , test "nor parts that are held side by side" <|
+            \_ -> puts side.held (Make side [ Text "a", Whole 1 ]) |> .isMadeHere |> Expect.equal True
+        , test "nor a function that holds nothing" <|
+            \_ -> puts Reference (Close { number = 0, copyOf = { home = { package = "program", name = "Main" }, name = "f" } } []) |> .isMadeHere |> Expect.equal True
+        , test "but an object of such a function is a constant" <|
+            \_ ->
+                let
+                    function =
+                        nameFor 1 "function" Reference
+
+                    object =
+                        nameFor 2 "object" Reference
+                in
+                constant (only Reference [ blockOf 0 [] [ Set function (Close { number = 0, copyOf = { home = { package = "program", name = "Main" }, name = "f" } } []), Set object (Make pair [ Held function, Whole 1 ]) ] (Return (Held object)) ])
+                    |> (\one -> ( List.length one.constants, List.concatMap .blocks one.functions ))
+                    |> Expect.equal ( 2, [ blockOf 0 [] [] (Return (Constant 1 Reference)) ] )
+        , test "nor an empty list that is given back" <|
+            \_ ->
+                let
+                    block =
+                        blockOf 0 [] [ Set (nameFor 1 "empty" Slice) (Primitive (MakeList Integer) []) ] (Return (Held (nameFor 1 "empty" Slice)))
+                in
+                (constant (only Slice [ block ])).functions |> List.concatMap .blocks |> Expect.equal [ block ]
+        , test "and what does something stays, though nobody uses its result" <|
+            \_ ->
+                let
+                    list =
+                        nameFor 1 "list" Slice
+
+                    program =
+                        only Slice [ blockOf 0 [] [ Set list (Primitive (MakeList Integer) [ Whole 1 ]), runs (nameFor 2 "log" Integer) "Debug.log" [ Text "a", Whole 1 ] ] (Return (Held list)) ]
+                in
+                Expect.all [ \_ -> sound (constant program), \_ -> counts (\_ -> True) (constant program) |> Expect.equal 1 ] ()
+        ]

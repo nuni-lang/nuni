@@ -1,4 +1,4 @@
-module CopyTest exposing (copied, computedOnce)
+module CopyTest exposing (copied, computedOnce, counted)
 
 {-| `Term.Copy` makes a copy of a function for each function that it is given. What such a function holds is given to the copy instead, and computed once.
 -}
@@ -93,4 +93,41 @@ computedOnce =
             \_ -> (twice ++ "add k x y = k * x + y\nmain = String.fromInt (each (add (10 // List.sum [])) 0 [])") |> same
         , test "without the simplifying before it" <|
             \_ -> keeps forFunctions (twice ++ "add k x y = k * x + y\nmain =\n  let f = add (Debug.log \"k\" 3) in\n  String.fromInt (each f (Debug.log \"start\" 0) [ 1, 2 ] + each f 1 [ 3 ])")
+        ]
+
+
+{-| How many functions of this name there are after the pass, with the first one.
+-}
+copies : Int -> String -> String -> Expectation
+copies expected name source =
+    termsOf source |> Result.map (pass >> .functions >> List.filter (\one -> one.name.copyOf.name == name) >> List.length) |> Expect.equal (Ok expected)
+
+
+{-| A program that gives so many different functions to this one, each with these arguments behind it.
+-}
+giving : Int -> String -> String -> String
+giving count name arguments =
+    "main = String.fromInt (" ++ String.join " + " (List.map (\i -> name ++ " (\\x -> x + " ++ String.fromInt i ++ ") " ++ arguments) (List.range 1 count)) ++ ")\n"
+
+
+counted : Test
+counted =
+    let
+        again =
+            "again : (Int -> Int) -> Int -> Int\nagain f n = if n > 9 then n else again f (f n)\n"
+
+        use =
+            "use : (Int -> Int) -> Int -> Int\nuse f n = f n * 2\n"
+    in
+    describe "there are so many copies"
+        [ test "of a loop, one for each function" <|
+            \_ -> (again ++ giving 12 "again" "1") |> copies 13 "again"
+        , test "but not more than a loop may have" <|
+            \_ -> (again ++ giving 70 "again" "1") |> copies 65 "again"
+        , test "of another one, which gains less" <|
+            \_ -> (use ++ giving 12 "use" "1") |> copies 9 "use"
+        , test "one if it only holds the function" <|
+            \_ -> (use ++ "main = Debug.toString (List.map (use (\\x -> x + 1)) [ 1, 2 ])") |> copies 2 "use"
+        , test "but none of a loop that only holds it, as that could go on for ever" <|
+            \_ -> (again ++ "main = Debug.toString (List.map (again (\\x -> x + 1)) [ 1, 2 ])") |> copies 1 "again"
         ]

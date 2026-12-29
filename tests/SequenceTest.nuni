@@ -1,9 +1,9 @@
-module SequenceTest exposing (order)
+module SequenceTest exposing (order, turns, late)
 
 {-| `Block.Sequence` writes the steps in the order in which they are done.
 -}
 
-import Block exposing (Atom(..), Operation(..), Step(..))
+import Block exposing (Atom(..), End(..), Operation(..), Step(..))
 import Block.Sequence exposing (sequence)
 import Blocks exposing (functionsOf)
 import Expect exposing (Expectation)
@@ -47,4 +47,67 @@ order =
             \_ -> "f (g (log \"a\" n) (let x = log \"b\" n in x + log \"c\" x) (log \"d\" n) - 100 * n)" |> writes [ "a", "b", "c", "d" ]
         , test "what is asked before what is done" <|
             \_ -> "case Just (log \"a\" n) of\n    Just x -> if log \"b\" x > 1 then f (log \"c\" n - 1) else f (log \"d\" n - 1)\n    Nothing -> 0" |> writes [ "a", "b", "c", "d" ]
+        ]
+
+
+{-| How many blocks of `f` go back to its first one, and how many calls there are in it.
+-}
+goes : { back : Int, calls : Int } -> String -> Expectation
+goes expected source =
+    let
+        count { blocks } =
+            { back = List.filter (\one -> isBack (List.head blocks |> Maybe.map .number) one.end) blocks |> List.length
+            , calls = List.concatMap .steps blocks |> List.filter isCall |> List.length
+            }
+
+        isBack first end =
+            case end of
+                Jump target _ ->
+                    Just target == first
+
+                _ ->
+                    False
+
+        isCall (Set _ operation) =
+            case operation of
+                Call _ _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    termsOf source |> Result.map (sequence >> functionsOf "f" >> List.map count) |> Expect.equal (Ok [ expected ])
+
+
+turns : Test
+turns =
+    describe "a call that is the last thing a function does"
+        [ test "goes back to the start if it is one of itself" <|
+            \_ -> "f : Int -> Int\nf n = if n == 0 then 0 else f (n // 2)\nmain = String.fromInt (f 3)" |> goes { back = 1, calls = 0 }
+        , test "and is a call if it is one of another function" <|
+            \_ -> "f : Int -> Int\nf n = if n == 0 then 0 else g (n // 2)\ng : Int -> Int\ng n = if n == 0 then 0 else f (n // 3)\nmain = String.fromInt (f 3)" |> goes { back = 0, calls = 1 }
+        ]
+
+
+late : Test
+late =
+    let
+        forces expected source =
+            termsOf source
+                |> Result.map (sequence >> functionsOf "f" >> List.concatMap .blocks >> List.concatMap .steps >> List.filter isForced >> List.length)
+                |> Expect.equal (Ok expected)
+
+        isForced (Set _ operation) =
+            case operation of
+                Force _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    describe "a value of the program that is read"
+        [ test "is there already" <|
+            \_ -> "a = [ 1, 2 ]\nf : Int -> Int\nf n = if a == [] then n else 0\nmain = String.fromInt (f 1)" |> forces 0
+        , test "and is computed then if it needs itself" <|
+            \_ -> "type S = S Int (Int -> S)\na : S\na = S 1 (\\_ -> a)\nf : Int -> Int\nf n =\n  case a of\n    S m _ -> m + n\nmain = String.fromInt (f 1)" |> forces 1
         ]

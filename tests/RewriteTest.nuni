@@ -1,16 +1,16 @@
-module RewriteTest exposing (known, once, computed)
+module RewriteTest exposing (known, once, joined, computed, worked, ends)
 
 {-| `Term.Simplify` works out what is known already. What is inside of a value that is there to be seen may still have to be computed.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (every, keeps, primitives, termsOf)
+import Passes exposing (all, bodyOf, every, keeps, lets, primitives, termsOf)
 import Layout exposing (Layout(..))
 import Primitive exposing (Numbers(..), Primitive(..))
 import Term exposing (Program, Term(..))
 import Term.Evaluate exposing (observe)
 import Term.Optimize exposing (optimize)
-import Term.Simplify exposing (simplify)
+import Term.Simplify exposing (simplify, simplifyBut)
 import Test exposing (Test, describe, test)
 
 
@@ -97,6 +97,84 @@ once =
                 |> Expect.equal (Ok ( 12, True ))
 
 
+{-| What becomes of the body of `f`, which is made here of its parameter. It has the numbers below 100 for itself.
+-}
+becomes : (Term -> Term) -> Result String Term
+becomes make =
+    let
+        inFunction one =
+            case ( one.name.copyOf.name, one.parameters ) of
+                ( "f", [ parameter ] ) ->
+                    { one | size = 100, body = make (Get parameter) }
+
+                _ ->
+                    one
+    in
+    termsOf "f : Int -> Int\nf a = a\nmain = String.fromInt (f 3 + f 5)"
+        |> Result.map (\program -> { program | functions = List.map inFunction program.functions })
+        |> Result.andThen (simplifyBut (\_ -> True) >> bodyOf "f" >> Result.fromMaybe "f is gone")
+
+
+{-| How many places there are that several ways can go to.
+-}
+joins : Term -> Int
+joins term =
+    all term
+        |> List.filter
+            (\one ->
+                case one of
+                    Join _ _ _ _ ->
+                        True
+
+                    _ ->
+                        False
+            )
+        |> List.length
+
+
+joined : Test
+joined =
+    let
+        large a =
+            List.range 1 12 |> List.foldl (\i before -> Primitive Quotient [ before, Primitive (Add Ints) [ a, Whole i ] ]) a
+
+        twice code a =
+            Join 50 [] (code a) (Switch a [ ( 0, Go 50 [] ), ( 1, Whole 7 ) ] (Just (Go 50 [])))
+    in
+    describe "code that several ways go to"
+        [ test "is copied to them if it is small" <|
+            \_ -> becomes (twice (\a -> Primitive (Add Ints) [ a, Whole 1 ])) |> Result.map joins |> Expect.equal (Ok 0)
+        , test "and is there once if it is not" <|
+            \_ -> becomes (twice large) |> Result.map joins |> Expect.equal (Ok 1)
+        , test "and is put where the only one goes from that is left, once another is gone" <|
+            \_ -> becomes (\a -> Join 50 [] (large a) (Join 51 [] (Go 50 []) (Switch a [ ( 0, Go 50 [] ) ] (Just (Whole 7))))) |> Result.map joins |> Expect.equal (Ok 0)
+        , test "also in a function that is copied, where the numbers of the places are those of another function" <|
+            \_ ->
+                let
+                    -- The numbers that the places in `g` can have by then, each of which one way goes to here.
+                    numbers =
+                        List.range 100 180
+
+                    around a rest =
+                        List.foldl (\n -> Join n [] (Whole n)) (Switch a (List.map (\n -> ( n, Go n [] )) numbers) (Just rest)) numbers
+
+                    inFunction one =
+                        case ( one.name.copyOf.name, one.parameters, one.body ) of
+                            ( "g", [ parameter ], _ ) ->
+                                { one | size = 100, body = twice large (Get parameter) }
+
+                            ( "f", [ parameter ], Call _ _ _ ) ->
+                                { one | size = 200, body = around (Get parameter) one.body }
+
+                            _ ->
+                                one
+                in
+                termsOf "g : Int -> Int\ng a = a\nf : Int -> Int\nf a = g a\nmain = String.fromInt (f 3 + f 5)"
+                    |> Result.map (\program -> { program | functions = List.map inFunction program.functions } |> simplify |> primitives ((==) Quotient))
+                    |> Expect.equal (Ok 12)
+        ]
+
+
 {-| Whatever is decided, each part is computed once, in its order.
 -}
 computed : Test
@@ -127,6 +205,8 @@ computed =
             \_ -> choice "Nothing" ("Just [ " ++ one ++ " ]") "    Nothing -> \"no\"\n    Just _ -> \"yes\"" |> same
         , test "the fields of a record" <|
             \_ -> "main = String.fromInt { a = Debug.log \"a\" 1, b = Debug.log \"b\" 2, c = 3, d = 10 // Debug.log \"d\" 4 }.b" |> same
+        , test "all arguments before the first call, if a function gets more than it takes" <|
+            \_ -> "g a =\n  let x = Debug.log \"g\" a in\n  if x > 1 then \\b -> x + b else \\b -> x - b\nmain =\n  let h = g in String.fromInt (h (Debug.log \"a\" 1) (Debug.log \"b\" 2))" |> same
         , test "what a function holds" <|
             \_ -> "f a b = a + b\nmain =\n  let g = f (Debug.log \"a\" 1)\n      h = Debug.log \"h\" 2\n  in String.fromInt (g h + g h)" |> same
         , test "an argument that nobody needs" <|
@@ -137,4 +217,185 @@ computed =
             \_ -> "main = String.fromInt (Debug.log \"a\" 1 - Debug.log \"b\" 2 * Debug.log \"c\" 3)" |> same
         , test "a choice that is asked for its result" <|
             \_ -> "f b = if Debug.log \"asked\" b then Debug.log \"yes\" True else False\nmain = if f True && not (f False) then \"y\" else \"n\"" |> same
+        ]
+
+
+{-| How many terms like this are left, and that nobody can tell.
+-}
+has : Int -> (Term -> Bool) -> String -> Expectation
+has count isMeant source =
+    Expect.all [ \_ -> same source, \_ -> termsOf source |> Result.map (simplify >> every >> List.filter isMeant >> List.length) |> Expect.equal (Ok count) ] ()
+
+
+isPart : Term -> Bool
+isPart term =
+    case term of
+        Part _ _ ->
+            True
+
+        _ ->
+            False
+
+
+isMade : Term -> Bool
+isMade term =
+    case term of
+        Make { parts } _ ->
+            not (List.isEmpty parts)
+
+        _ ->
+            False
+
+
+isListOf : Term -> Bool
+isListOf term =
+    case term of
+        Primitive (MakeList _) (_ :: _) ->
+            True
+
+        _ ->
+            False
+
+
+isApplied : Term -> Bool
+isApplied term =
+    case term of
+        Apply _ _ _ ->
+            True
+
+        _ ->
+            False
+
+
+isAppend : Term -> Bool
+isAppend term =
+    case term of
+        Primitive Append _ ->
+            True
+
+        _ ->
+            False
+
+
+isOutside : Term -> Bool
+isOutside term =
+    case term of
+        Primitive (Outside { name } _) _ ->
+            name == "Basics.modBy"
+
+        _ ->
+            False
+
+
+{-| `f` calls itself, so it stays, and this is what it computes at last.
+-}
+looping : String -> String -> String
+looping parameters body =
+    "f n " ++ parameters ++ " =\n  if n > 0 then f (n - 1) " ++ parameters ++ " else\n  " ++ body
+
+
+{-| `self` calls what it gets, and gets itself. That never ends, so the program does not do it.
+-}
+itself : String -> String
+itself result =
+    "type R = R (R -> Int)\nself : R -> Int\nself r =\n  case r of\n    R f -> " ++ result ++ "\nother n = if n > 0 then other (n - 1) else self (R self)\npick n = if n > 0 then pick (n - 1) else n\nmain = if pick 3 == 0 then \"\" else String.fromInt (other 0)"
+
+
+isBelow : Int -> String -> Expectation
+isBelow limit source =
+    termsOf source |> Result.map (simplify >> every >> List.length >> (\count -> count < limit)) |> Expect.equal (Ok True)
+
+
+worked : Test
+worked =
+    describe "what is there to be seen is worked out"
+        [ test "a part of what was just made" <|
+            \_ -> (looping "a" "case Just a of\n    Just b -> b + 1\n    Nothing -> 0" ++ "\nmain = String.fromInt (f 2 1)") |> has 0 isPart
+        , test "the first element of a list that it was put to" <|
+            \_ -> (looping "list" "case n :: list of\n    x :: _ -> x\n    [] -> 0" ++ "\nmain = String.fromInt (f 2 [ 1 ])") |> has 0 isPart
+        , test "a function that holds something" <|
+            \_ -> (looping "a" "let g = add (a * 2) in g 1 + g 2" ++ "\nadd a b = a + b\nmain = String.fromInt (f 2 1)") |> has 0 isApplied
+        , test "a value of the program has a name already" <|
+            \_ -> (looping "a" "case table of\n    x :: _ -> x + a\n    [] -> a" ++ "\ntable = [ 1, 2 ]\nmain = String.fromInt (f 2 1)") |> termsOf |> Result.map (simplify >> bodyOf "f" >> Maybe.map (lets >> List.length)) |> Expect.equal (Ok (Just 1))
+        , test "texts that are put together one after the other are put together at once" <|
+            \_ -> (looping "a" "(a ++ \"b\") ++ (a ++ \"c\")" ++ "\nmain = f 2 \"a\"") |> has 1 isAppend
+        , test "and an empty one is none" <|
+            \_ -> (looping "a" "\"\" ++ a" ++ "\nmain = f 2 \"a\"") |> has 0 isAppend
+        , test "but what the runtime does is left to it" <|
+            \_ -> "main = String.fromInt (modBy 3 7)" |> has 1 isOutside
+        , test "and a function that gets itself as a value is only copied so deep" <|
+            \_ -> itself "f r + 1" |> isBelow 1500
+        , test "and not without an end if it does so twice" <|
+            \_ -> itself "f r + f r" |> isBelow 20000
+        ]
+
+
+{-| What happens where several ends of a choice meet a question about it. `T` and `P` are objects, as they come back to themselves.
+-}
+asked : Term -> List Term
+asked term =
+    all term |> List.filter isQuestion
+
+
+isQuestion : Term -> Bool
+isQuestion term =
+    case term of
+        Switch _ _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A question about what comes out of another one.
+-}
+asksChoice : Term -> Bool
+asksChoice term =
+    case term of
+        Switch value _ _ ->
+            List.any isQuestion (all value)
+
+        _ ->
+            False
+
+
+ends : Test
+ends =
+    let
+        types =
+            "type T = T Int Int T | U | V Int T\nsize : T -> Int\nsize t =\n  case t of\n    T a b more -> a + b + size more\n    U -> 1\n    V a more -> a * 10 + size more\n"
+
+        choosing body calls =
+            types ++ "f : Int -> Bool -> T -> Int\nf n b y =\n  if n > 0 then f (n - 1) b y else\n  " ++ body ++ "\nmain = String.join \"\" [ " ++ String.join ", " (List.map (\given -> "String.fromInt (f 1 " ++ given ++ ")") calls) ++ " ]" |> String.replace "String.join \"\" [ " "" |> String.replace ", String" " ++ \"-\" ++ String" |> String.replace " ]" ""
+
+        inputs =
+            [ "True (T 5 6 U)", "False (T 5 6 U)", "True U", "False U", "True (V 7 U)", "False (V 7 U)" ]
+    in
+    describe "a question about a choice"
+        [ test "is not asked where the answer is there, and the value is not made" <|
+            \_ -> choosing "case (if b then T 1 n y else U) of\n    T x z _ -> x + z\n    _ -> 2" inputs |> has 4 isMade
+        , test "is asked once if no end has the answer" <|
+            \_ -> choosing "case (if b then g y else h y) of\n    U -> 1\n    _ -> 2" inputs ++ "\ng t = if size t > 100 then g t else t\nh t = if size t > 200 then h t else t" |> termsOf |> Result.map (simplify >> bodyOf "f" >> Maybe.map (asked >> List.length)) |> Expect.equal (Ok (Just 3))
+        , test "is not asked by a choice of a choice" <|
+            \_ -> "f n a b = if n > 0 then f (n - 1) a b else if (if a then True else b) then 1 else 2\nmain = String.fromInt (f 1 True False + f 1 False False)" |> termsOf |> Result.map (simplify >> bodyOf "f" >> Maybe.map (asked >> List.filter asksChoice >> List.length)) |> Expect.equal (Ok (Just 0))
+        , test "about another value is asked of that one" <|
+            \_ -> choosing "let x = (if b then T 1 n y else U) in\n  case y of\n    U -> size x\n    T a _ _ -> a + size x * 2\n    V a _ -> a + size x * 3" inputs |> same
+        , test "is asked again where only some answers are known not to be it" <|
+            \_ -> choosing "case (if b then T 1 n y else y) of\n    U -> 1\n    other -> (case other of\n      T a _ _ -> a + 20\n      _ -> 3)" inputs |> same
+        , test "leaves the value to who needs all of it" <|
+            \_ -> choosing "case (if b then T 1 n y else y) of\n    U -> 1\n    (T a _ _) as whole -> a + size whole\n    other -> size other" inputs |> same
+        , test "reads a part of another value from that one" <|
+            \_ -> choosing "case (if b then T 1 n y else U) of\n    T a _ _ -> (case y of\n      T _ z _ -> z + a\n      _ -> a)\n    _ -> (case y of\n      T _ z _ -> z\n      V z _ -> z * 2\n      U -> 4)" inputs |> same
+        , test "is not asked if only the way for all others is right" <|
+            \_ -> choosing "case (if b then T 1 n y else V n y) of\n    U -> 1\n    _ -> 2" inputs |> has 4 isMade
+        , test "and the value is not made if it is asked again" <|
+            \_ -> choosing "let t = (if b then T 1 n y else U) in\n  case t of\n    T x _ _ -> (case t of\n      T _ z _ -> x + z\n      _ -> 9)\n    _ -> 2" inputs |> has 4 isMade
+        , test "nor if another one is asked" <|
+            \_ -> choosing "case (if b then T 1 n y else V n y) of\n    U -> 1\n    _ -> (case y of\n      U -> 2\n      _ -> 3)" inputs |> has 4 isMade
+        , test "also if several ends go to one case that is too large to be copied" <|
+            \_ -> choosing "let t = (if b then T 1 n y else if size y > 20 then T 2 n U else U) in\n  case t of\n    T x _ _ -> (case t of\n      T _ z _ -> (x + z) * (x + 2) * (x + 3) * (z + 4)\n      _ -> 9)\n    _ -> 2" inputs |> has 4 isMade
+        , test "and if that one reads another value" <|
+            \_ -> choosing "case (if b then T 1 n y else if size y > 20 then V 2 y else U) of\n    U -> 1\n    _ -> (case y of\n      U -> 2\n      T x z _ -> (x + z) * (x + 2) * (x + 3) * (z + 4)\n      V x _ -> (x + 5) * (x + 6))" inputs |> has 4 isMade
+        , test "a list of which several parts are read is made once" <|
+            \_ -> (looping "b" "case (if b then [ n, 2 ] else []) of\n    x :: rest -> x + List.length rest\n    [] -> 9" ++ "\nmain = String.fromInt (f 1 True + f 1 False)") |> has 1 isListOf
         ]

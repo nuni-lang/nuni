@@ -1,12 +1,17 @@
-module LendTest exposing (lent, given)
+module LendTest exposing (lent, given, lentByHand, givenByHand, turns, held)
 
 {-| `Block.Lend` finds the parameters that a function only looks at. Nobody counts for those.
 -}
 
-import Block.Lend exposing (lend)
-import Blocks exposing (after, functionsOf, right)
+import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
+import Block.Lend exposing (holders, lend, lentOf)
+import Blocks exposing (after, blockOf, functionsOf, nameFor, only, pair, right, runs, side, sound, triple, with)
+import Dict
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..), Projection(..), Shape)
+import Primitive exposing (Primitive(..))
 import Set
+import Term exposing (Local, Name)
 import Test exposing (Test, describe, test)
 
 
@@ -28,6 +33,8 @@ lent =
     describe "lent"
         [ test "a text that is compared" <|
             \_ -> "f : Int -> String -> Int\nf n s = if n == 0 then 0 else if s == \"a\" then f (n - 1) s else f (n - 2) s\nmain = String.fromInt (f 4 (String.fromInt 3))" |> lends [ 1 ]
+        , test "beside another one that is made, goes on in the same place, and is let go" <|
+            \_ -> "f : String -> Int -> Int\nf s n =\n  if n == 0 then 0 else\n  let t = if n > 3 then String.fromInt n else String.fromInt (n * 2) in\n  if t == s then 1 else if t == \"b\" then f s (n - 2) else f s (n - 1)\nmain = String.fromInt (f (String.fromInt 3) 4)" |> lends [ 0 ]
         , test "a list that is gone through" <|
             \_ -> "f : Int -> List String -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> if x == \"b\" then f (n + 1) rest else f (n * 2) rest\nmain = String.fromInt (f 1 [ \"a\", String.fromInt 3 ])" |> lends [ 1 ]
         , test "to another function that only looks" <|
@@ -54,4 +61,207 @@ given =
             \_ -> "f : String -> Int -> Int\nf s n = if n <= 0 then 0 else if s == \"a\" then f s (n - 1) else f s (n - 2)\nmain =\n  let fs = [ f, \\s n -> if s == \"b\" then n else 3 ]\n  in String.fromInt (List.foldl (\\g n -> n + g (String.fromInt n) 5) 0 fs)" |> lends []
         , test "a new text that the next turn gets" <|
             \_ -> "f : Int -> String -> Int\nf n s = if n == 0 then (if s == \"x\" then 1 else 2) else f (n - 1) (String.fromInt n)\nmain = String.fromInt (f 4 (String.fromInt 3))" |> lends []
+        ]
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| The places of the parameters that are lent, for each function.
+-}
+lendsAll : List (List Int) -> Program Step -> Expectation
+lendsAll places program =
+    Expect.all [ \_ -> sound program, \_ -> (lend program).functions |> List.map (.lent >> Set.toList >> List.sort) |> Expect.equal places ] ()
+
+
+{-| An object with a text and a list, which is larger than a `pair`.
+-}
+row : Shape
+row =
+    { tag = 1, parts = [ Reference, Slice, Integer, Integer ], held = Reference }
+
+
+r : Local
+r =
+    nameFor 1 "r" Reference
+
+
+text : Local
+text =
+    nameFor 2 "text" Reference
+
+
+list : Local
+list =
+    nameFor 3 "list" Slice
+
+
+n : Local
+n =
+    nameFor 4 "n" Integer
+
+
+part : Local -> Shape -> Int -> Local -> Step
+part name shape i whole =
+    Set name (Part (Field shape i) (Held whole))
+
+
+end : End
+end =
+    Return (Whole 0)
+
+
+sizeOf : Local -> Step
+sizeOf whole =
+    runs (nameFor 20 "size" Integer) "String.byteLength" [ Held whole ]
+
+
+flat : Local
+flat =
+    nameFor 1 "flat" side.held
+
+
+lentByHand : Test
+lentByHand =
+    describe "lent"
+        [ test "an object of which a part is put into a list" <|
+            \_ -> only Integer [ blockOf 0 [ r ] [ part text row 0 r, Set (nameFor 10 "new" Slice) (Primitive (MakeList Reference) [ Held text ]) ] end ] |> lendsAll [ [ 0 ] ]
+        , test "parts side by side that are only looked at" <|
+            \_ -> only Integer [ blockOf 0 [ flat ] [ part text side 0 flat, sizeOf text ] end ] |> lendsAll [ [ 0 ] ]
+        , test "also if an object of as many words is made afterwards" <|
+            \_ -> only Integer [ blockOf 0 [ flat ] [ part text side 0 flat, sizeOf text, Set (nameFor 10 "new" Reference) (Make pair [ Text "", Whole 1 ]) ] end ] |> lendsAll [ [ 0 ] ]
+        , test "an object, if one of another size is made afterwards" <|
+            \_ -> only Integer [ blockOf 0 [ r ] [ part text pair 0 r, sizeOf text, Set (nameFor 10 "new" Reference) (Make triple [ Text "", Whole 1, Whole 2 ]) ] end ] |> lendsAll [ [ 0 ] ]
+        , test "or if there is no object for what is made" <|
+            \_ -> only Integer [ blockOf 0 [ r ] [ part text pair 0 r, sizeOf text, Set (nameFor 10 "new" side.held) (Make side [ Text "", Whole 1 ]) ] end ] |> lendsAll [ [ 0 ] ]
+        ]
+
+
+givenByHand : Test
+givenByHand =
+    describe "given away"
+        [ test "an object of the size of one that is made afterwards" <|
+            \_ -> only Integer [ blockOf 0 [ r ] [ part text pair 0 r, sizeOf text, Set (nameFor 10 "new" Reference) (Make pair [ Text "", Whole 1 ]) ] end ] |> lendsAll [ [] ]
+        , test "also if that is in a later block" <|
+            \_ ->
+                only Integer
+                    [ blockOf 0 [ r ] [ part text pair 0 r, sizeOf text ] (Jump 1 [])
+                    , blockOf 1 [] [ Set (nameFor 10 "new" Reference) (Make pair [ Text "", Whole 1 ]) ] end
+                    ]
+                    |> lendsAll [ [] ]
+        , test "parts side by side, if one is kept" <|
+            \_ -> only Reference [ blockOf 0 [ flat ] [ part text side 0 flat ] (Return (Held text)) ] |> lendsAll [ [] ]
+        , test "a text that is put in front of a list" <|
+            \_ -> only Slice [ blockOf 0 [ text, list ] [ Set (nameFor 10 "new" Slice) (Primitive (Cons Reference) [ Held text, Held list ]) ] (Return (Held (nameFor 10 "new" Slice))) ] |> lendsAll [ [] ]
+        , test "an object whose list gets another first element" <|
+            \_ -> only Slice [ blockOf 0 [ r ] [ part list row 1 r, Set (nameFor 10 "new" Slice) (Primitive (Cons Integer) [ Whole 1, Held list ]) ] (Return (Held (nameFor 10 "new" Slice))) ] |> lendsAll [ [] ]
+        , test "an object whose text the runtime can change" <|
+            \_ -> only Reference [ blockOf 0 [ r ] [ part text row 0 r, runs (nameFor 10 "new" Reference) "String.push" [ Held text, Whole 65 ] ] (Return (Held (nameFor 10 "new" Reference))) ] |> lendsAll [ [] ]
+        , test "an object whose list something else changes" <|
+            \_ -> only Slice [ blockOf 0 [ r ] [ part list row 1 r, Set (nameFor 10 "new" Slice) (Primitive (Push Integer) [ Held list, Whole 1 ]) ] (Return (Held (nameFor 10 "new" Slice))) ] |> lendsAll [ [] ]
+        , test "an object of which a function that nobody knows gets a part" <|
+            \_ -> only Integer [ blockOf 0 [ r, text ] [ part list row 1 r, Set (nameFor 10 "new" Integer) (Apply (Held text) [ Held list ]) ] end ] |> lendsAll [ [] ]
+        , test "an object of which another block gets a part" <|
+            \_ ->
+                only Integer
+                    [ blockOf 0 [ r ] [ part list row 1 r ] (Jump 1 [ Held list ])
+                    , blockOf 1 [ nameFor 5 "given" Slice ] [ runs (nameFor 20 "size" Integer) "List.size" [ Held (nameFor 5 "given" Slice) ] ] end
+                    ]
+                    |> lendsAll [ [] ]
+        ]
+
+
+{-| A function with this name and number.
+-}
+named : String -> Int -> Name
+named called number =
+    { number = number, copyOf = { home = { package = "program", name = "Main" }, name = called } }
+
+
+{-| A text that nobody holds but the function that makes it.
+-}
+new : Local
+new =
+    nameFor 11 "new" Reference
+
+
+makesNew : Step
+makesNew =
+    runs new "String.fromInt" [ Held n ]
+
+
+{-| `f` looks at a text, and then does this with it, `n` and a new one.
+-}
+looks : List Step -> End -> List (Block Step)
+looks steps last =
+    [ blockOf 0 [ n, text ] ([ sizeOf text, makesNew ] ++ steps) last ]
+
+
+result : Local
+result =
+    nameFor 12 "result" Integer
+
+
+turns : Test
+turns =
+    describe "what comes next gets"
+        [ test "a part of a value of the program, which is always there" <|
+            \_ ->
+                only Integer [ blockOf 0 [ n, text ] [ sizeOf text, Set new (Part (Field pair 0) (Read (named "table" 9) Reference)) ] (Jump 0 [ Held n, Held new ]) ]
+                    |> lendsAll [ [ 1 ] ]
+        , test "a new text in another block, which says nothing of the start" <|
+            \_ -> only Integer (looks [] (Jump 1 [ Held n, Held new ]) ++ [ blockOf 1 [ nameFor 13 "m" Integer, nameFor 14 "given" Reference ] [] end ]) |> lendsAll [ [ 1 ] ]
+        , test "a new text in a function that does not come back, which only looks at it" <|
+            \_ ->
+                only Integer (looks [ Set result (Call (named "g" 1) [ Held n, Held new ]) ] (Return (Held result)))
+                    |> with "g" Integer [ blockOf 0 [ n, text ] [ sizeOf text ] end ]
+                    |> lendsAll [ [ 1 ], [ 1 ] ]
+        , test "a new text in one that calls this one, so that nothing is left behind" <|
+            \_ ->
+                only Integer (looks [ Set result (Call (named "g" 1) [ Held n, Held new ]) ] (Return (Held result)))
+                    |> with "g" Integer (looks [ Set result (Call (named "f" 0) [ Held n, Held text ]) ] (Return (Held result)))
+                    |> lendsAll [ [], [] ]
+        , test "but not if something else is given back" <|
+            \_ ->
+                only Integer (looks [ Set (nameFor 15 "else" Integer) (Copy (Whole 1)), Set result (Call (named "g" 1) [ Held n, Held new ]) ] (Return (Held (nameFor 15 "else" Integer))))
+                    |> with "g" Integer (looks [ Set result (Call (named "f" 0) [ Held n, Held text ]) ] (Return (Held result)))
+                    |> lendsAll [ [ 1 ], [ 1 ] ]
+        ]
+
+
+{-| The names of `f` that nobody counts, and who holds them.
+-}
+holds : List ( Int, Maybe Int ) -> Program Step -> Expectation
+holds expected program =
+    let
+        after_ =
+            lend program
+    in
+    Expect.all
+        [ \_ -> sound program
+        , \_ -> List.take 1 after_.functions |> List.concatMap (holders (lentOf after_) >> Dict.toList) |> List.map (Tuple.mapSecond (Maybe.map .number)) |> List.sort |> Expect.equal expected
+        ]
+        ()
+
+
+held : Test
+held =
+    describe "nobody counts"
+        [ test "what is lent and its parts, also if one of them is kept" <|
+            \_ -> only Reference [ blockOf 0 [ r ] [ part text row 0 r, part list row 1 r, part n row 2 r, runs (nameFor 20 "size" Integer) "List.size" [ Held list ] ] (Return (Held text)) ] |> holds [ ( 1, Nothing ), ( 2, Nothing ), ( 3, Nothing ) ]
+        , test "the parts of an object that is there anyway, though a number of it is kept" <|
+            \_ ->
+                let
+                    own =
+                        nameFor 5 "own" Reference
+                in
+                only Integer [ blockOf 0 [ n ] [ makesNew, Set own (Make pair [ Held new, Held n ]), part text pair 0 own, part (nameFor 6 "m" Integer) pair 1 own, sizeOf text ] (Return (Held (nameFor 6 "m" Integer))) ] |> holds [ ( 2, Just 5 ) ]
+        , test "but one of an object that is taken apart is counted" <|
+            \_ ->
+                let
+                    own =
+                        nameFor 5 "own" Reference
+                in
+                only Reference [ blockOf 0 [ n ] [ makesNew, Set own (Make row [ Held new, Constant 0 Slice, Held n, Held n ]), part text row 0 own, part list row 1 own, runs (nameFor 20 "size" Integer) "List.size" [ Held list ] ] (Return (Held text)) ] |> holds []
         ]

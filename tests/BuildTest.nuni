@@ -53,6 +53,8 @@ loops =
             \_ -> "  case list of\n    [] -> []\n    x :: rest -> Debug.log \"x\" x :: f (Debug.log \"n\" (n + 1)) rest" |> isLoop True
         , test "that stops in the middle" <|
             \_ -> "  case list of\n    [] -> []\n    x :: rest -> (10 // Debug.log \"x\" x) :: f n rest" |> isLoop True
+        , test "that ends with what another function gives" <|
+            \_ -> "  case list of\n    [] -> []\n    x :: rest -> if x == 0 then g n rest else x :: f n rest\ng n list = if n > 9 then g (n - 1) list else List.map (\\y -> y + n) list" |> isLoop True
         , test "that has a name for the rest" <|
             \_ -> "  case list of\n    [] -> []\n    x :: rest -> let more = f n rest in x :: more" |> isLoop True
         ]
@@ -69,4 +71,8 @@ others =
             \_ -> "  case list of\n    [] -> []\n    x :: rest -> List.map (\\y -> y + 1) (f n rest)" |> isLoop False
         , test "if the call is what the elements are made of" <|
             \_ -> "  case list of\n    [] -> []\n    x :: rest -> List.length (f n rest) :: rest" |> isLoop False
+        , test "if it is another function that gives the rest" <|
+            \_ -> "  case list of\n    [] -> if n > 9 then f 1 list else []\n    x :: rest -> x :: g n rest\ng n list = if n > 9 then g (n - 1) list else List.map (\\y -> y + n) list" |> isLoop False
+        , test "if what its call gives is not in the list" <|
+            \_ -> "  case list of\n    [] -> []\n    x :: rest ->\n      let more = f (Debug.log \"n\" n) rest in\n      x :: rest" |> isLoop False
         ]

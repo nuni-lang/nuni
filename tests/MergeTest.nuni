@@ -1,10 +1,11 @@
-module MergeTest exposing (merging)
+module MergeTest exposing (merging, places)
 
 {-| `Term.Merge` makes one loop of functions that call each other last.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (keeps, optimized)
+import Passes exposing (every, keeps, optimized, termsOf)
+import Dict
 import Term exposing (Program)
 import Term.Merge exposing (merged)
 import Term.Optimize exposing (optimize)
@@ -39,12 +40,34 @@ others { functions } =
     List.length (List.filter callsBack functions)
 
 
+{-| How many calls give a function something that is held in another way than it takes.
+-}
+misfits : Program -> Int
+misfits program =
+    let
+        taken =
+            List.map (\{ name, captures, parameters } -> ( name.number, List.map .layout (captures ++ parameters) )) program.functions |> Dict.fromList
+    in
+    every program
+        |> List.filter
+            (\term ->
+                case term of
+                    Term.Call { number } _ arguments ->
+                        Dict.get number taken /= Just (List.map Term.layoutOf arguments)
+
+                    _ ->
+                        False
+            )
+        |> List.length
+
+
 one : String -> Expectation
 one source =
     Expect.all
         [ \_ -> keeps (simplify >> merged) source
         , \_ -> keeps optimize source
         , \_ -> optimized source |> Result.map others |> Expect.equal (Ok 0)
+        , \_ -> termsOf source |> Result.map (simplify >> merged >> misfits) |> Expect.equal (Ok 0)
         ]
         ()
 
@@ -65,3 +88,15 @@ merging =
         , test "if one also calls the other not as the last thing" <|
             \_ -> "a : Int -> Int\na n = if n <= 0 then 1 else b (n - 1) + b (n - 2)\nb : Int -> Int\nb n = if n <= 0 then 2 else if n > 3 then a (n - 1) else 1 + a (n - 2)\nmain = String.fromInt (a 8)" |> keeps optimize
         ]
+
+
+{-| How many parameters the largest function has.
+-}
+places : Test
+places =
+    test "two that are held the same share a place" <|
+        \_ ->
+            "a : Int -> String -> Int\na n s = if n == 0 then (if s == \"\" then 0 else 1) else b s (n - 1)\nb : String -> Int -> Int\nb s n = if n == 0 then 0 else a (n - 1) (s ++ \"b\")\nmain = String.fromInt (a 5 \"\")"
+                |> termsOf
+                |> Result.map (simplify >> merged >> .functions >> List.map (.parameters >> List.length) >> List.foldl max 0)
+                |> Expect.equal (Ok 3)
