@@ -141,6 +141,17 @@ static void step(void) {
         element(x, v);
         a->l = nuni_list_push(a->l, x, W, P);
         a->v[a->n++] = v;
+        /* From then on it is one block that nobody else has, so more can follow without a question. */
+        for (int k = (int)rnd(8); k > 0 && a->n < MOST; k--) {
+            nuni_w held = a->l.block;
+            nuni_block *b = NUNI_BLOCK(held);
+            if (!nuni_unique(held) || b->next != NUNI_EMPTY) { printf("a list that was added to is not its own\n"); exit(1); }
+            element(x, ++v);
+            /* An element that holds this very list makes it another's too. */
+            if (!nuni_unique(a->l.block)) { a->l = nuni_list_push(a->l, x, W, P); a->v[a->n++] = v; break; }
+            a->l = nuni_list_push_own(a->l, x, W, P);
+            a->v[a->n++] = v;
+        }
         break;
     case 7: {
         what = "set";

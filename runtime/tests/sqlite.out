@@ -1,0 +1,24 @@
+values
+the same id: conflict, SQLITE_CONSTRAINT_PRIMARYKEY UNIQUE constraint failed: t.id
+the same name: conflict, SQLITE_CONSTRAINT_UNIQUE UNIQUE constraint failed: t.name
+no name: conflict, SQLITE_CONSTRAINT_NOTNULL NOT NULL constraint failed: t.name
+no such table: refused, SQLITE_ERROR no such table: v
+two statements: refused,  this is more than one statement
+no statement: refused,  there is no statement in this
+a transaction in SQL: refused, SQLITE_AUTH transactions and other databases are not for SQL here: use Sqlite.transaction or Sqlite.withDatabase
+a value nobody wants: refused,  the text has no :x
+a value that is missing: refused,  there is no value for :y
+a value without a name: refused,  a value has a name here, such as :id
+a zero in the text: refused,  a character 0 in the text
+1 of 100 fail, 99 are kept
+one that has ended: failed,  this transaction has ended
+a rule at the end: conflict, SQLITE_CONSTRAINT_FOREIGNKEY FOREIGN KEY constraint failed
+transactions
+a stream that writes: refused,  a stream needs a read statement
+one too many: failed,  too many open streams on this database
+streams
+closed: failed,  the database is closed
+no such place: failed, SQLITE_CANTOPEN unable to open database file
+5 in memory
+a stream in memory: failed,  cannot stream a database in memory
+0 left

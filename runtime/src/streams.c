@@ -174,13 +174,14 @@ static int64_t nuni_host_put_back(int64_t handle, nuni_w text) {
     return 0;
 }
 
-/* The address of a connection's other end, without its port. */
+/* The address of a connection's other end, without its port. One within this computer, of a Unix socket, has none. */
 static nuni_w nuni_host_peer(int64_t handle) {
     int fd = nuni_fd(handle);
     struct sockaddr_storage peer;
     socklen_t size = sizeof peer;
     char text[NUNI_ADDRESS];
     if (fd < 0 || getpeername(fd, (struct sockaddr *)&peer, &size) < 0) return nuni_no_text();
+    if (peer.ss_family != AF_INET && peer.ss_family != AF_INET6) return nuni_no_text();
     nuni_address_text(&peer, text);
     return nuni_str_of(text, (int64_t)strlen(text));
 }
