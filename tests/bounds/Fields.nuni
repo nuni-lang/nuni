@@ -1,0 +1,61 @@
+module Main exposing (main)
+
+
+type alias State =
+    { all : List Int, odd : List Int, depth : Int, name : String, a : Int, b : Int, c : Int, d : Int, e : Int }
+
+
+add : Int -> State -> State
+add n state =
+    let
+        odd =
+            if modBy 2 n == 0 then
+                state.odd
+
+            else
+                List.push (n + state.depth) state.odd
+    in
+    { state | odd = odd, all = List.push n state.all }
+
+
+inner : (State -> State) -> State -> State
+inner rule state =
+    let
+        after =
+            rule { state | depth = state.depth + 1 }
+    in
+    if after.depth > 100 then
+        after
+
+    else
+        { after | depth = state.depth }
+
+
+addAll : Int -> State -> State
+addAll n state =
+    if n <= 0 then
+        state
+
+    else
+        case List.get (modBy 2 n) rules of
+            Just rule ->
+                addAll (n - 1) (inner (rule n) state)
+
+            Nothing ->
+                state
+
+
+{-| Functions in a list, so that none is inlined.
+-}
+rules : List (Int -> State -> State)
+rules =
+    [ add, \n state -> add n (inner (\same -> same) state) ]
+
+
+main : String
+main =
+    let
+        end =
+            addAll 200000 { all = [], odd = [], depth = 1, name = "end", a = 1, b = 2, c = 3, d = 4, e = 5 }
+    in
+    String.join " " (end.name :: List.map String.fromInt [ List.sum end.all, List.sum end.odd, end.depth, end.a + end.b + end.c + end.d + end.e ])

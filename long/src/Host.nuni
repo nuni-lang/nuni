@@ -1,10 +1,10 @@
 module Host exposing (main)
 
-{-| Is a program right with what surrounds it: servers with many clients, TLS, signals, a terminal, several cores?
+{-| Is a program right with what surrounds it: servers with many clients, TLS, signals, a terminal, several cores, little memory?
 
     nuni run long/src/Host.nuni .nuni/Main [NAME…]
 
-Each test makes programs of `nuni/tests/host` with the compiler that is given, in several ways, and asks them, tells them to stop or looks at what they write. Without a name all are run, four at the same time, which takes some minutes. The programs that need nothing beside them are run by `Library`.
+Each test makes programs of `nuni/tests/host` or `nuni/tests/bounds` with the compiler that is given, in several ways, and asks them, tells them to stop or looks at what they write. Without a name all are run, four at the same time, which takes some minutes. The programs that need nothing beside them are run by `Library`.
 
 It needs OpenSSL with its headers and the compiler of C, also with its `-fsanitize=thread`. Servers listen at 127.0.0.1 only.
 
@@ -15,6 +15,7 @@ import Duration
 import Env
 import File
 import Host.Agreeing as Agreeing
+import Host.Bounds as Bounds
 import Host.Entries as Entries
 import Host.Requests as Requests
 import Host.Servers as Servers
@@ -57,6 +58,10 @@ tests =
     , ordered "ParallelForever"
     , ( "Ending", Signals.ending )
     , ( "Cores", Servers.cores )
+    , ( "Quick", Bounds.quick )
+    , ( "Grown", Bounds.grown )
+    , ( "Memory", Bounds.memory )
+    , ( "Stack", Bounds.stack )
     , ( "Terminal", Surroundings.terminal )
     , ( "Input", Surroundings.input )
     , ( "Busy", Signals.busy )

@@ -1,0 +1,20 @@
+module Main exposing (main)
+
+{-| Something is left to do after each call, so each call needs a place on the stack: as many as it is told to make.
+-}
+
+import Env
+
+
+main : String
+main =
+    List.head Env.arguments |> Maybe.andThen String.toInt |> Maybe.withDefault 0 |> depth |> String.fromInt
+
+
+depth : Int -> Int
+depth n =
+    if n == 0 then
+        0
+
+    else
+        modBy 1000003 (depth (n - 1) * 3 + 1)

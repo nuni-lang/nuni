@@ -1,0 +1,63 @@
+module Main exposing (main)
+
+{-| What puts something in front of what it gets from itself needs no stack for that, however long the list is, and neither does letting a long list go.
+-}
+
+
+type Chain
+    = End
+    | Link Int Chain
+
+
+main : String
+main =
+    let
+        kept =
+            List.range 1 1000000 |> double |> List.map (\x -> x + 1) |> List.filter (\x -> modBy 3 x == 0)
+    in
+    String.join " " (List.map String.fromInt [ List.sum kept, total 0 (chain 1000000), List.length (chains 3) ])
+
+
+double : List Int -> List Int
+double list =
+    case list of
+        [] ->
+            []
+
+        x :: rest ->
+            2 * x :: double rest
+
+
+chain : Int -> Chain
+chain n =
+    if n == 0 then
+        End
+
+    else
+        Link n (chain (n - 1))
+
+
+total : Int -> Chain -> Int
+total sum links =
+    case links of
+        End ->
+            sum
+
+        Link n rest ->
+            total (sum + n) rest
+
+
+{-| Each is let go while it is still whole.
+-}
+chains : Int -> List Int
+chains n =
+    if n == 0 then
+        []
+
+    else
+        case chain (500000 + n) of
+            End ->
+                []
+
+            Link first _ ->
+                first :: chains (n - 1)

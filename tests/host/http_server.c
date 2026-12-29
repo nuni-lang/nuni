@@ -1,4 +1,4 @@
-/* The server `Client.nuni` talks to, for `crates/nuni_suite/tests/host.rs`: says its port in a line, and serves until
+/* The server `Client.nuni` talks to, for `long/src/Host.nuni`: says its port in a line, and serves until
  * its standard input ends. The path says what to do, much of it wrong. */
 
 #include <arpa/inet.h>

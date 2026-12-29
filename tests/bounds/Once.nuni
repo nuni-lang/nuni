@@ -1,0 +1,64 @@
+module Main exposing (main)
+
+
+plus : Int -> Int -> Int
+plus a b =
+    a + b
+
+
+count : Int -> Int -> Int -> Int
+count n seed =
+    if n == 0 then
+        plus seed
+
+    else
+        count (n - 1) (modBy 1000003 (seed * seed + 3))
+
+
+total : (Int -> Int) -> Int -> Int -> Int
+total f n sum =
+    if n == 0 then
+        sum
+
+    else
+        total f (n - 1) (sum + f n)
+
+
+blocks : Int -> List Int -> List (List Int) -> List (List Int)
+blocks n xs saved =
+    if n == 0 then
+        xs :: saved
+
+    else
+        blocks (n - 1) (n :: xs) (xs :: saved)
+
+
+skip : Int -> List Int -> List Int
+skip n xs =
+    if n == 0 then
+        xs
+
+    else
+        skip (n - 1) (List.drop 1 xs)
+
+
+walk : Int -> List Int -> Int
+walk n xs =
+    let
+        after =
+            skip 1 xs
+    in
+    if n == 1 then
+        List.length xs
+
+    else
+        walk (n - 1) after
+
+
+main : String
+main =
+    let
+        first =
+            List.head (blocks 200000 [] []) |> Maybe.withDefault []
+    in
+    String.join " " (List.map String.fromInt [ modBy 2 (total (count 200000 1) 200000 0 * 2), walk 200000 first ])

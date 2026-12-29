@@ -1,0 +1,27 @@
+module Main exposing (main)
+
+{-| It makes 18 GB of texts, and needs none of them for long.
+-}
+
+
+main : String
+main =
+    String.fromInt (rounds 100000 0)
+
+
+rounds : Int -> Int -> Int
+rounds n total =
+    if n == 0 then
+        total
+
+    else
+        rounds (n - 1) (total + List.foldl (\text sum -> sum + String.length text) 0 [ doubled 14 (String.fromInt n), doubled 14 "x" ])
+
+
+doubled : Int -> String -> String
+doubled times text =
+    if times == 0 then
+        text
+
+    else
+        doubled (times - 1) (text ++ text)

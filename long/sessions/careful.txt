@@ -1,0 +1,93 @@
+$ # Nothing is lost by a wrong `-o`: not the program's source by any of its names, nor another file or a directory.
+$ nuni new shop > /dev/null; cd shop; cp src/Main.nuni ../kept
+$ nuni build -o src/Main.nuni
+src/Main.nuni is there already, and is no program
+exit 1
+$ nuni build -o ./tests/../src/Main.nuni
+./tests/../src/Main.nuni is there already, and is no program
+exit 1
+$ cmp src/Main.nuni ../kept
+$ echo 'My shop' > README.md; nuni build -o README.md; cat README.md
+README.md is there already, and is no program
+My shop
+$ nuni build -o src; ls -A src
+src is a directory
+Main.nuni
+$ # A project has modules with the names of the library's, which the library itself does not see. It is found from within, too.
+$ printf 'module Date exposing (one)\n\n\none : Int\none =\n    1\n' > src/Date.nuni
+$ printf 'module Task exposing (two)\n\n\ntwo : Int\ntwo =\n    2\n' > src/Task.nuni
+$ printf 'module Main exposing (main)\n\nimport Date\nimport Env\nimport Instant\nimport Task\n\n\nmain : String\nmain =\n    Debug.toString ( Date.one + Task.two, Instant.fromIso "2026-01-02T03:04:05Z", Env.get "SHOP" )\n' > src/Main.nuni
+$ echo 'SHOP=open' > .env; cd src; nuni run; nuni run Main.nuni; cd ..
+(3,Just (Instant 1767323045000000),Just "open")
+(3,Just (Instant 1767323045000000),Just "open")
+$ # Tests that fail, reach a `Debug.todo` or have no end, and one that is right behind them.
+$ cat > tests/MainTest.nuni <<'END'
+> module MainTest exposing (all)
+> 
+> import Date
+> import Env
+> import Expect
+> import Task
+> import Test exposing (Test, describe, test)
+> 
+> 
+> all : Test
+> all =
+>     describe "all"
+>         [ test "different" <| \_ -> Date.one |> Expect.equal Task.two
+>         , test "not there" <| \_ -> Debug.todo "later"
+>         , test "too deep" <| \_ -> depth 1000000000 |> Expect.equal 1
+>         , test "right" <| \_ -> Env.get "SHOP" |> Expect.equal (Just "open")
+>         ]
+> 
+> 
+> depth : Int -> Int
+> depth n =
+>     if n == 0 then
+>         0
+> 
+>     else
+>         modBy 1000003 (depth (n - 1) * 3 + 1)
+> END
+$ NUNI_MEMORY=256M nuni test 2> said.txt; grep trap said.txt
+✗ MainTest > all > different
+
+    1
+    ╷
+    │ Expect.equal
+    ╵
+    2
+
+✗ MainTest > all > not there
+
+    It reached a `Debug.todo`, shown above.
+
+✗ MainTest > all > too deep
+
+    It ran out of stack: a recursion is too deep.
+
+nuni: trap todo: later
+nuni: trap stack
+$ # Names in other letters.
+$ cat > größe.nuni <<'END'
+> module Main exposing (main)
+> 
+> 
+> main : String
+> main =
+>     String.fromInt (größe 3 + 1)
+> 
+> 
+> größe : Int -> Int
+> größe n =
+>     if n == 0 then
+>         Debug.todo "später"
+> 
+>     else
+>         größe (n - 1) + 1
+> END
+$ nuni run größe.nuni
+nuni: trap todo: später
+  in Main.größe
+  from Main.main
+exit 12
