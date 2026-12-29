@@ -1,0 +1,72 @@
+module LookTest exposing (all)
+
+{-| `Term.Look` reads what is needed of a list before the list changes.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, termsOf)
+import Primitive exposing (Primitive(..))
+import Term exposing (Program, Term(..), foldWithin)
+import Term.Copy exposing (forFunctions)
+import Term.Look exposing (looksFirst)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+{-| What comes before it: `List.set` and `List.get` are copied to where they are called.
+-}
+prepared : Program -> Program
+prepared =
+    simplify >> forFunctions >> simplify
+
+
+{-| Whether something moves, and that nobody can tell.
+-}
+moves : Bool -> String -> Expectation
+moves expected source =
+    Expect.all
+        [ \_ -> keeps (prepared >> looksFirst) source
+        , \_ -> keeps optimize source
+        , \_ -> termsOf source |> Result.map (prepared >> (\program -> looksFirst program /= program)) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+{-| `f` calls itself, so it is not copied to where it is called.
+-}
+turn : String -> String
+turn body =
+    "f : Int -> List Int -> List Int -> Int\nf n xs ys =\n  if n < 0 then List.length xs + List.length ys else\n  " ++ body ++ "\nmain = String.fromInt (f 2 [ 3, 4, 5 ] [ 6 ])\n"
+
+
+all : Test
+all =
+    describe "what looks at a list goes before what changes it"
+        [ describe "it goes"
+            [ test "over an argument before it" <|
+                \_ -> turn "f (n - 1) (List.set n 0 xs) (List.push (List.get n xs |> Maybe.withDefault 0) [])" |> moves True
+            , test "over a `let`, with what it needs" <|
+                \_ -> turn "let\n    new = List.set n 0 xs\n    m = n + 1\n    old = List.get m xs |> Maybe.withDefault m\n  in\n  f (n - 1) new [ old, m ]" |> moves True
+            , test "over a `let`, out of the arguments" <|
+                \_ -> turn "let new = List.set n 0 xs in\n  f (n - 1) new [ List.get n xs |> Maybe.withDefault 0 ]" |> moves True
+            , test "over a question" <|
+                \_ -> turn "let new = List.set n 0 xs in\n  if List.size xs > n + 1 then f (n - 1) new ys else f (n - 2) new ys" |> moves True
+            ]
+        , describe "it stays"
+            [ test "if it looks at something else" <|
+                \_ -> turn "f (n - 1) (List.set n 0 xs) [ List.get n ys |> Maybe.withDefault 0 ]" |> moves False
+            , test "if it looks at the new list" <|
+                \_ -> turn "let new = List.set n 0 xs in\n  f (n - 1) new [ List.get n new |> Maybe.withDefault 0 ]" |> moves False
+            , test "if it is there first already" <|
+                \_ -> turn "let old = List.get n xs |> Maybe.withDefault 0 in\n  f (n - old) (List.set n 0 xs) [ old, old ]" |> moves False
+            , test "if it says something" <|
+                \_ -> turn "f (n - 1) (List.set n (Debug.log \"first\" n) xs) [ List.get n xs |> Maybe.withDefault 0 |> Debug.log \"second\" ]" |> moves False
+            , test "if it is only done in one branch" <|
+                \_ -> turn "let new = List.set n 0 xs in\n  if n == 1 then f (n - List.size xs) new ys else f (n - 1) new ys" |> moves False
+            , test "if it can stop the program" <|
+                \_ -> turn "f (n - 1) (List.set (Debug.log \"first\" n) 0 xs) [ (List.get n xs |> Maybe.withDefault 0) // (n + 1) ]" |> moves False
+            , test "if it gives something away itself that is needed before" <|
+                \_ -> turn "let\n    new = if List.size ys > 1 then xs else List.set n 0 xs\n    more = if List.size xs > 1 then List.push 1 ys else ys\n  in\n  f (n - 1) new more" |> moves False
+            ]
+        ]

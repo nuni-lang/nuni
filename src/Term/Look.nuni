@@ -1,0 +1,321 @@
+module Term.Look exposing (looksFirst)
+
+{-| Looks at a list before it changes.
+
+    loop (n - 1) (List.set n 0 xs) (sum + first n xs)
+
+The arguments are computed from left to right. So `List.set` gets a list that is still needed after it, and has to copy it. If the old element is read first, the list is done with and changes where it is:
+
+    let
+        old =
+            sum + first n xs
+    in
+    loop (n - 1) (List.set n 0 xs) old
+
+`Block.Early` does the same for a single step that reads a part. Here it is a whole term, with the questions in it.
+
+
+# Where that is right
+
+What goes first is quiet: nobody can tell when it was computed, or whether. It must not need a name that is only there later.
+
+And it must be worth it. It looks at something that is given away before it, and gives nothing away itself that is needed there, as then that would be copied instead.
+
+@docs looksFirst
+
+-}
+
+import Layout exposing (isCounted)
+import Primitive
+import Set exposing (Set)
+import State exposing (succeed)
+import Term exposing (Local, Numbering, Program, Term(..), foldWithin, fresh, layoutOf, readLate, rebuild)
+import Term.Simplify.Unused exposing (Quiet, isQuiet)
+
+
+{-| How large a term can be that is asked what it uses. Otherwise one with many levels would be read again at each of them.
+-}
+largest : Int
+largest =
+    1000
+
+
+{-| Over how many steps something moves at most.
+-}
+farthest : Int
+farthest =
+    16
+
+
+{-| -}
+looksFirst : Program -> Program
+looksFirst program =
+    let
+        -- What a function does when it is called is not asked.
+        quiet =
+            { functions = Set.empty, onRead = readLate program.values }
+
+        better one =
+            let
+                ( body, { next } ) =
+                    State.run { next = one.size } (inTerm quiet one.body)
+            in
+            { one | body = body, size = next }
+    in
+    { program | functions = List.map better program.functions }
+
+
+{-| From the inside to the outside, so that what moved out of the arguments of a call can go on over the `Let` before it.
+-}
+inTerm : Quiet -> Term -> Numbering {} Term
+inTerm quiet term =
+    do
+        inside <- rebuild (inTerm quiet) term
+        case inside of
+            Let local value body ->
+                case after local value nothingYet of
+                    Just passed if not (Set.isEmpty passed.uses.given) ->
+                        do
+                            { moved, rest, isWorthIt } <- steps quiet farthest passed body
+                            succeed (if isWorthIt then before moved (Let local value rest) else inside)
+
+                    _ ->
+                        succeed inside
+
+            _ if List.length (List.filter (not << isAtom) (operands inside)) > 1 ->
+                do
+                    { moved, rest, isWorthIt } <- steps quiet farthest nothingYet inside
+                    succeed (if isWorthIt then before moved rest else inside)
+
+            _ ->
+                succeed inside
+
+
+before : List ( Local, Term ) -> Term -> Term
+before moved rest =
+    List.foldr (\( local, value ) -> Let local value) rest moved
+
+
+{-| What is computed before the term itself, from left to right.
+-}
+operands : Term -> List Term
+operands term =
+    case term of
+        Call _ _ parts | Close _ parts | Primitive _ parts | Make _ parts | Go _ parts ->
+            parts
+
+        Switch asked _ _ ->
+            [ asked ]
+
+        _ ->
+            []
+
+
+withOperands : List Term -> Term -> Term
+withOperands parts term =
+    case term of
+        Call name layout _ ->
+            Call name layout parts
+
+        Close name _ ->
+            Close name parts
+
+        Primitive primitive _ ->
+            Primitive primitive parts
+
+        Make shape _ ->
+            Make shape parts
+
+        Go number _ ->
+            Go number parts
+
+        Switch _ cases others if [ asked ] <- parts ->
+            Switch asked cases others
+
+        _ ->
+            term
+
+
+
+-- WHAT A TERM USES
+
+
+{-| The objects that a term only looks at, and those that it gives to somebody who may change or keep them.
+-}
+type alias Uses =
+    { looked : Set Int, given : Set Int }
+
+
+usesOf : Term -> Uses -> Uses
+usesOf term found =
+    let
+        looking part seen =
+            case part of
+                Get { number, layout } ->
+                    if isCounted layout then
+                        { seen | looked = Set.insert number seen.looked }
+
+                    else
+                        seen
+
+                _ ->
+                    usesOf part seen
+    in
+    case term of
+        Get { number, layout } ->
+            if isCounted layout then
+                { found | given = Set.insert number found.given }
+
+            else
+                found
+
+        Tag value | Part _ value ->
+            looking value found
+
+        Primitive primitive arguments if not (Primitive.takes primitive) ->
+            List.foldl looking found arguments
+
+        _ ->
+            foldWithin usesOf found term
+
+
+isSmall : Term -> Bool
+isSmall term =
+    let
+        less one left =
+            if left > 0 then
+                foldWithin less (left - 1) one
+
+            else
+                left
+    in
+    less term largest > 0
+
+
+isAtom : Term -> Bool
+isAtom term =
+    case term of
+        Get _ | Whole _ | Fraction _ | Text _ | Read _ _ ->
+            True
+
+        _ ->
+            False
+
+
+
+-- WHAT GOES FIRST
+
+
+{-| The steps that something would go before: what they use, and the names that they give.
+-}
+type alias Passed =
+    { uses : Uses, names : Set Int }
+
+
+nothingYet : Passed
+nothingYet =
+    { uses = { looked = Set.empty, given = Set.empty }, names = Set.empty }
+
+
+{-| This step has to be passed too. Nothing goes over one that is too large.
+-}
+after : Local -> Term -> Passed -> Maybe Passed
+after { number } value { uses, names } =
+    if isSmall value then
+        Just { uses = usesOf value uses, names = Set.insert number names }
+
+    else
+        Nothing
+
+
+{-| `moved` can go first, in this order, and `rest` is the term without it. That `isWorthIt` if one of them looks at what is given away before it. Then the others go too, as that one may need them.
+-}
+type alias Steps =
+    { moved : List ( Local, Term ), rest : Term, isWorthIt : Bool }
+
+
+steps : Quiet -> Int -> Passed -> Term -> Numbering {} Steps
+steps quiet left passed term =
+    case term of
+        Let local value body if left > 0 ->
+            if canPass quiet passed value then
+                do
+                    found <- steps quiet (left - 1) passed body
+                    succeed { found | moved = ( local, value ) :: found.moved, isWorthIt = found.isWorthIt || gains passed value }
+
+            else
+                case after local value passed of
+                    Just more ->
+                        do
+                            found <- steps quiet (left - 1) more body
+                            succeed { found | rest = Let local value found.rest }
+
+                    Nothing ->
+                        succeed { moved = [], rest = term, isWorthIt = False }
+
+        _ ->
+            do
+                { moved, kept, isWorthIt } <- inOperands quiet passed (operands term)
+                succeed { moved = moved, rest = withOperands kept term, isWorthIt = isWorthIt }
+
+
+{-| Only those move that gain by it, as each needs a name then. One that is only a name is given away by the term itself, after all of them.
+-}
+inOperands : Quiet -> Passed -> List Term -> Numbering {} { moved : List ( Local, Term ), kept : List Term, isWorthIt : Bool }
+inOperands quiet passed parts =
+    case parts of
+        [] ->
+            succeed { moved = [], kept = [], isWorthIt = False }
+
+        part :: others ->
+            if isAtom part then
+                do
+                    found <- inOperands quiet passed others
+                    succeed { found | kept = part :: found.kept }
+
+            else if canPass quiet passed part && gains passed part then
+                do
+                    local <- fresh "" (layoutOf part)
+                    found <- inOperands quiet passed others
+                    succeed { moved = ( local, part ) :: found.moved, kept = Get local :: found.kept, isWorthIt = True }
+
+            else if isSmall part then
+                do
+                    found <- inOperands quiet { passed | uses = usesOf part passed.uses } others
+                    succeed { found | kept = part :: found.kept }
+
+            else
+                succeed { moved = [], kept = parts, isWorthIt = False }
+
+
+canPass : Quiet -> Passed -> Term -> Bool
+canPass quiet { uses, names } term =
+    let
+        { given } =
+            usesOf term { looked = Set.empty, given = Set.empty }
+
+        isFree number =
+            not (Set.member number uses.looked || Set.member number uses.given)
+    in
+    isSmall term && isQuiet quiet term && not (mentionsAny names term) && List.all isFree (Set.toList given)
+
+
+mentionsAny : Set Int -> Term -> Bool
+mentionsAny wanted term =
+    case term of
+        Get { number } ->
+            Set.member number wanted
+
+        _ ->
+            foldWithin (\one found -> found || mentionsAny wanted one) False term
+
+
+{-| Whether it looks at something that is given away before it.
+-}
+gains : Passed -> Term -> Bool
+gains { uses } term =
+    let
+        { looked } =
+            usesOf term { looked = Set.empty, given = Set.empty }
+    in
+    List.any (\number -> Set.member number uses.given) (Set.toList looked)

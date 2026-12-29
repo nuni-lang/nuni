@@ -260,13 +260,13 @@ insert cmp x list =
                 _ -> cons x list
 
 get : Int -> List a -> Maybe a
-get i xs = if i < 0 || i >= length xs then Nothing else Just (at xs i)
+get i xs = if i < 0 || i >= size xs then Nothing else Just (at xs i)
 
 set : Int -> a -> List a -> List a
-set i value xs = if i < 0 || i >= length xs then xs else put xs i value
+set i value xs = if i < 0 || i >= size xs then xs else put xs i value
 
 update : Int -> (a -> a) -> List a -> List a
-update i change xs = if i < 0 || i >= length xs then xs else put xs i (change (at xs i))
+update i change xs = if i < 0 || i >= size xs then xs else put xs i (change (at xs i))
 
 at : List a -> Int -> a
 at = Nuni.Kernel.List.at
