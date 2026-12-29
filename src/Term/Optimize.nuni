@@ -1,4 +1,4 @@
-module Term.Optimize exposing (optimize)
+module Term.Optimize exposing (optimize, watched)
 
 {-| The optimizations of a program, in their order.
 
@@ -14,7 +14,7 @@ Then `Term.Whole` finds loops that count a list. What it puts in their place is 
 
 Last, `Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
 
-@docs optimize
+@docs optimize, watched
 
 -}
 
@@ -48,21 +48,42 @@ links =
 {-| -}
 optimize : Program -> Program
 optimize program =
-    List.foldl (\_ -> forFunctions >> atOnce >> simplify) (simplifyBut isSort program |> byNumbers) (List.range 1 turns)
-        |> withoutLists links Fuse.none
-        |> wholeLists
-        |> simplify
-        |> merged
-        |> withHoles
-        |> inLoops
+    watched (\_ _ nothing -> nothing) () program |> Tuple.first
+
+
+{-| The same, with something that sees the program after each pass, by the name of its module. The tests ask there whether it still means the same.
+-}
+watched : (String -> Program -> a -> a) -> a -> Program -> ( Program, a )
+watched see start program =
+    let
+        pass name change ( before, seen ) =
+            let
+                after =
+                    change before
+            in
+            ( after, see name after seen )
+
+        turn =
+            pass "Copy" forFunctions >> pass "Arity" atOnce >> pass "Simplify" simplify
+    in
+    ( program, start )
+        |> pass "Simplify" (simplifyBut isSort)
+        |> pass "Sort" byNumbers
+        |> (\begin -> List.foldl (\_ -> turn) begin (List.range 1 turns))
+        |> withoutLists pass links Fuse.none
+        |> pass "Whole" wholeLists
+        |> pass "Simplify" simplify
+        |> pass "Merge" merged
+        |> pass "Hole" withHoles
+        |> pass "Build" inLoops
 
 
 {-| Each time, one link of every chain is joined to the next. `Term.Fuse` makes no function of more than a few others, so there is an end, but we do not wait for more links than that either.
 -}
-withoutLists : Int -> Fused -> Program -> Program
-withoutLists left fused program =
+withoutLists : (String -> (Program -> Program) -> ( Program, a ) -> ( Program, a )) -> Int -> Fused -> ( Program, a ) -> ( Program, a )
+withoutLists pass left fused (( program, _ ) as before) =
     if left == 0 then
-        program
+        before
 
     else
         let
@@ -70,7 +91,10 @@ withoutLists left fused program =
                 fuse fused program
         in
         if Set.isEmpty next.changed then
-            program
+            before
 
         else
-            simplifyOnly (\number -> Set.member number next.changed) next.program |> withoutLists (left - 1) next.fused
+            before
+                |> pass "Fuse" (\_ -> next.program)
+                |> pass "Simplify" (simplifyOnly (\number -> Set.member number next.changed))
+                |> withoutLists pass (left - 1) next.fused

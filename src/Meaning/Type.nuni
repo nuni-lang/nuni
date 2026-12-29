@@ -1,4 +1,4 @@
-module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, records, number, toString, toStringWith, Names, constructors)
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, withoutUnasked, records, number, toString, toStringWith, Names, constructors)
 
 {-| Types, once they are known.
 
@@ -32,7 +32,7 @@ Only who makes types needs `Types`, the table of all there are. To read one is a
 
 # Making types
 
-@docs Types, none, make, records
+@docs Types, none, make, withoutUnasked, records
 
 
 # For messages
@@ -236,6 +236,22 @@ flat outside =
 
                 _ ->
                     outside
+
+        _ ->
+            outside
+
+
+{-| A record has no further fields if nobody ever asked what they are, as in `Maybe.map (\r -> { r | x = 1 }) Nothing`. So there is one way to hold such a record and one to show it, whoever does it.
+-}
+withoutUnasked : Shape Type -> Shape Type
+withoutUnasked outside =
+    case outside of
+        Record fields (Just rest) ->
+            if shape rest == Unasked then
+                Record fields Nothing
+
+            else
+                outside
 
         _ ->
             outside

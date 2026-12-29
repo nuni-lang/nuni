@@ -1,0 +1,87 @@
+module Random.Write exposing (define, nest, parens, flow, list, choice, letting, branches, filled)
+
+{-| How the parts of a program are put together as text. Whatever has several lines keeps what is within it further to the right.
+
+@docs define, nest, parens, flow, list, choice, letting, branches, filled
+
+-}
+
+import Random.Kind exposing (Kind(..), toText)
+
+
+define : String -> List ( String, Kind ) -> Kind -> String -> String
+define name given gives body =
+    signature name (List.map Tuple.second given) gives ++ String.join " " (name :: List.map Tuple.first given) ++ " =\n    " ++ nest body ++ "\n"
+
+
+signature : String -> List Kind -> Kind -> String
+signature name takes gives =
+    name ++ " : " ++ String.join " -> " (List.map toText (takes ++ [ gives ])) ++ "\n"
+
+
+{-| In a line of something else, the other lines have to be further to the right.
+-}
+nest : String -> String
+nest =
+    String.replace "\n" "\n    "
+
+
+{-| An argument. What has several lines begins on one of its own, as its `let` or `case` counts from where it is.
+-}
+parens : String -> String
+parens source =
+    if String.contains "\n" source then
+        "(\n    " ++ nest source ++ ")"
+
+    else if String.any (\c -> c == ' ' || c == '-') source then
+        "(" ++ source ++ ")"
+
+    else
+        source
+
+
+{-| The same where no parentheses are needed but for that.
+-}
+flow : String -> String
+flow source =
+    if String.contains "\n" source then
+        parens source
+
+    else
+        source
+
+
+list : List String -> String
+list items =
+    if List.isEmpty items then
+        "[]"
+
+    else
+        "[ " ++ String.join ", " (List.map flow items) ++ " ]"
+
+
+choice : String -> String -> String -> String
+choice condition yes no =
+    "if " ++ flow condition ++ " then\n    " ++ nest yes ++ "\n\nelse\n    " ++ nest no
+
+
+letting : String -> String -> String -> String
+letting name value body =
+    "let\n    " ++ name ++ " =\n        " ++ nest (nest value) ++ "\nin\n" ++ body
+
+
+branches : String -> List ( String, String ) -> String
+branches value cases =
+    "case " ++ flow value ++ " of\n" ++ String.join "\n\n" (List.map (\( pattern, body ) -> "    " ++ pattern ++ " ->\n        " ++ nest (nest body)) cases)
+
+
+{-| `? + ?` with these in the places of the `?`.
+-}
+filled : String -> List String -> String
+filled shape parts =
+    case ( String.split "?" shape, parts ) of
+        ( first :: others, _ ) ->
+            first ++ String.concat (List.map2 (++) parts others)
+
+        ( [], _ ) ->
+            ""

@@ -323,7 +323,7 @@ exchanged images type_ =
                                             ( _, types ) <- get
                                             let
                                                 ( whole, after ) =
-                                                    State.run types (Type.make new)
+                                                    State.run types (Type.make (Type.withoutUnasked new))
                                             change (\( known, _ ) -> ( known, after ))
                                             succeed whole
                             change (\( known, types ) -> ( Dict.insert (Type.number part) found known, types ))

@@ -1,0 +1,220 @@
+module Random.Literal exposing (literal, derived)
+
+{-| The smallest expressions.
+
+@docs literal, derived
+
+-}
+
+import Random.Choice exposing (Random, below, often, times)
+import Random.Kind exposing (Kind(..))
+import Random.Scope exposing (Scope)
+import Random.Write exposing (flow, list, parens)
+import State exposing (succeed)
+
+
+{-| The simplest expressions of a type: a literal, or a function around one.
+-}
+literal : Kind -> Random String
+literal kind =
+    let
+        some texts =
+            State.map (\i -> List.get i texts |> Maybe.withDefault "") (below (List.length texts))
+
+        small =
+            literal
+    in
+    case kind of
+        Whole ->
+            some [ "0", "1", "2", "3", "7", "-1", "-4", "10", "255", "9223372036854775807", "(-9223372036854775807 - 1)", "4294967296" ]
+
+        Decimal ->
+            some [ "0.0", "1.5", "-0.25", "0.1", "3.0", "1.0e10", "(0 / 0)", "(1 / 0)", "(-0.0)" ]
+
+        Words ->
+            some [ "\"\"", "\"a\"", "\"ab\"", "\"é \"", "\"long enough to be no small text\"", "\" x\\n\"", "\"😀\"" ]
+
+        Letter ->
+            some [ "'a'", "'Z'", "'é'", "' '", "'\\n'", "'😀'" ]
+
+        Truth ->
+            some [ "True", "False" ]
+
+        Colour ->
+            some [ "Red", "Green", "Blue" ]
+
+        Point ->
+            some [ "{ x = 1, y = 2.5 }", "{ x = -3, y = 0.0 }" ]
+
+        Person ->
+            some [ "{ name = \"Ana\", age = 40, tags = [ \"x\", \"y\" ], at = ( 1, 2 ), best = Just Blue }", "{ name = \"\", age = 0, tags = [], at = ( 0, -1 ), best = Nothing }" ]
+
+        Tree ->
+            some [ "Leaf", "Node Leaf 1 Leaf", "Node (Node Leaf 2 Leaf) 5 (Node Leaf 8 (Node Leaf 9 Leaf))" ]
+
+        Shape ->
+            some [ "Dot", "Circle 1.5", "Plate 1 \"p\" Nothing", "Plate 2 \"\" (Just 4)", "Group [ Dot, Circle 0.5, Group [] ]", "Group [ Circle 2.0, Dot ]" ]
+
+        Union _ constructors ->
+            do
+                i <- below (List.length constructors)
+                case List.get i constructors of
+                    Just ( name, kinds ) ->
+                        State.each small kinds |> State.map (List.map parens >> (::) name >> String.join " ")
+
+                    Nothing ->
+                        succeed ""
+
+        Fields _ fields ->
+            do
+                parts <- State.each (\( field, one ) -> small one |> State.map (\value -> field ++ " = " ++ flow value)) fields
+                succeed ("{ " ++ String.join ", " parts ++ " }")
+
+        Box one ->
+            do
+                a <- small one
+                b <- small one
+                some [ "Empty", "One " ++ parens a, "Two " ++ parens a ++ " (One " ++ parens b ++ ")", "Two " ++ parens a ++ " (Two " ++ parens b ++ " Empty)" ]
+
+        Lists one ->
+            do
+                n <- below 5
+                State.map list (times n (small one))
+
+        Perhaps one ->
+            do
+                a <- small one
+                some [ "Nothing", "Just " ++ parens a, "Just " ++ parens a ]
+
+        Outcome one ->
+            do
+                a <- small one
+                isRare <- often 2
+                if isRare then
+                    succeed "Err (Debug.todo \"stop\")"
+
+                else
+                    some [ "Err \"no\"", "Ok " ++ parens a, "Ok " ++ parens a ]
+
+        Pair one other ->
+            do
+                a <- small one
+                b <- small other
+                succeed ("( " ++ flow a ++ ", " ++ flow b ++ " )")
+
+        Table one ->
+            do
+                a <- small one
+                b <- small one
+                some [ "Dict.empty", "Dict.fromList [ ( 1, " ++ flow a ++ " ), ( 2, " ++ flow b ++ " ) ]", "Dict.singleton 3 " ++ parens a ]
+
+        Step one ->
+            do
+                a <- small one
+                succeed
+                    (if one == Whole then
+                        "tick 2"
+
+                     else
+                        "give " ++ parens a
+                    )
+
+        -- It takes both at once, which is another function for the compiler than one that gives a function.
+        Function _ (Function _ last) ->
+            do
+                a <- small last
+                succeed ("\\_ _ -> " ++ flow a)
+
+        Function _ other ->
+            do
+                a <- small other
+                succeed ("\\_ -> " ++ flow a)
+
+
+{-| Something small that depends on what is in scope, if that is easy to have.
+-}
+derived : Scope -> Kind -> Random String
+derived scope kind =
+    let
+        from_ ( name, one ) =
+            case ( kind, one ) of
+                ( Whole, Words ) ->
+                    Just ("String.length " ++ name)
+
+                ( Whole, Lists _ ) ->
+                    Just ("List.length " ++ name)
+
+                ( Whole, Person ) ->
+                    Just (name ++ ".age")
+
+                ( Whole, Tree ) ->
+                    Just ("sizeOf " ++ name)
+
+                ( Decimal, Whole ) ->
+                    Just ("toFloat " ++ name)
+
+                ( Decimal, Point ) ->
+                    Just (name ++ ".y")
+
+                ( Words, Whole ) ->
+                    Just ("String.fromInt " ++ name)
+
+                ( Words, Person ) ->
+                    Just (name ++ ".name")
+
+                ( Words, Table _ ) ->
+                    Nothing
+
+                ( Words, Step _ ) ->
+                    Nothing
+
+                ( Words, Function _ _ ) ->
+                    Nothing
+
+                ( Words, _ ) ->
+                    Just ("Debug.toString " ++ name)
+
+                ( Truth, Whole ) ->
+                    Just (name ++ " > 2")
+
+                ( Truth, Lists _ ) ->
+                    Just ("List.isEmpty " ++ name)
+
+                ( Truth, Words ) ->
+                    Just (name ++ " == \"\"")
+
+                ( Lists inner, _ ) ->
+                    if inner == one then
+                        Just ("[ " ++ name ++ ", " ++ name ++ " ]")
+
+                    else
+                        Nothing
+
+                ( Perhaps inner, Lists other ) ->
+                    if inner == other then
+                        Just ("List.head " ++ name)
+
+                    else
+                        Nothing
+
+                ( Perhaps inner, _ ) ->
+                    if inner == one then
+                        Just ("Just " ++ name)
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        found =
+            List.filterMap from_ scope.values
+    in
+    do
+        i <- below (max 1 (List.length found))
+        case List.get i found of
+            Just one ->
+                succeed one
+
+            Nothing ->
+                literal kind

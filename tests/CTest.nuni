@@ -1,7 +1,8 @@
-module CTest exposing (jumps, places)
+module CTest exposing (jumps, places, waiting)
 
 import Block exposing (Atom(..), End(..))
 import C
+import C.Closure
 import C.Function
 import Compile
 import Dict
@@ -46,3 +47,25 @@ places =
                 |> Result.map (C.print >> String.lines >> List.filter (\line -> String.contains "noinline" line && String.contains "$Main$main(void)" line) >> List.length)
                 |> Result.toMaybe
                 |> Expect.equal (Just 1)
+
+
+{-| A function that nobody knows can get some of its arguments and wait for the others. The runtime counts who holds those that are objects. A pair of numbers is none, but it is put into one on the way.
+-}
+waiting : Test
+waiting =
+    test "arguments of several words are references for the runtime" <|
+        \_ ->
+            let
+                local number layout =
+                    { number = number, text = "a", layout = layout }
+
+                name =
+                    { number = 0, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }
+
+                parameters =
+                    [ local 1 (Several [ Integer, Floating ]), local 2 Integer, local 3 Reference, local 4 Slice, local 5 Floating ]
+            in
+            C.Closure.entrance 0 { name = name, lent = Set.empty, result = Integer, blocks = [ { number = 9, parameters = parameters, steps = [], end = Return (Held (local 2 Integer)) } ] }
+                |> List.filter (String.contains "uint8_t")
+                |> List.filterMap (String.split " = " >> List.last)
+                |> Expect.equal [ "{ 1, 0, 1, 1, 0 };" ]

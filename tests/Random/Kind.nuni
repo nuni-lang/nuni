@@ -1,0 +1,144 @@
+module Random.Kind exposing (Kind(..), toText, isOrdered, isSized)
+
+{-| The types that a random program has values of.
+
+@docs Kind, toText, isOrdered, isSized
+
+-}
+
+
+{-| `Tree`, `Shape`, `Box`, `Colour`, `Person` and `Point` are of `Random.Prelude`. `Union` and `Fields` are made for one program: a name, and the constructors with what is in them, or the fields.
+-}
+type Kind
+    = Whole
+    | Decimal
+    | Words
+    | Letter
+    | Truth
+    | Colour
+    | Point
+    | Person
+    | Tree
+    | Shape
+    | Box Kind
+    | Lists Kind
+    | Perhaps Kind
+    | Outcome Kind
+    | Pair Kind Kind
+    | Table Kind
+    | Step Kind
+    | Function Kind Kind
+    | Union String (List ( String, List Kind ))
+    | Fields String (List ( String, Kind ))
+
+
+{-| As it is written where a type is one word of a larger one.
+-}
+toText : Kind -> String
+toText kind =
+    let
+        with name one =
+            "(" ++ name ++ " " ++ toText one ++ ")"
+    in
+    case kind of
+        Whole ->
+            "Int"
+
+        Decimal ->
+            "Float"
+
+        Words ->
+            "String"
+
+        Letter ->
+            "Char"
+
+        Truth ->
+            "Bool"
+
+        Colour ->
+            "Colour"
+
+        Point ->
+            "Point"
+
+        Person ->
+            "Person"
+
+        Tree ->
+            "Tree"
+
+        Shape ->
+            "Shape"
+
+        Box one ->
+            with "Box" one
+
+        Lists one ->
+            with "List" one
+
+        Perhaps one ->
+            with "Maybe" one
+
+        Outcome one ->
+            with "Result String" one
+
+        Pair one other ->
+            "( " ++ toText one ++ ", " ++ toText other ++ " )"
+
+        Table one ->
+            with "Dict Int" one
+
+        Step one ->
+            with "Step" one
+
+        Function one other ->
+            "(" ++ toText one ++ " -> " ++ toText other ++ ")"
+
+        Union name _ ->
+            name
+
+        Fields name _ ->
+            name
+
+
+{-| Whether `<` and `List.sort` do.
+-}
+isOrdered : Kind -> Bool
+isOrdered kind =
+    case kind of
+        Lists one ->
+            isOrdered one
+
+        Perhaps one ->
+            isOrdered one
+
+        Pair one other ->
+            isOrdered one && isOrdered other
+
+        Union _ constructors ->
+            List.all (Tuple.second >> List.all isOrdered) constructors
+
+        Fields _ fields ->
+            List.all (Tuple.second >> isOrdered) fields
+
+        _ ->
+            List.member kind [ Whole, Decimal, Words, Letter, Truth, Colour, Point, Person, Shape ]
+
+
+{-| Whether it is of the class `Sized`.
+-}
+isSized : Kind -> Bool
+isSized kind =
+    case kind of
+        Lists one ->
+            isSized one
+
+        Perhaps one ->
+            isSized one
+
+        Box one ->
+            isSized one
+
+        _ ->
+            List.member kind [ Whole, Words, Tree ]
