@@ -1,0 +1,133 @@
+module RuntimeTest exposing (runtime, watchful)
+
+{-| The runtime by itself: the programs in C of `runtime/tests`.
+
+What a program in nuni does to a list or to a connection is seldom at the edge of what the runtime can do: a count that is full, half of a write, no memory left. So these call the functions of the runtime as they are. Each is put after its files, as the C of a program would be, and is what the runtime calls `nuni_program`. It has to say and to end as the file `.out` beside it has it.
+
+All are made twice: as a release is, and with checks for what C does not define and for memory that is used too late or never freed.
+
+-}
+
+import Command.Cc as Cc exposing (Mode(..))
+import Command.Own
+import Command.Places exposing (places)
+import C.Runtime
+import Duration
+import Expect
+import File
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Task exposing (Task)
+import Test exposing (Test, describe)
+
+
+modes : List ( String, Mode )
+modes =
+    [ ( "as a release", Release ), ( "with checks", Checked ) ]
+
+
+runtime : Test
+runtime =
+    describe "the runtime" (List.map (\( name, mode ) -> Test.task name (allRight mode)) modes)
+
+
+allRight : Mode -> Task String Expect.Expectation
+allRight mode =
+    do
+        directory <- places |> Task.map (.runtime >> Path.join "tests")
+        files <- File.list directory |> Task.mapError File.errorToString
+        let
+            tests =
+                List.filter (Path.extension >> (==) (Just "c")) files
+
+            judged file =
+                do
+                    text <- read file
+                    expected <- read (Path.from (String.replace ".c" ".out" (Path.toString file)))
+                    found <- whatDoes mode text
+                    Task.succeed
+                        (if found == expected then
+                            []
+
+                         else
+                            [ { test = Path.name file, found = found, expected = expected } ]
+                        )
+        wrong <- Task.sequence (List.map judged tests)
+        Task.succeed
+            (if List.isEmpty tests then
+                Expect.fail "There are no tests"
+
+             else
+                Expect.equal [] (List.concat wrong)
+            )
+
+
+{-| Checks that find nothing are only worth something if they would. So here are mistakes that they have to stop at.
+-}
+watchful : Test
+watchful =
+    describe "the checks stop at"
+        (List.map
+            (\( name, mistake, said ) ->
+                Test.task name
+                    (whatDoes Checked ("static void nuni_program(void) {\n" ++ mistake ++ "\n}\n")
+                        |> Task.map
+                            (\found ->
+                                if String.contains said found then
+                                    Expect.pass
+
+                                else
+                                    Expect.fail ("It does not say " ++ said ++ " but\n\n" ++ found)
+                            )
+                    )
+            )
+            [ ( "a sum that is too large", "volatile int64_t big = INT64_MAX; big = big + 1;", "signed integer overflow" )
+            , ( "an object that is used after it is freed", "nuni_w one = nuni_con(0, 0, 1); NUNI_F(one)[0] = 7; nuni_drop(one); printf(\"%d\", (int)NUNI_F(one)[0]);", "AddressSanitizer" )
+            , ( "an object that is never freed", "nuni_con(0, 0, 1);", "1 objects live at exit" )
+            , ( "a list that is read behind its end", "volatile int i = 3; int *three = malloc(3 * sizeof(int)); printf(\"%d\", three[i]); free(three);", "insufficient space" )
+            ]
+        )
+
+
+{-| What a program says and how it ends. It gets a gigabyte, so that one which uses up all of its memory soon comes to the end.
+-}
+whatDoes : Mode -> String -> Task String String
+whatDoes mode text =
+    do
+        known <- places
+        before <- Task.sequence (List.map (\file -> read (Path.join file known.runtime)) (C.Runtime.files []))
+        Command.Own.within known.built
+            (\own ->
+                let
+                    ( source, program ) =
+                        ( Path.join "test.c" own, Path.toString (Path.join "test" own) )
+                in
+                do
+                    File.write source (String.concat before ++ text) |> Task.mapError File.errorToString
+                    Cc.run mode [ "-w", Path.toString source, "-o", program, "-lm" ]
+                    ended <- Process.run "env" [ "NUNI_MEMORY=1G", program ] |> Task.mapError Process.errorToString |> Task.timeout (Duration.seconds 60)
+                    case ended of
+                        Just { exit, stdout, stderr } ->
+                            Task.succeed (stdout ++ stderr ++ ending exit)
+
+                        Nothing ->
+                            Task.fail "It does not end"
+            )
+
+
+ending : Exit -> String
+ending exit =
+    case exit of
+        Exited 0 ->
+            ""
+
+        Exited code ->
+            "exit " ++ String.fromInt code ++ "\n"
+
+        Killed signal ->
+            "killed by " ++ String.fromInt signal ++ "\n"
+
+
+read : Path -> Task String String
+read =
+    File.read >> Task.mapError File.errorToString

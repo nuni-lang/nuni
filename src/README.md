@@ -76,6 +76,8 @@ nuni run long/src/RandomPrograms.nuni .nuni/Main DIRECTORY
 
 `tests/programs` are programs, some of several modules, which have to print what is in the file `.out` beside them, and to say what is in `.err` on the standard error, and to end as they should; they also run once with checks for memory that is used too late or never freed.
 
+`runtime/tests` are programs in C that call the runtime as it is, for what a program in nuni seldom comes to. `tests/RuntimeTest.nuni` makes each as a release is and with the checks of the compiler of C, and has a few mistakes that these checks must find.
+
 `Random.Program` makes programs at random, which have right types and an end. Each has to say and give the same after each pass on `Term` as before the first (`Random.Judge`).
 
 Two modules are only for tests. `Term.Evaluate` says what a term means, so that all that comes after can be compared with it. `Block.Check` finds a value that is let go too early, twice or never, without running anything.
