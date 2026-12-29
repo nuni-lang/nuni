@@ -255,8 +255,13 @@ takesApart here { number } place =
 -}
 takenApart : Function -> List ( Int, Int )
 takenApart { name, captures, parameters, body } =
-    if List.any (\{ number } -> number == name.number) (names body) then
-        List.indexedMap Tuple.pair (captures ++ parameters) |> List.filter (\( _, local ) -> asksFirst local body) |> List.map (\( place, _ ) -> ( name.number, place ))
+    let
+        asked =
+            List.indexedMap Tuple.pair (captures ++ parameters) |> List.filter (\( _, local ) -> asksFirst local body)
+    in
+    -- Most ask about nothing at once, and then nobody has to look for a call in all of the body.
+    if not (List.isEmpty asked) && List.any (\{ number } -> number == name.number) (names body) then
+        List.map (\( place, _ ) -> ( name.number, place )) asked
 
     else
         []

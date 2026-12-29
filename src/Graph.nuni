@@ -65,14 +65,17 @@ groups keyOf needs things =
                             let
                                 number =
                                     Dict.size search.numbers
+
+                                needed =
+                                    needs thing
                             change (\s -> { s | numbers = Dict.insert key number s.numbers, open = ( key, thing ) :: s.open })
-                            reached <- each visit (needs thing)
+                            reached <- each visit needed
                             let
                                 first =
                                     List.foldl min number reached
                             if first == number then
                                 do
-                                    change (close (List.member key (needs thing)) key)
+                                    change (close (List.member key needed) key)
                                     succeed inAGroup
 
                             else

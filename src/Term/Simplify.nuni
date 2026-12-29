@@ -84,6 +84,13 @@ simplifyThose meant { functions, values, main } =
                 _ ->
                     Nothing
 
+        -- Each question about this goes through all of a body, so it is asked once.
+        needs =
+            Dict.fromList (List.map (\one -> ( one.name.number, List.map .number (names one.body) )) functions)
+
+        needsOf one =
+            Dict.get one.name.number needs |> Maybe.withDefault []
+
         begin =
             { meant = meant
             , functions = Dict.empty
@@ -91,12 +98,12 @@ simplifyThose meant { functions, values, main } =
             , literals = Dict.fromList (List.filterMap literal values)
             , onRead = Term.readLate values
             , quiet = Set.empty
-            , uses = usesOf (List.map .body functions ++ List.map .body values)
+            , uses = counted (List.map needsOf functions ++ List.map (.body >> names >> List.map .number) values)
             , simple = []
             }
 
         done =
-            Graph.groups (.name >> .number) (.body >> names >> List.map .number) functions |> List.foldl group begin
+            Graph.groups (.name >> .number) needsOf functions |> List.foldl group begin
 
         simpleValue one =
             if meant.isMeant one.name.number then
@@ -112,9 +119,15 @@ simplifyThose meant { functions, values, main } =
     needed { functions = List.reverse done.simple, values = List.map simpleValue values, main = main } { functions = done.quiet, onRead = done.onRead }
 
 
-usesOf : List Term -> Dict Int Int
-usesOf bodies =
-    List.concatMap names bodies |> List.foldl (\{ number } -> Dict.update number (Maybe.withDefault 0 >> (+) 1 >> Just)) Dict.empty
+{-| How often each number is there.
+-}
+counted : List (List Int) -> Dict Int Int
+counted lists =
+    let
+        one number =
+            Dict.update number (Maybe.withDefault 0 >> (+) 1 >> Just)
+    in
+    List.foldl (\numbers found -> List.foldl one found numbers) Dict.empty lists
 
 
 {-| Functions that call each other are not copied: that would have no end.

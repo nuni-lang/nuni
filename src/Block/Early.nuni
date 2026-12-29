@@ -278,24 +278,33 @@ partsOf found number =
 {-| Moves the reads of an object that come after this place, if all of them can move and it is not needed as a whole there. If it is a part itself, `origin` is where that was read. `isGrown` says whether it is the list that gets an element there.
 -}
 moveBefore : Paths -> Place -> ( { origin : Maybe Place, isGrown : Bool }, Uses ) -> Moves -> Moves
-moveBefore ways place ( { origin, isGrown }, { reads, asked, others } ) moves =
-    let
-        -- Most have nothing after it, and then nobody has to look where the ways go.
-        isBehind other =
-            other.block > place.block || other.block == place.block && other.step > place.step
+moveBefore ways place (( _, { reads } ) as object) moves =
+    -- Most have nothing after it, and then nobody has to look where the ways go.
+    if List.any (.place >> isBehind place) reads then
+        moveBehind ways place object moves
 
+    else
+        moves
+
+
+{-| Whether the other place comes later in the text of the function, which does not say that anybody comes to it from here.
+-}
+isBehind : Place -> Place -> Bool
+isBehind place other =
+    other.block > place.block || other.block == place.block && other.step > place.step
+
+
+moveBehind : Paths -> Place -> ( { origin : Maybe Place, isGrown : Bool }, Uses ) -> Moves -> Moves
+moveBehind ways place ( { origin, isGrown }, { reads, asked, others } ) moves =
+    let
         next block =
             Dict.get block ways.next |> Maybe.withDefault []
 
         reached =
-            if List.any (.place >> isBehind) reads then
-                reachable next (next place.block)
-
-            else
-                Set.empty
+            reachable next (next place.block)
 
         isAfter other =
-            isBehind other && (other.block == place.block || Set.member other.block reached)
+            isBehind place other && (other.block == place.block || Set.member other.block reached)
 
         late =
             List.filter (\read -> isAfter read.place && not (Dict.member read.result.number moves.replacements)) reads |> List.reverse

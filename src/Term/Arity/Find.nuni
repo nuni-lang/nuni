@@ -32,7 +32,7 @@ import Dict exposing (Dict)
 import Layout exposing (Layout(..), isFlat)
 import Primitive exposing (Compared(..), Primitive(..))
 import Set exposing (Set)
-import Term exposing (Function, Local, Program, Term(..), ends, mentions, readLate, within)
+import Term exposing (Function, Local, Program, Term(..), ends, foldWithin, mentions, readLate, within)
 import Term.Simplify.Unused exposing (isQuiet)
 
 
@@ -196,7 +196,17 @@ objectsIn : Here -> Set Int -> Term -> Maybe Int
 objectsIn here known term =
     let
         inside extra =
-            List.map (objectsIn here known) (within term) |> Maybe.sequence |> Maybe.map (List.sum >> (+) extra)
+            foldWithin
+                (\one sum ->
+                    case sum of
+                        Just before ->
+                            objectsIn here known one |> Maybe.map ((+) before)
+
+                        Nothing ->
+                            Nothing
+                )
+                (Just extra)
+                term
 
         insideIf isGood extra =
             if isGood then
@@ -298,7 +308,7 @@ usesIn here whose term found =
             add number (Exactly 0) held
 
         _ ->
-            inAll (within term) found
+            foldWithin (usesIn here Nothing) found term
 
 
 {-| Those of the functions that get all arguments wherever they are used.
