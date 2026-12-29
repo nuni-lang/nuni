@@ -620,7 +620,17 @@ The best of three rounds in ms, on one core, all changes together. Rust is as me
 | a list of 100,000 texts | 12 | 16.5 |
 | a text of 1 MB, 100 times | 116, now 39 | 27 to 46 |
 
-The tasks of nuni are on one core here, and those of Rust on four. In the last row nearly all of the time went to the system: the C library gave each megabyte back when it was free,
+The tasks of nuni are on one core here, and those of Rust on four. With one core for each, in two runs:
+
+| | nuni | Rust |
+|---|---:|---:|
+| `get`, one after the other | 20,500 to 20,800 | 23,900 to 24,000 |
+| `get` by 50 tasks | 300,000 to 301,000 | 508,000 to 520,000 |
+| `get` by 500 tasks | 453,000 to 502,000 | 496,000 to 523,000 |
+| a list of 100,000 texts, ms | 11 | 14.9 |
+| a text of 1 MB, 100 times, ms | 36 to 38 | 23 to 25 |
+
+In the last row of the first table nearly all of the time went to the system: the C library gave each megabyte back when it was free,
 and the next one had its pages cleared again. The runtime now has it keep up to 8 MB (`nuni_keep_large`). The parsers take the same time as before, and 14 MB less to 5 MB more memory.
 
 ## A second step of GCC that is wrong (2026-12-29)
