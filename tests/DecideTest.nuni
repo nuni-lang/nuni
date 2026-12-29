@@ -1,10 +1,10 @@
-module DecideTest exposing (first, questions)
+module DecideTest exposing (first, questions, few)
 
 {-| `Term.Decide` makes questions of patterns. The first branch that fits has to win, and nothing is asked twice.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (keeps, means, termsOf)
+import Passes exposing (every, keeps, means, termsOf)
 import Set
 import Term exposing (Term(..))
 import Term.Evaluate.Primitive exposing (Value(..))
@@ -43,6 +43,12 @@ first =
             \_ -> "D \"\" -> 1\nD \"ab\" -> 2\nD \"a\" -> 3\nD _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5 ] "T" [ "D \"\"", "D \"ab\"", "D \"a\"", "D \"abc\"", "A" ]
         , test "of lists by their length" <|
             \_ -> "[] -> 1\n[ _ ] -> 2\n[ 1, _ ] -> 3\n_ :: 2 :: _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5, 4, 5 ] "List Int" [ "[]", "[ 9 ]", "[ 1, 2 ]", "[ 3, 2 ]", "[ 3, 3 ]", "[ 1, 2, 3 ]", "[ 1, 1, 2 ]" ]
+        , test "of two that want the same of the second value" <|
+            \_ -> "( 1, 1 ) -> 1\n( 2, 1 ) -> 2\n_ -> 3" |> goes [ 1, 2, 3, 3, 3 ] "( Int, Int )" [ "( 1, 1 )", "( 2, 1 )", "( 1, 2 )", "( 2, 2 )", "( 3, 1 )" ]
+        , test "of several patterns that find a name in different places, and then want the same" <|
+            \_ -> "( ( 1, x ), ( _, 5 ) ) | ( ( 2, _ ), ( x, 5 ) ) -> x\n_ -> 0" |> goes [ 7, 8, 0, 0 ] "( ( Int, Int ), ( Int, Int ) )" [ "( ( 1, 7 ), ( 8, 5 ) )", "( ( 2, 7 ), ( 8, 5 ) )", "( ( 1, 7 ), ( 8, 4 ) )", "( ( 3, 7 ), ( 8, 5 ) )" ]
+        , test "of several patterns that ask for the same behind it, with a name in different places" <|
+            \_ -> "( ( 1, x, _ ), 5 ) | ( ( 2, _, x ), 5 ) -> x\n_ -> 0" |> goes [ 7, 8, 0, 0 ] "( ( Int, Int, Int ), Int )" [ "( ( 1, 7, 8 ), 5 )", "( ( 2, 7, 8 ), 5 )", "( ( 1, 7, 8 ), 4 )", "( ( 3, 7, 8 ), 5 )" ]
         , test "of large numbers" <|
             \_ -> "0 -> 1\n9223372036854775807 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4, 4 ] "Int" [ "0", "9223372036854775807", "1", "-1", "9223372036854775806" ]
         , test "of numbers below 0" <|
@@ -106,3 +112,63 @@ questions =
                 |> termsOf
                 |> Result.map (.functions >> List.map .body >> List.any (repeats Set.empty))
                 |> Expect.equal (Ok False)
+
+
+{-| How many questions there are in all, and how many of them have a way for all other answers.
+-}
+asks : { questions : Int, others : Int } -> String -> String -> Expectation
+asks expected type_ branches =
+    let
+        count terms =
+            { questions = List.length terms, others = List.length (List.filter ((/=) Nothing) terms) }
+    in
+    types
+        ++ "f : "
+        ++ type_
+        ++ " -> Int\nf value =\n  case value of\n"
+        ++ String.concat (List.map (\line -> "    " ++ line ++ "\n") (String.lines branches))
+        ++ "main = String.fromInt (List.length (List.map f []))\n"
+        |> termsOf
+        |> Result.map
+            (\program ->
+                every { program | functions = List.filter (\one -> one.name.copyOf.name == "f") program.functions, values = [] }
+                    |> List.filterMap
+                        (\term ->
+                            case term of
+                                Switch _ _ others ->
+                                    Just others
+
+                                _ ->
+                                    Nothing
+                        )
+                    |> count
+            )
+        |> Expect.equal (Ok expected)
+
+
+few : Test
+few =
+    describe "no more is asked than has to be"
+        [ test "what is left after two answers is there once" <|
+            \_ -> "( ( 1 | 2, 1 | 2 ), ( 1 | 2, 1 | 2 ) ) -> 1\n_ -> 2" |> asks { questions = 4, others = 4 } "( ( Int, Int ), ( Int, Int ) )"
+        , test "also if the parts of a value have names there" <|
+            \_ -> "( Just (1 | 2), ( Just (1 | 2), Just (1 | 2) ) ) -> 1\n_ -> 2" |> asks { questions = 6, others = 6 } "( Maybe Int, ( Maybe Int, Maybe Int ) )"
+        , test "nothing if there is one constructor" <|
+            \_ -> "( x, 1 ) -> x\n( _, y ) -> y" |> asks { questions = 1, others = 1 } "( Int, Int )"
+        , test "nothing of a branch that wants another number" <|
+            \_ -> "( 1, 1 ) -> 1\n( 2, 1 ) -> 2\n_ -> 3" |> asks { questions = 3, others = 3 } "( Int, Int )"
+        , test "nothing of one that wants another beginning than the text has" <|
+            \_ -> "( \"ab\", 1 ) -> 1\n( \"b\" ++ _, 2 ) -> 2\n_ -> 3" |> asks { questions = 4, others = 4 } "( String, Int )"
+        , test "and there is no way for other answers if there are none" <|
+            \_ -> "( Nothing, 1 ) -> 1\n( Just _, _ ) -> 2\n_ -> 3" |> asks { questions = 2, others = 1 } "( Maybe Int, Int )"
+        , test "and a branch with very many combinations is no more work than their values" <|
+            \_ ->
+                let
+                    names =
+                        List.map (\i -> "a" ++ String.fromInt i) (List.range 1 24)
+
+                    pattern fields =
+                        "{ " ++ String.join ", " (List.map (\field -> field ++ " = 1 | 2") fields) ++ " }"
+                in
+                (pattern names ++ " -> 1\n" ++ pattern (List.drop 1 names) ++ " -> 2\n_ -> 3") |> asks { questions = 47, others = 47 } ("{ " ++ String.join ", " (List.map (\field -> field ++ " : Int") names) ++ " }")
+        ]

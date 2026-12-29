@@ -1,15 +1,26 @@
-module UnusedTest exposing (leftOut, kept, copies)
+module UnusedTest exposing (leftOut, kept, copies, joins, needed, some, asks)
 
 {-| `Term.Simplify` leaves out what nobody needs and nobody can see, and copies functions to where they are called, within limits.
 -}
 
 import Expect exposing (Expectation)
-import Passes exposing (calls, every, keeps, primitives, termsOf)
+import Layout exposing (Layout(..))
+import Passes exposing (bodyOf, calls, every, keeps, numberOf, primitives, same, termsOf)
 import Primitive exposing (Primitive(..))
-import Term exposing (Term(..))
+import Runtime
+import Set
+import Term exposing (Program, Term(..))
 import Term.Optimize exposing (optimize)
-import Term.Simplify exposing (simplify, simplifyBut)
+import Term.Simplify exposing (simplify, simplifyBut, simplifyOnly)
+import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
 import Test exposing (Test, describe, test)
+
+
+{-| So long that no function that says this is copied.
+-}
+sum : String
+sum =
+    String.join " + " (List.repeat 30 "a * a")
 
 
 {-| `x` is computed like this in a function that does not use it. Is there still a name in it for that? Nobody may be able to tell.
@@ -18,7 +29,7 @@ isComputed : Bool -> String -> Expectation
 isComputed expected value =
     let
         source =
-            "f : Int -> Int -> List Int -> Int\nf n m list =\n  if n == 0 then m else\n  let x = " ++ value ++ " in\n  f (n - 1) (m * 2) list\nquick a = a + 1\nloop : Int -> Int\nloop a = if a == 0 then 0 else loop (a - 1)\nmain = String.fromInt (f 3 1 [ 1, 2 ])\n"
+            "f : Int -> Int -> List Int -> Int\nf n m list =\n  if n == 0 then m else\n  let x = " ++ value ++ " in\n  f (n - 1) (m * 2) list\nquick a = a + 1\nlarge a = " ++ sum ++ "\nsays a = Debug.log \"a\" (" ++ sum ++ ")\nloop : Int -> Int\nloop a = if a == 0 then 0 else loop (a - 1)\nmain = String.fromInt (f 3 1 [ 1, 2 ])\n"
 
         isThere program =
             List.any
@@ -54,6 +65,10 @@ leftOut =
             \_ -> "[ n, m ]" |> isComputed False
         , test "what a function computes that has an end" <|
             \_ -> "quick n" |> isComputed False
+        , test "what a function computes that is too large to be copied" <|
+            \_ -> "large n + large m" |> isComputed False
+        , test "what the runtime finds out" <|
+            \_ -> "String.fromInt n" |> isComputed False
         , test "a function that would do something" <|
             \_ -> "\\y -> Debug.log \"never\" (y + n)" |> isComputed False
         , test "a division by a number that is not 0" <|
@@ -72,6 +87,10 @@ kept =
             \_ -> "Debug.log \"n\" n" |> isComputed True
         , test "if it writes in one of two branches" <|
             \_ -> "if n > 1 then Debug.log \"n\" n else m" |> isComputed True
+        , test "if a function writes that is too large to be copied" <|
+            \_ -> "says n + says m" |> isComputed True
+        , test "if a function does it that nobody knows" <|
+            \_ -> "f : (Int -> Int) -> Int -> Int\nf go n =\n  let x = go n in\n  if n == 0 then 1 else f go (n - 1)\nmain = String.fromInt (f (Debug.log \"n\") 2 + f (\\a -> a) 1)" |> keeps simplify
         , test "if it divides by 0" <|
             \_ -> "n // 0" |> isComputed True
         , test "if it divides by what is not known" <|
@@ -118,6 +137,10 @@ copies =
     describe "a function is copied to where it is called"
         [ test "if it is small" <|
             \_ -> "f a b = if a > b then a else b * 2\nmain = String.fromInt (f 1 2 + f 4 3 + f 5 6)" |> termsOf |> Result.map (simplify >> calls "f") |> Expect.equal (Ok 0)
+        , test "also if it is large, but only called once" <|
+            \_ -> ("f a = " ++ sum ++ "\nmain = String.fromInt (f 1)") |> termsOf |> Result.map (simplify >> calls "f") |> Expect.equal (Ok 0)
+        , test "but not if it is large and called twice" <|
+            \_ -> ("f a = " ++ sum ++ "\nmain = String.fromInt (f 1 + f 2)") |> termsOf |> Result.map (simplify >> calls "f") |> Expect.equal (Ok 2)
         , test "but not if it was asked to stay" <|
             \_ -> "f a b = if a > b then a else b * 2\nmain = String.fromInt (f 1 2 + f 4 3 + f 5 6)" |> termsOf |> Result.map (simplifyBut (\{ copyOf } -> copyOf.name == "f") >> calls "f") |> Expect.equal (Ok 3)
         , test "but not if it calls itself" <|
@@ -139,4 +162,94 @@ copies =
             \_ -> "main = String.fromInt (7 // 2)" |> termsOf |> Result.map (simplify >> primitives ((==) Quotient)) |> Expect.equal (Ok 0)
         , test "but a division by 0 stops when the program runs" <|
             \_ -> "main = if Debug.log \"first\" True then String.fromInt (7 // 0) else \"\"" |> keeps simplify
+        ]
+
+
+{-| `Join` and what is behind it, by hand.
+-}
+joins : Test
+joins =
+    describe "code that several ways go to"
+        [ test "stays if one goes there" <|
+            \_ -> withoutUnused { functions = Set.empty, onRead = Set.empty } (Join 1 [] (Whole 1) (Go 1 [])) |> Expect.equal ( Join 1 [] (Whole 1) (Go 1 []), False )
+        , test "and is left out if none does" <|
+            \_ -> withoutUnused { functions = Set.empty, onRead = Set.empty } (Join 1 [] (Whole 1) (Whole 2)) |> Expect.equal ( Whole 2, True )
+        ]
+
+
+{-| Only of a division the first number says that it does not stop.
+-}
+asks : Test
+asks =
+    test "a number in front makes nothing else quiet" <|
+        \_ ->
+            let
+                quiet name =
+                    Runtime.find "Basics.modBy" |> Maybe.map (\found -> isQuiet { functions = Set.empty, onRead = Set.empty } (Primitive (Outside { found | name = name } Integer) [ Whole 1, Whole 6 ]))
+            in
+            List.map quiet [ "Basics.modBy", "Random.int" ] |> Expect.equal [ Just True, Just False ]
+
+
+{-| How many functions and values are left.
+-}
+leaves : { functions : Int, values : Int } -> String -> Expectation
+leaves expected source =
+    Expect.all
+        [ \_ -> keeps simplify source
+        , \_ -> termsOf source |> Result.map (simplify >> (\{ functions, values } -> { functions = List.length functions, values = List.length values })) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+needed : Test
+needed =
+    describe "what main does not need is left out of the program"
+        [ test "a function that was copied to where it is called" <|
+            \_ -> "f a = a + 1\nmain = String.fromInt (f 1)" |> leaves { functions = 0, values = 1 }
+        , test "a value that nobody asks for any more" <|
+            \_ -> "f a = if a > 100 then a else f (a * 2)\nb = f 1\nmain = if True then \"yes\" else String.fromInt b" |> leaves { functions = 1, values = 2 }
+        , test "also if that is only a sum" <|
+            \_ -> "a = [ 1, 2 ]\nmain = if True then \"yes\" else Debug.toString a" |> leaves { functions = 0, values = 1 }
+        , test "but not if it writes" <|
+            \_ -> "a = Debug.log \"a\" 1\nmain = if True then \"yes\" else String.fromInt a" |> leaves { functions = 0, values = 2 }
+        , test "nor if it reads what is computed then" <|
+            \_ -> "type S = S Int (Int -> S)\na : S\na = S 1 (\\_ -> b)\nb : S\nb = S (Debug.log \"b\" 2) (\\_ -> a)\nc =\n  case b of\n    S n _ -> n\nmain = if True then \"yes\" else String.fromInt c" |> keeps simplify
+        ]
+
+
+{-| The program after only the function `f` was simplified.
+-}
+onlyF : String -> (Program -> Program -> Expectation) -> Expectation
+onlyF source check =
+    case termsOf source of
+        Err message ->
+            Expect.fail message
+
+        Ok program ->
+            let
+                after =
+                    simplifyOnly ((==) (numberOf "f" program)) program
+            in
+            Expect.all [ \_ -> same program after, \_ -> check program after ] ()
+
+
+some : Test
+some =
+    describe "of a few functions that are simplified"
+        [ test "the others stay as they are" <|
+            \_ -> onlyF "f a = g a 1\ng a b = if True then a + b else b\nmain = String.fromInt (if True then f 1 else g 1 2)" (\before after -> Expect.equal ( bodyOf "g" before, List.map .body before.values ) ( bodyOf "g" after, List.map .body after.values ))
+        , test "they get copies of the others" <|
+            \_ -> onlyF "f a = g a 1\ng a b = if True then a + b else b\nmain = String.fromInt (f 1 + g 1 2)" (\before after -> Expect.equal ( 2, 1 ) ( calls "g" before, calls "g" after ))
+        , test "but none is copied, as it can get more simple yet" <|
+            \_ ->
+                case termsOf "f a = a + 1\ng a = f a * 2\nmain = String.fromInt (g 1)" of
+                    Err message ->
+                        Expect.fail message
+
+                    Ok program ->
+                        let
+                            meant =
+                                [ numberOf "f" program, numberOf "g" program ]
+                        in
+                        simplifyOnly (\number -> List.member number meant) program |> calls "f" |> Expect.equal 1
         ]
