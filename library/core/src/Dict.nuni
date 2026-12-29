@@ -1040,7 +1040,12 @@ insertHashed key value hash shift dict =
                     find key hash index list
             in
             if e < 0 then
-                addTo key value hash (-1 - e) shift index list
+                -- This is `addTo`, but here the new table gets the memory of the old one.
+                if hasRoom hash (-1 - e) index list then
+                    withEntry key value hash (-1 - e) index list
+
+                else
+                    makeRoom key value hash (-1 - e) shift index list
 
             else
                 Table_nuni_builtin index (setValue e value list)
@@ -1120,7 +1125,12 @@ updateHashed key alter hash shift dict =
             if e < 0 then
                 case alter Nothing of
                     Just value ->
-                        addTo key value hash (-1 - e) shift index list
+                        -- As in `insertHashed`.
+                        if hasRoom hash (-1 - e) index list then
+                            withEntry key value hash (-1 - e) index list
+
+                        else
+                            makeRoom key value hash (-1 - e) shift index list
 
                     Nothing ->
                         dict
@@ -1272,6 +1282,32 @@ isInTree key tree =
 -- Adds a key that is not there, and whose free slot is `i`.
 addTo : Ord k => k -> v -> Int -> Int -> Int -> List Int -> List ( k, v ) -> Dict k v
 addTo key value hash i shift index list =
+    if hasRoom hash i index list then
+        withEntry key value hash i index list
+
+    else
+        makeRoom key value hash i shift index list
+
+
+-- Whether a table can take one more there: three quarters of it are used at most, and `i` is not too far from where the
+-- key belongs.
+hasRoom : Int -> Int -> List Int -> List ( k, v ) -> Bool
+hasRoom hash i index list =
+    let
+        room =
+            length index
+    in
+    (length list + 1) * 4 <= room * 3 && Bitwise.and (i - home hash (room - 1)) (room - 1) <= farthest
+
+
+withEntry : k -> v -> Int -> Int -> List Int -> List ( k, v ) -> Dict k v
+withEntry key value hash i index list =
+    Table_nuni_builtin (put index i (Bitwise.or (tag hash) (length list + 1))) (push ( key, value ) list)
+
+
+-- The same where it has none.
+makeRoom : Ord k => k -> v -> Int -> Int -> Int -> List Int -> List ( k, v ) -> Dict k v
+makeRoom key value hash i shift index list =
     let
         n =
             length list + 1
@@ -1281,9 +1317,6 @@ addTo key value hash i shift index list =
     in
     if Bitwise.and (i - home hash (room - 1)) (room - 1) > farthest then
         insertCrowded key value (n - 1) (List.foldl (\( k, v ) tree -> insertTree k v tree) empty list)
-
-    else if n * 4 <= room * 3 then
-        Table_nuni_builtin (put index i (Bitwise.or (tag hash) n)) (push ( key, value ) list)
 
     else if n > many && shift > 40 then
         addNew key value hash shift
