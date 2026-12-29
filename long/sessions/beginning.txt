@@ -20,6 +20,7 @@ $ ./shop
 Hello!
 $ ls -A .nuni
 Main
+objects
 $ # A mistake ends each command, and leaves nothing behind.
 $ cp src/Main.nuni kept
 $ echo 'x = lost' >> src/Main.nuni
@@ -68,6 +69,7 @@ src/Main.nuni
 exit 1
 $ ls -A .nuni
 Main
+objects
 $ mv kept src/Main.nuni
 $ # An import that nobody uses.
 $ sed -i 's/^import Task.*/&\nimport Dict/' src/Main.nuni

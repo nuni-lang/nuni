@@ -38,7 +38,7 @@ Type classes it knows as well: classes with others above them, instances, what a
 
 The library is that of `nuni`, read as any other module is. What it asks of the runtime in C is listed in `Runtime`, a line for each function. The libraries in C that the runtime brings with it, such as SQLite, are compiled when a program first needs them, and kept in `~/.cache/nuni/built`.
 
-A large program is written as many files of C (`C.Part`). After a change only those are compiled that say something else now. Their objects are in `.nuni/objects`.
+For a development build a program is written as several files of C (`C.Part`), and a large one as many. After a change only those are compiled that say something else now. Their objects are in `.nuni/objects`.
 
 Programs are optimized in two places. On `Term`, where a function is still an expression: small functions are copied to where they are used, a function that is given another gets a copy for it, a function that gives a function takes the arguments of both at once, a list that is only made to be taken apart is never made, and functions that call each other last become one loop (`Term.Optimize` has the order). On `Block`, where it is known who holds what: a function borrows what it only looks at, an object is read before a part of it changes, what is let go is used again for what is made next, and an object that is always the same is written into the program. Small records, tuples and choices are no objects at all, but their bare parts (`Layout`).
 

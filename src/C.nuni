@@ -67,7 +67,7 @@ printParts program =
     List.map (\functions -> one { functions = functions, begins = False }) (C.Part.parts all) ++ [ one { functions = [], begins = True } ]
 
 
-{-| Whether that is worth it.
+{-| Whether the C compiler would need too long for all of it in one file.
 -}
 isLarge : Program Counted -> Bool
 isLarge =

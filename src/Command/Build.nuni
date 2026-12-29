@@ -191,7 +191,7 @@ mayWrite out =
                             Task.fail (Path.toString out ++ " is there already, and is no program")
 
 
-{-| Makes a program that is compiled. The objects of a large one are kept for the next time in the first directory, if there is one.
+{-| Makes a program that is compiled. If there is a directory to keep them in, a development build makes several objects, and the next one only those that changed. The runtime is most of a small program, so that is worth it for each.
 -}
 make : Places -> Mode -> Maybe Path -> Block.Program Block.Counted -> String -> Task String ()
 make known mode keep program out =
@@ -206,16 +206,16 @@ make known mode keep program out =
             link { includes, objects } first =
                 Cc.run mode (first ++ includes ++ [ "-o", out, "-static-libgcc" ] ++ objects ++ [ "-lm" ])
         linked <- Command.Vendor.forParts known mode parts
-        case ( mode, keep, C.isLarge program ) of
-            ( Development, Just directory, True ) ->
+        case ( mode, keep ) of
+            ( Development, Just directory ) ->
                 do
                     objects <- Command.Objects.made known mode directory parts linked.includes (C.printParts program)
                     link linked objects
 
-            ( _, _, isLarge ) ->
+            _ ->
                 do
                     write source (C.print program)
-                    link linked ([ "-I", Path.toString known.runtime, source ] ++ (if isLarge && mode == Release then Cc.forLarge else []))
+                    link linked ([ "-I", Path.toString known.runtime, source ] ++ (if C.isLarge program && mode == Release then Cc.forLarge else []))
 
 
 {-| Only writes it in C, for our own tests.
