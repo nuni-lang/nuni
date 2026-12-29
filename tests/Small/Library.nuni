@@ -133,7 +133,7 @@ instance Ord Char where
         "List" ->
             """module List exposing
     ( (::), map, map2, filter, filterMap, foldl, foldr, any, all, member
-    , length, reverse, sum, concat, concatMap, range, isEmpty, head, sortWith, get, set, update, push
+    , length, size, reverse, sum, concat, concatMap, range, isEmpty, head, sortWith, get, set, update, push
     )
 
 import Basics exposing (..)
@@ -225,6 +225,9 @@ member x xs = any (\\a -> a == x) xs
 
 length : List a -> Int
 length xs = foldl (\\_ i -> i + 1) 0 xs
+
+size : List a -> Int
+size = Nuni.Kernel.List.size
 
 reverse : List a -> List a
 reverse list = foldl cons [] list

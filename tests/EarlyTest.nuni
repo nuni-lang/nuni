@@ -29,6 +29,9 @@ readsAfter blocks =
                 Part _ _ | Primitive HasFirst _ ->
                     True
 
+                Primitive (Outside { name } _) _ ->
+                    name == "List.size"
+
                 _ ->
                     False
     in
@@ -82,6 +85,8 @@ inPlace =
             \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  if n > 2 then\n    case more of\n      x :: _ -> f (n - x) { r | list = new }\n      [] -> f (n - 1) { r | list = new, more = [ 1 ] }\n  else f (n - 1) { r | list = new }\nmain = String.fromInt (f 5 r0)" |> leaves 2
         , test "unless only the question is asked, and in any case" <|
             \_ -> question "" |> leaves 0
+        , test "but how long it is, which takes no time, also in one of two branches" <|
+            \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let new = List.push n r.list in\n  if n > 2 then f (n - 1) { r | list = new, a = r.a + List.size r.list } else f (n - 1) { r | list = new }\nmain = String.fromInt (f 5 r0)" |> leaves 0
         , test "but not if it is asked in one of two branches" <|
             \_ -> question "if n < 3 then f (n - 1) { r | list = new } else " |> leaves 1
         , test "if the object is needed as a whole anyway" <|

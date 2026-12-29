@@ -26,7 +26,7 @@ They go to the last place that is on every way to the step and to all of them. T
 
 There the size is read before the `if`.
 
-What only asks something of the object, such as `List.length bag.items`, moves in the same way, but not out of its block.
+What only asks something of the object, such as `String.length bag.name`, moves in the same way, but not out of its block, as that can take a while. Only `List.length` does, which is there at once.
 
 A part of the object that was read before the step holds it no less. So what is read and asked of the parts moves too:
 
@@ -316,6 +316,10 @@ canReadAt destination asked earlier { place, operation } =
         -- Who has read the first element, or what comes after it, knows that there is one. Who has asked how long the list is does not.
         Part _ _ ->
             List.any (.operation >> isPart) earlier
+
+        -- How long a list is stands beside it, and a list that is copied because somebody asks for that later takes far longer.
+        Primitive (Outside { name } _) _ if name == "List.size" ->
+            True
 
         -- It can take a while, so it only moves if it is done in any case.
         _ ->
