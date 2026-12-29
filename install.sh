@@ -28,14 +28,13 @@ fetch() {
 main() {
     [ "$(uname -s)" = Linux ] || fail "it only runs on Linux so far"
     case "$(uname -m)" in
-        x86_64 | amd64) arch=x86_64 ;;
-        aarch64 | arm64) arch=aarch64 ;;
-        *) fail "there is none for $(uname -m)" ;;
+        x86_64 | amd64) ;;
+        *) fail "it only runs on x86-64 so far, and this is $(uname -m)" ;;
     esac
 
     to=${NUNI_INSTALL:-$HOME/.local/bin}
     home=${NUNI_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/nuni}
-    name=nuni-linux-$arch
+    name=nuni-linux-x86_64
     from=https://github.com/nuni-lang/nuni/releases
     if [ -n "${NUNI_VERSION:-}" ]; then
         from=$from/download/v${NUNI_VERSION#v}

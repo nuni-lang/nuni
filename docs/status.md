@@ -31,3 +31,5 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 
 - Files in forms, live events for the client, HTTPS in the server.
   What needed C is done: [the plan](native.md), and so are [time and specific types](time.md).
+- ARM. Up to `0.1.0-alpha.4` it was tested and published too; since then it is x86-64 only, for as long as nuni is in alpha. Nothing in the compiler or the runtime was
+  removed for it. Before it comes back: on 2026-12-29 the tests of the runtime in C, with checks, did not end within a minute there, and nobody looked why.

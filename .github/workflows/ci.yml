@@ -15,18 +15,14 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.part }} (${{ matrix.arch }})
+    name: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
         # `tests`: each part of the compiler, and the cases of the specification. The others are in `long`: the compiler makes itself twice, the
         # programs that use the library, and those with servers, a terminal and signals.
         part: [tests, itself, library, host]
-        include:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -38,7 +34,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/nuni/built
-          key: libraries-${{ matrix.arch }}-${{ matrix.part }}-${{ hashFiles('runtime/vendor/**') }}
+          key: libraries-x86_64-${{ matrix.part }}-${{ hashFiles('runtime/vendor/**') }}
       - name: Fetch the version before
         run: tools/fetch-nuni.sh "$RUNNER_TEMP/before"
       - name: Build

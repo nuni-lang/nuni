@@ -109,7 +109,7 @@ in the introduction to nuni.
 | Library | `Duration`, `Instant`, `Size`, `Path`, `Url` and a useful native base for packages | Grow from programs that need something. Keep C inside nuni and packages in nuni. |
 | Tools | One command for builds, tests, benchmarks, formatting, fixes, packages, documentation and [editors](editors.md) | One set of diagnostics shared by the terminal and editor. `--watch` already supports check, run, build, test and bench. |
 
-nuni is still in alpha on Linux, x86-64 and ARM. [Status](status.md) and the [native library plan](native.md)
+nuni is still in alpha on Linux, x86-64 only. [Status](status.md) and the [native library plan](native.md)
 describe what is available. A language this small can be compelling with a few excellent, compatible libraries.
 
 ## The biggest weakness is predicting cost

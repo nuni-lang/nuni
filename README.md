@@ -83,7 +83,7 @@ curl -fsSL https://raw.githubusercontent.com/nuni-lang/nuni/master/install.sh | 
 ```
 
 This puts the newest `nuni` in `~/.local/share/nuni`, with a link in `~/.local/bin`; run it again for a newer one. It needs a C compiler to build programs (gcc is what it is
-tested with), and a Linux with glibc 2.34 or newer, such as Ubuntu 22.04, Debian 12 or Fedora 35, on x86-64 or ARM.
+tested with), and a Linux with glibc 2.34 or newer, such as Ubuntu 22.04, Debian 12 or Fedora 35, on x86-64.
 
 <details>
 <summary>From source</summary>
