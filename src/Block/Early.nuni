@@ -179,7 +179,7 @@ onlyAsked operation =
 grownBy : Operation -> Maybe Int
 grownBy operation =
     case operation of
-        Primitive (Push _) (Held list :: _) ->
+        Primitive (Push _ | Grow _) (Held list :: _) ->
             Just list.number
 
         _ ->

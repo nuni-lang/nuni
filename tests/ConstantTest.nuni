@@ -18,7 +18,7 @@ has : { constants : Int, made : Int } -> String -> Expectation
 has expected body =
     let
         source =
-            "type T = T Int T | E\nkeep : Int -> List T -> Int\nkeep n ts = if n == 0 then List.length ts else keep (n - 1) (List.push E ts)\nf : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (" ++ body ++ ")\nmain = String.fromInt (f 3 1)\nlate = List.sum [ 1, 2 ]\n"
+            "type T = T Int T | E\nkeep : Int -> List T -> Int\nkeep n ts = if n == 0 then List.length ts else keep (n - 1) (E :: ts)\nf : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (" ++ body ++ ")\nmain = String.fromInt (f 3 1)\nlate = List.sum [ 1, 2 ]\n"
 
         isMade (Set _ operation) =
             case operation of

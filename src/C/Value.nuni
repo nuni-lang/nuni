@@ -287,6 +287,9 @@ assign data local operation =
         Primitive (Push element) [ into, one ] ->
             is (written "nuni_list_push" [ atom data into ] element one)
 
+        Primitive (Grow element) [ into, one ] ->
+            is (written "nuni_list_push_own" [ atom data into ] element one)
+
         Primitive (Extend element) [ into, one ] ->
             is (written "nuni_list_add" [ atom data into ] element one)
 
@@ -548,6 +551,7 @@ primitive one arguments =
             | At _
             | Put _
             | Push _
+            | Grow _
             | Extend _
             | SortBy _ _
             | PlaceIn _ _ ->

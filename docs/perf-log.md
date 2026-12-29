@@ -536,3 +536,44 @@ each made with that number of turns:
 
 So it stays at three. The small programs do not show it: with two turns only 3 of 161 count or call differently. A change of the optimizer has to be measured with the compiler
 itself as well. With one turn `Words` and `Tree` already call functions they do not know.
+
+## A new entry in the memory of the old table (2026-12-29)
+
+`Dict.insert` takes a table apart, finds the free slot, and called a function that makes the new table. The memory of the old one was freed before that call, and asked for
+again in it. Now the usual case, in which there is room, is written where the table is taken apart, and only the others are a call. `Dict.update` is the same.
+
+Cycles, median of 15 runs: `Tree` −8 %, a million times `Dict.update` −6 %. The compiler on itself: `check` −0.2 %, writing its C −0.7 %.
+
+## A list that is known to be ours (2026-12-29)
+
+`List.push` asks whether somebody else has the list and whether it is one block. In a loop that hands its list on, the answer is known after the first time. `Term.Grow` makes
+a second function for the rounds after that, which only asks whether there is room. In a build with checks, the runtime looks each time whether that is true.
+
+`Arrays`: 27 % fewer cycles, 24 % fewer instructions. The compiler on itself: `check` −1.5 % cycles, writing its C −0.2 %, and 1 % more C. 268 of its 1,301 places that add to
+a list are of the new kind. Of 161 small programs 9 have other C.
+
+Three other ways were measured first:
+
+- A list that is being built from its front, as `Term.Build` has, saves as much. But a list that comes from outside had to be copied at the start, also where nothing is added.
+- One short path in `nuni_list_push`, and all that is unusual in a function of its own, for every `push` of every program: `Arrays` 16 % more cycles, `Tree` and
+  `Dict.update` 2 to 3 % more. Left out.
+- A list that is known to be ours for `List.set` too, tried by hand: 10 % fewer instructions and 3 % more cycles. Left out.
+
+## What the assembly shows, tried by hand (2026-12-29)
+
+The C of six programs was changed by hand after reading what gcc makes of it (with Astra), to see what is worth a rule in the compiler. Change of the median of 15 runs:
+
+| Program | What | Instructions | Cycles |
+|---|---|---:|---:|
+| `Strings` | count the pieces of a text without making them | −46.5 % | −48.2 % |
+| `Arrays` | a list built in one block | −30.2 % | −27.2 % |
+| `Arrays` | fold a block at a time | −5.6 % | −13.1 % |
+| `Parse` | one step to the next character, before the branches | −3.1 % | −14.0 % |
+| `Parse` | an address in the text for its position | −20.6 % | −10.8 % |
+| `Points` | four elements for each question about the end | −42.3 % | −12.5 % |
+| `Points` | the end looked up once | 0 % | +41.2 % |
+| `Scan` | an address in the text for its position | −20.8 % | −7.1 % |
+| `Tree` | the new entry in the memory of the old table | −10.9 % | −9.5 % |
+| `Tree` | a hole that takes the child out | −4.6 % | −2.3 % |
+
+The second row and the one about the table are built, as above. The others are not.

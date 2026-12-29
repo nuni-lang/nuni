@@ -15,13 +15,13 @@ import Term exposing (Local, Name)
 import Test exposing (Test, describe, test)
 
 
-{-| The places of the parameters of `f` that are lent.
+{-| The places of the parameters of `f` that are lent. If there are two of it (`Term.Grow`), they are the same in both.
 -}
 lends : List Int -> String -> Expectation
 lends places source =
     Expect.all
         [ \_ -> right lend source
-        , \_ -> after lend source |> Result.map (functionsOf "f" >> List.map (.lent >> Set.toList >> List.sort)) |> Expect.equal (Ok [ places ])
+        , \_ -> after lend source |> Result.map (functionsOf "f" >> List.map (.lent >> Set.toList >> List.sort) >> List.unique) |> Expect.equal (Ok [ places ])
         ]
         ()
 

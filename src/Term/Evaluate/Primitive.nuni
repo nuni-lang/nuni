@@ -101,7 +101,7 @@ apply primitive given =
         ( Put _, [ Sequence list, Integer i, value ] ) ->
             Ok (Sequence (List.set i value list))
 
-        ( Push _ | Extend _, [ Sequence list, value ] ) ->
+        ( Push _ | Grow _ | Extend _, [ Sequence list, value ] ) ->
             Ok (Sequence (List.push value list))
 
         ( SortBy numbers path, [ Sequence list ] ) ->

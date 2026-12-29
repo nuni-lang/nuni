@@ -18,6 +18,8 @@ import Runtime exposing (Function)
 
 Those for lists have to know how an element is held, but for `HasFirst`. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. `HasFirst` is 1 for a list with an element, and 0 for `[]`. `At` looks up the element at a place, which has to be there, and `Put` has another one there. `Push` adds one at the end.
 
+`Grow` is `Push` where it is known that the list is one block, has an element and is held by nobody else (`Term.Grow`).
+
 Three more are for a list that is made from its front (`Term.Build`). `Begin` is one without an element so far, `Extend` puts an element behind the last one, and `Finish` gives the list, going on with another one. Until then it is a `Reference` with one holder.
 
 `SortBy` puts the elements of a list in the order of a number in them, and says how to get to that (`Term.Sort`).
@@ -47,6 +49,7 @@ type Primitive
     | At Layout
     | Put Layout
     | Push Layout
+    | Grow Layout
     | Begin
     | Extend Layout
     | Finish
@@ -116,6 +119,7 @@ result primitive =
             | Cons _
             | Put _
             | Push _
+            | Grow _
             | Finish
             | SortBy _ _
             | Past
@@ -145,6 +149,7 @@ takes primitive =
             | Cons _
             | Put _
             | Push _
+            | Grow _
             | Extend _
             | Finish
             | SortBy _ _

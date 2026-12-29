@@ -365,6 +365,17 @@ static inline nuni_list nuni_list_push(nuni_list l, const nuni_w *x, uint8_t wid
     return (nuni_list){nuni_list_add(l.block, x, width, scan), l.at};
 }
 
+/* The same for a list that is one block with one holder, and not empty: what `nuni_list_push` gave, or this. */
+static inline nuni_list nuni_list_push_own(nuni_list l, const nuni_w *x, uint8_t width, uint8_t scan) {
+#ifdef NUNI_CHECK
+    if (nuni_list_empty(l) || !nuni_unique(l.block) || NUNI_BLOCK(l.block)->next != NUNI_EMPTY)
+        nuni_internal("a list grows that is not its own");
+#endif
+    if (__builtin_expect(NUNI_BLOCK(l.block)->end == NUNI_BLOCK(l.block)->cap, 0)) l = nuni_list_grow(l, 1, width, scan);
+    memcpy(nuni_list_words(l.block, NUNI_BLOCK(l.block)->end++, width), x, width * sizeof *x);
+    return l;
+}
+
 /* Whether `l` has more than `n` elements, found in that many steps at most. */
 static int nuni_list_longer(nuni_list l, size_t n) {
     for (size_t seen = 0; !nuni_list_empty(l);) {

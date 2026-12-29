@@ -14,7 +14,9 @@ Then `Term.Whole` finds loops that count a list. What it puts in their place is 
 
 `Term.Hole` takes elements out of their list while they are changed. It comes late, as a hole would tell the others something wrong about the element.
 
-Last, `Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
+`Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
+
+Last, `Term.Grow` makes a second function of a loop that adds to a list, for the rounds in which the list is known to be its own.
 
 @docs optimize, watched
 
@@ -26,6 +28,7 @@ import Term.Arity exposing (atOnce)
 import Term.Build exposing (inLoops)
 import Term.Copy exposing (forFunctions)
 import Term.Fuse as Fuse exposing (Fused, fuse)
+import Term.Grow as Grow
 import Term.Hole exposing (withHoles)
 import Term.Look exposing (looksFirst)
 import Term.Merge exposing (merged)
@@ -83,6 +86,7 @@ watched see start program =
         |> pass "Look" looksFirst
         |> pass "Hole" withHoles
         |> pass "Build" inLoops
+        |> pass "Grow" Grow.inPlace
 
 
 {-| Each time, one link of every chain is joined to the next. `Term.Fuse` makes no function of more than a few others, so there is an end, but we do not wait for more links than that either.

@@ -1,0 +1,289 @@
+module Term.Grow exposing (inPlace)
+
+{-| Adds to the end of a list without asking each time who else has it.
+
+    keep list kept =
+        case list of
+            [] -> kept
+            x :: rest -> keep rest (List.push x kept)
+
+`List.push` has to ask whether somebody else has the list, and whether it is all in one block, as it copies the list if not. But what it gives is new or was asked just now: it is ours, which means that nobody else has it, and it is one block. The next round of the loop gets that list, and only adds to it again. So there is another function for the rounds after the first `push`:
+
+    keep list kept =
+        case list of
+            [] -> kept
+            x :: rest -> keep₁ rest (Push kept x)
+
+    keep₁ list kept =
+        case list of
+            [] -> kept
+            x :: rest -> keep₁ rest (Grow kept x)
+
+`Grow` only looks whether there is room. The list that comes from outside is never copied for this, which could cost more than all the questions: a loop that adds nothing leaves it as it is.
+
+
+# Where that is right
+
+`Grow` writes into the list, so nobody else may have it there. We follow the list along each way through a round. As long as the round only looks at it, it is as much ours as before, and after a `push` it is ours. Where something else gets hold of it, we follow it no further, and that way goes on with the first function, which asks. So does one that gives the next round another list.
+
+@docs inPlace
+
+-}
+
+import Layout exposing (Layout(..), isCounted)
+import Primitive exposing (Primitive(..))
+import Term exposing (Function, Local, Name, Program, Term(..), foldWithin, freshName, mentions, names, size)
+
+
+{-| How large a function can be that is there twice.
+-}
+largest : Int
+largest =
+    300
+
+
+{-| -}
+inPlace : Program -> Program
+inPlace program =
+    let
+        both one ( next, done ) =
+            let
+                worker =
+                    { number = next, copyOf = one.name.copyOf }
+
+                first loop =
+                    { one | body = round loop { list = loop.list, isOurs = False } one.body }
+
+                calls { body } =
+                    List.member worker (names body)
+            in
+            case loops worker one |> List.map (\loop -> ( loop, first loop )) |> List.find (Tuple.second >> calls) of
+                Just ( loop, asks ) ->
+                    ( next + 1
+                    , { one | name = worker, captures = [], parameters = one.captures ++ one.parameters, body = round loop { list = loop.list, isOurs = True } one.body }
+                        :: asks
+                        :: done
+                    )
+
+                Nothing ->
+                    ( next, one :: done )
+    in
+    { program | functions = List.foldl both ( freshName program, [] ) program.functions |> Tuple.second |> List.reverse }
+
+
+{-| A function that may call itself with this list, its argument at this index, and the one for the rounds in which the list is ours.
+-}
+type alias Loop =
+    { asks : Name, worker : Name, list : Local, index : Int }
+
+
+loops : Name -> Function -> List Loop
+loops worker { name, captures, parameters, body } =
+    let
+        given =
+            captures ++ parameters |> List.indexedMap (\i local -> { asks = name, worker = worker, list = local, index = i }) |> List.filter (.list >> .layout >> (==) Slice)
+    in
+    if List.isEmpty given || size body > largest then
+        []
+
+    else
+        given
+
+
+{-| The name of the list at some place in a round, and whether it is ours there.
+-}
+type alias Held =
+    { list : Local, isOurs : Bool }
+
+
+{-| A round, from where the list has this name.
+-}
+round : Loop -> Held -> Term -> Term
+round loop held term =
+    case term of
+        Let local value body ->
+            case after held value of
+                Just next if not (mentions held.list body) ->
+                    Let local next.term (round loop { list = local, isOurs = next.isOurs } body)
+
+                _ ->
+                    if onlyLooks held.list value then
+                        Let local value (round loop held body)
+
+                    else
+                        term
+
+        Switch asked cases others if onlyLooks held.list asked ->
+            Switch asked (List.map (Tuple.mapSecond (round loop held)) cases) (Maybe.map (round loop held) others)
+
+        Join number parameters body rest ->
+            Join number parameters (if isLeft held.list rest then round loop held body else body) (round loop held rest)
+
+        Call { number } layout arguments if number == loop.asks.number ->
+            again loop layout held arguments |> Maybe.withDefault term
+
+        _ ->
+            term
+
+
+{-| Whether a term that may go on with a join leaves the list as it is until then.
+-}
+isLeft : Local -> Term -> Bool
+isLeft list term =
+    case term of
+        Let _ value body ->
+            onlyLooks list value && isLeft list body
+
+        Switch asked cases others ->
+            onlyLooks list asked && List.all (Tuple.second >> isLeft list) cases && (Maybe.map (isLeft list) others |> Maybe.withDefault True)
+
+        Join _ _ body rest ->
+            isLeft list body && isLeft list rest
+
+        Go _ arguments ->
+            List.all (onlyLooks list) arguments
+
+        _ ->
+            True
+
+
+{-| Whether the term asks the list something at most, so that what it gives does not hold the list.
+-}
+onlyLooks : Local -> Term -> Bool
+onlyLooks list term =
+    case term of
+        Get { number } ->
+            number /= list.number
+
+        Primitive primitive arguments if isLook primitive ->
+            List.all (\one -> one == Get list || onlyLooks list one) arguments
+
+        _ ->
+            foldWithin (\one isSo -> isSo && onlyLooks list one) True term
+
+
+isLook : Primitive -> Bool
+isLook primitive =
+    case primitive of
+        At _ ->
+            True
+
+        _ ->
+            not (Primitive.takes primitive) && not (isCounted (Primitive.result primitive))
+
+
+{-| A term that gives the list, perhaps with more at its end, and whether what it gives is ours.
+-}
+after : Held -> Term -> Maybe { term : Term, isOurs : Bool }
+after held term =
+    case term of
+        Get { number } if number == held.list.number ->
+            Just { term = term, isOurs = held.isOurs }
+
+        Primitive (Push element) [ into, one ] if not (mentions held.list one) ->
+            after held into |> Maybe.map (\list -> { term = Primitive (if list.isOurs then Grow element else Push element) [ list.term, one ], isOurs = True })
+
+        Let local value body ->
+            case after held value of
+                Just next if not (mentions held.list body) ->
+                    after { list = local, isOurs = next.isOurs } body |> Maybe.map (\list -> { list | term = Let local next.term list.term })
+
+                _ ->
+                    if onlyLooks held.list value then
+                        after held body |> Maybe.map (\list -> { list | term = Let local value list.term })
+
+                    else
+                        Nothing
+
+        Switch asked cases others if onlyLooks held.list asked ->
+            do
+                some <- List.map (\( number, one ) -> after held one |> Maybe.map (Tuple.pair number)) cases |> Maybe.sequence
+                last <- Maybe.map (after held >> Maybe.map Just) others |> Maybe.withDefault (Just Nothing)
+                Just
+                    { term = Switch asked (List.map (Tuple.mapSecond .term) some) (Maybe.map .term last)
+                    , isOurs = List.all (Tuple.second >> .isOurs) some && (Maybe.map .isOurs last |> Maybe.withDefault True)
+                    }
+
+        _ ->
+            Nothing
+
+
+{-| The call for the next round, if it gets the list and nothing else in the call needs it.
+-}
+again : Loop -> Layout -> Held -> List Term -> Maybe Term
+again loop layout held arguments =
+    let
+        before =
+            List.take loop.index arguments
+
+        behind =
+            List.drop (loop.index + 1) arguments
+
+        call name list =
+            Call name layout (before ++ list :: behind)
+    in
+    if List.any (mentions held.list) (before ++ behind) then
+        Nothing
+
+    else
+        do
+            given <- List.get loop.index arguments
+            next <- after held given
+            Just
+                (if next.isOurs then
+                    call loop.worker next.term
+
+                 else if List.all isAtom before && List.all isSmall behind then
+                    apart (\list -> call (if list.isOurs then loop.worker else loop.asks) list.term) held given
+
+                 else
+                    call loop.asks next.term
+                )
+
+
+{-| Some branches add to the list and others do not. Each gets a call of its own, for the function that is right for it.
+-}
+apart : ({ term : Term, isOurs : Bool } -> Term) -> Held -> Term -> Term
+apart call held term =
+    case term of
+        Let local value body ->
+            case after held value of
+                Just next if not (mentions held.list body) ->
+                    Let local next.term (apart call { list = local, isOurs = next.isOurs } body)
+
+                _ ->
+                    Let local value (apart call held body)
+
+        Switch asked cases others ->
+            Switch asked (List.map (Tuple.mapSecond (apart call held)) cases) (Maybe.map (apart call held) others)
+
+        _ ->
+            after held term |> Maybe.map call |> Maybe.withDefault (call { term = term, isOurs = False })
+
+
+{-| What is computed before the list has to be done by then, so that it can only be there more than once if there is nothing to it.
+-}
+isAtom : Term -> Bool
+isAtom term =
+    case term of
+        Get _ | Whole _ | Fraction _ | Text _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| What can be written in each branch: it is short, and gives nothing a name.
+-}
+isSmall : Term -> Bool
+isSmall term =
+    let
+        isNamed one =
+            case one of
+                Let _ _ _ | Join _ _ _ _ ->
+                    True
+
+                _ ->
+                    foldWithin (\within isSo -> isSo || isNamed within) False one
+    in
+    size term <= 8 && not (isNamed term)
