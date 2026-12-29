@@ -39,11 +39,12 @@ As text, and with `LOG=json`:
 
 ```nuni
 type Logger
-type Level = Debug | Info | Warning | Error
+type Level                                     -- Eq, Ord
 type Field
 
 text : Logger                                  -- lines for people, from Info on
 json : Logger                                  -- one JSON object on each line
+debugLevel, infoLevel, warningLevel, errorLevel : Level
 from : Level -> Logger -> Logger               -- nothing below this level
 with : List Field -> Logger -> Logger          -- fields that all of its lines have
 
@@ -63,6 +64,11 @@ error : String -> List Field -> Logger -> Task x ()
 - **It is a `Task`**, as `Console.printError` is: writing can wait.
 - **No line can be made up by a visitor.** A message with a line end in it is written as JSON writes it, in both forms.
 - **A package logs nothing by itself.** It gives errors, and the program says what is worth a line.
+
+- **`Level` hides what it is**, so that another one can be added without breaking a program.
+- **The JSON is flat**, as most programs that collect lines expect. For that a line never gets another name of its own than `time`, `level` and `message`.
+- **What a field says is worked out also if its line is left out**, as evaluation is strict. Only its JSON waits. If a program needs more, `enabled : Level -> Logger -> Bool` can be added.
+- **It does its best and no more.** If standard error cannot be written the line is lost, as a request should not fail for that.
 
 ## Left out until a program needs it
 

@@ -2,7 +2,7 @@
 
 Built on 2026-12-29 as the package `nuni/uuid`, in a repository of its own.
 
-A UUID is a number of 128 bits that a program can make by itself, without asking a database, and that no other program makes too. It is written as
+A UUID is a number of 128 bits that a program can make by itself, without asking a database, and that another program makes too only by a chance so small that none has to think of it. It is written as
 `01a2c34a-a399-7b80-b418-f4da43760a17`.
 
 ```nuni
@@ -10,9 +10,9 @@ type alias Order =
     { id : Uuid, item : String }
 
 
-order : Order
-order =
-    { id = Uuid.ordered (), item = "tea" }
+order : String -> Order
+order item =
+    { id = Uuid.ordered (), item = item }
 ```
 
 As JSON, and what is said of one that is wrong:
@@ -28,7 +28,7 @@ id: expected a UUID, as 0190c6a4-7e1b-7c3f-9a52-3d1f0e8b6c47
 type Uuid                                -- Eq, Ord, Encode, Decode
 
 random : () -> Uuid                      -- version 4: nothing but chance
-ordered : () -> Uuid                     -- version 7: begins with the time, so later ones are greater
+ordered : () -> Uuid                     -- version 7: begins with the time, so later ones are nearly always greater
 
 toString : Uuid -> String                -- small letters
 fromString : String -> Maybe Uuid        -- also large letters
