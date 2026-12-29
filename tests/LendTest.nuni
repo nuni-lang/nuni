@@ -37,6 +37,10 @@ lent =
             \_ -> "f : String -> Int -> Int\nf s n =\n  if n == 0 then 0 else\n  let t = if n > 3 then String.fromInt n else String.fromInt (n * 2) in\n  if t == s then 1 else if t == \"b\" then f s (n - 2) else f s (n - 1)\nmain = String.fromInt (f (String.fromInt 3) 4)" |> lends [ 0 ]
         , test "a list that is gone through" <|
             \_ -> "f : Int -> List String -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> if x == \"b\" then f (n + 1) rest else f (n * 2) rest\nmain = String.fromInt (f 1 [ \"a\", String.fromInt 3 ])" |> lends [ 1 ]
+        , test "a tree, of which the next turn gets a branch by its place" <|
+            \_ -> "type T = Leaf Int | Branch (List T)\nf : Int -> T -> Int\nf n t =\n  case t of\n    Leaf m -> n + m\n    Branch list ->\n      case List.get n list of\n        Just next -> f 0 next\n        Nothing -> 0\nmain = String.fromInt (f 1 (Branch [ Leaf 5, Branch [ Leaf (List.length []) ] ]))" |> lends [ 1 ]
+        , test "a list, if an element of it that was looked up by its place is kept" <|
+            \_ -> "f : Int -> List String -> List String -> List String\nf n list found =\n  if n == 0 then found else\n  case List.get n list of\n    Just x -> f (n - 1) list (List.push x found)\n    Nothing -> f (n - 1) list found\nmain = Debug.toString (f 3 [ \"a\", String.fromInt 3 ] [])" |> lends [ 1 ]
         , test "to another function that only looks" <|
             \_ -> "g : Int -> String -> Int\ng n s = if n == 0 then 1 else if s == \"a\" then g (n - 1) s else g (n - 2) s\nf : Int -> String -> Int\nf n s = if n == 0 then 0 else g n s + f (n - 1) s\nmain = String.fromInt (f 4 (String.fromInt 3))" |> lends [ 1 ]
         ]

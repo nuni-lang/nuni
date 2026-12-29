@@ -33,7 +33,7 @@ import Block.Check.Parts exposing (unasked)
 import Block.Lend exposing (Lent, lentOf)
 import Dict exposing (Dict)
 import Layout exposing (isCounted, isFlat)
-import Primitive
+import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import Term exposing (Local)
 
@@ -241,6 +241,9 @@ step lent counted books =
                 Make _ parts ->
                     all take parts books |> Result.map (hold local)
 
+                Primitive (At _) ((list :: _) as arguments) ->
+                    all look arguments books |> Result.map (isIn list local)
+
                 Primitive primitive arguments ->
                     all
                         (if Primitive.takes primitive then
@@ -257,14 +260,19 @@ step lent counted books =
                     look value books
 
                 Part _ value ->
-                    do
-                        after <- look value books
-                        case value of
-                            Held whole ->
-                                Ok { after | partOf = Dict.insert local.number (Just whole.number) after.partOf }
+                    look value books |> Result.map (isIn value local)
 
-                            _ ->
-                                Ok { after | partOf = Dict.insert local.number Nothing after.partOf }
+
+{-| The name is a part of this value, which holds it.
+-}
+isIn : Atom -> Local -> Books -> Books
+isIn value { number } books =
+    case value of
+        Held whole ->
+            { books | partOf = Dict.insert number (Just whole.number) books.partOf }
+
+        _ ->
+            { books | partOf = Dict.insert number Nothing books.partOf }
 
 
 {-| Each of these has to be a part of the whole, which is alive, and gets a holder. Then the whole is released.

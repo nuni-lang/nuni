@@ -511,3 +511,14 @@ before each module (3 %), and from the texts (1 %). A one-line program did not g
 
 Skipping functions that nothing changed in, in the later rounds of `Term.Simplify` and `Term.Fuse`, saved nothing measurable and made the C of 6 of 161 programs worse, so it
 was left out.
+
+## An element by its place is a part of its list (2026-12-29)
+
+The first element of a list that a function is lent was a part of that list, and nobody counted for it. One that was looked up by its place was a value of its own. So
+`Dict.getHashed`, which goes down a tree of lists by places, could not be lent its `Dict`, and each lookup in a large one counted. Now such an element is lent on with its list. If the
+function holds the list itself, the element is still counted at once: the list may be changed next, and must not be held for longer.
+
+Of 161 programs 26 have other C, none with more counting. `Lookup`, 8 runs: 106.7 million cycles before, 93.6 now (alpha.3: 88.8). The compiler on itself: `check` 1.21 s
+before and 1.18 now, writing its C 7.44 s and 7.34 (5 runs each).
+
+Of the 18 programs only `Parse` is still clearly slower than with alpha.3 (1.18 times). Its loop is the same but for the order in which gcc puts the blocks.

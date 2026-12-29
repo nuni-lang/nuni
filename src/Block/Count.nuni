@@ -34,6 +34,7 @@ import Block.Lend exposing (Lent, holders, lentOf, parted, usesOf)
 import Dict exposing (Dict)
 import Layout exposing (isCounted)
 import Set exposing (Set)
+import Primitive exposing (Primitive(..))
 import State exposing (State, change, get, succeed)
 import Term exposing (Local)
 
@@ -151,10 +152,10 @@ before here ((Set local operation) as step) ( after, rest ) =
         isNeeded =
             Dict.member local.number after
 
-        -- A part is held by the whole. If it needs a holder of its own, it gets one at once, as the whole may go before.
+        -- A part is held by the whole, and an element by its list. If it needs a holder of its own, it gets one at once, as the whole may go before.
         kept =
             case operation of
-                Part _ _ ->
+                Part _ _ | Primitive (At _) _ ->
                     if isNeeded then
                         [ Share local ]
 

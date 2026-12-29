@@ -18,6 +18,7 @@ At first every parameter is lent, and then we take back what cannot be, until al
   - so has what is worth taking apart (`Block.Reuse`): a list whose elements are kept, a flat value whose parts are, or an object if one of the same size is made afterwards;
   - so has what something changes a part of. A list can only grow where it is if nobody else holds it, and who lends it does;
   - a function that calls itself last leaves nothing behind that could release something afterwards. So what the next turn is lent must have been lent to this one;
+  - an element that is looked up by its place is there as long as its list, so it can be lent on with it. But nobody can take it out of there, so this is no reason to want the list;
   - who calls a function without knowing which one it is gives it all as its own.
 
 @docs Lent, lend, lentOf, holders
@@ -50,10 +51,10 @@ lentOf { functions } =
     List.map (\one -> ( one.name.number, one.lent )) functions |> Dict.fromList
 
 
-{-| What a function does with its names. `wholes` has what a name is a part of, which is nothing for a part of a value of the whole program. `kept` are those that something takes over, and `changed` those of them that it could change where they are.
+{-| What a function does with its names. `wholes` has what a name is a part of, which is nothing for a part of a value of the whole program. `lists` has the list that an element was looked up in by its place, in the same way. `kept` are those that something takes over, and `changed` those of them that it could change where they are.
 -}
 type alias Habits =
-    { wholes : Dict Int (Maybe Local), kept : Set Int, changed : Set Int }
+    { wholes : Dict Int (Maybe Local), lists : Dict Int (Maybe Local), kept : Set Int, changed : Set Int }
 
 
 {-| The program with the places of what is lent.
@@ -185,10 +186,13 @@ needsOwn together lent one =
         lentHere =
             alwaysThere (Dict.get own lent |> Maybe.withDefault Set.empty) one
 
+        withLists =
+            { habits | wholes = Dict.union habits.wholes habits.lists }
+
         stays atom =
             case atom of
                 Held { number, layout } ->
-                    not (isCounted layout) || (wholeOf habits number |> Maybe.map (\whole -> Set.member whole lentHere) |> Maybe.withDefault True)
+                    not (isCounted layout) || (wholeOf withLists number |> Maybe.map (\whole -> Set.member whole lentHere) |> Maybe.withDefault True)
 
                 _ ->
                     True
@@ -288,6 +292,9 @@ habitsOf lent one =
                 Tag _ ->
                     habits
 
+                Primitive (At _) (list :: _) ->
+                    { habits | lists = Dict.insert local.number (holderIn list) habits.lists }
+
                 Primitive primitive arguments ->
                     if Primitive.takes primitive then
                         ofPrimitive primitive arguments habits
@@ -297,6 +304,14 @@ habitsOf lent one =
 
                 _ ->
                     keep (Block.atomsOf operation) habits
+
+        holderIn atom =
+            case atom of
+                Held list ->
+                    Just list
+
+                _ ->
+                    Nothing
 
         -- An element is only put somewhere, but the list it is put into can change where it is.
         ofPrimitive primitive arguments habits =
@@ -337,7 +352,7 @@ habitsOf lent one =
         block { steps, end } habits =
             ending end (List.foldl step habits steps)
     in
-    List.foldl block { wholes = Dict.empty, kept = Set.empty, changed = Set.empty } one.blocks
+    List.foldl block { wholes = Dict.empty, lists = Dict.empty, kept = Set.empty, changed = Set.empty } one.blocks
 
 
 {-| The names that are worth taking apart.
@@ -398,6 +413,8 @@ goesOn { number, layout } kept =
 
 A part of what the function holds itself is among them if nothing takes over any part of the same. Otherwise it gets a holder of its own, so that the whole can be taken apart as soon as all of them are read.
 
+An element that was looked up by its place is only among them if somebody else holds the list. The function may still change a list of its own, and that must not wait for the element.
+
 -}
 holders : Lent -> Function Step -> Dict Int (Maybe Local)
 holders lent one =
@@ -414,17 +431,27 @@ holders lent one =
         divided =
             Set.toList habits.kept |> List.filter (\number -> Dict.member number habits.wholes) |> List.map (wholeOf habits >> Maybe.withDefault -1) |> Set.fromList
 
+        holderOf from known =
+            case from of
+                Held local ->
+                    Dict.get local.number known |> Maybe.withDefault (Just local)
+
+                _ ->
+                    Nothing
+
         part (Set { number, layout } operation) known =
             case operation of
+                Primitive (At _) (list :: _) ->
+                    if isCounted layout && holderOf list known == Nothing then
+                        Dict.insert number Nothing known
+
+                    else
+                        known
+
                 Part _ from ->
                     let
                         whole =
-                            case from of
-                                Held local ->
-                                    Dict.get local.number known |> Maybe.withDefault (Just local)
-
-                                _ ->
-                                    Nothing
+                            holderOf from known
 
                         isFree =
                             whole == Nothing || not (Set.member (wholeOf habits number |> Maybe.withDefault -1) divided)

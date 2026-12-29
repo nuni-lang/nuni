@@ -279,8 +279,6 @@ assign data local operation =
             -- A long list is in several blocks, and the runtime finds the one that has this place.
             [ "{ nuni_list from = nuni_list_seek(" ++ atom data from ++ ", " ++ atom data place ++ ");" ]
                 ++ is (ofWords element words)
-                -- It is looked up as a part is, but the result of a primitive belongs to who asked.
-                ++ List.map (\one -> "nuni_dup(" ++ one ++ ");") (referencesOf element name)
                 ++ [ "}" ]
 
         Primitive (Put element) [ into, place, one ] ->

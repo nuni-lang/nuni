@@ -133,10 +133,10 @@ lists =
         , test "without elements is no object" <| \_ -> Primitive (MakeList pair) [] |> writes [ "v9 = NUNI_NO_LIST;" ] Slice
         , test "gives its first element" <|
             \_ -> Part (Head Floating) (held 1 Slice) |> writes [ "v9 = nuni_word_float(nuni_list_words(v1.block, v1.at + 0, 1)[0]);" ] Floating
-        , test "gives an element that somebody has to count, to one more" <|
+        , test "gives an element, and leaves it to others to count that" <|
             \_ ->
                 Primitive (At pair) [ held 1 Slice, held 2 Integer ]
-                    |> writes [ "{ nuni_list from = nuni_list_seek(v1, v2);", "v9 = (nu_w2){{nuni_list_words(from.block, from.at + 0, 2)[0], nuni_list_words(from.block, from.at + 0, 2)[1]}};", "nuni_dup(v9.w[0]);", "}" ] pair
+                    |> writes [ "{ nuni_list from = nuni_list_seek(v1, v2);", "v9 = (nu_w2){{nuni_list_words(from.block, from.at + 0, 2)[0], nuni_list_words(from.block, from.at + 0, 2)[1]}};", "}" ] pair
         , test "gets an element of several words" <|
             \_ -> Primitive (Push choice) [ held 1 Slice, held 2 choice ] |> writes [ "v9 = nuni_list_push(v1, (const nuni_w[]){v2.w[0], v2.w[1], v2.w[2], v2.w[3], v2.w[4], v2.w[5]}, 6, 2);" ] Slice
         ]
