@@ -14,7 +14,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-NAMES = ["cli", "csv", "html", "log", "markdown", "postgres", "redis", "toml", "xml", "yaml"]
+NAMES = ["cli", "csv", "html", "log", "markdown", "postgres", "redis", "toml", "uuid", "xml", "yaml"]
 # The examples of these need a server, so they are only built.
 SERVERS = ["postgres", "redis"]
 NUNI, PLACE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
