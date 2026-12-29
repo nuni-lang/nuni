@@ -1,13 +1,15 @@
-module RefillTest exposing (inPlace, elsewhere)
+module RefillTest exposing (inPlace, elsewhere, allowed, refused, changes)
 
 {-| `Block.Refill` writes a new list where the old one is, if that has room for it and nobody else needs it.
 -}
 
-import Block exposing (Operation(..), Step(..))
+import Block exposing (Atom(..), Block, End(..), Operation(..), Program, Step(..))
 import Block.Refill exposing (refill)
-import Blocks exposing (after, counts, right)
+import Blocks exposing (after, blockOf, counts, nameFor, only, pair, right, runs, sound)
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..), Projection(..))
 import Primitive exposing (Primitive(..))
+import Term exposing (Local)
 import Test exposing (Test, describe, test)
 
 
@@ -83,4 +85,345 @@ elsewhere =
             \_ -> "f : List Int -> List Int\nf list =\n  case list of\n    x :: y :: rest -> x + y :: f rest\n    _ -> []\nmain = twice (f [ 3, 4, 5, 6 ])\n" |> writes False
         , test "if it goes through two lists" <|
             \_ -> "f : List Int -> List Int -> List Int\nf list others =\n  case list of\n    [] -> []\n    x :: rest ->\n      case others of\n        [] -> []\n        y :: more -> x + y :: f rest more\nmain = twice (f [ 3, 4 ] [ 5, 6 ])\n" |> writes False
+        ]
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| What the blocks below have in common: the list so far, the one that is walked, its first element and the rest, a number, and others.
+-}
+done : Local
+done =
+    nameFor 1 "done" Reference
+
+
+list : Local
+list =
+    nameFor 2 "list" Slice
+
+
+n : Local
+n =
+    nameFor 3 "n" Integer
+
+
+x : Local
+x =
+    nameFor 4 "x" Integer
+
+
+rest : Local
+rest =
+    nameFor 5 "rest" Slice
+
+
+grown : Local
+grown =
+    nameFor 6 "grown" Reference
+
+
+others : Local
+others =
+    nameFor 7 "others" Slice
+
+
+done2 : Local
+done2 =
+    nameFor 8 "done2" Reference
+
+
+extended : Local -> Local -> Local -> Step
+extended name from element =
+    Set name (Primitive (Extend element.layout) [ Held from, Held element ])
+
+
+finished : Int -> Local -> Atom -> Step
+finished number from more =
+    Set (nameFor number "result" Slice) (Primitive Finish [ Held from, more ])
+
+
+nothing : Atom
+nothing =
+    Constant 0 Slice
+
+
+sizeOf : Int -> Local -> Step
+sizeOf number from =
+    runs (nameFor number "size" Integer) "List.size" [ Held from ]
+
+
+{-| The first element and the rest, as every turn begins.
+-}
+takes : List Step
+takes =
+    [ Set x (Part (Head Integer) (Held list)), Set rest (Part Tail (Held list)) ]
+
+
+{-| A function that walks a list: what it has besides `done`, `list` and `n`, what it does before it asks for an element, where the list ends, and what it does with an element.
+-}
+type alias Walker =
+    { more : List Local, before : List Step, atEnd : Block Step, turn : List (Block Step) }
+
+
+{-| One that has the same elements in the end, as it is and after a change of this.
+-}
+walker : Walker
+walker =
+    { more = []
+    , before = []
+    , atEnd = blockOf 1 [] [ finished 20 done nothing ] (Return (Held (nameFor 20 "result" Slice)))
+    , turn = [ blockOf 2 [] (takes ++ [ extended grown done x ]) (Jump 0 [ Held grown, Held rest, Held n ]) ]
+    }
+
+
+{-| The program: `f` is the walker, and another function calls it with these steps and this list so far.
+-}
+programOf : List Step -> Local -> Walker -> Program Step
+programOf steps soFar { more, before, atEnd, turn } =
+    let
+        asked =
+            nameFor 30 "asked" Integer
+
+        result =
+            nameFor 31 "result" Slice
+
+        start =
+            blockOf 0 (done :: list :: n :: more) (before ++ [ Set asked (Primitive HasFirst [ Held list ]) ]) (Branch (Held asked) [ ( 0, 1 ), ( 1, 2 ) ] Nothing)
+
+        program =
+            only Slice (start :: atEnd :: turn)
+
+        caller one =
+            { one | name = { number = 1, copyOf = one.name.copyOf }, blocks = [ blockOf 0 (list :: n :: more) (steps ++ [ Set result (Call one.name (List.map Held (soFar :: list :: n :: more))) ]) (Return (Held result)) ] }
+    in
+    { program | functions = program.functions ++ List.map caller program.functions, constants = [ { number = 0, layout = Slice, operation = Primitive (MakeList Integer) [] } ] }
+
+
+{-| The walker called with a list that has nothing so far.
+-}
+begun : Walker -> Program Step
+begun =
+    programOf [ Set begins (Primitive Begin []) ] begins
+
+
+begins : Local
+begins =
+    nameFor 40 "begun" Reference
+
+
+primitivesIn : (Primitive -> Bool) -> Program Step -> Int
+primitivesIn isMeant =
+    counts
+        (\(Set _ operation) ->
+            case operation of
+                Primitive primitive _ ->
+                    isMeant primitive
+
+                _ ->
+                    False
+        )
+
+
+{-| Whether it can write in the list. In any case each reference has its holder.
+-}
+canWrite : Bool -> Walker -> Expectation
+canWrite expected one =
+    Expect.all
+        [ \_ -> sound (begun one)
+        , \_ -> refill (begun one) |> primitivesIn ((==) IsAlone) |> (\count -> count > 0) |> Expect.equal expected
+        , \_ -> sound (refill (begun one))
+        ]
+        ()
+
+
+{-| The walker with these blocks for an element.
+-}
+withTurn : List Step -> End -> List (Block Step) -> Walker
+withTurn steps end more =
+    { walker | turn = blockOf 2 [] (takes ++ steps) end :: more }
+
+
+{-| How it goes on with an element more.
+-}
+goesOn : End
+goesOn =
+    Jump 0 [ Held grown, Held rest, Held n ]
+
+
+allowed : Test
+allowed =
+    describe "a walk that can write in its list"
+        [ test "with one element more each time" <|
+            \_ -> walker |> canWrite True
+        , test "that reads another list" <|
+            \_ ->
+                let
+                    y =
+                        nameFor 21 "y" Integer
+                in
+                { walker | more = [ others ], turn = [ blockOf 2 [] (takes ++ [ Set y (Part (Head Integer) (Held others)), extended grown done y ]) (Jump 0 [ Held grown, Held rest, Held n, Held others ]) ] } |> canWrite True
+        ]
+
+
+refused : Test
+refused =
+    describe "no walk that can write in its list"
+        [ test "if the start looks at the list" <|
+            \_ -> { walker | before = [ sizeOf 21 list ] } |> canWrite False
+        , test "if the start asks for an element and goes on by something else" <|
+            \_ ->
+                begun walker
+                    |>
+                        (\program ->
+                            { program
+                                | functions =
+                                    List.map
+                                        (\one ->
+                                            { one
+                                                | blocks =
+                                                    List.map
+                                                        (\part ->
+                                                            case part.end of
+                                                                Branch _ cases last ->
+                                                                    { part | end = Branch (Held n) cases last }
+
+                                                                _ ->
+                                                                    part
+                                                        )
+                                                        one.blocks
+                                            }
+                                        )
+                                        program.functions
+                            }
+                        )
+                    |> refill
+                    |> primitivesIn ((==) IsAlone)
+                    |> Expect.equal 0
+        , test "if a turn keeps the list so far" <|
+            \_ -> withTurn [ Set (nameFor 21 "kept" Reference) (Make pair [ Held done, Held x ]), extended grown done x ] goesOn [] |> canWrite False
+        , test "if a turn keeps the list that has grown" <|
+            \_ -> withTurn [ extended grown done x, Set (nameFor 21 "kept" Reference) (Make pair [ Held grown, Held x ]) ] goesOn [] |> canWrite False
+        , test "if a turn reads an element of the rest" <|
+            \_ -> withTurn [ Set (nameFor 21 "second" Integer) (Part (Head Integer) (Held rest)), extended grown done x ] goesOn [] |> canWrite False
+        , test "if the end finishes another list" <|
+            \_ -> { walker | more = [ done2 ], atEnd = blockOf 1 [] [ finished 20 done nothing, finished 21 done2 nothing ] (Return (Held (nameFor 20 "result" Slice))), turn = [ blockOf 2 [] (takes ++ [ extended grown done x ]) (Jump 0 [ Held grown, Held rest, Held n, Held done2 ]) ] } |> canWrite False
+        , test "if the list itself comes after the new one" <|
+            \_ -> { walker | atEnd = blockOf 1 [] [ finished 20 done (Held list) ] (Return (Held (nameFor 20 "result" Slice))) } |> canWrite False
+        , test "if the end looks at the list" <|
+            \_ -> { walker | atEnd = blockOf 1 [] [ sizeOf 21 list, finished 20 done nothing ] (Return (Held (nameFor 20 "result" Slice))) } |> canWrite False
+        , test "if the end gives the list" <|
+            \_ -> { walker | atEnd = blockOf 1 [] [] (Return (Held list)) } |> canWrite False
+        , test "if a larger element is put to the list so far" <|
+            \_ ->
+                let
+                    wide =
+                        nameFor 21 "wide" (Several [ Integer, Integer ])
+                in
+                withTurn [ Set wide (Make { tag = 0, parts = [ Integer, Integer ], held = wide.layout } [ Held x, Held x ]), extended grown done wide ] (Jump 0 [ Held done, Held rest, Held n ]) [] |> canWrite False
+        , test "if the rest is put to the new list as an element" <|
+            \_ ->
+                let
+                    first =
+                        nameFor 4 "x" Slice
+                in
+                { walker | turn = [ blockOf 2 [] [ Set first (Part (Head Slice) (Held list)), Set rest (Part Tail (Held list)), extended grown done rest ] goesOn ] } |> canWrite False
+        , test "if another list so far goes on in its place" <|
+            \_ -> { walker | more = [ done2 ], turn = [ blockOf 2 [] (takes ++ [ extended grown done x ]) (Jump 0 [ Held done2, Held rest, Held n, Held done2 ]) ] } |> canWrite False
+        , test "also if there is no element more" <|
+            \_ -> { walker | more = [ done2 ], turn = [ blockOf 2 [] takes (Branch (Held x) [ ( 1, 3 ) ] (Just 4)), blockOf 3 [] [] (Jump 0 [ Held done2, Held rest, Held n, Held done2 ]), blockOf 4 [] [ extended grown done x ] (Jump 0 [ Held grown, Held rest, Held n, Held done2 ]) ] } |> canWrite False
+        , test "if another list has grown and goes on in its place" <|
+            \_ -> { walker | more = [ done2 ], turn = [ blockOf 2 [] (takes ++ [ extended grown done2 x ]) (Jump 0 [ Held grown, Held rest, Held n, Held done2 ]) ] } |> canWrite False
+        , test "if the next turn gets the rest twice" <|
+            \_ -> { walker | more = [ others ], turn = [ blockOf 2 [] (takes ++ [ extended grown done x ]) (Jump 0 [ Held grown, Held rest, Held n, Held rest ]) ] } |> canWrite False
+        , test "if a later block forgets the element" <|
+            \_ -> withTurn [ extended grown done x ] (Jump 3 []) [ blockOf 3 [] [] (Jump 0 [ Held done, Held rest, Held n ]) ] |> canWrite False
+        , test "also if there are two of them" <|
+            \_ -> withTurn [ extended grown done x ] (Branch (Held x) [ ( 1, 3 ) ] (Just 4)) [ blockOf 3 [] [] (Jump 0 [ Held done, Held rest, Held n ]), blockOf 4 [] [] (Jump 0 [ Held done, Held rest, Held n ]) ] |> canWrite False
+        , test "if a later block gets the rest" <|
+            \_ -> withTurn [] (Jump 3 [ Held rest ]) [ blockOf 3 [ nameFor 21 "given" Slice ] [ extended grown done x ] goesOn ] |> canWrite False
+        , test "if one way ends in the middle" <|
+            \_ -> { walker | more = [ others ], turn = [ blockOf 2 [] takes (Branch (Held x) [ ( 1, 3 ) ] (Just 4)), blockOf 3 [] [] (Return (Held others)), blockOf 4 [] [ extended grown done x ] (Jump 0 [ Held grown, Held rest, Held n, Held others ]) ] } |> canWrite False
+        , test "if nobody calls it" <|
+            \_ -> begun walker |> (\program -> { program | functions = List.take 1 program.functions }) |> refill |> primitivesIn ((==) IsAlone) |> Expect.equal 0
+        , test "if it begins with an element" <|
+            \_ ->
+                let
+                    program =
+                        programOf [ Set begins (Primitive Begin []), extended grown begins n ] grown walker
+                in
+                Expect.all [ \_ -> sound (refill program), \_ -> refill program |> primitivesIn ((==) IsAlone) |> Expect.equal 0 ] ()
+        ]
+
+
+{-| What the copy does with everything that is not its list.
+-}
+changes : Test
+changes =
+    describe "only what is about the list changes"
+        [ test "and nobody begins a list that is not used" <|
+            \_ -> refill (begun walker) |> primitivesIn ((==) Begin) |> Expect.equal 1
+        , test "and another list is asked as before" <|
+            \_ ->
+                { walker | more = [ others ], turn = [ blockOf 2 [] (takes ++ [ Set (nameFor 21 "isThere" Integer) (Primitive HasFirst [ Held others ]), extended grown done x ]) (Jump 0 [ Held grown, Held rest, Held n, Held others ]) ] }
+                    |> begun
+                    |> refill
+                    |> Expect.all [ sound, primitivesIn ((==) HasMore) >> Expect.equal 1 ]
+        , test "and an object is read as before" <|
+            \_ ->
+                let
+                    object =
+                        nameFor 21 "object" Reference
+
+                    part =
+                        nameFor 22 "part" Integer
+                in
+                { walker | more = [ object ], turn = [ blockOf 2 [] (takes ++ [ Set part (Part (Field pair 1) (Held object)), extended grown done part ]) (Jump 0 [ Held grown, Held rest, Held n, Held object ]) ] }
+                    |> begun
+                    |> refill
+                    |> Expect.all
+                        [ sound
+                        , counts
+                            (\(Set _ operation) ->
+                                case operation of
+                                    Part (Field _ _) _ ->
+                                        True
+
+                                    _ ->
+                                        False
+                            )
+                            >> Expect.equal 2
+                        ]
+        , test "and another list that is begun grows as before" <|
+            \_ ->
+                let
+                    isExtend primitive =
+                        case primitive of
+                            Extend _ ->
+                                True
+
+                            _ ->
+                                False
+                in
+                { walker | more = [ done2 ], atEnd = blockOf 1 [] [ finished 20 done nothing, extended (nameFor 21 "more" Reference) done2 n ] (Return (Held (nameFor 20 "result" Slice))), turn = [ blockOf 2 [] (takes ++ [ extended grown done x ]) (Jump 0 [ Held grown, Held rest, Held n, Held done2 ]) ] }
+                    |> begun
+                    |> refill
+                    |> Expect.all [ sound, primitivesIn isExtend >> Expect.equal 3 ]
+        , test "and another list is finished as before" <|
+            \_ ->
+                { walker | more = [ done2 ], turn = [ blockOf 2 [] (takes ++ [ extended grown done x, finished 21 done2 nothing ]) (Jump 0 [ Held grown, Held rest, Held n, Held done2 ]) ] }
+                    |> begun
+                    |> refill
+                    |> Expect.all [ sound, primitivesIn ((==) Finish) >> Expect.equal 3 ]
+        , test "and a jump within a turn brings what it brought" <|
+            \_ ->
+                let
+                    object =
+                        nameFor 21 "object" Reference
+
+                    given =
+                        nameFor 22 "given" Reference
+                in
+                { walker | more = [ object ], turn = [ blockOf 2 [] takes (Jump 3 [ Held object ]), blockOf 3 [ given ] [ extended grown done x ] (Jump 0 [ Held grown, Held rest, Held n, Held given ]) ] } |> canWrite True
         ]

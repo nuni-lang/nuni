@@ -1,13 +1,15 @@
-module EarlyTest exposing (earlier, inPlace)
+module EarlyTest exposing (earlier, inPlace, moves, stays)
 
 {-| `Block.Early` reads an object before somebody takes a part of it, so that nobody holds the object any more when that part is changed.
 -}
 
-import Block exposing (Block, Operation(..), Step(..))
+import Block exposing (Atom(..), Block, End(..), Operation(..), Step(..))
 import Block.Early exposing (early)
-import Blocks exposing (after, functionsOf, right)
+import Blocks exposing (after, blockOf, functionsOf, nameFor, only, order, pair, right, runs, sound)
 import Expect exposing (Expectation)
-import Primitive exposing (Primitive(..))
+import Layout exposing (Layout(..), Projection(..), Shape)
+import Primitive exposing (Numbers(..), Primitive(..))
+import Term exposing (Local)
 import Test exposing (Test, describe, test)
 
 
@@ -94,3 +96,180 @@ inPlace =
 question : String -> String
 question before =
     "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  " ++ before ++ "if List.isEmpty more then f (n - 1) { r | list = new } else f (n - 2) { r | list = new }\nmain = String.fromInt (f 5 r0)"
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| The order of the steps of these blocks afterwards, by the names they give. Every reference still has its holder, and no part is read before it is known to be there.
+-}
+becomes : List String -> List (Block Step) -> Expectation
+becomes expected blocks =
+    let
+        done =
+            early (only Integer blocks)
+    in
+    Expect.all [ \_ -> sound (only Integer blocks), \_ -> order done |> Expect.equal expected, \_ -> sound done ] ()
+
+
+{-| An object with a list, a number, another list, a point and a text.
+-}
+large : Shape
+large =
+    { tag = 1, parts = [ Slice, Integer, Slice, Several [ Integer, Integer ], Reference, Reference ], held = Reference }
+
+
+o : Local
+o =
+    nameFor 1 "o" Reference
+
+
+list : Local
+list =
+    nameFor 2 "list" Slice
+
+
+more : Local
+more =
+    nameFor 3 "more" Slice
+
+
+size : Local
+size =
+    nameFor 4 "size" Integer
+
+
+read : Local -> Int -> Local -> Step
+read name i whole =
+    Set name (Part (Field large i) (Held whole))
+
+
+{-| A step that takes this list and gives another one.
+-}
+push : Int -> String -> Local -> Step
+push number name from =
+    Set (nameFor number name Slice) (Primitive (Push Integer) [ Held from, Whole 1 ])
+
+
+end : End
+end =
+    Return (Whole 0)
+
+
+text : Local
+text =
+    nameFor 5 "text" Reference
+
+
+other : Local
+other =
+    nameFor 6 "other" Reference
+
+
+answer : Local
+answer =
+    nameFor 7 "answer" Integer
+
+
+moves : Test
+moves =
+    describe "what comes before the change"
+        [ test "a part of the object" <|
+            \_ -> [ blockOf 0 [ o ] [ read list 0 o, push 10 "new" list, read size 1 o ] end ] |> becomes [ "list size new" ]
+        , test "a question about the list itself" <|
+            \_ -> [ blockOf 0 [ list ] [ push 10 "new" list, runs answer "List.size" [ Held list ] ] end ] |> becomes [ "answer new" ]
+        , test "a part only once, though several lists change" <|
+            \_ -> [ blockOf 0 [ o ] [ read list 0 o, push 10 "new" list, read more 2 o, push 11 "newer" more, read size 1 o ] end ] |> becomes [ "list more size new newer" ]
+        , test "and not at all if it was read already" <|
+            \_ -> [ blockOf 0 [ o ] [ read list 0 o, read size 1 o, push 10 "new" list, read (nameFor 12 "again" Integer) 1 o, Set (nameFor 13 "sum" Integer) (Primitive (Add Ints) [ Held (nameFor 12 "again" Integer), Held size ]) ] end ] |> becomes [ "list size new sum" ]
+        , test "a part of an object that is taken itself, if nobody asks what that is" <|
+            \_ -> [ blockOf 0 [ o ] [ Set (nameFor 10 "new" Reference) (Make pair [ Held o, Whole 1 ]), read size 1 o ] end ] |> becomes [ "size new" ]
+        , test "a part of an object that was asked, if another part of the same constructor was read" <|
+            \_ ->
+                [ blockOf 0 [ o ] [ Set answer (Tag (Held o)) ] (Branch (Held answer) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ read list 0 o, push 10 "new" list, read size 1 o ] end
+                , blockOf 2 [] [] end
+                ]
+                    |> becomes [ "answer", "list size new", "" ]
+        , test "the rest of a list whose first element was read" <|
+            \_ ->
+                [ blockOf 0 [ list ] [ Set answer (Primitive HasFirst [ Held list ]) ] (Branch (Held answer) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ Set text (Part (Head Reference) (Held list)), runs other "String.push" [ Held text, Whole 65 ], Set more (Part Tail (Held list)), push 10 "new" more ] end
+                , blockOf 2 [] [] end
+                ]
+                    |> becomes [ "answer", "text more other new", "" ]
+        ]
+
+
+{-| `list` is taken from `o`, and then these steps are done.
+-}
+afterChange : List Step -> List (Block Step)
+afterChange steps =
+    [ blockOf 0 [ o ] ([ read text 4 o, read other 5 o, read list 0 o, push 10 "new" list ] ++ steps) end ]
+
+
+stays : Test
+stays =
+    describe "what comes after the change"
+        [ test "a part of an object, if only a number was taken of it" <|
+            \_ -> [ blockOf 0 [ o, list ] [ read answer 1 o, Set (nameFor 10 "new" Slice) (Primitive (Push Integer) [ Held list, Held answer ]), read (nameFor 11 "b" Slice) 2 o ] end ] |> becomes [ "answer new b" ]
+        , test "all of it, if the object is asked what it is" <|
+            \_ ->
+                [ blockOf 0 [ o ] [ Set answer (Tag (Held o)) ] (Branch (Held answer) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ read list 0 o, push 10 "new" list, Set (nameFor 11 "again" Integer) (Tag (Held o)), read size 1 o ] end
+                , blockOf 2 [] [] end
+                ]
+                    |> becomes [ "answer", "list new again size", "" ]
+        , test "a part of an object that was asked, but read by nobody" <|
+            \_ ->
+                [ blockOf 0 [ o ] [ Set answer (Tag (Held o)), Set (nameFor 10 "new" Reference) (Make pair [ Held o, Whole 1 ]) ] (Branch (Held answer) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ read size 1 o ] end
+                , blockOf 2 [] [] end
+                ]
+                    |> becomes [ "answer new", "size", "" ]
+        , test "also if a part of another constructor was read" <|
+            \_ ->
+                [ blockOf 0 [ o ] [ Set answer (Tag (Held o)), Set list (Part (Field { large | tag = 2 } 0) (Held o)), push 10 "new" list, read size 1 o ] end ]
+                    |> Expect.all [ only Integer >> early >> order >> Expect.equal [ "answer list new size" ] ]
+        , test "the rest of a list that was only asked for an element" <|
+            \_ ->
+                [ blockOf 0 [ list ] [ Set answer (Primitive HasFirst [ Held list ]), push 10 "new" list ] (Branch (Held answer) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ Set more (Part Tail (Held list)) ] end
+                , blockOf 2 [] [] end
+                ]
+                    |> becomes [ "answer new", "more", "" ]
+        , test "a question about two texts" <|
+            \_ -> afterChange [ runs (nameFor 11 "joined" Reference) "String.push" [ Held text, Whole 65 ], runs answer "String.startsWith" [ Held text, Held other ] ] |> becomes [ "text other list new joined answer" ]
+        , test "what takes over the reference that it asks" <|
+            \_ -> afterChange [ runs answer "List.without" [ Held list, Whole 0 ] ] |> becomes [ "text other list new answer" ]
+        , test "what makes something new" <|
+            \_ -> [ blockOf 0 [ text ] [ runs (nameFor 11 "joined" Reference) "String.push" [ Held text, Whole 65 ], runs other "String.toUpper" [ Held text ] ] end ] |> becomes [ "joined other" ]
+        , test "what can stop the program" <|
+            \_ -> afterChange [ Set answer (Primitive (At Integer) [ Held list, Whole 0 ]) ] |> becomes [ "text other list new answer" ]
+        , test "what others can see" <|
+            \_ -> afterChange [ runs answer "Debug.log" [ Text "list", Held list ] ] |> becomes [ "text other list new answer" ]
+        , test "a part of a part that is no object" <|
+            \_ ->
+                let
+                    point =
+                        nameFor 11 "point" (Several [ Integer, Integer ])
+                in
+                [ blockOf 0 [ o ] [ read list 0 o, read point 3 o, push 10 "new" list, Set answer (Part (Field { tag = 0, parts = [ Integer, Integer ], held = point.layout } 0) (Held point)) ] end ]
+                    |> becomes [ "list point new answer" ]
+        , test "a part that is read on another way" <|
+            \_ ->
+                [ blockOf 0 [ o ] [ read list 0 o ] (Branch (Whole 1) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ push 10 "new" list ] end
+                , blockOf 2 [] [ read size 1 o ] end
+                ]
+                    |> becomes [ "list", "new", "size" ]
+        , test "a part of a part that stays there itself" <|
+            \_ ->
+                let
+                    inner =
+                        nameFor 11 "inner" Reference
+                in
+                [ blockOf 0 [ o ] [ read list 0 o, push 10 "new" list, read inner 4 o, Set size (Part (Field pair 1) (Held inner)), Set (nameFor 12 "whole" Reference) (Make pair [ Held o, Whole 1 ]) ] end ]
+                    |> becomes [ "list new inner size whole" ]
+        ]

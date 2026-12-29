@@ -1,17 +1,20 @@
-module ReuseTest exposing (again, freed)
+module ReuseTest exposing (again, freed, apart, lists, memory)
 
 {-| `Block.Reuse` makes a new object in the memory of one that nobody needs any more, and frees what it does not use.
 -}
 
-import Block exposing (Counted(..), Program)
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..))
 import Block.Check exposing (check)
 import Block.Count exposing (count)
 import Block.Lend exposing (lend)
 import Block.Reuse exposing (reuse)
 import Block.Sequence exposing (sequence)
-import Blocks exposing (functionsOf)
+import Blocks exposing (blockOf, functionsOf, nameFor, only, pair, side, textOf, triple)
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..), Projection(..), Shape)
 import Passes exposing (optimized)
+import Primitive exposing (Primitive(..))
+import Term exposing (Local)
 import Test exposing (Test, describe, test)
 
 
@@ -95,4 +98,215 @@ freed =
             \_ -> "  case t of\n    Two a more ->\n      let k = size (grow 2 t)\n      in f (n - 1 + k * 0) more\n    _ -> t" |> uses { again = 0, freed = 0 }
         , test "if the object is still needed" <|
             \_ -> "  case t of\n    Two a more -> f (n - 1) (Two a t)\n    _ -> t" |> uses { again = 0, freed = 0 }
+        ]
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| What is counted in these blocks afterwards, in the letters of `Blocks.textOf`. Every reference has its holder before and after.
+-}
+becomes : List String -> List (Block Counted) -> Expectation
+becomes expected blocks =
+    let
+        program =
+            only Reference blocks
+
+        after =
+            reuse program
+    in
+    Expect.all
+        [ \_ -> check program |> Expect.equal []
+        , \_ -> List.concatMap .blocks after.functions |> List.map textOf |> Expect.equal expected
+        , \_ -> check after |> Expect.equal []
+        ]
+        ()
+
+
+{-| An object, its first part, and another object with its first part.
+-}
+o : Local
+o =
+    nameFor 1 "o" Reference
+
+
+a : Local
+a =
+    nameFor 2 "a" Reference
+
+
+p : Local
+p =
+    nameFor 3 "p" Reference
+
+
+b : Local
+b =
+    nameFor 4 "b" Reference
+
+
+{-| The second name for the first part of `o`.
+-}
+a2 : Local
+a2 =
+    nameFor 5 "a2" Reference
+
+
+text : Local
+text =
+    nameFor 6 "text" Reference
+
+
+new : Local
+new =
+    nameFor 7 "new" Reference
+
+
+other : Local
+other =
+    nameFor 8 "other" Reference
+
+
+first : Local -> Local -> Counted
+first part whole =
+    Do (Set part (Part (Field pair 0) (Held whole)))
+
+
+{-| Takes these texts, and makes another one of them.
+-}
+join : List Local -> Counted
+join parts =
+    Do (Set text (Primitive Append (List.map Held parts)))
+
+
+make : Local -> Shape -> List Atom -> Counted
+make name shape parts =
+    Do (Set name (Make shape parts))
+
+
+apart : Test
+apart =
+    describe "a part gets its holder from the whole"
+        [ test "but what is no part gets one at once" <|
+            \_ -> [ blockOf 0 [ a ] [ Share a, join [ a, a ] ] (Return (Held text)) ] |> becomes [ "+a ." ]
+        , test "but the second holder of a part is a new one" <|
+            \_ -> [ blockOf 0 [ o ] [ first a o, Share a, Share a, Release o, join [ a, a ] ] (Return (Held text)) ] |> becomes [ ". +a open o free o ." ]
+        , test "but one that is let go before the whole has a new one" <|
+            \_ -> [ blockOf 0 [ o ] [ first a o, Share a, Release a, Release o ] (Return (Text "")) ] |> becomes [ ". +a -a -o" ]
+        , test "but one that is taken before the whole goes has a new one" <|
+            \_ -> [ blockOf 0 [ o ] [ first a o, Share a, join [ a ], Release o ] (Return (Held text)) ] |> becomes [ ". +a . -o" ]
+        , test "and that of another object waits for that one" <|
+            \_ -> [ blockOf 0 [ o, p ] [ first a o, first b p, Share a, Share b, Release o, Release p, join [ a, b ] ] (Return (Held text)) ] |> becomes [ ". . open o free o open p free p ." ]
+        , test "but once, if it was read twice" <|
+            \_ -> [ blockOf 0 [ o ] [ first a o, first a2 o, Share a, Share a2, Release o, join [ a, a2 ] ] (Return (Held text)) ] |> becomes [ ". . +a2 open o free o ." ]
+        , test "and one of which nothing was read is only released" <|
+            \_ -> [ blockOf 0 [ o, p ] [ first a o, Share a, Release p, makes new, Release o, join [ a ], Release new ] (Return (Held text)) ] |> becomes [ ". -p . open o free o . -new" ]
+        ]
+
+
+{-| The first element of this list, held like this, and the rest are read, these get a holder, and the list goes. What is known where it goes past the first one?
+-}
+passes : List Projection -> List Projection -> List { first : Maybe String, isPlain : Bool, rest : String }
+passes read kept =
+    let
+        list =
+            nameFor 1 "list" Slice
+
+        nameOf projection =
+            case projection of
+                Head layout ->
+                    nameFor 2 "x" layout
+
+                _ ->
+                    nameFor 3 "rest" Slice
+
+        program =
+            only Reference [ blockOf 0 [ list ] (List.map (\one -> Do (Set (nameOf one) (Part one (Held list)))) read ++ List.map (nameOf >> Share) kept ++ [ Release list ]) (Return (Text "")) ]
+    in
+    List.concatMap .blocks (reuse program).functions
+        |> List.concatMap .steps
+        |> List.filterMap
+            (\step ->
+                case step of
+                    Pass found ->
+                        Just { first = Maybe.map .text found.first, isPlain = found.isPlain, rest = found.rest.text }
+
+                    _ ->
+                        Nothing
+            )
+
+
+lists : Test
+lists =
+    describe "the rest of a list gets its holder from the list"
+        [ test "and so does the first element" <|
+            \_ -> passes [ Head Reference, Tail ] [ Head Reference, Tail ] |> Expect.equal [ { first = Just "x", isPlain = False, rest = "rest" } ]
+        , test "but one that nobody keeps has to go" <|
+            \_ -> passes [ Head Reference, Tail ] [ Tail ] |> Expect.equal [ { first = Nothing, isPlain = False, rest = "rest" } ]
+        , test "unless it is a number" <|
+            \_ -> passes [ Head Integer, Tail ] [ Tail ] |> Expect.equal [ { first = Nothing, isPlain = True, rest = "rest" } ]
+        , test "and nobody knows what it is if it was not read" <|
+            \_ -> passes [ Tail ] [ Tail ] |> Expect.equal [ { first = Nothing, isPlain = False, rest = "rest" } ]
+        , test "but the first element alone has a new one before the list goes" <|
+            \_ ->
+                let
+                    list =
+                        nameFor 1 "list" Slice
+                in
+                [ blockOf 0 [ list ] [ Do (Set a (Part (Head Reference) (Held list))), Share a, Release list ] (Return (Held a)) ] |> becomes [ ". +a -list" ]
+        ]
+
+
+{-| `o` is taken apart, and nobody needs its part.
+-}
+opens : List Counted
+opens =
+    [ first a o, Release o ]
+
+
+{-| An object of the size of `o`, with nothing in it that is counted.
+-}
+makes : Local -> Counted
+makes name =
+    make name pair [ Text "", Whole 1 ]
+
+
+memory : Test
+memory =
+    describe "the memory of an object"
+        [ test "goes to one of its size and not to a larger one before it" <|
+            \_ -> [ blockOf 0 [ o ] (opens ++ [ make other triple [ Text "", Whole 1, Whole 2 ], makes new, Release other ]) (Return (Held new)) ] |> becomes [ ". open o . in o -other" ]
+        , test "goes to one object only" <|
+            \_ -> [ blockOf 0 [ o ] (opens ++ [ makes other, makes new, Release other ]) (Return (Held new)) ] |> becomes [ ". open o in o . -other" ]
+        , test "is freed at the end if there is more than was wanted" <|
+            \_ -> [ blockOf 0 [ o, p ] [ first a o, first b p, Release o, Release p, makes new ] (Return (Held new)) ] |> becomes [ ". . open o open p in o free p" ]
+        , test "is not kept for a value that is no object" <|
+            \_ -> [ blockOf 0 [ o ] (opens ++ [ make (nameFor 9 "flat" side.held) side [ Text "", Whole 1 ] ]) (Return (Text "")) ] |> List.map (\one -> { one | steps = one.steps ++ [ Release (nameFor 9 "flat" side.held) ] }) |> becomes [ ". -o . -flat" ]
+        , test "is none if the value is no object" <|
+            \_ ->
+                let
+                    flat =
+                        nameFor 9 "flat" side.held
+                in
+                [ blockOf 0 [ flat ] [ Do (Set a (Part (Field side 0) (Held flat))), Share a, Release flat, make new pair [ Held a, Whole 1 ] ] (Return (Held new)) ] |> becomes [ ". open flat ." ]
+        , test "is freed at once if nothing is made, before anything else is done" <|
+            \_ -> [ blockOf 0 [ o ] [ first a o, Share a, Release o, join [ a ] ] (Return (Held text)) ] |> becomes [ ". open o free o ." ]
+        , test "is not kept for the next turn of a loop" <|
+            \_ -> [ blockOf 0 [ o ] ([ makes new ] ++ opens) (Jump 0 [ Held new ]) ] |> becomes [ ". . -o" ]
+        , test "is freed first on a way that does not want it" <|
+            \_ ->
+                [ blockOf 0 [ o ] opens (Branch (Whole 1) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ makes new ] (Return (Held new))
+                , blockOf 2 [] [ join [] ] (Return (Held text))
+                ]
+                    |> becomes [ ". open o", "in o", "free o ." ]
+        , test "is only used where every way brings it, also if the first way has none" <|
+            \_ ->
+                [ blockOf 0 [ o ] [] (Branch (Whole 1) [ ( 1, 1 ) ] (Just 2))
+                , blockOf 1 [] [ Release o ] (Jump 3 [])
+                , blockOf 2 [] opens (Jump 3 [])
+                , blockOf 3 [] [ makes new ] (Return (Held new))
+                ]
+                    |> becomes [ "", "-o", ". open o free o", "." ]
         ]

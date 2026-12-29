@@ -1,21 +1,32 @@
-module Blocks exposing (Pass, after, right, steps, counts, functionsOf, named, textOf)
+module Blocks exposing (Pass, after, right, sound, order, steps, counts, functionsOf, named, textOf, nameFor, only, with, runs, blockOf, pair, triple, side)
 
 {-| What the tests of the passes on blocks have in common.
 
 There is no interpreter for blocks. So a test asks two things: does `Block.Check` still find every reference in its place (`right`), and is there what the pass is for? What such programs print is asked of those in `tests/programs`.
 
-@docs Pass, after, right, steps, counts, functionsOf, named, textOf
+@docs Pass, after, right, sound, order, steps, counts, functionsOf, named, textOf
+
+
+# Blocks by hand
+
+Some conditions are about an order of steps that no small program has. Then the blocks are written as they are.
+
+@docs nameFor, only, with, runs, blockOf, pair, triple, side
 
 -}
 
-import Block exposing (Block, Counted(..), Function, Program, Step(..))
+import Block exposing (Atom(..), Block, Counted(..), End, Function, Operation(..), Program, Step(..))
 import Block.Check exposing (check)
 import Block.Count exposing (count)
 import Block.Lend exposing (lend)
 import Block.Reuse exposing (reuse)
 import Block.Sequence exposing (sequence)
 import Expect exposing (Expectation)
+import Layout exposing (Layout(..), Shape)
 import Passes exposing (optimized)
+import Primitive exposing (Primitive(..))
+import Runtime
+import Set
 import Term
 
 
@@ -40,9 +51,23 @@ right pass source =
             Expect.fail message
 
         Ok program ->
-            [ program |> count, program |> lend |> count, program |> count |> reuse, program |> lend |> count |> reuse ]
-                |> List.concatMap check
-                |> Expect.equal []
+            sound program
+
+
+{-| The same for a program that is there already.
+-}
+sound : Program Step -> Expectation
+sound program =
+    [ program |> count, program |> lend |> count, program |> count |> reuse, program |> lend |> count |> reuse ]
+        |> List.concatMap check
+        |> Expect.equal []
+
+
+{-| The names that each block of `f` gives, in the order of its steps.
+-}
+order : Program Step -> List String
+order =
+    functionsOf "f" >> List.concatMap .blocks >> List.map (.steps >> List.map (\(Set { text } _) -> text) >> String.join " ")
 
 
 {-| All steps of a program.
@@ -109,3 +134,74 @@ textOf block =
                     "free " ++ name memory
     in
     List.map step block.steps |> String.join " "
+
+
+
+-- BLOCKS BY HAND
+
+
+{-| -}
+nameFor : Int -> String -> Layout -> Term.Local
+nameFor number text layout =
+    { number = number, text = text, layout = layout }
+
+
+{-| A program that is one function, called `f`, with the number 0.
+-}
+only : Layout -> List (Block step) -> Program step
+only result blocks =
+    let
+        name =
+            { number = 0, copyOf = { home = { package = "program", name = "Main" }, name = "f" } }
+    in
+    { functions = [ { name = name, lent = Set.empty, result = result, blocks = blocks } ], values = [], constants = [], main = name }
+
+
+{-| The same with another function, whose number is the next one.
+-}
+with : String -> Layout -> List (Block step) -> Program step -> Program step
+with name result blocks program =
+    let
+        other =
+            { number = List.length program.functions, copyOf = { home = program.main.copyOf.home, name = name } }
+    in
+    { program | functions = program.functions ++ [ { name = other, lent = Set.empty, result = result, blocks = blocks } ] }
+
+
+{-| A step that gives this name to what a function of the runtime makes of these.
+-}
+runs : Term.Local -> String -> List Atom -> Step
+runs name function arguments =
+    case Runtime.find function of
+        Just found ->
+            Set name (Primitive (Outside found name.layout) arguments)
+
+        Nothing ->
+            Set name (Copy (Text ("There is no " ++ function)))
+
+
+{-| -}
+blockOf : Int -> List Term.Local -> List step -> End -> Block step
+blockOf number parameters does end =
+    { number = number, parameters = parameters, steps = does, end = end }
+
+
+{-| An object with a reference and a number.
+-}
+pair : Shape
+pair =
+    { tag = 1, parts = [ Reference, Integer ], held = Reference }
+
+
+{-| One with a number more.
+-}
+triple : Shape
+triple =
+    { tag = 2, parts = [ Reference, Integer, Integer ], held = Reference }
+
+
+{-| The parts of a `pair` side by side, for which there is no object.
+-}
+side : Shape
+side =
+    { tag = 0, parts = pair.parts, held = Several pair.parts }
