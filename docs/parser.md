@@ -99,14 +99,14 @@ position : String -> Offset -> { line : Int, column : Int }
 - **`oneOf` takes the next one only if the one before has read nothing**, or is in `try`. So it is fast, and an error is where it happened. `symbol` and `keyword` read all or
   nothing, so `oneOf [ symbol "==", symbol "=" ]` needs no `try`.
 - **If nothing of a choice fits, the error is the one furthest in the text**, and names all that could have been there, also what a repetition or something optional just
-  before would have taken: ``expected `,` or `]` ``. Once something fits, only what could have been where it ended is kept. `try` changes whether others may follow, and not
+  before would have taken: ``expected `,` or `]` ``. Once something fits, only what could have been where it ended is kept; of a choice in a choice that failed further on after `try`, that is not known any more. `try` changes whether others may follow, and not
   where the error is. A reason of one's own (`fail`, `failAt`) goes before names at the same place.
 - **`expecting` gives a parser one name** in place of its parts if it fails where it begins. What is wrong further in stays as it is, and so does a reason of one's own.
 - **One type of error**, and not Elm's second module with contexts and types of one's own. It is closed, so it can tell more later.
 - **A repetition has to go on.** If the parser in `many`, a pair in `separated`, or an `Again` of `loop` succeeds without reading anything, that is an error of the grammar,
   which nothing catches.
 - **Too deep is an error and not a crash**, and nothing catches that either. What counts is how many parsers call each other, at most 2,000, which was tried against a stack of
-  1 MiB in development and release builds, with 13 kinds of recursion; twice that ended the program. The number is not promised. The calculator above goes 500 brackets deep. So
+  1 MiB in development and release builds, with 13 kinds of recursion; twice that ended the program. The number is not promised. The calculator above goes about 500 brackets deep. So
   a long list is read with `many`, `separated` or `loop`, and not by a parser that calls itself for the rest.
 - **`try` can cost much.** `"(" p ")"` or else `"(" p "]"`, with the first in `try`, reads all twice at each level. What both begin with belongs before the choice.
 - **A parser may name itself** where that is not needed to make it: in the steps of a `do` after the first, or the function of `andThen` or `loop`. Elsewhere it needs `lazy`, and
