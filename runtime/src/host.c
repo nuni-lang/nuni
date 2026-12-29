@@ -132,6 +132,8 @@ static int nuni_calcs_left(void);
 #endif
 static void nuni_latch_leave(nuni_fiber *f);
 static void nuni_cells_heard(void);
+static void nuni_cells_share(void);
+static void nuni_cells_expect_shared(void);
 static void nuni_cores_stop(nuni_group *g);
 static void nuni_cores_drain(void);
 static void nuni_cores_end(nuni_group *g);

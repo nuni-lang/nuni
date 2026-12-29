@@ -5,13 +5,16 @@
  * goes on with its value while others change the cell.
  *
  * A change is a pure function, called with the value read, and takes effect if the cell still has that
- * value. If not, it is called again; after a few times the others wait, so that a slow one ends. */
+ * value. If not, it is called again; after a few times the others wait, so that a slow one ends.
+ *
+ * Until a second thread runs code of the program there is nobody to share with. A cell then holds its value as it is, without a
+ * copy and without locks. All that there are get theirs copied just before that thread starts (nuni_cells_share). */
 
 typedef struct nuni_waiting nuni_waiting;
 
 /* As an object it is a closure that holds its content: `length` is where that has its code, and lets
  * the cell pass for an empty string, which it is to compiled code. */
-typedef struct {
+typedef struct nuni_state {
     nuni_hdr h;
     nuni_w length;
     /* A function of no captures but the value, which `guard` is for reading and replacing. */
@@ -22,6 +25,8 @@ typedef struct {
     pthread_mutex_t writer;
     /* The fibers that wait for a change. */
     nuni_waiting *waiting;
+    /* In the list of those whose value is the first thread's own, and NULL if it is everybody's. */
+    struct nuni_state *next, **at;
 } nuni_state;
 
 /* A fiber that waits, in its cell's list and then, once that has changed, in its thread's. */
@@ -39,13 +44,56 @@ static pthread_mutex_t nuni_waits = PTHREAD_MUTEX_INITIALIZER;
 /* The cell whose `writer` this thread holds as it calls the function. */
 NUNI_OWN nuni_w nuni_changing;
 
+/* Whether several threads run code of the program, or did. Written by the first alone, before there is another. */
+static int nuni_cells_shared;
+static nuni_state *nuni_cells_own;
+
+/* `v`, borrowed, as a cell holds it. */
+static nuni_w nuni_cell_keeps(nuni_w v) {
+    if (nuni_cells_shared) return nuni_copy(v, 1);
+    nuni_dup(v);
+    return v;
+}
+
 static void nuni_state_lock(nuni_state *s) {
+    if (!nuni_cells_shared) return;
     for (int tries = 0; atomic_exchange_explicit(&s->guard, 1, memory_order_acquire); tries++)
         while (atomic_load_explicit(&s->guard, memory_order_relaxed))
             if (++tries > 64) sched_yield();
 }
 
-static void nuni_state_unlock(nuni_state *s) { atomic_store_explicit(&s->guard, 0, memory_order_release); }
+static void nuni_state_unlock(nuni_state *s) {
+    if (nuni_cells_shared) atomic_store_explicit(&s->guard, 0, memory_order_release);
+}
+
+/* Before another thread runs code of the program: from here on what cells hold is of all threads. A change that is being computed
+ * now finds another value than it was called with, and is made again. */
+static void nuni_cells_share(void) {
+    if (nuni_cells_shared) return;
+    nuni_cells_shared = 1;
+    for (nuni_state *s = nuni_cells_own, *next; s; s = next) {
+        next = s->next;
+        s->next = NULL;
+        s->at = NULL;
+        nuni_w own = s->content;
+        s->content = nuni_copy(own, 1);
+        nuni_drop(own);
+    }
+    nuni_cells_own = NULL;
+}
+
+/* Each thread that runs code of the program calls this first. */
+static void nuni_cells_expect_shared(void) {
+    if (!nuni_cells_shared) nuni_internal("a thread before cells are shared");
+}
+
+/* The closure `p` of all threads is freed: if it is a cell with a value of the first thread's own, it leaves their list. */
+static void nuni_cell_ends(void *p) {
+    nuni_state *s = p;
+    if (s->length != 0 || s->at == NULL) return;
+    *s->at = s->next;
+    if (s->next) s->next->at = s->at;
+}
 
 /* A cell that holds `content`, borrowed. */
 static nuni_w nuni_host_cell(nuni_w content) {
@@ -53,7 +101,15 @@ static nuni_w nuni_host_cell(nuni_w content) {
     nuni_w cell = nuni_shared_obj(NUNI_CLOSURE, 0, 1, sizeof(nuni_state) / sizeof(nuni_w) - 1);
     nuni_state *s = (nuni_state *)cell;
     s->length = 0;
-    s->content = nuni_copy(content, 1);
+    s->content = nuni_cell_keeps(content);
+    s->next = NULL;
+    s->at = NULL;
+    if (!nuni_cells_shared) {
+        s->next = nuni_cells_own;
+        s->at = &nuni_cells_own;
+        if (s->next) s->next->at = &s->next;
+        nuni_cells_own = s;
+    }
     s->id = atomic_fetch_add(&ids, 1);
     s->guard = 0;
     s->waiting = NULL;
@@ -113,7 +169,7 @@ static int64_t nuni_host_cell_put(nuni_w cell, nuni_w old, nuni_w new) {
         return NUNI_TRUE;
     }
     /* `old` is held, so that no other content has its address meanwhile. */
-    nuni_w content = nuni_copy(new, 1);
+    nuni_w content = nuni_cell_keeps(new);
     if (!alone) pthread_mutex_lock(&s->writer);
     if (s->content != old) {
         pthread_mutex_unlock(&s->writer);

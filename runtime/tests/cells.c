@@ -61,11 +61,79 @@ static void *one(void *unused) {
 
 static void started(pthread_t *t, void *(*what)(void *)) { expect(!pthread_create(t, NULL, what, NULL), "a thread"); }
 
+static int own_cells(void) {
+    int n = 0;
+    for (nuni_state *s = nuni_cells_own; s; s = s->next) n++;
+    return n;
+}
+
+/* A new cell with number `n` and `part`. */
+static nuni_w cell_of(int64_t n, nuni_w part) {
+    nuni_w v = value(n, part), made = nuni_host_cell(v);
+    nuni_drop(v);
+    return made;
+}
+
+/* One thread keeps values as they are, and all are copied before there is another. */
+static void alone_and_then_not(void) {
+    nuni_w word = nuni_str_of("a text of more than a few bytes, so that it is an object", 56);
+    nuni_w a = cell_of(1, word), b = cell_of(2, word), c = cell_of(3, word), d = cell_of(4, word);
+    nuni_w in = cell_of(5, d);
+    nuni_drop(d);
+    expect(own_cells() == 5 && nuni_shared_objects == 5, "a value was copied for one thread");
+    nuni_w held = nuni_host_cell_get(a, NUNI_FALSE);
+    expect(NUNI_F(held)[0] == word, "what one thread reads is not what it wrote");
+    /* From the middle, the start and the end of their list. */
+    nuni_drop(b);
+    expect(own_cells() == 4, "one that ended is still in the list");
+    b = cell_of(6, word);
+    nuni_drop(b);
+    nuni_drop(a);
+    expect(own_cells() == 3 && number(held) == 1, "the first and the last");
+    nuni_drop(held);
+
+    /* A change begins, and a fiber waits, before there are more threads. */
+    cell = c;
+    nuni_w old = nuni_host_cell_get(c, NUNI_FALSE), before = nuni_host_cell_get(in, NUNI_FALSE), new = value(7, word);
+    nuni_fiber *f = nuni_host.now;
+    nuni_dup(in), nuni_dup(before);
+    nuni_host_cell_wait(in, before, NUNI_NO_STEP);
+    expect(f->waits == NUNI_CHANGES, "does not wait");
+    nuni_cells_share();
+    nuni_cells_share();
+    expect(own_cells() == 0, "some are still one thread's");
+    nuni_w now = nuni_host_cell_get(c, NUNI_FALSE);
+    expect(now != old && NUNI_H(now)->rc < 0 && NUNI_H(NUNI_F(now)[0])->rc < 0 && number(now) == 3, "it is not of all threads");
+    nuni_drop(now);
+    expect(nuni_host_cell_put(c, old, new) == NUNI_FALSE, "a change of what was copied meanwhile");
+    nuni_drop(old);
+    nuni_drop(new);
+    pthread_t t;
+    cell = in;
+    started(&t, one);
+    nuni_poll(10000);
+    pthread_join(t, NULL);
+    expect(f->waits == NUNI_READY, "does not hear of another thread's change");
+    nuni_dequeue(f);
+    now = nuni_host_cell_get(in, NUNI_FALSE);
+    nuni_w inner = nuni_host_cell_get(NUNI_F(now)[0], NUNI_FALSE);
+    expect(number(now) == 10 && number(inner) == 4, "a cell in a cell");
+    nuni_drop(inner);
+    nuni_drop(now);
+    nuni_drop(before);
+    nuni_drop(in);
+    nuni_drop(c);
+    nuni_drop(word);
+    expect(nuni_live_objects() == 0 && nuni_shared_objects == 0, "something is left");
+    *f = (nuni_fiber){0};
+}
+
 static void nuni_program(void) {
     nuni_fiber f = {0};
     nuni_host.now = &f;
     expect(nuni_loop_make(&nuni_host.epoll, &nuni_host.event), "event loop");
 
+    alone_and_then_not();
     nuni_w word = nuni_str_of("kept", 4), first = value(1, word);
     cell = nuni_host_cell(first);
     nuni_w other = nuni_host_cell(first);

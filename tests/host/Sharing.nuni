@@ -1,0 +1,46 @@
+module Main exposing (main)
+
+{-| The first other core starts while a cell is being changed, with cells in cells and a task that waits for one.
+-}
+
+import Cell exposing (Cell)
+import Console
+import Task exposing (Task)
+
+
+type alias Held =
+    { numbers : List Int, inner : Cell (List String), name : String }
+
+
+sum : List Int -> Int
+sum =
+    List.foldl (+) 0
+
+
+main : Task String ()
+main =
+    do
+        inner <- Cell.new [ "a", "b" ]
+        gone <- Cell.new "never read"
+        cell <- Cell.new { numbers = List.range 1 1000, inner = inner, name = "held" }
+        before <- Cell.read cell
+        results <-
+            Task.concurrent
+                [ Cell.wait (\held -> if List.length held.numbers == 2000 then Just ( held, sum held.numbers ) else Nothing) cell
+                , Cell.update
+                    (\held ->
+                        let
+                            more =
+                                List.parallelMap (\n -> sum (List.range 1 n)) held.numbers
+                        in
+                        ( { held | numbers = held.numbers ++ more }, List.length more )
+                    )
+                    cell
+                , do
+                    Cell.update (\words -> ( "c" :: words, () )) inner
+                    Task.compute (\_ -> sum before.numbers)
+                ]
+        after <- Cell.read cell
+        words <- Cell.read after.inner
+        Console.print (Debug.toString ( results, words, after.name ))
+        Console.print (Debug.toString ( List.length before.numbers, List.length after.numbers ))

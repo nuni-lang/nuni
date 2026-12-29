@@ -652,3 +652,16 @@ as two words. With what changed in `html` (the current element is looked up once
 | Markdown to HTML | 2.41 | 2.24 | 2.23 |
 
 CSV, XML, TOML and YAML differ by less than 5 %, which is hardly more than between two runs.
+
+## A cell on one core (2026-12-29)
+
+What a `Cell` held was always copied to memory of all threads, with locks and atomic counts, though most programs run on one core. Now it keeps the value as it is until a second thread runs code of the
+program: the first core of a server, `Task.compute` or `List.parallelMap`. Just before, the values of all cells there are get copied (`nuni_cells_share`). `redis`, one core, commands in a second:
+
+| | Before | Now | Rust |
+|---|---:|---:|---:|
+| `get`, one after the other | 20,600 | 21,100 | 23,600 |
+| `get` by 50 tasks | 301,000 | 370,000 | 511,000 |
+| `get` by 500 tasks | 453,000 to 502,000 | 662,000 | 524,000 |
+
+A command took 20,000 instructions of the program's own and takes 14,600; Rust's 8,000. How many are sent at once is not the reason: 25 here and 22 there. Other programs with cells were not measured.

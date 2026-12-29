@@ -299,6 +299,7 @@ static int nuni_calcs_left(void) {
 static int64_t nuni_host_compute(nuni_w work, nuni_w then) {
     int most = nuni_core_count();
     nuni_freeze();
+    nuni_cells_share();
     nuni_calc *c = nuni_need(calloc(1, sizeof *c));
     pthread_mutex_lock(&nuni_calcs.lock);
     if (nuni_calcs.now == NULL) {

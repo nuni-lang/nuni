@@ -325,6 +325,7 @@ typedef struct {
 } nuni_deep;
 
 static void *nuni_deep_thread(void *arg) {
+    nuni_cells_expect_shared();
     nuni_deep with = *(nuni_deep *)arg;
     free(arg);
     nuni_guard = with.guard;
@@ -401,6 +402,7 @@ static int64_t nuni_list_parts(int64_t size, nuni_w work) {
     if (size < 2 || nuni_local || nuni_circular || nuni_host.core || nuni_host.spread || nuni_servers) return 0;
     int cores = nuni_core_count();
     if (cores < 2) return 0;
+    nuni_cells_share();
     nuni_team_start(cores - 1);
     if (nuni_team.helpers == 0) return 0;
     int64_t parts = NUNI_PARTS * (nuni_team.helpers + 1);

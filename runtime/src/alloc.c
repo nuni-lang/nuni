@@ -458,8 +458,11 @@ static nuni_w nuni_shared_obj(uint8_t kind, uint8_t tag, uint8_t scan, size_t fi
     return (nuni_w)h;
 }
 
+static void nuni_cell_ends(void *p);
+
 static __attribute__((noinline)) void nuni_free_large(void *p) {
     if (NUNI_LARGE((nuni_hdr *)p) == 2) {
+        if (((nuni_hdr *)p)->kind == NUNI_CLOSURE) nuni_cell_ends(p);
         atomic_fetch_sub_explicit(&nuni_all_bytes, nuni_held(p), memory_order_relaxed);
         atomic_fetch_sub_explicit(&nuni_shared_objects, 1, memory_order_relaxed);
         free(p);

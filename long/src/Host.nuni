@@ -43,6 +43,7 @@ tests =
     , six "ComputeServer"
     , six "TcpShared"
     , six "Contended"
+    , six "Sharing"
     , six "Again"
     , six "Channels"
     , six "Cells"

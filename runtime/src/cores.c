@@ -72,6 +72,7 @@ static void nuni_core_says(nuni_core *c, int started) {
 
 static void *nuni_core_thread(void *arg) {
     nuni_core *c = arg;
+    nuni_cells_expect_shared();
     nuni_guard = c->guard;
     nuni_heap_start();
     if (!nuni_map_segment()) {
@@ -167,6 +168,7 @@ static void nuni_core_free(nuni_core *c) {
 /* Starts core `c` for fibers that begin with `begin`, borrowed; 0 if the system refuses. */
 static int nuni_core_start(nuni_core *c, nuni_w begin) {
     nuni_freeze();
+    nuni_cells_share();
     *c = (nuni_core){.owner = &nuni_host, .begin = begin, .stack = NUNI_STACK_BYTES};
     if (!nuni_loop_make(&c->epoll, &c->event)) return 0;
     pthread_mutex_init(&c->lock, NULL);
