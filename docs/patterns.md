@@ -1,6 +1,6 @@
 # More patterns
 
-Approved by the owner on 2026-12-28 and being built. Codex has reviewed it, and its remarks are in it. The owner wants pattern matching to be one of the best things about nuni, and the compiler itself to use all of it.
+Approved by the owner and built on 2026-12-28, in the compiler in nuni, whose own code uses it and is 851 lines shorter. Codex has reviewed it, and its remarks are in it. The owner wants pattern matching to be one of the best things about nuni, and the compiler itself to use all of it.
 
 What is there already: constructors, tuples, lists, records by their fields, numbers, characters and texts, in each other as deep as one likes, and `as`. Each `case` is
 checked: no value is forgotten, and no branch is for nothing. All that is proposed here keeps that check, and no program that is right today changes.
@@ -151,5 +151,5 @@ in all their combinations, which can be a great many. And the check has to see t
 3. The compiler's own code uses them, where they make it shorter and as clear. That needs a compiler that knows them, so one is kept that was built just before.
 4. `tree-sitter-nuni`, then `zed-nuni`.
 
-The compiler in Rust stays as it is, so from step 3 on it cannot build the new one any more. The last commit that it can build gets a tag: from there, each compiler is built by the one before. The library
+The compiler in Rust stays as it is, so from step 3 on it cannot build the new one any more. The last commit that it can build is `61f57fe` in `compiler`: from there, each compiler is built by the one before. The library
 and the packages use the new patterns only after the switch, as the released nuni has to read them until then.
