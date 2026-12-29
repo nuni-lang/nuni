@@ -186,61 +186,50 @@ writePattern pattern =
             "(" ++ writePattern inner ++ " as " ++ name ++ ")"
 
 
-{-| What the names of the pattern stand for, if the value is one of those that it wants.
+{-| What the names of the pattern stand for if the value is one of those that it wants, once for each way in which it is, the first one first. Several of `p | q` can want it.
 -}
-taken : Pattern -> Value -> Maybe (List ( String, Value ))
+taken : Pattern -> Value -> List (List ( String, Value ))
 taken pattern value =
     case ( pattern, value ) of
         ( Any, _ ) ->
-            Just []
+            [ [] ]
 
         ( Name name, _ ) ->
-            Just [ ( name, value ) ]
+            [ [ ( name, value ) ] ]
 
-        ( Exactly wanted, _ ) ->
-            if wanted == value then
-                Just []
+        ( Exactly wanted, _ ) if wanted == value ->
+            [ [] ]
 
-            else
-                Nothing
+        ( Begins text rest, Text whole ) if String.startsWith text whole ->
+            [ Maybe.map (\name -> [ ( name, Text (String.dropLeft (String.length text) whole) ) ]) rest |> Maybe.withDefault [] ]
 
-        ( Begins text rest, Text whole ) ->
-            if String.startsWith text whole then
-                Just (Maybe.map (\name -> [ ( name, Text (String.dropLeft (String.length text) whole) ) ]) rest |> Maybe.withDefault [])
+        ( Made maker wanted, Make other parts ) if maker == other ->
+            takenEach wanted parts
 
-            else
-                Nothing
-
-        ( Made maker wanted, Make other parts ) ->
-            if maker == other then
-                takenEach wanted parts
-
-            else
-                Nothing
-
-        ( Listed wanted, Several parts ) ->
-            if List.length wanted == List.length parts then
-                takenEach wanted parts
-
-            else
-                Nothing
+        ( Listed wanted, Several parts ) if List.length wanted == List.length parts ->
+            takenEach wanted parts
 
         ( More first rest, Several (part :: parts) ) ->
             takenEach [ first, rest ] [ part, Several parts ]
 
         ( OneOf several, _ ) ->
-            List.filterMap (\one -> taken one value) several |> List.head
+            List.concatMap (\one -> taken one value) several
 
         ( Same inner name, _ ) ->
-            Maybe.map ((::) ( name, value )) (taken inner value)
+            List.map ((::) ( name, value )) (taken inner value)
 
         _ ->
-            Nothing
+            []
 
 
-takenEach : List Pattern -> List Value -> Maybe (List ( String, Value ))
+takenEach : List Pattern -> List Value -> List (List ( String, Value ))
 takenEach wanted parts =
-    List.map2 taken wanted parts |> Maybe.sequence |> Maybe.map List.concat
+    case ( wanted, parts ) of
+        ( first :: others, part :: rest ) ->
+            List.concatMap (\names -> List.map ((++) names) (takenEach others rest)) (taken first part)
+
+        _ ->
+            [ [] ]
 
 
 {-| The names that are a number or a text.
@@ -341,28 +330,29 @@ writeCondition condition =
             writePattern pattern ++ " <- " ++ name
 
 
-{-| What the names stand for with those of this condition, if it holds.
+{-| What the names stand for with those of this condition, once for each way in which it holds.
 -}
-holds : Condition -> List ( String, Value ) -> Maybe (List ( String, Value ))
+holds : Condition -> List ( String, Value ) -> List (List ( String, Value ))
 holds condition names =
     let
         valueOf name =
             List.find (Tuple.first >> (==) name) names |> Maybe.map Tuple.second |> Maybe.withDefault (Whole 0)
+
+        with =
+            List.map (\more -> more ++ names)
     in
     case condition of
-        Above name n ->
-            case valueOf name of
-                Whole value if value > n ->
-                    Just names
+        Above name n if Whole value <- valueOf name, value > n ->
+            [ names ]
 
-                _ ->
-                    Nothing
+        Above _ _ ->
+            []
 
         TakesHalf pattern name ->
-            taken pattern (half (valueOf name)) |> Maybe.map (\more -> more ++ names)
+            taken pattern (half (valueOf name)) |> with
 
         Takes pattern name ->
-            taken pattern (valueOf name) |> Maybe.map (\more -> more ++ names)
+            taken pattern (valueOf name) |> with
 
 
 half : Value -> Value
@@ -694,7 +684,7 @@ given : ( Int, Branch ) -> Value -> Maybe String
 given ( number_, { pattern, conditions = asked, names } ) value =
     let
         all =
-            List.foldl (\condition -> Maybe.andThen (holds condition)) (taken pattern value) asked
+            List.foldl (\condition -> List.concatMap (holds condition)) (taken pattern value) asked
 
         say found name =
             case List.find (Tuple.first >> (==) name) found of
@@ -707,7 +697,7 @@ given ( number_, { pattern, conditions = asked, names } ) value =
                 _ ->
                     ":?"
     in
-    Maybe.map (\found -> String.fromInt number_ ++ String.concat (List.map (say found) names)) all
+    Maybe.map (\found -> String.fromInt number_ ++ String.concat (List.map (say found) names)) (List.head all)
 
 
 {-| What the branches give for each value.
@@ -800,10 +790,45 @@ question =
 -}
 branch : Shape -> Random Branch
 branch shape =
+    let
+        any =
+            do
+                pattern <- oneOf (apart 3 shape) [ alternatives 2 (apart 2 shape) shape ]
+                ( asked, names ) <- conditions 3 (namesOf shape pattern)
+                succeed { pattern = pattern, conditions = asked, names = List.map Tuple.first names }
+    in
+    case shape of
+        Record one other if one == other, isSimple one ->
+            oneOf any [ either one ]
+
+        _ ->
+            any
+
+
+{-| `{ x = n } | { y = n } if n > 0`, where both can match and only the condition says which one it is.
+-}
+either : Shape -> Random Branch
+either shape =
+    let
+        loose =
+            oneOf (succeed Any) [ succeed Any, apart 1 shape |> State.map nameless ]
+    in
     do
-        pattern <- oneOf (apart 3 shape) [ alternatives 2 (apart 2 shape) shape ]
-        ( asked, names ) <- conditions 3 (namesOf shape pattern)
-        succeed { pattern = pattern, conditions = asked, names = List.map Tuple.first names }
+        name <- fresh "n"
+        first <- each_ [ succeed (Name name), loose, oneOf (succeed Any) [ State.map (Whole >> Exactly) number ] ]
+        second <- each_ [ loose, succeed (Name name), succeed Any ]
+        asked <-
+            if shape == Number then
+                State.map (Above name) number
+
+            else
+                State.map (\text -> Takes (Begins text Nothing) name) beginning
+        succeed { pattern = OneOf [ Made "{" first, Made "{" second ], conditions = [ asked ], names = [ name ] }
+
+
+each_ : List (Random a) -> Random (List a)
+each_ =
+    State.each identity
 
 
 writeBranch : Shape -> ( Int, Branch ) -> String
