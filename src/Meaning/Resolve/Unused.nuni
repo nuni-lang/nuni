@@ -78,7 +78,8 @@ unused source used imports =
                             }
                         )
     in
-    List.filterMap ofImport imports
+    -- What the runtime does is in no module, so nobody notes where the library names it.
+    List.filter (\{ name } -> not (String.startsWith "Nuni.Kernel." name.text)) imports |> List.filterMap ofImport
 
 
 unlessComment : String -> Change -> Maybe Change

@@ -1,0 +1,36 @@
+module LibraryTest exposing (tidy)
+
+{-| The library is a project like any other, and so is the compiler in `bench` that is only there to be measured. What `nuni check` says of them, it says here.
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Compile
+import Expect
+import Path
+import Task
+import Test exposing (Test, describe)
+
+
+tidy : Test
+tidy =
+    describe "has no mistakes and imports nothing that it does not use" (List.map isTidy [ "library/core", "library/test", "bench/compiler/nuni" ])
+
+
+isTidy : String -> Test
+isTidy directory =
+    Test.task directory
+        (do
+            known <- places
+            project <- Command.Project.read known (Path.from directory)
+            let
+                report =
+                    Compile.check project
+
+                mistaken =
+                    Compile.mistakes report |> List.map (\( { home }, _ ) -> home.name)
+
+                idle =
+                    Compile.unused project report |> List.concatMap (\( { home }, found ) -> List.map (\one -> ( home.name, one.problem.message )) found)
+            Task.succeed (Expect.equal ( [], [] ) ( mistaken, idle ))
+        )
