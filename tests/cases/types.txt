@@ -1268,3 +1268,77 @@ type alias Step s a = s -> ( a, s )
 get : Step s Int
 get s = ( s, 1 )
 => 4001 3:9-3:17 This does not match the annotation of `get`: It is: ( s, Int ) But the annotation says: ( Int, s ) Hint: `s` should be `Int`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.pattern.choice: patterns of two types
+f x =
+    case x of
+        1 | "a" -> 1
+        _ -> 2
+=> 4001 3:13-3:16 This pattern does not fit the value of the `case`: The pattern is for: String But the value is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.pattern.choice: a name of two types
+type T = A Int | B String
+f x =
+    case x of
+        A n | B n -> 1
+=> 4001 4:17-4:18 `n` has another type than in the pattern before it: It is: String But before it is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.pattern.choice: the types become one
+f : Result a a -> a
+f (Ok x | Err x) = x
+
+# types.pattern.choice: more general than it is
+f : Result a b -> a
+f (Ok x | Err x) = x
+=> 4001 2:15-2:16 `x` has another type than in the pattern before it: It is: a But before it is: b Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.pattern.beginning: the rest is a text
+f x =
+    case x of
+        "a" ++ rest -> rest + 1
+        _ -> 2
+=> 4001 3:24-3:28 The left side of `+` has the wrong type: It is: String But `+` needs: Int Hint: `++` joins texts, and `+` adds numbers.
+
+# types.pattern.beginning: of something else
+f : Int -> Int
+f x =
+    case x of
+        "a" ++ _ -> 1
+        _ -> 2
+=> 4001 4:9-4:17 This pattern does not fit the value of the `case`: The pattern is for: String But the value is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.condition: no `Bool`
+f x =
+    case x of
+        n if n + 1 -> 1
+        _ -> 2
+=> 4001 3:14-3:19 This condition must be a `Bool`: It is: Int
+
+# types.condition: a pattern of another type
+f x =
+    case x of
+        n if Just m <- String.length n -> 1
+        _ -> 2
+=> 4001 3:14-3:20 This pattern does not fit the value behind the `<-`: The pattern is for: Maybe _ But the value is: Int Hint: There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place.
+
+# types.condition: what it learns is known in the body
+f x =
+    case x of
+        n if Just m <- String.toInt n -> m
+        _ -> "a"
+=> 4001 4:14-4:17 This branch of the `case` has another type than those before it: It is: String But those before it are: Int The branches of a `case` all have one type.
+
+# types.condition: a value in it is not general
+f x =
+    case x of
+        _ if g <- (\a -> a), g True -> g 1
+        _ -> 2
+=> 4001 3:42-3:43 The argument of `g` has the wrong type: It is: Int But `g` needs: Bool
+
+# types.record.pattern: a field with a pattern of another type
+f : { a : Int } -> Int
+f r =
+    case r of
+        { a = Just _ } -> 1
+        _ -> 2
+=> 4001 4:15-4:21 This part of the pattern has the wrong type: It is for: Maybe _ But here it finds: Int Hint: There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place.

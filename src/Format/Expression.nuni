@@ -9,7 +9,7 @@ An expression stays on one line, or each of its parts has some of its own: every
 -}
 
 import Format.Gap exposing (..)
-import Format.Group exposing (extended, field, following, grouped, listed)
+import Format.Group exposing (extended, field, following, grouped, listed, withFirst)
 import Format.Operators exposing (operators)
 import Format.Pattern exposing (pattern, patterns)
 import Format.Type exposing (qualified)
@@ -157,6 +157,7 @@ call place start function arguments =
         ++ following place first.indent (expressionSpan function).to (List.map (\one -> ( expressionSpan one, \gap -> expression place gap one )) arguments)
 
 
+
 -- STATEMENTS
 
 
@@ -206,10 +207,10 @@ question place start { from } asked =
     Next start :: expression place gap asked ++ [ Next after ]
 
 
-choice : Place -> Gap -> Span -> Expression -> List ( Pattern, Expression ) -> List Piece
+choice : Place -> Gap -> Span -> Expression -> List Branch -> List Piece
 choice place start span matched branches =
     let
-        branch gap ( wanted, body ) =
+        branch gap { wanted, conditions, body } =
             let
                 inside =
                     item gap place
@@ -217,12 +218,56 @@ choice place start span matched branches =
                 whole =
                     Source.around (patternSpan wanted) (expressionSpan body)
             in
-            pattern inside gap wanted ++ Sign Token.Arrow (beside inside gap.indent) :: expression inside (value inside whole gap) body
+            pattern inside gap wanted ++ guards inside gap (patternSpan wanted) conditions ++ Sign Token.Arrow (beside inside gap.indent) :: expression inside (value inside whole gap) body
     in
     question place start span matched ++ List.concat (List.indexedMap (block place start span >> branch) branches)
 
 
+{-| The conditions of a branch, after its pattern. If the two have several lines, the `if` begins one, and if the conditions have, so does each `,`.
+-}
+guards : Place -> Gap -> Span -> List Condition -> List Piece
+guards place { indent } wanted conditions =
+    let
+        spanOf one =
+            case one of
+                Holds one_ ->
+                    expressionSpan one_
+
+                Matches span _ _ ->
+                    span
+
+        whole =
+            List.foldl (\one before -> Source.around before (spanOf one)) wanted conditions
+
+        after span =
+            if hasLines place span then
+                below place (deeper indent)
+
+            else
+                beside place indent
+
+        comma =
+            if hasLines place { whole | from = List.head conditions |> Maybe.map (spanOf >> .from) |> Maybe.withDefault whole.to } then
+                below place (deeper indent)
+
+            else
+                touching place indent
+
+        condition one =
+            case one of
+                Holds one_ ->
+                    expression place (beside place (deeper indent)) one_
+
+                Matches span taken given ->
+                    pattern place (beside place (deeper indent)) taken ++ Next (beside place indent) :: expression place (value place span (beside place (deeper indent))) given
+    in
+    withFirst (\one -> Next (after whole) :: condition one) (\one -> Next comma :: condition one) conditions
+
+
 {-| The gaps before the items of a block. If all is on one line, it stays there.
+
+After the end of a text of several lines it cannot, as `item` says. The first word asks for that already, so the line ends there and not within the item.
+
 -}
 block : Place -> Gap -> Span -> Int -> Gap
 block place { indent } span index =
@@ -230,7 +275,11 @@ block place { indent } span index =
         inBlock (deeper indent) index
 
     else
-        beside place indent
+        let
+            gap =
+                beside place indent
+        in
+        { gap | least = (item gap place).least }
 
 
 {-| A `let` up to its `in`.

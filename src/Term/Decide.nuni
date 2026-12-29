@@ -1,4 +1,4 @@
-module Term.Decide exposing (Row, row, Wish(..), Question(..), decide)
+module Term.Decide exposing (Row, Condition(..), row, Wish(..), Question(..), decide)
 
 {-| Makes questions of patterns.
 
@@ -13,22 +13,55 @@ A `case` says what its values look like. Each step of the decision looks at one 
 This is a decision tree (Luc Maranget, _Compiling pattern matching to good decision trees_, 2008). We ask what the first row wants to know, and for each answer that some row has to it we go on with the rows that allow this answer, in the order they
 had. On any one way through the tree, each question is asked at most once. A row that does not care stays for every answer. So a row can end up in several places, and that is why a branch is not copied there, but gone to.
 
-@docs Row, row, Wish, Question, decide
+
+# What is left is there once
+
+After two answers the same rows can be left with the same questions. That is so above all if a branch has several patterns:
+
+    case ( a, b, c ) of
+        ( 1 | 2, 1 | 2, 1 | 2 ) -> x
+        _ -> y
+
+Whether `a` is 1 or 2, the same is left to ask of `b`. As a tree this would double with each value. So what is left is a place that both go to, and the tree is a graph. Such a place knows the values that it asks about, and so it stands where the last of them has got its name.
+
+`A | B` is a row for each of the two. A row only becomes several once something is asked about that value, as there could be very many combinations.
+
+
+# Conditions
+
+A row that got all it wants can still have a condition. If that does not hold, we go on with the rows after it, and know what we know. Several things can fail, such as each part of `Just 1 <- e`, and what is left is the same after each of them.
+
+@docs Row, Condition, row, Wish, Question, decide
 
 -}
 
+import Graph
 import Impossible exposing (impossible)
 import Layout exposing (Layout, Projection(..), Shape)
 import Primitive exposing (Compared(..), Primitive(..), Relation(..))
-import Set exposing (Set)
-import State exposing (each, succeed)
-import Term exposing (Local, Numbering, Term(..), fresh)
+import Runtime
+import Set
+import State exposing (State, each, optional, succeed)
+import Term exposing (Local, Numbering, Term(..), fresh, freshNumber)
 
 
 {-| A branch on its way through the tree: what still has to be asked for it, and which of its names have found their value. `parameters` are the names that it expects, in this order.
 -}
-type alias Row =
-    { questions : List ( Local, Question ), bindings : List ( Int, Local ), parameters : List Int, branch : Int }
+type alias Row state =
+    { questions : List ( Local, Question ), bindings : Bindings, parameters : List Int, branch : Int, conditions : List (Condition state) }
+
+
+{-| The values that names of the program have been found to stand for.
+-}
+type alias Bindings =
+    List ( Int, Local )
+
+
+{-| What a row wants besides its patterns. `Matches` gives a name to what it computes, and wants something of that. As a row can end up in several places, the term is made anew for each.
+-}
+type Condition state
+    = Holds (Bindings -> State state Term)
+    | Matches (Bindings -> State state ( Local, Term )) Wish
 
 
 {-| What a pattern wants of a value. `Named` says by which number the program knows the value. `All` wants two things of it, of which one at most is a question.
@@ -40,26 +73,31 @@ type Wish
     | All Wish Wish
 
 
-{-| `IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with what is wanted of their parts. `among` is how many answers there are, if they come to an end. `IsCons` has how an element of the list is held, and what is wanted of the first one and of the rest.
+{-| `IsNumber` is for whole numbers and for constructors that are an `Integer`, and `IsMade` for the others, with what is wanted of their parts. `among` is how many answers there are, if they come to an end. `IsCons` has how an element of the list is held, and what is wanted of the first one and of the rest. `Begins` has what is wanted of the text behind this one.
+
+`IsOneOf` is never asked, as its row becomes one for each of these.
+
 -}
 type Question
     = IsText String
+    | Begins String Wish
     | IsNumber { number : Int, among : Maybe Int }
     | IsMade { shape : Shape, among : Int } (List Wish)
     | IsEmpty
     | IsCons Layout Wish Wish
+    | IsOneOf (List Wish)
 
 
-{-| The row of a branch with this number and these parameters, which wants this of these values.
+{-| The row of a branch with this number and these parameters, which wants this of these values, and then these conditions.
 -}
-row : Int -> List Int -> List ( Local, Wish ) -> Row
-row branch parameters wishes =
-    wanting wishes { questions = [], bindings = [], parameters = parameters, branch = branch }
+row : Int -> List Int -> List ( Local, Wish ) -> List (Condition state) -> Row state
+row branch parameters wishes conditions =
+    wanting wishes { questions = [], bindings = [], parameters = parameters, branch = branch, conditions = conditions }
 
 
 {-| The row that wants this too, before what it wanted already.
 -}
-wanting : List ( Local, Wish ) -> Row -> Row
+wanting : List ( Local, Wish ) -> Row state -> Row state
 wanting wishes before =
     let
         add ( value, wish ) after =
@@ -81,22 +119,172 @@ wanting wishes before =
 
 {-| The term that goes to the branch of the first row that gets what it wants. If there are no rows, no value comes here, and there is no term.
 -}
-decide : List Row -> Numbering shared (Maybe Term)
+decide : List (Row { shared | next : Int }) -> Numbering shared (Maybe Term)
 decide rows =
+    do
+        found <- goTo rows
+        case found of
+            Just start ->
+                do
+                    { term } <- settle (\_ -> True) start
+                    succeed (Just term)
+
+            Nothing ->
+                succeed Nothing
+
+
+
+-- PLACES
+
+
+{-| A place that is gone to and is not made yet: what is asked there.
+-}
+type alias Left state =
+    { number : Int, rows : List (Row state) }
+
+
+{-| A term, and the places that it goes to and that have still to be put around it.
+-}
+type alias Open state =
+    { term : Term, left : List (Left state) }
+
+
+{-| Goes to where these rows are decided: to the branch of the first one if it has all it wants, and else to a place that is still to be made.
+-}
+goTo : List (Row { shared | next : Int }) -> Numbering shared (Maybe (Open { shared | next : Int }))
+goTo rows =
     case rows of
         [] ->
             succeed Nothing
 
-        first :: _ ->
-            case first.questions of
+        first :: others ->
+            case ( first.questions, first.conditions ) of
+                ( [], [] ) ->
+                    succeed (Just { term = Go first.branch (List.map (valueOf first.bindings) first.parameters), left = [] })
+
+                ( ( value, IsOneOf _ ) :: _, _ ) ->
+                    goTo (apart value first ++ others)
+
+                _ ->
+                    do
+                        number <- freshNumber
+                        succeed (Just { term = Go number [], left = [ { number = number, rows = rows } ] })
+
+
+{-| Puts the places around the term that belong here, each once, and leaves the others for whoever is further out. What a place goes to stands around it.
+-}
+settle : (Left { shared | next : Int } -> Bool) -> Open { shared | next : Int } -> Numbering shared (Open { shared | next : Int })
+settle isHere open =
+    let
+        go made outer left =
+            case left of
                 [] ->
-                    succeed (Just (Go first.branch (List.map (valueOf first.bindings) first.parameters)))
+                    succeed ( made, outer )
 
-                ( value, question ) :: _ ->
-                    ask value question rows
+                one :: others ->
+                    if not (isHere one) then
+                        go made (one :: outer) others
+
+                    else
+                        case List.find (isAlike one) made of
+                            Just { number } ->
+                                go ({ number = one.number, rows = [], term = Go number [], goesTo = [ number ] } :: made) outer others
+
+                            Nothing ->
+                                do
+                                    found <- step one.rows
+                                    go ({ number = one.number, rows = one.rows, term = found.term, goesTo = List.map .number found.left } :: made) outer (found.left ++ others)
+
+        isAlike one other =
+            List.map leftIn one.rows == List.map leftIn other.rows
+
+        around group term =
+            List.foldl (\one -> Join one.number [] one.term) term (Graph.members group)
+    in
+    do
+        ( made, outer ) <- go [] [] open.left
+        succeed { term = List.foldr around open.term (Graph.groups .number .goesTo made), left = outer }
 
 
-valueOf : List ( Int, Local ) -> Int -> Term
+{-| What is left to ask in a row. Two rows of one branch with as many conditions left have the same conditions.
+-}
+leftIn : Row state -> ( ( Int, Int ), List ( Local, Question ), Bindings )
+leftIn { questions, bindings, branch, conditions } =
+    ( ( branch, List.length conditions ), questions, bindings )
+
+
+{-| Gives these names a value in a term, and makes the places in there that know them.
+-}
+naming : List ( Local, Term ) -> Open { shared | next : Int } -> Numbering shared (Open { shared | next : Int })
+naming names open =
+    let
+        isNew { number } =
+            List.any (\( name, _ ) -> name.number == number) names
+
+        knows { questions, bindings } =
+            List.any (Tuple.first >> isNew) questions || List.any (Tuple.second >> isNew) bindings
+    in
+    do
+        { term, left } <- settle (.rows >> List.any knows) open
+        succeed { term = List.foldr (\( name, value ) -> Let name value) term names, left = left }
+
+
+
+-- STEPS
+
+
+{-| Asks for one thing that the first row wants.
+-}
+step : List (Row { shared | next : Int }) -> Numbering shared (Open { shared | next : Int })
+step rows =
+    case rows of
+        [] ->
+            impossible "a place has rows"
+
+        first :: others ->
+            case ( first.questions, first.conditions ) of
+                ( ( value, question ) :: _, _ ) ->
+                    ask value question (List.concatMap (apart value) rows)
+
+                ( [], (Holds condition) :: later ) ->
+                    do
+                        asked <- condition first.bindings
+                        yes <- goTo ({ first | conditions = later } :: others)
+                        no <- goTo others
+                        succeed (switch asked [ ( 1, yes ) ] no)
+
+                ( [], (Matches given wish) :: later ) ->
+                    do
+                        ( value, term ) <- given first.bindings
+                        found <- goTo (wanting [ ( value, wish ) ] { first | conditions = later } :: others)
+                        naming [ ( value, term ) ] (present found)
+
+                ( [], [] ) ->
+                    impossible "a row that wants nothing is gone to"
+
+
+present : Maybe a -> a
+present found =
+    case found of
+        Just a ->
+            a
+
+        Nothing ->
+            impossible "there is a row"
+
+
+switch : Term -> List ( Int, Maybe (Open state) ) -> Maybe (Open state) -> Open state
+switch asked cases others =
+    let
+        taken =
+            List.filterMap (\( number, found ) -> Maybe.map (Tuple.pair number) found) cases
+    in
+    { term = Switch asked (List.map (Tuple.mapSecond .term) taken) (Maybe.map .term others)
+    , left = List.concatMap (Tuple.second >> .left) taken ++ (Maybe.map .left others |> Maybe.withDefault [])
+    }
+
+
+valueOf : Bindings -> Int -> Term
 valueOf bindings wanted =
     case List.find (\( name, _ ) -> name == wanted) bindings of
         Just ( _, value ) ->
@@ -106,70 +294,130 @@ valueOf bindings wanted =
             impossible "a pattern gives each of its names a value"
 
 
+{-| The rows that this one becomes before something is asked about this value, if several patterns for it are left. The values before it in the row are taken apart too, so that `( 1 | 2, 3 | 4 )` is tried in the order 1 3, 1 4, 2 3, 2 4 whatever is asked first.
+-}
+apart : Local -> Row state -> List (Row state)
+apart value whole =
+    let
+        go before questions =
+            case questions of
+                [] ->
+                    [ whole ]
+
+                ( local, IsOneOf wishes ) :: rest ->
+                    let
+                        with wish =
+                            let
+                                made =
+                                    wanting [ ( local, wish ) ] { whole | questions = rest }
+                            in
+                            { made | questions = List.reverse before ++ made.questions }
+                    in
+                    List.concatMap (with >> apart value) wishes
+
+                (( local, _ ) as question) :: rest ->
+                    if local.number == value.number then
+                        [ whole ]
+
+                    else
+                        go (question :: before) rest
+    in
+    if questionOf value whole == Nothing then
+        [ whole ]
+
+    else
+        go [] whole.questions
+
+
+
+-- QUESTIONS
+
+
 {-| Asks about this value, of which the first row wants to know `question`.
 -}
-ask : Local -> Question -> List Row -> Numbering shared (Maybe Term)
+ask : Local -> Question -> List (Row { shared | next : Int }) -> Numbering shared (Open { shared | next : Int })
 ask value question rows =
     let
-        answer known =
+        -- Goes on with the rows that allow this answer, once the parts of the value have names.
+        answer known allowing =
             do
-                parts <- each (Tuple.first >> Layout.given >> fresh value.text) (partsOf known)
-                found <- decide (List.filterMap (assume value known parts) rows)
-                succeed (Maybe.map (\term -> ( numberOf known, withParts value known parts term )) found)
+                parts <- each (\part -> fresh value.text part.layout |> State.map (\name -> ( name, part.from (Get value) ))) (partsOf known)
+                found <- goTo (List.filterMap (assume value known (List.map Tuple.first parts)) allowing)
+                optional (naming parts) found
 
-        switch asked among =
+        choose asked among =
             let
                 known =
-                    distinct Set.empty (List.filterMap (questionOf value) rows)
+                    distinct (List.filterMap (questionOf value) rows)
             in
             do
-                found <- each answer known
+                cases <- each (\one -> answer one rows |> State.map (Tuple.pair (numberOf one))) known
+                -- For all answers that no row has, the rows that do not care.
                 others <-
                     if among == Just (List.length known) then
                         succeed Nothing
 
                     else
-                        -- For all answers that no row has, the rows that do not care.
-                        decide (List.filter (\one -> questionOf value one == Nothing) rows)
-                succeed (Just (Switch asked (List.filterMap identity found) others))
-
-        askList =
-            switch (Primitive HasFirst [ Get value ]) (Just 2)
+                        goTo (List.filter (\one -> questionOf value one == Nothing) rows)
+                succeed (switch asked cases others)
     in
     case question of
-        -- There is no number for each text, so all we can ask is whether it is this one.
-        IsText text ->
-            do
-                yes <- answer question
-                no <- decide (List.filter (\one -> Maybe.map (isSame question) (questionOf value one) /= Just True) rows)
-                succeed (Just (Switch (Primitive (Compare Texts Equal) [ Get value, Text text ]) (List.filterMap identity [ yes ]) no))
-
         IsNumber { among } ->
-            switch (Get value) among
+            choose (Get value) among
 
         -- A value of a type with one constructor is always this one. Only its parts can be asked for something.
         IsMade { among } _ ->
             if among == 1 then
-                State.map (Maybe.map Tuple.second) (answer question)
+                answer question rows |> State.map present
 
             else
-                switch (Tag (Get value)) (Just among)
+                choose (Tag (Get value)) (Just among)
 
         IsEmpty ->
-            askList
+            choose (Primitive HasFirst [ Get value ]) (Just 2)
 
         IsCons _ _ _ ->
-            askList
+            choose (Primitive HasFirst [ Get value ]) (Just 2)
+
+        -- There is no number for each text, so all we can ask is whether it is this one or begins with it.
+        _ ->
+            do
+                yes <- answer question rows
+                no <- goTo (List.filterMap (deny value question) rows)
+                succeed (switch (isText value question) [ ( 1, yes ) ] no)
 
 
-questionOf : Local -> Row -> Maybe Question
+isText : Local -> Question -> Term
+isText value question =
+    case question of
+        Begins text _ ->
+            Primitive (outside "String.startsWith" Layout.Integer) [ Text text, Get value ]
+
+        IsText text ->
+            Primitive (Compare Texts Equal) [ Get value, Text text ]
+
+        _ ->
+            impossible "only a text is asked for texts"
+
+
+outside : String -> Layout -> Primitive
+outside name layout =
+    case Runtime.find name of
+        Just function ->
+            Outside function layout
+
+        Nothing ->
+            impossible "the runtime has this"
+
+
+questionOf : Local -> Row state -> Maybe Question
 questionOf value { questions } =
     List.find (\( other, _ ) -> other.number == value.number) questions |> Maybe.map Tuple.second
 
 
 {-| What a row still wants if this is known of the value, whose parts have these names. There is none if the row wants something else.
 -}
-assume : Local -> Question -> List Local -> Row -> Maybe Row
+assume : Local -> Question -> List Local -> Row state -> Maybe (Row state)
 assume value known parts before =
     let
         after =
@@ -181,10 +429,61 @@ assume value known parts before =
 
         Just question ->
             if isSame known question then
-                Just (wanting (List.map2 Tuple.pair parts (List.map Tuple.second (partsOf question))) after)
+                Just (wanting (List.map2 Tuple.pair parts (List.map .wish (partsOf question))) after)
+
+            else if isPossible known question then
+                Just before
 
             else
                 Nothing
+
+
+{-| The row, if it can still get what it wants when the value is a text that is not this one, or does not begin with it.
+-}
+deny : Local -> Question -> Row state -> Maybe (Row state)
+deny value denied before =
+    case ( denied, questionOf value before ) of
+        ( _, Nothing ) ->
+            Just before
+
+        ( IsText _, Just question ) ->
+            unlessSo (isSame denied question) before
+
+        ( Begins text _, Just (Begins longer _) ) ->
+            unlessSo (String.startsWith text longer) before
+
+        ( Begins text _, Just (IsText whole) ) ->
+            unlessSo (String.startsWith text whole) before
+
+        _ ->
+            impossible "only a text is asked for texts"
+
+
+unlessSo : Bool -> a -> Maybe a
+unlessSo isSo a =
+    if isSo then
+        Nothing
+
+    else
+        Just a
+
+
+{-| Whether the value of a row can still be what it wants, though that is not what is known. A text that begins with "a" can be "abc", and "abc" begins with "a".
+-}
+isPossible : Question -> Question -> Bool
+isPossible known question =
+    case ( known, question ) of
+        ( IsText text, Begins first _ ) ->
+            String.startsWith first text
+
+        ( Begins first _, IsText text ) ->
+            String.startsWith first text
+
+        ( Begins one _, Begins other _ ) ->
+            String.startsWith one other || String.startsWith other one
+
+        _ ->
+            False
 
 
 {-| Whether two questions want the same answer, whatever they want of the parts.
@@ -195,27 +494,40 @@ isSame one other =
         ( IsText a, IsText b ) ->
             a == b
 
+        ( Begins a _, Begins b _ ) ->
+            a == b
+
+        ( IsText _, Begins _ _ ) ->
+            False
+
+        ( Begins _ _, IsText _ ) ->
+            False
+
         _ ->
             numberOf one == numberOf other
 
 
-{-| The first question for each answer. `seen` are the answers that came before.
+{-| The first question for each answer.
 -}
-distinct : Set Int -> List Question -> List Question
-distinct seen questions =
-    case questions of
-        [] ->
-            []
+distinct : List Question -> List Question
+distinct questions =
+    let
+        go seen left =
+            case left of
+                [] ->
+                    []
 
-        question :: others ->
-            if Set.member (numberOf question) seen then
-                distinct seen others
+                question :: others ->
+                    if Set.member (numberOf question) seen then
+                        go seen others
 
-            else
-                question :: distinct (Set.insert (numberOf question) seen) others
+                    else
+                        question :: go (Set.insert (numberOf question) seen) others
+    in
+    go Set.empty questions
 
 
-{-| The answer, as the processor has it. A text is asked whether it is this one, and the answer is `True`, which is 1.
+{-| The answer, as the processor has it.
 -}
 numberOf : Question -> Int
 numberOf question =
@@ -226,33 +538,37 @@ numberOf question =
         IsMade { shape } _ ->
             shape.tag
 
-        IsText _ ->
-            1
-
         IsEmpty ->
             0
 
         IsCons _ _ _ ->
             1
 
+        _ ->
+            impossible "a text has no number"
 
-{-| The parts that a value has if this is the answer, and what is wanted of each.
+
+{-| The parts that a value has if this is the answer: how each is held, how it is taken from the value, and what is wanted of it.
 -}
-partsOf : Question -> List ( Projection, Wish )
+partsOf : Question -> List { layout : Layout, from : Term -> Term, wish : Wish }
 partsOf question =
+    let
+        part projection wish =
+            { layout = Layout.given projection, from = Part projection, wish = wish }
+    in
     case question of
         IsMade { shape } wishes ->
-            List.indexedMap (\i wish -> ( Field shape i, wish )) wishes
+            List.indexedMap (\i wish -> part (Field shape i) wish) wishes
 
         IsCons element first rest ->
-            [ ( Head element, first ), ( Tail, rest ) ]
+            [ part (Head element) first, part Tail rest ]
+
+        Begins text rest ->
+            let
+                behind value =
+                    Primitive (outside "String.slice" Layout.Reference) [ Whole (String.length text), Primitive (outside "String.byteLength" Layout.Integer) [ value ], value ]
+            in
+            [ { layout = Layout.Reference, from = behind, wish = rest } ]
 
         _ ->
             []
-
-
-{-| Gives the parts of the value their names.
--}
-withParts : Local -> Question -> List Local -> Term -> Term
-withParts value question names body =
-    List.map2 (\name ( part, _ ) -> Let name (Part part (Get value))) names (partsOf question) |> List.foldr identity body

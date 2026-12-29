@@ -14,7 +14,7 @@ import Syntax.Parse.Pattern exposing (isInPattern, pattern, patternTerm, startsP
 import Syntax.Parse.Term exposing (application)
 import Syntax.Parse.Type exposing (qualified)
 import Syntax.Reader as Reader exposing (Reader, block, fail, isAhead, isAtEnd, join, look, lookAfter, spanned, take, tellAt, unless)
-import Syntax.Rule exposing (broken, isLower, lowerName, mark, several)
+import Syntax.Rule exposing (broken, isLower, lowerName, mark, several, separated)
 import Syntax.Token as Token exposing (Mark(..), Token(..))
 
 
@@ -123,19 +123,24 @@ operators =
         next <- look
         case next of
             Just (Operator text) ->
-                do
-                    unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
-                    ( span, _ ) <- spanned take
-                    found <- openEnded
-                    case found of
-                        Just last ->
-                            succeed [ ( { span = span, text = text }, last ) ]
+                -- After a condition, `->-1` is an arrow and a number.
+                if String.startsWith "->" text then
+                    succeed []
 
-                        Nothing ->
-                            do
-                                right <- application expression
-                                others <- operators
-                                succeed (( { span = span, text = text }, right ) :: others)
+                else
+                    do
+                        unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
+                        ( span, _ ) <- spanned take
+                        found <- openEnded
+                        case found of
+                            Just last ->
+                                succeed [ ( { span = span, text = text }, last ) ]
+
+                            Nothing ->
+                                do
+                                    right <- application expression
+                                    others <- operators
+                                    succeed (( { span = span, text = text }, right ) :: others)
 
             _ ->
                 succeed []
@@ -180,15 +185,15 @@ conditional : Reader Form
 conditional =
     do
         take
-        condition <- expression
+        asked <- expression
         mark Then "expected `then`, or an operator"
         yes <- expression
         mark Else "expected `else`, which every `if` has"
         no <- expression
-        succeed (Syntax.If condition yes no)
+        succeed (Syntax.If asked yes no)
 
 
-{-| Case = "case" Expression "of" block of ( Pattern "->" Expression )
+{-| Case = "case" Expression "of" block of Branch
 -}
 choice : Reader Form
 choice =
@@ -196,16 +201,70 @@ choice =
         take
         value <- expression
         mark Of "expected `of`, or an operator"
-        branches <-
-            block startsPattern
-                (do
-                    wanted <- pattern
-                    mark Arrow "expected `->`"
-                    body <- expression
-                    succeed ( wanted, body )
-                )
+        branches <- block startsPattern branch
         unless (not (List.isEmpty branches)) Syntax "expected a branch, such as `_ -> …`"
         succeed (Syntax.Case value branches)
+
+
+{-| Branch = Pattern [ "if" Condition { "," Condition } ] "->" Expression
+-}
+branch : Reader Branch
+branch =
+    do
+        wanted <- pattern
+        next <- look
+        conditions <-
+            if next == Just (Mark Token.If) then
+                do
+                    take
+                    separated (Mark Comma) condition
+
+            else
+                succeed []
+        arrow <- look
+        following <- Reader.lookBeyond
+        mark Arrow
+            (if arrow == Nothing && List.member following [ Just (Mark Bar), Just (Mark Comma), Just (Mark Token.If) ] then
+                "expected `->`. What goes on with a branch stands further to the right than where the branch begins"
+
+             else if List.isEmpty conditions then
+                "expected `->`"
+
+             else
+                "expected `->`, or `,` and another condition"
+            )
+        body <- expression
+        succeed { wanted = wanted, conditions = conditions, body = body }
+
+
+{-| Condition = Pattern "<-" Expression | Expression
+-}
+condition : Reader Condition
+condition =
+    do
+        isMatch <- isAhead ((==) (Operator "<-")) isInPattern
+        if isMatch then
+            do
+                ( span, ( wanted, value ) ) <- spanned matched
+                succeed (Matches span wanted value)
+
+        else
+            do
+                asked <- expression
+                succeed (Holds asked)
+
+
+{-| A pattern, and after a `<-` what it is held against.
+-}
+matched : Reader ( Pattern, Expression )
+matched =
+    do
+        left <- pattern
+        arrow <- look
+        unless (arrow == Just (Operator "<-")) Syntax "expected `<-` after this pattern"
+        take
+        right <- expression
+        succeed ( left, right )
 
 
 {-| Let = Bindings "in" Expression
@@ -309,16 +368,7 @@ step =
         first <- look
         if isBinding then
             do
-                ( span, ( wanted, value ) ) <-
-                    spanned
-                        (do
-                            left <- pattern
-                            arrow <- look
-                            unless (arrow == Just (Operator "<-")) Syntax "expected `<-` after this pattern"
-                            take
-                            right <- expression
-                            succeed ( left, right )
-                        )
+                ( span, ( wanted, value ) ) <- spanned matched
                 succeed (BindStep span wanted value)
 
         else if first == Just (Mark Token.Let) then

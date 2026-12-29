@@ -370,13 +370,37 @@ fieldsIn scope written =
         eachNamed (expression scope) fields
 
 
-branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )
-branch scope ( wanted, body ) =
+branch : Scope -> Syntax.Branch -> State Naming (Branch Span Name (Maybe Signature))
+branch scope { wanted, conditions, body } =
     do
         found <- pattern scope wanted
         inside <- enter scope (bound found)
-        inner <- expression inside body
-        succeed ( found, inner )
+        ( asked, within_ ) <- allOf inside conditions
+        inner <- expression within_ body
+        succeed { wanted = found, conditions = asked, body = inner }
+
+
+{-| The conditions of a branch, and the scope after them. Each knows the names of those before it.
+-}
+allOf : Scope -> List Syntax.Condition -> State Naming ( List (Condition Span Name (Maybe Signature)), Scope )
+allOf scope conditions =
+    case conditions of
+        [] ->
+            succeed ( [], scope )
+
+        (Syntax.Holds value) :: others ->
+            do
+                asked <- expression scope value
+                ( rest, last ) <- allOf scope others
+                succeed ( Holds asked :: rest, last )
+
+        (Syntax.Matches _ wanted value) :: others ->
+            do
+                asked <- expression scope value
+                found <- pattern scope wanted
+                inside <- enter scope (bound found)
+                ( rest, last ) <- allOf inside others
+                succeed ( Matches found asked :: rest, last )
 
 
 {-| A name in an expression. One with a capital letter is a constructor, and the others are nearest within the definition.

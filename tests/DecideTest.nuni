@@ -49,6 +49,24 @@ first =
             \_ -> "-1 -> 1\n-9223372036854775808 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Int" [ "-1", "-9223372036854775808", "1", "0" ]
         , test "of records by some of their fields" <|
             \_ -> "{ b = -1 } -> 1\n{ a = Just n, b = 0 } -> n\n{ a } -> Maybe.withDefault 3 a" |> goes [ 1, 7, 8, 3 ] "{ a : Maybe Int, b : Int }" [ "{ a = Just 7, b = -1 }", "{ a = Just 7, b = 0 }", "{ a = Just 8, b = 1 }", "{ a = Nothing, b = 0 }" ]
+        , test "of several patterns" <|
+            \_ -> "( 1 | 2, 3 | 4 ) -> 1\n( 1, _ ) | ( _, 4 ) -> 2\n_ -> 3" |> goes [ 1, 1, 2, 2, 3 ] "( Int, Int )" [ "( 1, 3 )", "( 2, 4 )", "( 1, 5 )", "( 5, 4 )", "( 2, 5 )" ]
+        , test "of several patterns with names in other places" <|
+            \_ -> "B n (A | D _) | C (B n _) _ -> n\n(A | D _) | C _ (D \"x\" | A) -> 2\n_ -> 3" |> goes [ 7, 8, 9, 2, 2, 2, 3 ] "T" [ "B 7 A", "B 8 (D \"\")", "C (B 9 A) A", "A", "D \"\"", "C A (D \"x\")", "C A (B 1 A)" ]
+        , test "of several patterns, tried again with a condition" <|
+            \_ -> "( Just x, _ ) | ( _, Just x ) if x > 0 -> x\n( Just x, Just y ) if x == y -> 0 - x\n_ -> 0" |> goes [ 2, 3, 4, 1, 0, 0 ] "( Maybe Int, Maybe Int )" [ "( Just -1, Just 2 )", "( Just 3, Just 4 )", "( Nothing, Just 4 )", "( Just -1, Just -1 )", "( Nothing, Nothing )", "( Just -1, Just -2 )" ]
+        , test "of the order in which several patterns are tried" <|
+            \_ -> "( (a, _) | (_, a), (b, _) | (_, b) ) if a + b > 9 -> a * 10 + b\n_ -> 0" |> goes [ 19, 92, 91, 82, 0 ] "( ( Int, Int ), ( Int, Int ) )" [ "( ( 1, 9 ), ( 9, 1 ) )", "( ( 1, 9 ), ( 2, 8 ) )", "( ( 1, 9 ), ( 1, 1 ) )", "( ( 1, 8 ), ( 1, 2 ) )", "( ( 1, 1 ), ( 1, 1 ) )" ]
+        , test "with conditions" <|
+            \_ -> "B n _ if n > 5 -> 1\nB n (B m _) if n > 3, m == n -> 2\nB n _ if n > 1 -> 3\nC a b if a == b -> 4\nB _ _ -> 5\n_ -> 6" |> goes [ 1, 2, 3, 3, 5, 4, 6, 6 ] "T" [ "B 6 A", "B 4 (B 4 A)", "B 4 (B 5 A)", "B 2 A", "B 1 A", "C A A", "C A (B 1 A)", "A" ]
+        , test "with conditions that take something apart" <|
+            \_ -> "D s if Just n <- (if s == \"1\" then Just 1 else if s == \"3\" then Just 3 else Nothing), (1 | 2) as k <- n -> k\nD s if \"a\" ++ rest <- s, D t <- D (rest ++ rest) -> (if t == \"bcbc\" then 4 else 5)\nB n t if B m A <- t, x <- n + m, x > 5 -> x\n_ -> 6" |> goes [ 1, 6, 4, 5, 6, 9, 6 ] "T" [ "D \"1\"", "D \"3\"", "D \"abc\"", "D \"a\"", "D \"ba\"", "B 4 (B 5 A)", "B 1 (B 2 A)" ]
+        , test "by how a text begins" <|
+            \_ -> "\"abc\" -> 1\n\"ab\" ++ rest -> (if rest == \"\" then 2 else if rest == \"cd\" then 3 else 4)\n\"a\" ++ _ -> 5\n\"ä\" ++ rest if rest == \"ü\" -> 6\n\"\" -> 7\n\"\" ++ all -> (if all == \"äö\" then 8 else 9)" |> goes [ 1, 2, 3, 5, 5, 6, 8, 7, 9 ] "String" [ "\"abc\"", "\"ab\"", "\"abcd\"", "\"a\"", "\"acb\"", "\"äü\"", "\"äö\"", "\"\"", "\"ö\"" ]
+        , test "by how a text begins, with something beside it" <|
+            \_ -> "( \"a\" ++ _, True ) -> 1\n( \"ab\", _ ) -> 2\n( \"ab\" ++ r, False ) -> (if r == \"c\" then 3 else 4)\n( _, b ) -> (if b then 5 else 6)" |> goes [ 1, 2, 3, 6, 5 ] "( String, Bool )" [ "( \"ab\", True )", "( \"ab\", False )", "( \"abc\", False )", "( \"a\", False )", "( \"b\", True )" ]
+        , test "by how it begins, a whole text before and after" <|
+            \_ -> "( \"ab\", 1 ) -> 1\n( \"a\" ++ r, 2 ) | ( \"b\" ++ r, _ ) if r == \"b\" -> 2\n( \"ab\" | \"bb\", _ ) -> 3\n_ -> 4" |> goes [ 1, 2, 3, 2, 3, 4 ] "( String, Int )" [ "( \"ab\", 1 )", "( \"ab\", 2 )", "( \"ab\", 3 )", "( \"bb\", 7 )", "( \"ab\", 4 )", "( \"bc\", 1 )" ]
         , test "of a record with one field" <|
             \_ -> "{ a = [ { a = n } ] } -> n\n_ -> 2" |> goes [ 1, 2 ] "{ a : List { a : Int } }" [ "{ a = [ { a = 1 } ] }", "{ a = [] }" ]
         , test "of characters" <|

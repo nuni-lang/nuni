@@ -170,6 +170,39 @@ term depth =
                         row [ succeed "{ x = ", inner, succeed ", y = ", inner, succeed " }" ]
 
 
+{-| The conditions of a branch, if it has some.
+-}
+guard : Random String -> Random String
+guard value =
+    let
+        condition =
+            oneOf [ value, row [ pattern 1, succeed " <-", space, value ] ]
+    in
+    oneOf [ succeed "", succeed "", row [ space, succeed "if ", several 1 3 (row [ succeed ",", space ]) condition ] ]
+
+
+pattern : Int -> Random String
+pattern depth =
+    do
+        isSmall <- below 2
+        if depth <= 0 || isSmall == 0 then
+            any [ "a", "_", "1", "-2", "'c'", "()", "{ x, y }", "\"\"\"a\n  \"\"\"" ]
+
+        else
+            let
+                inner =
+                    pattern (depth - 1)
+            in
+            oneOf
+                [ row [ succeed "(", several 1 3 (row [ space, succeed "| " ]) inner, succeed ")" ]
+                , row [ succeed "[", several 0 3 (row [ succeed ",", space ]) inner, succeed "]" ]
+                , row [ succeed "(\"a\" ++", space, any [ "b", "_" ], succeed ")" ]
+                , row [ succeed "{ x = ", inner, space, succeed ", y", space, succeed "= ", inner, succeed " }" ]
+                , row [ succeed "(Just", space, succeed "(", inner, succeed "))" ]
+                , row [ succeed "(a ::", space, inner, succeed ")" ]
+                ]
+
+
 expression : Int -> Random String
 expression depth =
     do
@@ -194,7 +227,7 @@ expression depth =
                         row [ succeed "let p = ", inner, space, succeed "in ", inner ]
 
                     2 ->
-                        row [ succeed "case ", inner, succeed " of _ -> ", inner ]
+                        row [ succeed "case ", inner, succeed " of ", pattern 2, guard part, succeed " -> ", inner ]
 
                     3 ->
                         row [ succeed "if ", part, space, succeed "then ", part, succeed " else ", inner ]

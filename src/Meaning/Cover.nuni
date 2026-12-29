@@ -10,7 +10,7 @@ How that is found is in `Meaning.Exhaustive`. This module goes through the progr
 
 import Global
 import Meaning exposing (..)
-import Meaning.Exhaustive as Exhaustive exposing (missing, redundant)
+import Meaning.Exhaustive as Exhaustive exposing (isReached, missing)
 import Meaning.Known exposing (cons, nil)
 import Problem exposing (Kind(..), Problem, problem)
 import Source exposing (Span)
@@ -30,11 +30,14 @@ check { groups } =
 -}
 single : String -> Pattern { note | span : Span } -> List Problem
 single what ((Pattern { span } _) as pattern) =
-    case missing (most + 1) [ outline pattern ] of
-        [] ->
+    case ( uselessIn [] True pattern, missing (most + 1) [ outline pattern ] ) of
+        ( found :: _, _ ) ->
+            [ neverMatches found ]
+
+        ( [], [] ) ->
             []
 
-        forgotten ->
+        ( [], forgotten ) ->
             [ problem UnsafePattern span ("This " ++ what ++ " does not match " ++ listed forgotten) ]
 
 
@@ -44,7 +47,7 @@ expression ((Expression { span } form) as whole) =
         own =
             case form of
                 Choose _ branches ->
-                    choice span (List.map Tuple.first branches)
+                    choice span branches ++ List.concatMap (.conditions >> List.concatMap condition) branches
 
                 Let definitions _ ->
                     List.concatMap .parameters definitions |> List.concatMap (single "parameter")
@@ -64,25 +67,135 @@ expression ((Expression { span } form) as whole) =
     own ++ List.concatMap expression (within whole)
 
 
-{-| A branch that is never reached is told first, as it often is what is wrong with the others.
+{-| Its pattern need not match, but none of its parts can be for nothing.
 -}
-choice : Span -> List (Pattern { note | span : Span }) -> List Problem
-choice span patterns =
+condition : Condition { note | span : Span } use about -> List Problem
+condition one =
+    case one of
+        Holds _ ->
+            []
+
+        Matches wanted _ ->
+            uselessIn [] True wanted |> List.map neverMatches
+
+
+{-| A branch that is never reached is told first, as it often is what is wrong with the others.
+
+One with conditions handles nothing for sure, so those after it have to handle everything without it.
+
+-}
+choice : Span -> List (Branch { note | span : Span } use about) -> List Problem
+choice span branches =
     let
-        outlines =
-            List.map outline patterns
-    in
-    case redundant outlines |> Maybe.andThen (\i -> List.get i patterns) of
-        Just (Pattern note _) ->
-            [ problem RedundantPattern note.span "This branch is never reached, as those before it handle all that it matches" ]
-
-        Nothing ->
-            case missing (most + 1) outlines of
+        -- `above` has the patterns of the branches before, the last one first.
+        go above below =
+            case below of
                 [] ->
-                    []
+                    case missing (most + 1) (List.reverse above) of
+                        [] ->
+                            []
 
-                forgotten ->
-                    [ problem MissingBranches span ("This `case` has no branch for " ++ listed forgotten) ]
+                        forgotten ->
+                            [ problem MissingBranches span ("This `case` has no branch for " ++ listed forgotten) ]
+
+                { wanted, conditions } :: others ->
+                    let
+                        (Pattern note _) =
+                            wanted
+
+                        whole =
+                            outline wanted
+                    in
+                    if not (isReached above whole) then
+                        [ problem RedundantPattern note.span "This branch is never reached, as those before it handle all that it matches" ]
+
+                    else
+                        case uselessIn above (List.isEmpty conditions) wanted of
+                            found :: _ ->
+                                [ neverMatches found ]
+
+                            [] ->
+                                go
+                                    (if List.isEmpty conditions then
+                                        whole :: above
+
+                                     else
+                                        above
+                                    )
+                                    others
+    in
+    go [] branches
+
+
+neverMatches : Span -> Problem
+neverMatches span =
+    problem RedundantPattern span "This pattern is never needed, as those before it match all that it does"
+
+
+{-| Where a pattern beside a `|` matches nothing that is left: those above handle it, or the ones before it do. With conditions, `( x, _ ) | ( _, x )` can be tried twice for one value, so then only those above count.
+-}
+uselessIn : List Exhaustive.Pattern -> Bool -> Pattern { note | span : Span } -> List Span
+uselessIn above isSure pattern =
+    alternativesIn pattern
+        |> List.filter
+            (\{ this, before } ->
+                not
+                    (isReached
+                        (if isSure then
+                            before ++ above
+
+                         else
+                            above
+                        )
+                        this
+                    )
+            )
+        |> List.map .span
+
+
+{-| All of a pattern with only one of those beside a `|` in it, for each of them, and the same with each one before that.
+-}
+alternativesIn : Pattern { note | span : Span } -> List { span : Span, this : Exhaustive.Pattern, before : List Exhaustive.Pattern }
+alternativesIn (Pattern _ form) =
+    let
+        with whole one =
+            { one | this = whole one.this, before = List.map whole one.before }
+
+        -- Each part in turn, where the others are as they are.
+        inParts make parts =
+            let
+                outlines =
+                    List.map outline parts
+            in
+            List.indexedMap (\i part -> List.map (with (\one -> make (List.take i outlines ++ one :: List.drop (i + 1) outlines))) (alternativesIn part)) parts
+                |> List.concat
+    in
+    case form of
+        Construct constructed parts ->
+            inParts (made constructed) parts
+
+        Fields fields ->
+            inParts (List.map2 (\( name, _ ) part -> ( name, part )) fields >> Exhaustive.Fields) (List.map Tuple.second fields)
+
+        -- The second is a name.
+        Both first _ ->
+            alternativesIn first
+
+        Either parts ->
+            List.indexedMap
+                (\i ((Pattern { span } _) as part) ->
+                    let
+                        before =
+                            List.map outline (List.take i parts)
+                    in
+                    { span = span, this = outline part, before = before }
+                        :: List.map (\one -> { one | before = before ++ one.before }) (alternativesIn part)
+                )
+                parts
+                |> List.concat
+
+        _ ->
+            []
 
 
 {-| What matters of a pattern here.
@@ -109,12 +222,27 @@ outline (Pattern _ form) =
         Match literal ->
             Exhaustive.Literal literal
 
-        Construct { union, constructor } parts ->
-            let
-                sized { name, fields } =
-                    { name = name, arity = List.length fields }
-            in
-            Exhaustive.Constructed { constructors = List.map sized union.constructors } (sized constructor) (List.map outline parts)
+        Beginning text _ ->
+            if text == "" then
+                Exhaustive.Anything
+
+            else
+                Exhaustive.Beginning text
+
+        Either parts ->
+            Exhaustive.Either (List.map outline parts)
+
+        Construct constructed parts ->
+            made constructed (List.map outline parts)
+
+
+made : Constructed -> List Exhaustive.Pattern -> Exhaustive.Pattern
+made { union, constructor } parts =
+    let
+        sized { name, fields } =
+            { name = name, arity = List.length fields }
+    in
+    Exhaustive.Constructed { constructors = List.map sized union.constructors } (sized constructor) parts
 
 
 {-| So many examples are told, and whether there are more.
@@ -175,6 +303,12 @@ toString pattern =
 
                 telling ->
                     "{ " ++ String.join ", " (List.map (\( name, part ) -> name ++ " = " ++ toString part) telling) ++ " }"
+
+        Exhaustive.Beginning text ->
+            "\"" ++ text ++ "\" ++ _"
+
+        Exhaustive.Either parts ->
+            String.join " | " (List.map toString parts)
 
         Exhaustive.Anything ->
             "_"

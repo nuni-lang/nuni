@@ -89,6 +89,7 @@ type Kind
     | NumberOfParts
     | LargeTuple
     | FieldTwice
+    | NamesDiffer
     | ConstructorOfRecord
     | BadExtension
     | UnknownOperator
@@ -262,6 +263,9 @@ describe kind =
 
         FieldTwice ->
             ( 3021, "NAME CLASH" )
+
+        NamesDiffer ->
+            ( 3049, "NAMES DIFFER" )
 
         ConstructorOfRecord ->
             ( 3029, "BAD PATTERN" )

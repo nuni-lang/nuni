@@ -1,7 +1,7 @@
 module Syntax exposing
     ( Module, Header, Import, Exposing(..), Exposed(..), Name
     , Declaration, DeclarationForm(..), Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side(..)
-    , Expression(..), Form(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
+    , Expression(..), Form(..), Branch, Condition(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
     , Qualified, Context, Constraint, ClassName, Type(..), TypeForm(..)
     , expressionSpan, patternSpan, typeSpan, exposedName
     )
@@ -28,7 +28,7 @@ Where the text makes no sense the tree says so and goes on: `Broken` stands for 
 
 # Expressions and patterns
 
-@docs Expression, Form, Binding, Step, Field, Pattern, PatternForm
+@docs Expression, Form, Branch, Condition, Binding, Step, Field, Pattern, PatternForm
 
 
 # Types
@@ -217,7 +217,7 @@ type Form
     | Negate Expression
     | Operators Expression (List ( Name, Expression ))
     | If Expression Expression Expression
-    | Case Expression (List ( Pattern, Expression ))
+    | Case Expression (List Branch)
     | Let (List Binding) Expression
     | Do (List Step) Expression
     | Lambda (List Pattern) Expression
@@ -235,6 +235,19 @@ type Form
 type Binding
     = Defined Definition
     | Taken Span Pattern Expression
+
+
+{-| A branch of a `case`: a pattern, what else has to be so, and what comes out.
+-}
+type alias Branch =
+    { wanted : Pattern, conditions : List Condition, body : Expression }
+
+
+{-| What stands after the `if` of a branch. `Matches` is `Just n <- e`, and has the span of all of it.
+-}
+type Condition
+    = Holds Expression
+    | Matches Span Pattern Expression
 
 
 {-| A line of a `do` before the last one: `x <- e`, `let …`, or an expression by itself.
@@ -259,6 +272,9 @@ type Pattern
 
 
 {-| `Conses` is `a :: b :: rest` with all its parts, two or more, and a `TuplePattern` has that many too. The number of a `NegativePattern` is less than 0, and written with a `-` as a word of its own.
+
+`Beginning` is `"text" ++ rest`, where the rest is a name or `_`. `Either` is `A | B | C` with all its patterns, two or more.
+
 -}
 type PatternForm
     = Anything
@@ -274,6 +290,8 @@ type PatternForm
     | TuplePattern (List Pattern)
     | ListPattern (List Pattern)
     | Conses (List Pattern)
+    | Beginning String Pattern
+    | Either (List Pattern)
     | RecordPattern (List (Field Pattern))
     | BrokenPattern
 

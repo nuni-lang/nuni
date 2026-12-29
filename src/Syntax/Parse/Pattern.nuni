@@ -12,20 +12,41 @@ first place and `patternTerm` for the second.
 import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Name, Pattern(..), PatternForm(..))
-import Syntax.Reader exposing (Reader, look, spanned, take, touches)
+import Syntax.Reader exposing (Reader, look, lookAfter, spanned, take, touches)
 import Syntax.Rule exposing (broken, enclosed, field, lowerName, separated, several, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
-{-| Pattern = PatternPart { "::" PatternPart } [ "as" lower ]
+{-| Pattern = Named { "|" Named }
 -}
 pattern : Reader Pattern
 pattern =
+    severalOr Either (separated (Mark Bar) named)
+
+
+{-| What these parts are together, if they are more than one.
+-}
+severalOr : (List Pattern -> PatternForm) -> Reader (List Pattern) -> Reader Pattern
+severalOr together parts =
+    do
+        ( span, found ) <- spanned parts
+        case found of
+            [ only ] ->
+                succeed only
+
+            _ ->
+                succeed (Pattern span (together found))
+
+
+{-| Named = Beginning { "::" Beginning } [ "as" lower ]
+-}
+named : Reader Pattern
+named =
     do
         ( span, ( whole, name ) ) <-
             spanned
                 (do
-                    inner <- conses
+                    inner <- severalOr Conses (separated (Operator "::") beginning)
                     after <- alias
                     succeed ( inner, after )
                 )
@@ -53,16 +74,47 @@ alias =
             succeed Nothing
 
 
-conses : Reader Pattern
-conses =
+{-| Beginning = text "++" ( lower | "\_" ) | PatternPart
+
+A text with a `++` after it is how the value begins. Anything but a name for the rest would leave open where the one ends and the other begins.
+
+-}
+beginning : Reader Pattern
+beginning =
     do
-        ( span, found ) <- spanned (separated (Operator "::") patternPart)
-        case found of
-            [ only ] ->
-                succeed only
+        found <- look
+        next <- lookAfter
+        case ( found, next ) of
+            ( Just (Quoted text), Just (Operator "++") ) ->
+                do
+                    ( span, after ) <-
+                        spanned
+                            (do
+                                take
+                                take
+                                restOfText
+                            )
+                    succeed (Pattern span (Beginning text after))
 
             _ ->
-                succeed (Pattern span (Conses found))
+                patternPart
+
+
+restOfText : Reader Pattern
+restOfText =
+    do
+        found <- look
+        case found of
+            Just (Lower Nothing _) ->
+                patternTerm
+
+            Just (Mark Underscore) ->
+                patternTerm
+
+            _ ->
+                do
+                    ( span, form ) <- spanned (broken Syntax "expected a name for the rest of the text, or `_`" BrokenPattern)
+                    succeed (Pattern span form)
 
 
 {-| PatternPart = upper { PatternTerm } | PatternTerm
@@ -216,8 +268,8 @@ startsPattern token =
             False
 
 
-{-| Whether it can stand anywhere in one.
+{-| Whether it can stand anywhere in one, outside of brackets.
 -}
 isInPattern : Token -> Bool
 isInPattern token =
-    startsPattern token || List.member token [ Mark Comma, Mark Close, Mark CloseList, Mark CloseRecord, Mark Equals, Operator "::" ]
+    startsPattern token || List.member token [ Mark Bar, Operator "::", Operator "++" ]

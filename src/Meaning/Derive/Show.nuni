@@ -70,7 +70,7 @@ show { span, kind, variants } =
                 (\variant ->
                     do
                         parts <- each (\_ -> fresh "part") variant.types
-                        succeed ( Pattern span (variant.apart (List.map (named span) parts)), joined (ofVariant (local span isInside) variant parts) )
+                        succeed (always (Pattern span (variant.apart (List.map (named span) parts))) (joined (ofVariant (local span isInside) variant parts)))
                 )
                 variants
         succeed ( [ named span isInside, named span value ], Expression span (Choose (local span value) branches) )

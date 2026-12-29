@@ -606,7 +606,7 @@ f x = 1
 # grammar.type.context: in a part of a type
 f : (Eq a => a) -> Int
 f x = 1
-=> 1001 1:11-1:13 Expected `)`, or `,` and what else is required
+=> 1001 1:11-1:13 Expected `)`
 
 # grammar.type: an arrow at the end
 f : Int ->
@@ -1347,3 +1347,127 @@ f get =
         { x = Just a } <- get
         get
 => 5003 3:9-3:23 This pattern does not match `{ x = Nothing }`
+
+# grammar.pattern.choice: in every place
+f x =
+    case x of
+        1 | -2 | 3 -> 1
+        _ -> 2
+g (Ok x | Err x) = x
+h = \([] | _ :: _) -> 1
+k x =
+    case x of
+        ( Just (1 | 2), [ 3 | 4, _ ] | [] ) -> 1
+        _ -> 2
+
+# grammar.pattern.choice: `as` and `::` are closer
+f x =
+    case x of
+        1 :: a | (a as b) if a == b -> a
+        _ -> []
+=> 3049 3:9-3:15 This pattern has no name `b`, and another one beside the `|` has
+
+# grammar.pattern.choice: at the column of the branches
+f x =
+    case x of
+        1
+        | 2 -> 1
+        _ -> 2
+=> 1001 4:9-4:10 Expected `->`. What goes on with a branch stands further to the right than where the branch begins
+
+# grammar.pattern.choice: on several lines
+f x =
+    case x of
+        1
+         | 2
+         | 3 ->
+            1
+        _ -> 2
+
+# grammar.pattern.choice: a sign that is another operator
+f x =
+    case x of
+        1|-2 -> 1
+        _ -> 2
+=> 1001 3:10-3:12 Expected `->`
+
+# grammar.pattern.choice: nothing after it
+f x =
+    case x of
+        1 | -> 1
+        _ -> 2
+=> 1001 3:13-3:15 Expected a pattern
+
+# grammar.pattern.beginning: a name, or none
+f x =
+    case x of
+        "a" ++ rest -> rest
+        "" ++ _ -> x
+
+# grammar.pattern.beginning: something else behind it
+f x =
+    case x of
+        "a" ++ "b" -> 1
+        _ -> 2
+=> 1001 3:16-3:19 Expected a name for the rest of the text, or `_`
+
+# grammar.pattern.beginning: the end of a text
+f x =
+    case x of
+        rest ++ "b" -> 1
+        _ -> 2
+=> 1001 3:14-3:16 Expected `->`
+
+# grammar.pattern.beginning: in a constructor without parentheses
+f x =
+    case x of
+        Just "a" ++ rest -> 1
+        _ -> 2
+=> 1001 3:18-3:20 Expected `->`
+
+# grammar.expr: conditions of a branch
+f x y =
+    case x of
+        n if n > 1, isReady, Just m <- y, ( a, _ ) <- g m, a -> 1
+        n if if n > 0 then isReady else False ->-1
+        n if List.any (\i -> i == n) [ 1, 2 ] -> 3
+        _ if case x of
+                1 -> True
+                _ -> False
+            -> 4
+        _ -> 2
+isReady = True
+g m = ( m, m )
+
+# grammar.expr: a condition at the column of the branches
+f x =
+    case x of
+        n
+        if n > 1 -> 1
+        _ -> 2
+=> 1001 4:9-4:11 Expected `->`. What goes on with a branch stands further to the right than where the branch begins
+
+# grammar.expr: no condition after `if`
+f x =
+    case x of
+        n if -> 1
+        _ -> 2
+=> 1001 3:14-3:16 Expected an expression
+
+# grammar.expr: a condition of a parameter
+f (x if x > 1) = 1
+=> 1001 1:6-1:8 Expected `)`
+
+# grammar.expr: a pattern in a condition without a value
+f x =
+    case x of
+        n if Just m <- -> 1
+        _ -> 2
+=> 1001 3:24-3:26 Expected an expression
+
+# grammar.expr: a `<-` after what is no pattern
+f x =
+    case x of
+        n if g n <- Just 1 -> 1
+        _ -> 2
+=> 1001 3:16-3:17 Expected `<-` after this pattern

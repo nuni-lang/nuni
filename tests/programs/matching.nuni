@@ -1,0 +1,139 @@
+module Main exposing (main)
+
+{-| Several patterns for one branch, conditions, fields with patterns, beginnings of texts and numbers below 0.
+-}
+
+import Dict exposing (Dict)
+
+
+type Method
+    = Get
+    | Head
+    | Post
+
+
+type alias Request =
+    { method : Method, path : List String, body : String }
+
+
+type Shape
+    = Circle Int
+    | Square Int
+    | Box { width : Int, height : Int } String
+
+
+respond : Dict Int String -> Request -> String
+respond users request =
+    case request of
+        { method = Get | Head, path = [] } ->
+            "home"
+
+        { method = Get, path = [ "users", id ] } if Just number <- String.toInt id, Just name <- Dict.get number users ->
+            "user " ++ name
+
+        { method = Get, path = [ "users", id ] } if String.toInt id /= Nothing ->
+            "no user " ++ id
+
+        { method = Get, path = [ "files", "public-" ++ name ] } ->
+            "file " ++ name
+
+        { method = Post, path = [ "users" ], body = "name=" ++ name } if noted "checked" (name /= "") ->
+            "new " ++ name
+
+        { method = Post } ->
+            "bad"
+
+        _ ->
+            "missing"
+
+
+{-| Says that it was asked.
+-}
+noted : String -> Bool -> Bool
+noted text answer =
+    let
+        _ =
+            Debug.log text answer
+    in
+    answer
+
+
+size : Shape -> Int
+size shape =
+    case shape of
+        Circle n | Square n if n > 0 ->
+            n * n
+
+        Box { width = n, height = 1 } _ | Box { width = 1, height = n } _ ->
+            n
+
+        Box { width, height } ("x" ++ name) ->
+            width * height + String.length name
+
+        Circle (-1 | -2) ->
+            -1
+
+        _ ->
+            0
+
+
+sign : Int -> String
+sign n =
+    case n of
+        -9223372036854775808 ->
+            "smallest"
+
+        -1 | 1 ->
+            "one"
+
+        _ if n < 0 ->
+            "below"
+
+        _ if odd <- modBy 2 n, odd == 1 ->
+            "odd"
+
+        _ ->
+            "even"
+
+
+{-| How the words go on, each of them made by the program and held by somebody else too.
+-}
+rests : List String -> List String
+rests words =
+    case words of
+        ("ab" ++ rest) :: others if rest /= "" ->
+            rest :: rests others
+
+        ("a" ++ rest | "b" ++ rest) :: others ->
+            (rest ++ "!") :: rests others
+
+        word :: others ->
+            word :: rests others
+
+        [] ->
+            []
+
+
+main : String
+main =
+    let
+        users =
+            Dict.fromList [ ( 1, "Ada" ), ( 2, "Grace" ) ]
+
+        words =
+            List.map (\n -> String.repeat n "ab" ++ String.fromInt n) [ 0, 1, 2 ] ++ [ "ab", "a", "b", "", "äb" ]
+    in
+    String.join "\n"
+        [ respond users { method = Head, path = [], body = "" }
+        , respond users { method = Get, path = [ "users", "2" ], body = "" }
+        , respond users { method = Get, path = [ "users", "3" ], body = "" }
+        , respond users { method = Get, path = [ "users", "x" ], body = "" }
+        , respond users { method = Get, path = [ "files", "public-notes.txt" ], body = "" }
+        , respond users { method = Get, path = [ "files", "secret" ], body = "" }
+        , respond users { method = Post, path = [ "users" ], body = "name=Lin" }
+        , respond users { method = Post, path = [ "users" ], body = "name=" }
+        , Debug.toString (List.map size [ Circle 3, Square 0, Circle -2, Box { width = 7, height = 1 } "x", Box { width = 1, height = 8 } "", Box { width = 2, height = 3 } "xyz", Box { width = 2, height = 3 } "" ])
+        , Debug.toString (List.map sign [ -9223372036854775808, -1, 1, -7, 7, 8 ])
+        , Debug.toString (rests words)
+        , Debug.toString words
+        ]

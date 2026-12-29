@@ -44,7 +44,7 @@ hash { span, variants } =
                 (\variant ->
                     do
                         parts <- each (\_ -> fresh "part") variant.types
-                        succeed ( Pattern span (variant.apart (List.map (named span) parts)), List.foldl add (start (local span before) variant.tag) parts )
+                        succeed (always (Pattern span (variant.apart (List.map (named span) parts))) (List.foldl add (start (local span before) variant.tag) parts))
                 )
                 variants
         succeed ( [ named span before, named span value ], Expression span (Choose (local span value) branches) )

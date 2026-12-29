@@ -83,7 +83,7 @@ encode { span, kind, variants } =
                 (\variant ->
                     do
                         parts <- each (\_ -> fresh "part") variant.types
-                        succeed ( Pattern span (variant.apart (List.map (named span) parts)), written variant (List.map (local span) parts) (local span to) )
+                        succeed (always (Pattern span (variant.apart (List.map (named span) parts))) (written variant (List.map (local span) parts) (local span to)))
                 )
                 variants
         succeed ( [ named span value, named span to ], Expression span (Choose (local span value) branches) )
@@ -138,7 +138,7 @@ decode { span, kind, variants } =
 
                     else
                         eachPart variant (\i _ -> do_ "argument" [ text span variant.name, number span i, count variant, tag ])
-                succeed ( Pattern span (Construct Known.pair [ Pattern span (Match (Text variant.name)), anything span ]), found )
+                succeed (always (Pattern span (Construct Known.pair [ Pattern span (Match (Text variant.name)), anything span ])) found)
     in
     do
         from <- fresh "from"
@@ -153,7 +153,7 @@ decode { span, kind, variants } =
                                 List.map (\{ name } -> "\"" ++ name ++ "\"") variants |> String.join ", "
 
                             none =
-                                ( anything span, do_ "noTag" [ text span names, local span from ] )
+                                always (anything span) (do_ "noTag" [ text span names, local span from ])
 
                             definition =
                                 { name = tag, span = span, about = Nothing, parameters = [], body = do_ "readTag" [ local span from ] }

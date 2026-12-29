@@ -16,7 +16,7 @@ There are facts about a module with mistakes too, as far as it was understood. S
 
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
-import Meaning exposing (Expression(..), Form(..), Local, Name(..), Scheme, Typed, bound, within)
+import Meaning exposing (Expression(..), Form(..), Local, Name(..), Scheme, Typed, bound, within, Condition(..), Pattern)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Type exposing (Type)
 import Source exposing (Span)
@@ -122,6 +122,16 @@ homeOf symbol =
             Nothing
 
 
+matched : Condition note use about -> Maybe (Pattern note)
+matched condition =
+    case condition of
+        Holds _ ->
+            Nothing
+
+        Matches wanted _ ->
+            Just wanted
+
+
 {-| The types of all names within the definitions of a module, by their numbers.
 -}
 localTypes : Typed -> Dict Int (Scheme Type)
@@ -136,7 +146,7 @@ localTypes { groups } =
                     inPatterns parameters
 
                 Choose _ branches ->
-                    inPatterns (List.map Tuple.first branches)
+                    inPatterns (List.concatMap (\{ wanted, conditions } -> wanted :: List.filterMap matched conditions) branches)
 
                 Take _ taken _ _ ->
                     inPatterns [ taken ]

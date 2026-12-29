@@ -224,7 +224,7 @@ expressionOf (Expression span form) =
             node "If" [ condition, yes, no ]
 
         Case value branches ->
-            Node "Case" span (expressionOf value :: List.concatMap (\( wanted, body ) -> [ patternOf wanted, expressionOf body ]) branches)
+            Node "Case" span (expressionOf value :: List.concatMap (\{ wanted, conditions, body } -> patternOf wanted :: List.map conditionOf conditions ++ [ expressionOf body ]) branches)
 
         Let bindings body ->
             Node "Let" span (List.map bindingOf bindings ++ [ expressionOf body ])
@@ -265,6 +265,16 @@ bindingOf binding =
 
         Taken span wanted value ->
             Node "Taken" span [ patternOf wanted, expressionOf value ]
+
+
+conditionOf : Condition -> Outline
+conditionOf condition =
+    case condition of
+        Holds value ->
+            expressionOf value
+
+        Matches span wanted value ->
+            Node "Matches" span [ patternOf wanted, expressionOf value ]
 
 
 stepOf : Step -> Outline
@@ -343,6 +353,12 @@ patternOf (Pattern span form) =
 
         Conses parts ->
             node "Conses" parts
+
+        Beginning _ rest ->
+            node "Beginning" [ rest ]
+
+        Either parts ->
+            node "Either" parts
 
         RecordPattern fields ->
             Node "RecordPattern" span (List.map (fieldOf patternOf) fields)

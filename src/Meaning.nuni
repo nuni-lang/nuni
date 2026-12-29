@@ -1,6 +1,6 @@
 module Meaning exposing
     ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, View(..), view, outside, Union, Derived, Constructor, Constructed
-    , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), bound, Literal(..)
+    , Expression(..), Form(..), Branch, Condition(..), always, Field, Name(..), Local, Pattern(..), PatternForm(..), bound, Literal(..)
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
     , variablesOf, replace, constructorsOf
@@ -28,7 +28,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Expressions
 
-@docs Expression, Form, Field, Name, Local, Pattern, PatternForm, Literal
+@docs Expression, Form, Branch, Condition, always, Field, Name, Local, Pattern, PatternForm, Literal
 
 
 # The two versions
@@ -285,7 +285,7 @@ type Form note use about
     | Use use
     | Call (Expression note use about) (List (Expression note use about))
     | If (Expression note use about) (Expression note use about) (Expression note use about)
-    | Choose (Expression note use about) (List ( Pattern note, Expression note use about ))
+    | Choose (Expression note use about) (List (Branch note use about))
     | Let (List (Definition Local note use about)) (Expression note use about)
     | Take about (Pattern note) (Expression note use about) (Expression note use about)
     | Chain use (Pattern note) (Expression note use about) (Expression note use about)
@@ -315,6 +315,26 @@ type Name
     | Kernel String
 
 
+{-| A branch of a `case`. Its body is what comes out if the pattern matches and all conditions hold, and each of them knows the names that those before it give.
+-}
+type alias Branch note use about =
+    { wanted : Pattern note, conditions : List (Condition note use about), body : Expression note use about }
+
+
+{-| `Holds` is a `Bool`, and `Matches` is `p <- e`.
+-}
+type Condition note use about
+    = Holds (Expression note use about)
+    | Matches (Pattern note) (Expression note use about)
+
+
+{-| A branch without conditions.
+-}
+always : Pattern note -> Expression note use about -> Branch note use about
+always wanted body =
+    { wanted = wanted, conditions = [], body = body }
+
+
 {-| A name within a definition. The number is another for each in the definition, as two branches may use the same word for different things.
 -}
 type alias Local =
@@ -329,6 +349,8 @@ type Pattern note
 {-| `Fields` is `{ x, y }`, where each part is a name. `Both` is `p as x`: the value has to match both, and the second is a name.
 
 `Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
+
+`Beginning` is `"text" ++ rest`, and `Either` is `p | q`, where a name that is in all of them is one name.
 -}
 type PatternForm note
     = Anything
@@ -337,10 +359,12 @@ type PatternForm note
     | Match Literal
     | Fields (List ( String, Pattern note ))
     | Both (Pattern note) (Pattern note)
+    | Beginning String (Pattern note)
+    | Either (List (Pattern note))
     | Mistaken (List (Pattern note))
 
 
-{-| The names in a pattern, from left to right, and what is noted of each.
+{-| The names in a pattern, from left to right, and what is noted of each. One that several of an `Either` have is there once.
 -}
 bound : Pattern note -> List ( note, Local )
 bound (Pattern note form) =
@@ -356,6 +380,16 @@ bound (Pattern note form) =
 
         Both first second ->
             bound first ++ bound second
+
+        Beginning _ rest ->
+            bound rest
+
+        Either parts ->
+            let
+                isIn found ( _, { number } ) =
+                    List.any (\( _, other ) -> other.number == number) found
+            in
+            List.foldl (\part found -> found ++ List.filter (not << isIn found) (bound part)) [] parts
 
         Mistaken parts ->
             List.concatMap bound parts
@@ -453,11 +487,22 @@ walk steps (Expression a form) =
         again =
             walk steps
 
-        branch ( pattern, body ) =
+        branch { wanted, conditions, body } =
             do
-                newPattern <- walkPattern steps.note pattern
+                newWanted <- walkPattern steps.note wanted
+                newConditions <- each asks conditions
                 newBody <- again body
-                succeed ( newPattern, newBody )
+                succeed { wanted = newWanted, conditions = newConditions, body = newBody }
+
+        asks one =
+            case one of
+                Holds value ->
+                    State.map Holds (again value)
+
+                Matches pattern value ->
+                    do
+                        newPattern <- walkPattern steps.note pattern
+                        State.map (Matches newPattern) (again value)
     in
     do
         b <- steps.note a
@@ -578,7 +623,7 @@ within (Expression _ form) =
             [ condition, yes, no ]
 
         Choose value branches ->
-            value :: List.map Tuple.second branches
+            value :: List.concatMap (\{ conditions, body } -> List.map asked conditions ++ [ body ]) branches
 
         Let definitions body ->
             List.map .body definitions ++ [ body ]
@@ -606,6 +651,16 @@ within (Expression _ form) =
 
         _ ->
             []
+
+
+asked : Condition note use about -> Expression note use about
+asked condition =
+    case condition of
+        Holds value ->
+            value
+
+        Matches _ value ->
+            value
 
 
 {-| The definitions of modules that this one names, in the order it is written.
@@ -672,9 +727,13 @@ walkPattern note (Pattern a form) =
                     succeed (Match literal)
 
                 Mistaken parts ->
-                    do
-                        newParts <- each (walkPattern note) parts
-                        succeed (Mistaken newParts)
+                    each (walkPattern note) parts |> State.map Mistaken
+
+                Either parts ->
+                    each (walkPattern note) parts |> State.map Either
+
+                Beginning text rest ->
+                    walkPattern note rest |> State.map (Beginning text)
 
                 Fields fields ->
                     eachNamed (walkPattern note) fields |> State.map Fields

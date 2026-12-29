@@ -177,7 +177,7 @@ translate { name, inside, captures, parameters, body } =
         else
             do
                 taken <- each (\((Pattern { type_ } _) as pattern) -> named here (textOf pattern) type_) parameters
-                term <- choose here [ ( List.map2 Tuple.pair taken parameters, body ) ]
+                term <- choose here [ { wanted = List.map2 Tuple.pair taken parameters, conditions = [], body = body } ]
                 -- The general values of a `let` around this function that it uses. They call nothing, so it can make its own.
                 { values } <- get
                 size <- used

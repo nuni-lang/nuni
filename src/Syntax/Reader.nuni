@@ -1,4 +1,4 @@
-module Syntax.Reader exposing (Reader, read, look, lookWord, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless)
+module Syntax.Reader exposing (Reader, read, look, lookWord, lookBeyond, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless)
 
 {-| Reads words one after the other, and knows about layout and about mistakes, so that the grammar (`Syntax.Parse`) can speak of neither.
 
@@ -36,7 +36,7 @@ The lines of a `do` have an exception. `then`, `else`, `in` and a closing bracke
 A mistake does not end the reading. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
 as it would only be a consequence. So each branch, each definition and each declaration can have a mistake of its own.
 
-@docs Reader, read, look, lookWord, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless
+@docs Reader, read, look, lookWord, lookBeyond, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless
 
 -}
 
@@ -92,6 +92,13 @@ lookWord =
     State.map seen get
 
 
+{-| The next word, wherever it is. What is not seen can say why something is missing.
+-}
+lookBeyond : Reader (Maybe Token)
+lookBeyond =
+    State.map (\{ rest } -> List.head rest |> Maybe.map .token) get
+
+
 {-| The word after the next one, wherever it is.
 -}
 lookAfter : Reader (Maybe Token)
@@ -101,20 +108,45 @@ lookAfter =
         succeed (List.get 1 rest |> Maybe.map .token)
 
 
-{-| Whether this comes before anything that is not of the wanted kind. `Just x <- y` is a line of its own kind in a `do`, and only the `<-` after the pattern says so.
+{-| Whether this comes before anything that is not of the wanted kind. `Just x <- y` is a line of its own kind in a `do`, and only the `<-` after the pattern says so. What stands in brackets is not looked at.
 -}
 isAhead : (Token -> Bool) -> (Token -> Bool) -> Reader Bool
 isAhead isWanted isBefore =
     let
-        search reading =
+        -- `depth` is how many brackets are open.
+        search depth reading =
             case ( seen reading, reading.rest ) of
                 ( Just { token }, _ :: rest ) ->
-                    isWanted token || isBefore token && search { reading | rest = rest }
+                    let
+                        after =
+                            { reading | rest = rest }
+                    in
+                    if opens token then
+                        search (depth + 1) after
+
+                    else if closes token then
+                        depth > 0 && search (depth - 1) after
+
+                    else if depth > 0 then
+                        search depth after
+
+                    else
+                        isWanted token || isBefore token && search depth after
 
                 _ ->
                     False
     in
-    State.map search get
+    State.map (search 0) get
+
+
+opens : Token -> Bool
+opens token =
+    List.member token [ Mark Open, Mark OpenList, Mark OpenRecord ]
+
+
+closes : Token -> Bool
+closes token =
+    List.member token [ Mark Close, Mark CloseList, Mark CloseRecord ]
 
 
 {-| Whether nothing is left to see.

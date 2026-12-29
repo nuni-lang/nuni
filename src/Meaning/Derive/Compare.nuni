@@ -68,7 +68,7 @@ order { span, variants } =
                     inner <- both span a b (inOrder span) variants (\tag -> less (number span tag) (local span place) (is 2))
                     let
                         placeOf { apart, types, tag } =
-                            ( Pattern span (apart (List.map (\_ -> anything span) types)), number span tag )
+                            always (Pattern span (apart (List.map (\_ -> anything span) types))) (number span tag)
 
                         definition =
                             { name = place, span = span, about = Nothing, parameters = [], body = Expression span (Choose (local span b) (List.map placeOf variants)) }
@@ -118,8 +118,8 @@ both span a b same variants differ =
                             []
 
                         else
-                            [ ( anything span, differ tag ) ]
-                succeed ( with xs, Expression span (Choose (local span b) (( with ys, inner ) :: others)) )
+                            [ always (anything span) (differ tag) ]
+                succeed (always (with xs) (Expression span (Choose (local span b) (always (with ys) inner :: others))))
     in
     do
         branches <- each branch variants
@@ -162,8 +162,8 @@ inOrder span pairs =
                 succeed
                     (Expression span
                         (Choose (ask first)
-                            [ ( Pattern span (Construct (ordering 1) []), rest )
-                            , ( named span other, local span other )
+                            [ always (Pattern span (Construct (ordering 1) [])) rest
+                            , always (named span other) (local span other)
                             ]
                         )
                     )

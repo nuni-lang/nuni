@@ -1,4 +1,4 @@
-module Meaning.Exhaustive exposing (Pattern(..), Union, Constructor, missing, redundant)
+module Meaning.Exhaustive exposing (Pattern(..), Union, Constructor, missing, isReached)
 
 {-| Whether the branches of a `case` cover every value, and whether each of them can be reached.
 
@@ -28,11 +28,11 @@ The other question, whether a branch can be reached, is the same one asked of a 
 
 # The two questions
 
-@docs missing, redundant
+@docs missing, isReached
 
 -}
 
-import Meaning exposing (Literal)
+import Meaning exposing (Literal(..))
 
 
 {-| All that a pattern can say about a value. Names are gone, as `x` and `_` match the same values, and a tuple is the only constructor of its type.
@@ -40,7 +40,7 @@ import Meaning exposing (Literal)
 The patterns of one `case` have been given a type before. So all constructors in a column belong to one union, and each has as many arguments as its
 arity says. Nothing here checks that again.
 
-A record is written with the fields that matter, each with its pattern, and another branch can name others.
+A record is written with the fields that matter, each with its pattern, and another branch can name others. `Beginning` is every text that begins so.
 
 -}
 type Pattern
@@ -48,6 +48,8 @@ type Pattern
     | Literal Literal
     | Constructed Union Constructor (List Pattern)
     | Fields (List ( String, Pattern ))
+    | Beginning String
+    | Either (List Pattern)
 
 
 {-| A type with its constructors, in the order in which they are declared.
@@ -85,25 +87,11 @@ missing limit branches =
     uncovered limit 1 (List.map List.singleton branches) |> List.concat
 
 
-{-| The place, counted from 0, of the first branch that is never reached, as those before it handle all it matches.
+{-| Whether there is a value for this branch that none of those before it handles. In which order they are does not matter.
 -}
-redundant : List Pattern -> Maybe Int
-redundant branches =
-    let
-        search i above below =
-            case below of
-                [] ->
-                    Nothing
-
-                branch :: rest ->
-                    if isUseful above [ branch ] then
-                        search (i + 1) ([ branch ] :: above) rest
-
-                    else
-                        Just i
-    in
-    -- The branches above are in the wrong order, which does not matter: a value is taken if any of them matches.
-    search 0 [] branches
+isReached : List Pattern -> Pattern -> Bool
+isReached above branch =
+    isUseful (List.map List.singleton above) [ branch ]
 
 
 
@@ -116,7 +104,11 @@ The table can become wider, but it comes to an end: each time, either a construc
 
 -}
 uncovered : Int -> Int -> List Row -> List Row
-uncovered limit width rows =
+uncovered limit width all =
+    let
+        rows =
+            List.concatMap apart all
+    in
     if width == 0 then
         if List.isEmpty rows then
             [ [] ]
@@ -150,10 +142,27 @@ uncovered limit width rows =
 {-| Whether some value matches this row and none of those above it: `U(P, q)` in the paper.
 -}
 isUseful : List Row -> Row -> Bool
-isUseful above row =
+isUseful all row =
+    let
+        above =
+            List.concatMap apart all
+    in
     case row of
         [] ->
             List.isEmpty above
+
+        Either _ :: _ ->
+            List.any (isUseful above) (apart row)
+
+        -- One text for each way to go on that a row above tells from others is enough.
+        Beginning text :: _ ->
+            textsIn above
+                |> List.filter (String.startsWith text)
+                |> (::) text
+                |> List.any (\one -> isUsefulFor (assumeText one) above row || isUsefulFor (assumeOneFrom one) above row)
+
+        Literal (Text text) :: _ ->
+            isUsefulFor (assumeText text) above row
 
         Constructed _ constructor _ :: _ ->
             isUsefulFor (assume constructor) above row
@@ -190,6 +199,37 @@ isUsefulFor assumed above row =
 -- THE FIRST COLUMN
 
 
+{-| The rows that a row with several patterns in its first column stands for. Only that column is taken apart, and only once it is the first: all combinations of all columns could be very many.
+-}
+apart : Row -> List Row
+apart row =
+    case row of
+        (Either patterns) :: rest ->
+            List.concatMap (\one -> apart (one :: rest)) patterns
+
+        _ ->
+            [ row ]
+
+
+{-| The texts that the first column names, whole ones and beginnings.
+-}
+textsIn : List Row -> List String
+textsIn rows =
+    let
+        textOf row =
+            case row of
+                (Literal (Text text)) :: _ ->
+                    Just text
+
+                (Beginning text) :: _ ->
+                    Just text
+
+                _ ->
+                    Nothing
+    in
+    List.filterMap textOf rows |> List.unique
+
+
 {-| Whether the first column names every constructor of its type. If not, these are values that it leaves out. A record has only one way to be made, and these are its fields that matter.
 -}
 type Column
@@ -202,7 +242,7 @@ firstColumn : List Row -> Column
 firstColumn rows =
     case ( List.filterMap constructorOf rows, fieldsIn rows ) of
         ( [], [] ) ->
-            -- Nobody writes out all numbers or characters, so a column of literals always leaves something out.
+            -- Nobody writes out all numbers, characters or beginnings of a text, so a column of those always leaves something out.
             Partial [ Anything ]
 
         ( [], names ) ->
@@ -304,6 +344,34 @@ assumeLiteral literal row =
 
         _ ->
             assumeOther row
+
+
+{-| It is this text.
+-}
+assumeText : String -> Row -> Maybe Row
+assumeText text row =
+    case row of
+        Beginning first :: rest ->
+            if String.startsWith first text then
+                Just rest
+
+            else
+                Nothing
+
+        _ ->
+            assumeLiteral (Text text) row
+
+
+{-| It is a text that begins with this one and goes on as no row says.
+-}
+assumeOneFrom : String -> Row -> Maybe Row
+assumeOneFrom text row =
+    case row of
+        Literal _ :: _ ->
+            Nothing
+
+        _ ->
+            assumeText text row
 
 
 {-| It is something that no row names.

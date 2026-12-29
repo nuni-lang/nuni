@@ -59,7 +59,7 @@ counting =
         , test "one that is only looked at is let go afterwards" <|
             \_ -> counts "f : String -> Bool\nf s = s == \"\"\nmain = if f \"a\" then \"\" else \"b\"" |> Expect.equal (Ok [ "", ". -s" ])
         , test "the rest of a list outlives it" <|
-            \_ -> counts "f : List String -> List String\nf s =\n  case s of\n    _ :: t -> t\n    t -> t\nmain =\n  case f [ \"a\" ] of\n    [] -> \"\"\n    _ -> \"b\"" |> Expect.equal (Ok [ "", ". .", ". . +case -case", "", "", "" ])
+            \_ -> counts "f : List String -> List String\nf s =\n  case s of\n    _ :: t -> t\n    t -> t\nmain =\n  case f [ \"a\" ] of\n    [] -> \"\"\n    _ -> \"b\"" |> Expect.equal (Ok [ "", ".", ".", ". . +case -case", "", "", "" ])
         , test "one that nobody uses at once" <|
             \_ -> counts "f : String -> Int\nf s = 1\nmain = if f \"a\" == 1 then \"\" else \"b\"" |> Expect.equal (Ok [ "", "-s" ])
         , test "nobody counts for a list that is only gone through" <|
@@ -198,7 +198,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "edges", "endless", "flat", "floats", "functions", "general", "given", "held", "holes", "kinds", "lists", "many", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "edges", "endless", "flat", "floats", "functions", "general", "given", "held", "holes", "kinds", "lists", "many", "matching", "names", "numbers", "owners", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "walks" ]
         )
 
 

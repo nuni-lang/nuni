@@ -85,8 +85,8 @@ expression inside ((Expression { span, type_ } form) as whole) =
                 looked <- expression inside value
                 held <- layoutOf inside value
                 asked <- fresh "case" held
-                body <- choose inside (List.map (\( pattern, branch ) -> ( [ ( asked, pattern ) ], branch )) branches)
-                succeed (Term.Let asked looked body)
+                tree <- choose inside (List.map (\{ wanted, conditions, body } -> { wanted = [ ( asked, wanted ) ], conditions = conditions, body = body }) branches)
+                succeed (Term.Let asked looked tree)
 
         Let definitions body ->
             letIn inside definitions body
@@ -700,16 +700,16 @@ taking { variables } pattern ((Expression { span } _) as value) ((Expression not
             , span = span
             , about = { variables = variables, context = [], type_ = own.type_ }
             , parameters = []
-            , body = Expression own (Choose value [ ( pattern, Expression own (Use { name = Here local, at = [] }) ) ])
+            , body = Expression own (Choose value [ always pattern (Expression own (Use { name = Here local, at = [] })) ])
             }
     in
     if List.isEmpty variables then
-        Choose value [ ( pattern, rest ) ]
+        Choose value [ always pattern rest ]
 
     else
         case List.map part (bound pattern) of
             [] ->
-                Choose value [ ( pattern, rest ) ]
+                Choose value [ always pattern rest ]
 
             first :: others ->
                 Let [ first ] (List.foldr (\one after -> Expression note (Let [ one ] after)) rest others)
@@ -726,9 +726,15 @@ withValues values term =
 -- PATTERNS
 
 
-{-| The first of these branches whose patterns all match. Each branch is a `Join`, whose parameters are the names in its patterns.
+{-| A branch where each of these values has to match its pattern.
 -}
-choose : Inside -> List ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making Term
+type alias Several =
+    { wanted : List ( Term.Local, Pattern Node ), conditions : List (Condition Node Used (Scheme Type)), body : Expression Node Used (Scheme Type) }
+
+
+{-| The first of these branches whose patterns all match, and whose conditions hold. Each branch is a `Join`, whose parameters are the names in its patterns.
+-}
+choose : Inside -> List Several -> State Making Term
 choose inside branches =
     do
         prepared <- each (prepare inside) branches
@@ -743,18 +749,44 @@ choose inside branches =
 
 {-| A branch as a row, its parameters, and its body.
 -}
-prepare : Inside -> ( List ( Term.Local, Pattern Node ), Expression Node Used (Scheme Type) ) -> State Making { row : Row, parameters : List Term.Local, body : Term }
-prepare inside ( wanted, body ) =
+prepare : Inside -> Several -> State Making { row : Row Making, parameters : List Term.Local, body : Term }
+prepare inside { wanted, conditions, body } =
     let
         names =
-            List.concatMap (Tuple.second >> bound) wanted
+            List.concatMap (Tuple.second >> bound) wanted ++ List.concatMap namesOf conditions
+
+        namesOf condition =
+            case condition of
+                Holds _ ->
+                    []
+
+                Matches pattern _ ->
+                    bound pattern
+
+        knowing values =
+            { inside | locals = List.foldl (\( number, value ) -> Dict.insert number (Held value)) inside.locals values }
+
+        prepared condition =
+            case condition of
+                Holds value ->
+                    succeed (Decide.Holds (\found -> expression (knowing found) value))
+
+                Matches pattern value ->
+                    do
+                        wish_ <- wish inside pattern
+                        let
+                            given found =
+                                do
+                                    term <- expression (knowing found) value
+                                    held <- layoutOf inside value
+                                    local <- fresh "case" held
+                                    succeed ( local, term )
+                        succeed (Decide.Matches given wish_)
     in
     do
         branch <- freshNumber
         wishes <- each (\( value, pattern ) -> wish inside pattern |> State.map (Tuple.pair value)) wanted
+        asked <- each prepared conditions
         parameters <- each (\( { type_ }, local ) -> named inside local.name type_) names
-        let
-            locals =
-                List.foldl (\( ( _, local ), parameter ) -> Dict.insert local.number (Held parameter)) inside.locals (List.map2 Tuple.pair names parameters)
-        term <- expression { inside | locals = locals } body
-        succeed { row = Decide.row branch (List.map (\( _, local ) -> local.number) names) wishes, parameters = parameters, body = term }
+        term <- expression (knowing (List.map2 (\( _, local ) parameter -> ( local.number, parameter )) names parameters)) body
+        succeed { row = Decide.row branch (List.map (\( _, local ) -> local.number) names) wishes asked, parameters = parameters, body = term }

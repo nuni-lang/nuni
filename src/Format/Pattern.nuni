@@ -9,7 +9,7 @@ Nearly all patterns are on one line. One that is not is laid out as the expressi
 -}
 
 import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, hasLines, touching)
-import Format.Group exposing (field, following, grouped, listed, listedClosely)
+import Format.Group exposing (field, following, grouped, listed, listedClosely, withFirst)
 import Syntax exposing (..)
 
 
@@ -26,6 +26,14 @@ pattern place before (Pattern span form) =
 
         part one gap =
             pattern place gap one
+
+        -- A sign between two patterns begins a line, if all of it has several.
+        sign =
+            if hasLines place span then
+                below place (deeper indent)
+
+            else
+                beside place indent
     in
     case form of
         As inner name ->
@@ -53,20 +61,13 @@ pattern place before (Pattern span form) =
             listed place start span (List.map (field patternSpan pattern place) fields)
 
         Conses parts ->
-            let
-                cons =
-                    if hasLines place span then
-                        below place (deeper indent)
+            withFirst (pattern place start) (\one -> Next sign :: pattern place (beside place indent) one) parts
 
-                    else
-                        beside place indent
-            in
-            case parts of
-                first :: others ->
-                    pattern place start first ++ List.concatMap (\one -> Next cons :: pattern place (beside place indent) one) others
+        Either parts ->
+            withFirst (pattern place start) (\one -> Next sign :: pattern place (beside place indent) one) parts
 
-                [] ->
-                    []
+        Beginning _ rest ->
+            Next start :: Next sign :: pattern place (beside place indent) rest
 
         _ ->
             [ Next start ]

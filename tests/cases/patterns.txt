@@ -564,3 +564,156 @@ f x =
         0 -> 2
         _ -> 3
 => 5001 4:9-4:10 This branch is never reached, as those before it handle all that it matches
+
+# patterns.choice: together they are all
+f x =
+    case x of
+        Ok _ | Err _ -> 1
+
+# patterns.choice: one that is there already
+f x =
+    case x of
+        1 -> 1
+        2 | 1 -> 2
+        _ -> 3
+=> 5001 4:13-4:14 This pattern is never needed, as those before it match all that it does
+
+# patterns.choice: the same twice
+f x =
+    case x of
+        1 | 2 | 1 -> 2
+        _ -> 3
+=> 5001 3:17-3:18 This pattern is never needed, as those before it match all that it does
+
+# patterns.choice: all are there already
+f x =
+    case x of
+        1 -> 1
+        2 -> 2
+        1 | 2 -> 3
+        _ -> 4
+=> 5001 5:9-5:14 This branch is never reached, as those before it handle all that it matches
+
+# patterns.choice: deep inside, one that nothing comes to
+f x =
+    case x of
+        ( Just 1, _ ) -> 1
+        ( Just (2 | 1), True ) -> 2
+        _ -> 3
+=> 5001 4:21-4:22 This pattern is never needed, as those before it match all that it does
+
+# patterns.choice: deep inside, one that only comes with another
+f x =
+    case x of
+        ( 1, True ) -> 1
+        ( 1 | 2, True | False ) -> 2
+        _ -> 3
+
+# patterns.choice: what is forgotten
+f x =
+    case x of
+        ( Just (1 | 2), Ok _ | Err _ ) -> 1
+        ( Nothing, Ok _ ) -> 2
+=> 5002 2:5-4:31 This `case` has no branch for `( Nothing, Err _ )`, `( Just _, _ )`
+
+# patterns.choice: in a parameter
+f ((Just _ | Nothing) as x) = x
+g (Just _ | Nothing | Just 1) = 1
+h (Just 1 | Nothing) = 1
+=> 5001 2:23-2:29 This pattern is never needed, as those before it match all that it does
+=> 5003 3:4-3:20 This parameter does not match `Just _`
+
+# patterns.choice: two ways for one value, with a condition
+f x =
+    case x of
+        ( a, _ ) | ( _, a ) if a > 1 -> a
+        _ -> 1
+
+# patterns.choice: two ways for one value, without one
+f x =
+    case x of
+        ( a, _ ) | ( _, a ) -> a
+=> 5001 3:20-3:28 This pattern is never needed, as those before it match all that it does
+
+# patterns.choice: in a condition
+f x =
+    case x of
+        _ if (1 | 1) <- x -> 1
+        _ -> 2
+=> 5001 3:19-3:20 This pattern is never needed, as those before it match all that it does
+
+# patterns.case: a branch with a condition is not enough
+f x =
+    case x of
+        Just n if n > 1 -> 1
+        Nothing -> 2
+=> 5002 2:5-4:21 This `case` has no branch for `Just _`
+
+# patterns.case: only branches with conditions
+f x =
+    case x of
+        n if n > 1 -> 1
+=> 5002 2:5-3:24 This `case` has no branch for `_`
+
+# patterns.case: the same pattern with another condition
+f x =
+    case x of
+        n if n > 1 -> 1
+        n if n > 0 -> 2
+        _ -> 3
+        _ if x == 1 -> 4
+=> 5001 6:9-6:10 This branch is never reached, as those before it handle all that it matches
+
+# patterns.beginning: never all texts
+f x =
+    case x of
+        "a" ++ _ -> 1
+        "b" -> 2
+=> 5002 2:5-4:17 This `case` has no branch for `_`
+
+# patterns.beginning: every text begins with nothing
+f x =
+    case x of
+        "a" ++ _ -> 1
+        "" ++ rest -> 2
+
+# patterns.beginning: a longer one after it
+f x =
+    case x of
+        "a" ++ _ -> 1
+        "ab" ++ _ -> 2
+        _ -> 3
+=> 5001 4:9-4:18 This branch is never reached, as those before it handle all that it matches
+
+# patterns.beginning: a text after it
+f x =
+    case x of
+        "a" ++ _ -> 1
+        "a" -> 2
+        _ -> 3
+=> 5001 4:9-4:12 This branch is never reached, as those before it handle all that it matches
+
+# patterns.beginning: a shorter one after it
+f x =
+    case x of
+        "abc" -> 1
+        "ab" ++ _ -> 2
+        "a" ++ _ -> 3
+        _ -> 4
+
+# patterns.beginning: with something beside it
+f x =
+    case x of
+        ( "a" ++ _, True ) -> 1
+        ( "ab", False ) -> 2
+        ( "ab", _ ) -> 3
+        _ -> 4
+=> 5001 5:9-5:20 This branch is never reached, as those before it handle all that it matches
+
+# patterns.beginning: a character of several bytes
+f x =
+    case x of
+        "ä" ++ _ -> 1
+        "äb" -> 2
+        _ -> 3
+=> 5001 4:9-4:13 This branch is never reached, as those before it handle all that it matches

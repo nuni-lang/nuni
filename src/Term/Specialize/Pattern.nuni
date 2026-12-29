@@ -48,6 +48,12 @@ wish inside (Pattern note form) =
         Match (Text text) ->
             succeed (Asks (IsText text))
 
+        Beginning text rest ->
+            wish inside rest |> State.map (Begins text >> Asks)
+
+        Either parts ->
+            each (wish inside) parts |> State.map (IsOneOf >> Asks)
+
         -- The runtime has a character as its number in Unicode.
         Match (Character c) ->
             succeed (Asks (IsNumber { number = Char.toCode c, among = Nothing }))

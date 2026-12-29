@@ -41,6 +41,7 @@ import Source exposing (Span)
   - `Gives`: it is what a function without a name gives, which is an argument itself.
   - `Called`: it takes one argument after those `before` it, of so many that it is given.
   - `Later`: it is one of several that all have one type, and those before it say which. `Among` are those whose type was needed from outside.
+  - `OfName`: it is a name that another pattern beside the `|` has too.
   - `Step`: it is a line of a `do`. `isAlone` if it has no name for what it finds.
   - `LastStep`: it is the last line of a `do`, of which nothing was needed from outside.
   - `Block`: it is a whole `do`.
@@ -62,7 +63,9 @@ type Reason
     | HasField String
     | HasFields (List String)
     | OfCase
+    | OfCondition
     | OfPattern
+    | OfName String
     | Taken
     | Step { isAlone : Bool }
     | LastStep
@@ -256,8 +259,14 @@ explain { written, show } reason { is, wanted } =
         OfCase ->
             both "This pattern does not fit the value of the `case`" "The pattern is for:" "But the value is:"
 
+        OfCondition ->
+            both "This pattern does not fit the value behind the `<-`" "The pattern is for:" "But the value is:"
+
         OfPattern ->
             both "This part of the pattern has the wrong type" "It is for:" "But here it finds:"
+
+        OfName name ->
+            both ("`" ++ name ++ "` has another type than in the pattern before it") "It is:" "But before it is:"
 
         Taken ->
             both "This value does not fit the pattern before the `=`" "It is:" "But the pattern is for:"

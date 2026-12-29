@@ -62,6 +62,39 @@ g = \\x -> x - 1
     case x of
         { a = -1, b = [ c, -2 ], d } -> c
 """
+            , becomes """f x=case x of
+  1|2| -3 if x>1,Just  n<-g x->1
+  "a"++rest|("b" ++rest) ->2""" """f x =
+    case x of
+        1 | 2 | -3 if x > 1, Just n <- g x -> 1
+
+        "a" ++ rest | ("b" ++ rest) -> 2
+"""
+            , becomes """f x=
+  case x of
+   Circle a
+     |Square a|
+       Line a->1
+   A|B
+     if x>1
+      ,Just n<-
+        g x ->
+      n
+   A if x -> 1""" """f x =
+    case x of
+        Circle a
+            | Square a
+            | Line a ->
+            1
+
+        A | B
+            if x > 1
+            , Just n <-
+                g x ->
+            n
+
+        A if x -> 1
+"""
             , becomes """f {a=
  Just  {b}
  ,if=c}=b""" """f { a =

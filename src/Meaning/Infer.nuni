@@ -38,7 +38,7 @@ import Meaning.Unknown as Unknown exposing (Learning, Need, Sort(..), Type(..), 
 import Problem exposing (Kind(..), Problem, advised, problem)
 import Source exposing (Span)
 import Set
-import State exposing (each, eachNamed, get, succeed)
+import State exposing (each, eachNamed, get, succeed, optional)
 
 
 {-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `variables` are those that the annotations around have, and `given` is what these say of them. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
@@ -491,12 +491,37 @@ spanOf (Expression span _) =
     span
 
 
-branch : Scope -> Type -> Wanted -> ( Pattern Span, Expression Span Name (Maybe Signature) ) -> Learning ( Open.Pattern, Open.Expression )
-branch scope asked expected ( wanted, body ) =
+branch : Scope -> Type -> Wanted -> Branch Span Name (Maybe Signature) -> Learning Open.Branch
+branch scope asked expected { wanted, conditions, body } =
     do
         matched <- pattern (because OfCase asked) wanted
-        rest <- expression (addBound ofOneType [ matched ] scope) expected body
-        succeed ( matched, rest )
+        ( holding, inside ) <- allOf (addBound ofOneType [ matched ] scope) conditions
+        rest <- expression inside expected body
+        succeed { wanted = matched, conditions = holding, body = rest }
+
+
+--  e : Bool        p : t    e : t
+-- ──────────      ────────────────    whose names those after it know
+--   if e           if p <- e
+allOf : Scope -> List (Condition Span Name (Maybe Signature)) -> Learning ( List Open.Condition, Scope )
+allOf scope conditions =
+    case conditions of
+        [] ->
+            succeed ( [], scope )
+
+        (Holds value) :: others ->
+            do
+                asked <- expression scope (because Condition (Unknown.applied Global.bool [])) value
+                ( rest, last ) <- allOf scope others
+                succeed ( Holds asked :: rest, last )
+
+        (Matches wanted value) :: others ->
+            do
+                type_ <- unknown
+                asked <- expression scope (because Unsaid type_) value
+                matched <- pattern (because OfCondition type_) wanted
+                ( rest, last ) <- allOf (addBound ofOneType [ matched ] scope) others
+                succeed ( Matches matched asked :: rest, last )
 
 
 nameType : Scope -> Name -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
@@ -638,12 +663,45 @@ pattern expected (Pattern span form) =
                         inner <- each (\( field, part ) -> pattern (because OfPattern field) part) (List.map2 Tuple.pair fields parts)
                         succeed (Construct constructed inner)
 
+                Beginning text rest ->
+                    do
+                        expect span expected (literalType (Text text))
+                        inner <- pattern (because OfPattern (literalType (Text text))) rest
+                        succeed (Beginning text inner)
+
+                Either parts ->
+                    do
+                        inner <- each (pattern expected) parts
+                        sameNames inner
+                        succeed (Either inner)
+
                 Both first second ->
                     do
                         one_ <- pattern expected first
                         other <- pattern expected second
                         succeed (Both one_ other)
         succeed (Pattern { span = span, type_ = expected.type_ } found)
+
+
+{-| A name has one type in all patterns that have a `|` between them.
+-}
+sameNames : List Open.Pattern -> Learning ()
+sameNames parts =
+    let
+        same known ( { span, type_ }, { name, number } ) =
+            Dict.get number known |> optional (\before -> expect span (because (OfName name) before) type_)
+
+        go known rest =
+            case rest of
+                [] ->
+                    succeed ()
+
+                part :: others ->
+                    do
+                        _ <- each (same known) (bound part)
+                        go (List.foldl (\( { type_ }, { number } ) -> Dict.insert number type_) known (bound part)) others
+    in
+    go Dict.empty parts
 
 
 addLocal : Int -> Scheme -> Scope -> Scope

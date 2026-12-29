@@ -1,10 +1,10 @@
-module Meaning.Infer.Open exposing (Expression, Definition, Pattern, Note, Use, settle, settledScheme)
+module Meaning.Infer.Open exposing (Expression, Branch, Condition, Definition, Pattern, Note, Use, settle, settledScheme)
 
 {-| Trees whose types are still being found, and how they get their final types.
 
 While `Meaning.Infer` goes through a group of definitions, the notes in its tree have types with unknowns. When it is done with the group, nothing more can be learned of them, and `settle` puts in their place what was found.
 
-@docs Expression, Definition, Pattern, Note, Use, settle, settledScheme
+@docs Expression, Branch, Condition, Definition, Pattern, Note, Use, settle, settledScheme
 
 -}
 
@@ -21,6 +21,16 @@ import State exposing (each, succeed)
 {-| -}
 type alias Expression =
     Meaning.Expression Note Use Scheme
+
+
+{-| -}
+type alias Branch =
+    Meaning.Branch Note Use Scheme
+
+
+{-| -}
+type alias Condition =
+    Meaning.Condition Note Use Scheme
 
 
 {-| -}

@@ -6,15 +6,15 @@ module Meaning.Resolve.Pattern exposing (pattern)
 
 -}
 
-import Dict
+import Dict exposing (Dict)
 import Impossible exposing (impossible)
 import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
 import Meaning.Facts as Facts
 import Meaning.Resolve.Import exposing (Meant(..), choices, ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fieldsOf, fresh, largeTuple, miss, note, plural, qualified, report, tell)
+import Meaning.Resolve.Naming exposing (Naming, fieldsOf, fresh, largeTuple, miss, note, once, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
-import Problem exposing (Kind(..), advised, problem)
+import Problem exposing (Detail(..), Kind(..), advised, problem)
 import Source exposing (Span)
 import State exposing (State, each, eachNamed, succeed)
 import Syntax
@@ -22,14 +22,24 @@ import Syntax
 
 {-| -}
 pattern : Scope -> Syntax.Pattern -> State Naming (Pattern Span)
-pattern scope (Syntax.Pattern span form) =
+pattern scope =
+    beside scope Dict.empty
+
+
+{-| A pattern whose names can be there already, as another one on the left of a `|` has them.
+-}
+beside : Scope -> Dict String Local -> Syntax.Pattern -> State Naming (Pattern Span)
+beside scope known (Syntax.Pattern span form) =
     let
+        again =
+            beside scope known
+
         make found =
             succeed (Pattern span found)
 
         together parts =
             do
-                inner <- each (pattern scope) parts
+                inner <- each again parts
                 case tuple (List.length parts) of
                     Just constructed ->
                         make (Construct constructed inner)
@@ -44,19 +54,27 @@ pattern scope (Syntax.Pattern span form) =
     in
     case form of
         Syntax.ParenthesesPattern inner ->
-            pattern scope inner
+            again inner
 
         Syntax.Anything ->
             make Anything
 
         Syntax.Bind name ->
             do
-                made <- fresh name
+                made <- Dict.get name known |> Maybe.map succeed |> Maybe.withDefault (fresh name)
                 note Facts.Defines span (Facts.Within made)
                 make (Bind made)
 
         Syntax.WholePattern n ->
             make (Match (Whole n))
+
+        Syntax.Beginning text rest ->
+            again rest |> State.map (Beginning text >> Pattern span)
+
+        Syntax.Either parts ->
+            do
+                found <- alternatives scope known parts
+                make (Either found)
 
         Syntax.NegativePattern n ->
             make (Match (Whole n))
@@ -71,7 +89,7 @@ pattern scope (Syntax.Pattern span form) =
                     { span | to = span.from + String.length (qualified home name) }
             in
             do
-                inner <- each (pattern scope) parts
+                inner <- each again parts
                 means <- find Facts.ofName scope.own.constructors scope.imported.constructors { span = at, home = home, text = name }
                 case means of
                     Means (Make constructed) ->
@@ -108,8 +126,8 @@ pattern scope (Syntax.Pattern span form) =
 
         Syntax.As inner name ->
             do
-                first <- pattern scope inner
-                second <- pattern scope (named name)
+                first <- again inner
+                second <- again (named name)
                 make (Both first second)
 
         Syntax.CharacterPattern c ->
@@ -123,13 +141,13 @@ pattern scope (Syntax.Pattern span form) =
 
         Syntax.ListPattern parts ->
             do
-                inner <- each (pattern scope) parts
+                inner <- each again parts
                 succeed (before span inner (Pattern span (Construct nil [])))
 
         -- The last part is the rest.
         Syntax.Conses parts ->
             do
-                inner <- each (pattern scope) parts
+                inner <- each again parts
                 case List.reverse inner of
                     rest :: others ->
                         succeed (before span (List.reverse others) rest)
@@ -140,8 +158,55 @@ pattern scope (Syntax.Pattern span form) =
         Syntax.RecordPattern written ->
             do
                 fields <- fieldsOf named written
-                inner <- eachNamed (pattern scope) fields
+                inner <- eachNamed again fields
                 make (Fields inner)
+
+
+{-| Patterns with a `|` between them. Whichever of them matches, the names after it are the same.
+-}
+alternatives : Scope -> Dict String Local -> List Syntax.Pattern -> State Naming (List (Pattern Span))
+alternatives scope known parts =
+    let
+        namesOf one =
+            bound one |> List.map (\( span, { name } ) -> { span = span, text = name })
+
+        lacks name ((Pattern span _) as one) =
+            if List.any (\other -> other.text == name.text) (namesOf one) then
+                succeed ()
+
+            else
+                report
+                    { kind = NamesDiffer
+                    , span = span
+                    , message = "This pattern has no name `" ++ name.text ++ "`, and another one beside the `|` has"
+                    , more = [ Points "This is the other one:" name.span ]
+                    }
+
+        firstOf name others =
+            if List.any (\other -> other.text == name.text) others then
+                others
+
+            else
+                others ++ [ name ]
+
+        compared found =
+            each (\name -> each (lacks name) found) (List.concatMap namesOf found |> List.foldl firstOf [])
+    in
+    case parts of
+        first :: others ->
+            do
+                one <- beside scope known first
+                let
+                    all =
+                        List.foldl (\( _, local ) -> Dict.insert local.name local) known (bound one)
+                rest <- each (beside scope all) others
+                -- What the first one has twice is told where all names of the branch are.
+                _ <- each (namesOf >> once NamedTwice "name") rest
+                _ <- compared (one :: rest)
+                succeed (one :: rest)
+
+        [] ->
+            succeed []
 
 
 {-| A list that begins with these, where all of it stands at `span`: `[ a, b ]` is `a :: b :: []`.
