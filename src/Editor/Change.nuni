@@ -11,13 +11,16 @@ A change says what another text stands for at one place (`Source.Change`). Nothi
 import Compile exposing (Report)
 import Dict
 import Editor exposing (occurrenceAt)
+import Editor.Import exposing (called, exposedBy, exposing_, importing, isImported, speaking)
 import Format
 import Global exposing (Home)
 import Manual
 import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
-import Problem exposing (Detail(..), Problem)
+import Meaning.Resolve.Import exposing (qualifierOf)
+import Problem exposing (Detail(..), Kind(..), Problem)
 import Project exposing (Project)
 import Project.Check exposing (Outcome(..))
+import Project.Modules
 import Source exposing (Change, Span)
 import Syntax.Parse
 import Syntax.Token exposing (reserved)
@@ -296,8 +299,8 @@ type alias Fix =
 
 {-| What can be done about the problems of a module that are in this part of its text.
 -}
-fixes : Report -> Home -> Span -> List Fix
-fixes report home part =
+fixes : Project -> Report -> Home -> Span -> List Fix
+fixes project report home part =
     let
         touches { span } =
             span.from <= part.to && part.from <= span.to
@@ -317,18 +320,90 @@ fixes report home part =
         forUnused { problem, change } =
             Maybe.map (\without -> [ { title = "Remove what is not used", problem = problem, change = without } ]) change |> Maybe.withDefault []
 
-        ofOutcome outcome =
+        ofOutcome ( module_, outcome ) =
             case outcome of
                 Accepted { unused } ->
                     List.filter (.problem >> touches) unused |> List.concatMap forUnused
 
                 Rejected problems ->
-                    List.filter touches problems |> List.concatMap forProblem
+                    List.filter touches problems |> List.concatMap (\one -> importsFor project module_ one ++ forProblem one)
 
                 Blocked _ ->
                     []
     in
-    List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map (Tuple.second >> ofOutcome) |> Maybe.withDefault []
+    List.find (\( module_, _ ) -> module_.home == home) report.modules |> Maybe.map ofOutcome |> Maybe.withDefault []
+
+
+{-| The imports that would give a name its meaning: that of the module before the point, or else of the type, the class or the constructor itself. A value without a point is most often a slip.
+-}
+importsFor : Project -> Project.Modules.Module -> Problem -> List Fix
+importsFor project { home, file, imports } one =
+    let
+        parts =
+            String.slice one.span.from one.span.to file.source |> String.split "." |> List.reverse
+
+        name =
+            List.head parts |> Maybe.withDefault ""
+
+        qualifier =
+            List.drop 1 parts |> List.reverse |> String.join "."
+
+        fits { symbol } =
+            case ( one.kind, symbol ) of
+                ( UnknownType, Type _ ) ->
+                    True
+
+                ( UnknownClass, Class _ ) ->
+                    True
+
+                ( UnknownConstructor, Constructor _ ) ->
+                    True
+
+                ( UnknownConstructor, Type _ ) ->
+                    -- An alias of a record is one too.
+                    True
+
+                ( UnknownName, Value _ ) ->
+                    True
+
+                ( UnknownName, Method _ _ ) ->
+                    True
+
+                _ ->
+                    False
+
+        found ( _, other ) =
+            exposedBy project other |> List.filter (\thing -> thing.name == name && fits thing)
+
+        whole (( module_, other ) as candidate) =
+            if isImported imports other || List.isEmpty (found candidate) then
+                Nothing
+
+            else
+                Just
+                    { title = "Import `" ++ module_ ++ "`" ++ (if module_ == qualifier then "" else " as `" ++ qualifier ++ "`")
+                    , problem = one
+                    , change = importing file module_ qualifier
+                    }
+
+        single (( module_, _ ) as candidate) =
+            found candidate |> List.map (\{ entry } -> { title = "Import `" ++ entry ++ "` from `" ++ module_ ++ "`", problem = one, change = exposing_ file module_ entry })
+    in
+    if not (List.member one.kind [ UnknownType, UnknownClass, UnknownConstructor, UnknownName ]) then
+        []
+
+    else if qualifier /= "" then
+        if List.any (\use -> qualifierOf use == qualifier) imports then
+            []
+
+        else
+            called project home qualifier |> List.filterMap whole
+
+    else if one.kind == UnknownName then
+        []
+
+    else
+        speaking project home name |> List.concatMap single
 
 
 

@@ -1,4 +1,4 @@
-module Editor.Describe exposing (Description, symbol, typeOf, moduleOf)
+module Editor.Describe exposing (Description, symbol, typeOf, annotationText, moduleOf)
 
 {-| What a person wants to know about something that has a name: a line or two of code, and what is written about it.
 
@@ -8,7 +8,7 @@ module Editor.Describe exposing (Description, symbol, typeOf, moduleOf)
         = Wrap String
         | Other
 
-@docs Description, symbol, typeOf, moduleOf
+@docs Description, symbol, typeOf, annotationText, moduleOf
 
 -}
 
@@ -123,7 +123,7 @@ declarationOf report what =
             )
 
 
-{-| The type that is written above a definition, in one line. There is none if it has a comment in it.
+{-| The type that is written above a definition.
 -}
 annotationOf : Report -> Global -> Maybe String
 annotationOf report { home, name } =
@@ -132,31 +132,33 @@ annotationOf report { home, name } =
             case form of
                 Syntax.Define { annotation, equation } ->
                     if equation.name.text == name then
-                        Maybe.map (.type_ >> typeText source) annotation
+                        Maybe.andThen (annotationText source) annotation
 
                     else
                         Nothing
 
                 _ ->
                     Nothing
-
-        typeText source { context, type_ } =
-            let
-                { from, to } =
-                    Syntax.typeSpan type_
-            in
-            textAt source { from = Maybe.map (.span >> .from) context |> Maybe.withDefault from, to = to }
-
-        inOneLine text =
-            if String.contains "--" text || String.contains "{-" text then
-                Nothing
-
-            else
-                Just (String.join " " (String.words text))
     in
-    moduleOf report home
-        |> Maybe.andThen (\{ file } -> firstJust (typeIn file.source) file.tree.declarations)
-        |> Maybe.andThen inOneLine
+    moduleOf report home |> Maybe.andThen (\{ file } -> firstJust (typeIn file.source) file.tree.declarations)
+
+
+{-| The type of an annotation in this source, in one line. There is none if a comment is in it.
+-}
+annotationText : String -> Syntax.Annotation -> Maybe String
+annotationText source { type_ } =
+    let
+        { from, to } =
+            Syntax.typeSpan type_.type_
+
+        text =
+            textAt source { from = Maybe.map (.span >> .from) type_.context |> Maybe.withDefault from, to = to }
+    in
+    if String.contains "--" text || String.contains "{-" text then
+        Nothing
+
+    else
+        Just (String.join " " (String.words text))
 
 
 {-| What to show of a declaration, if this is in it.

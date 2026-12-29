@@ -42,7 +42,7 @@ A large program is written as many files of C (`C.Part`). After a change only th
 
 Programs are optimized in two places. On `Term`, where a function is still an expression: small functions are copied to where they are used, a function that is given another gets a copy for it, a function that gives a function takes the arguments of both at once, a list that is only made to be taken apart is never made, and functions that call each other last become one loop (`Term.Optimize` has the order). On `Block`, where it is known who holds what: a function borrows what it only looks at, an object is read before a part of it changes, what is let go is used again for what is made next, and an object that is always the same is written into the program. Small records, tuples and choices are no objects at all, but their bare parts (`Layout`).
 
-An editor learns from the same check what is wrong, what something is and where it is defined and named, and what can be written at the cursor. It can rename, mend and lay out. A check goes on behind a mistake and keeps what was learned (`Meaning.Facts`), so there are answers about half a program too. `Editor` and the modules in it know them, and `Command.Server` is what the editor talks to.
+An editor learns from the same check what is wrong, what something is and where it is defined and named, and what can be written at the cursor. It can rename, mend, lay out, and import what is not imported yet. A check goes on behind a mistake and keeps what was learned (`Meaning.Facts`), so there are answers about half a program too. `Editor` and the modules in it know them, and `Command.Server` is what the editor talks to.
 
 ## Using it
 

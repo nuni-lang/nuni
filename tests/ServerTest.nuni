@@ -303,6 +303,29 @@ server =
                             , answerTo "textDocument/completion" [ "result", "0", "label" ] all
                             ]
                         )
+        , withFiles "completion with an import, and the same for a name that is there already" [] <|
+            \here ->
+                let
+                    file =
+                        Path.join "Solo.nuni" here
+
+                    corner line character =
+                        Encode.object [ ( "line", Encode.int line ), ( "character", Encode.int character ) ]
+                in
+                do
+                    all <-
+                        hears []
+                            [ opens file "module Solo exposing (x)\n\n\nx =\n    Http.text \"a\"\n"
+                            , at "completion" file 4 13 []
+                            , Asks "textDocument/codeAction" [ document file [], ( "range", Encode.object [ ( "start", corner 4 6 ), ( "end", corner 4 6 ) ] ), ( "context", Encode.object [ ( "diagnostics", Encode.list identity [] ) ] ) ]
+                            ]
+                    Task.succeed
+                        (Expect.equal
+                            [ Just (Encode.string "\n\nimport Http"), Just (Encode.string "Import `Http`") ]
+                            [ answerTo "textDocument/completion" [ "result", "0", "additionalTextEdits", "0", "newText" ] all
+                            , answerTo "textDocument/codeAction" [ "result", "0", "title" ] all
+                            ]
+                        )
         , withFiles "layout and completion at once, in a file of another project" [ manifest, ( "src/A.nuni", a ) ] <|
             \here ->
                 let

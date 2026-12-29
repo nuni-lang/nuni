@@ -1,0 +1,196 @@
+module Editor.Import exposing (Thing, isImported, called, exposedBy, speaking, importing, exposing_)
+
+{-| What does a module offer that is not imported yet, and how does the text import it?
+
+    size =                          import Dict
+        Dict.size prices
+                                    size =
+                                        Dict.size prices
+
+A module of a package is only checked once somebody imports it. But its file says already what it exposes, and of what type, so here it is only read.
+
+@docs Thing, isImported, called, exposedBy, speaking
+
+
+# Changes to the text
+
+@docs importing, exposing_
+
+-}
+
+import Bytes
+import Editor.Describe exposing (annotationText)
+import Global exposing (Home)
+import Meaning.Facts exposing (Symbol(..))
+import Project exposing (Project)
+import Project.Modules exposing (Import, importable, sourceOf)
+import Source exposing (Change)
+import Syntax exposing (DeclarationForm(..), Exposed(..), Exposing(..), exposedName)
+import Syntax.Parse exposing (File)
+
+
+{-| Something that a module exposes. `about` is the type of a value, or a word for what has none, and `entry` is what brings it in the list of an `import`: for a constructor that is its type, `Method(..)`.
+-}
+type alias Thing =
+    { name : String, symbol : Symbol, about : String, entry : String }
+
+
+{-| Whether one of these imports is of this module.
+-}
+isImported : List Import -> Home -> Bool
+isImported imports home =
+    List.any (\one -> one.home == home) imports
+
+
+{-| The modules that somebody can mean who writes this before a point: `Decode` is `Json.Decode` for many.
+-}
+called : Project -> Home -> String -> List ( String, Home )
+called project home qualifier =
+    List.filter (\( name, _ ) -> name == qualifier || String.endsWith ("." ++ qualifier) name) (importable project home) |> List.sortBy Tuple.first
+
+
+{-| The modules in whose files this stands somewhere. To look for it takes much less time than to read them all.
+-}
+speaking : Project -> Home -> String -> List ( String, Home )
+speaking project home text =
+    let
+        isIn ( _, other ) =
+            sourceOf project other |> Maybe.map (\{ content } -> Bytes.indexOf (Bytes.fromString text) 0 content /= Nothing) |> Maybe.withDefault False
+    in
+    List.filter isIn (importable project home) |> List.sortBy Tuple.first
+
+
+{-| All that others can use of a module.
+-}
+exposedBy : Project -> Home -> List Thing
+exposedBy project home =
+    sourceOf project home |> Maybe.map (\{ content } -> thingsIn home (Syntax.Parse.fromBytes content)) |> Maybe.withDefault []
+
+
+thingsIn : Home -> File -> List Thing
+thingsIn home { source, tree } =
+    let
+        -- Whether it is exposed, and if so, with what is in it.
+        isOpen name =
+            case Maybe.map .exposed tree.header of
+                Just (Only _ entries) ->
+                    List.find (\entry -> (exposedName entry).text == name) entries |> Maybe.map withParts
+
+                _ ->
+                    Just True
+
+        withParts entry =
+            case entry of
+                ExposedUnion _ ->
+                    True
+
+                _ ->
+                    False
+
+        global name =
+            { home = home, name = name }
+
+        withThose name symbol about parts =
+            case isOpen name of
+                Nothing ->
+                    []
+
+                Just isWhole ->
+                    { name = name, symbol = symbol, about = about, entry = name } :: (if isWhole then List.map (\part -> { part | entry = name ++ "(..)" }) parts else [])
+
+        typed annotation =
+            Maybe.andThen (annotationText source) annotation |> Maybe.withDefault ""
+
+        ofDeclaration { form } =
+            case form of
+                Define { annotation, equation } ->
+                    withThose equation.name.text (Value (global equation.name.text)) (typed annotation) []
+
+                DeclareUnion { name, constructors } ->
+                    withThose name.text (Type (global name.text)) "type" (List.map (\one -> { name = one.name.text, symbol = Constructor (global one.name.text), about = "constructor of " ++ name.text, entry = "" }) constructors)
+
+                DeclareAlias { name } ->
+                    withThose name.text (Type (global name.text)) "type" []
+
+                DeclareClass { name, methods } ->
+                    withThose name.text (Class (global name.text)) "class" (List.map (\one -> { name = one.annotation.name.text, symbol = Method (global name.text) one.annotation.name.text, about = typed (Just one.annotation), entry = "" }) methods)
+
+                _ ->
+                    []
+    in
+    List.concatMap ofDeclaration tree.declarations
+
+
+
+-- CHANGES
+
+
+{-| Imports a module, so that it is called this in the text. The imports stay in the order of their names, if they are.
+-}
+importing : File -> String -> String -> Change
+importing file name qualifier =
+    insert file
+        name
+        (if name == qualifier then
+            ""
+
+         else
+            " as " ++ qualifier
+        )
+
+
+{-| Lets the `import` of this module bring an entry of its list, or adds one that does.
+-}
+exposing_ : File -> String -> String -> Change
+exposing_ file name entry =
+    let
+        behind place text =
+            { span = { from = place, to = place }, text = text }
+
+        nameOf text =
+            String.replace "(..)" "" text
+    in
+    case List.find (\one -> one.name.text == name) file.tree.imports of
+        Just { span, exposed } ->
+            case exposed of
+                Just (Only all entries) ->
+                    case List.find (\one -> (exposedName one).text == nameOf entry) entries of
+                        -- It has the type, and lacks the constructors.
+                        Just before ->
+                            { span = (exposedName before).span, text = entry }
+
+                        Nothing ->
+                            behind (all.to - 1) (", " ++ entry)
+
+                _ ->
+                    behind span.to (" exposing (" ++ entry ++ ")")
+
+        Nothing ->
+            insert file name (" exposing (" ++ entry ++ ")")
+
+
+insert : File -> String -> String -> Change
+insert { source, tree } name more =
+    let
+        line =
+            "import " ++ name ++ more
+
+        -- A comment can stand behind.
+        endOfLine place =
+            place + (String.dropLeft place source |> String.split "\n" |> List.head |> Maybe.withDefault "" |> String.length)
+
+        at place text =
+            { span = { from = place, to = place }, text = text }
+    in
+    case ( List.find (\one -> one.name.text > name) tree.imports, List.last tree.imports, tree.header ) of
+        ( Just next, _, _ ) ->
+            at next.span.from (line ++ "\n")
+
+        ( Nothing, Just { span }, _ ) ->
+            at (endOfLine span.to) ("\n" ++ line)
+
+        ( Nothing, Nothing, Just { span, documentation } ) ->
+            at (endOfLine (Maybe.withDefault span documentation).to) ("\n\n" ++ line)
+
+        ( Nothing, Nothing, Nothing ) ->
+            at 0 (line ++ "\n\n\n")

@@ -7,7 +7,7 @@ import Compile exposing (Report)
 import Dict
 import Editor exposing (definition, hover, outline, uses)
 import Editor.Change exposing (fixes, formatted, rename)
-import Editor.Complete exposing (complete)
+import Editor.Complete exposing (Suggestion, complete)
 import Expect exposing (Expectation)
 import Meaning.Facts exposing (Role(..))
 import Project exposing (Project)
@@ -124,6 +124,48 @@ n = 1
 """
     in
     ask [ ( "Colors", colors ) ] (String.replace (String.replace "§" "" marked) marked shapes)
+
+
+{-| With modules that `B` may import.
+-}
+withColors : String -> Asked
+withColors =
+    ask
+        [ ( "A", "module A exposing (..)\na = 1" )
+        , ( "Colors", "module Colors exposing (Color(..), Shade, mix)\ntype Color = Red\ntype Shade = Dark\nmix : Color\n    -> Color -> Color\nmix a b = a\nown = 1" )
+        , ( "Json.Read", "module Json.Read exposing (..)\nread = 1" )
+        , ( "Other", "module Other exposing (..)\no = 1" )
+        ]
+
+
+{-| What is suggested here that needs an `import` first.
+-}
+suggestedNew : String -> List Suggestion
+suggestedNew marked =
+    let
+        { project, report, text, place } =
+            withColors marked
+    in
+    complete project report home text place |> Maybe.withDefault [] |> List.filter (\{ change } -> change /= Nothing)
+
+
+{-| The text with the change of the only suggestion with this name.
+-}
+importsWith : String -> String -> String -> (() -> Expectation)
+importsWith name marked after =
+    \_ -> suggestedNew marked |> List.filter (\one -> one.name == name) |> List.filterMap .change |> List.map (\change -> Source.change [ change ] (String.replace "§" "" marked)) |> Expect.equal [ after ]
+
+
+{-| The titles of what is offered at the cursor, and the text after each.
+-}
+fixesOf : Asked -> List ( String, String )
+fixesOf { project, report, text, place } =
+    fixes project report home { from = place, to = place } |> List.map (\{ title, change } -> ( title, Source.change [ change ] text )) |> List.filter (Tuple.first >> String.startsWith "Import")
+
+
+mends : List String -> String -> String -> (() -> Expectation)
+mends titles marked after =
+    \_ -> fixesOf (withColors marked) |> Expect.equal (List.map (\title -> ( title, after )) titles)
 
 
 home : { package : String, name : String }
@@ -307,6 +349,21 @@ editor =
                     in
                     complete project (ask [] "module B exposing (..)").report home text place |> Expect.equal Nothing
             ]
+        , describe "complete what is not imported yet"
+            [ test "a module" (importsWith "Colors" "module B exposing (..)\nx = Col§" "module B exposing (..)\n\nimport Colors\nx = Col")
+            , test "a module in a type" (importsWith "Colors" "module B exposing (..)\nx : Col§" "module B exposing (..)\n\nimport Colors\nx : Col")
+            , test "what is in a module" (importsWith "mix" "module B exposing (..)\nimport A\nx = Colors.m§" "module B exposing (..)\nimport A\nimport Colors\nx = Colors.m")
+            , test "with nothing behind the point" (importsWith "mix" "module B exposing (..)\nx = Colors.§" "module B exposing (..)\n\nimport Colors\nx = Colors.")
+            , test "by the last part of its name" (importsWith "read" "module B exposing (..)\nx = Read.r§" "module B exposing (..)\n\nimport Json.Read as Read\nx = Read.r")
+            , test "a type by its name" (importsWith "Color" "module B exposing (..)\nx : Colo§" "module B exposing (..)\n\nimport Colors exposing (Color)\nx : Colo")
+            , test "a type of a module that is imported" (importsWith "Color" "module B exposing (..)\nimport Colors exposing (mix) -- all\nx : Colo§" "module B exposing (..)\nimport Colors exposing (mix, Color) -- all\nx : Colo")
+            , test "the types of what is there" <|
+                \_ -> suggestedNew "module B exposing (..)\nx = Colors.§" |> List.map (\{ name, about } -> name ++ " : " ++ about) |> Expect.equal [ "Color : type", "Red : constructor of Color", "Shade : type", "mix : Color -> Color -> Color" ]
+            , test "no value without its module" (\_ -> suggestedNew "module B exposing (..)\nx = mi§" |> List.map .name |> Expect.equal [])
+            , test "nothing at the start of a word" (\_ -> suggestedNew "module B exposing (..)\nx = §" |> List.map .name |> Expect.equal [])
+            , test "nothing twice, if the module is there" (\_ -> suggestedNew "module B exposing (..)\nimport Colors\nx = Colors.m§" |> List.map .name |> Expect.equal [])
+            , test "nothing of a module that has another by this name" (\_ -> suggestedNew "module B exposing (..)\nimport A as Colors\nx = Colors.m§" |> List.map .name |> Expect.equal [])
+            ]
         , describe "rename"
             [ test "in all modules" <|
                 \_ ->
@@ -380,24 +437,31 @@ editor =
             [ test "the name that may have been meant" <|
                 \_ ->
                     let
-                        { report, text, place } =
+                        { project, report, text, place } =
                             changed "r.name" "gre§t r.name"
                     in
-                    fixes report home { from = place, to = place } |> List.map (\{ title, change } -> ( title, String.contains "foo r = greet r.name" (Source.change [ change ] text) )) |> Expect.equal [ ( "Write `greet`", True ) ]
+                    fixes project report home { from = place, to = place } |> List.map (\{ title, change } -> ( title, String.contains "foo r = greet r.name" (Source.change [ change ] text) )) |> Expect.equal [ ( "Write `greet`", True ) ]
             , test "a field, and not the point before it" <|
                 \_ ->
                     let
-                        { report, text, place } =
+                        { project, report, text, place } =
                             ask [] "module B exposing (..)\nname x = 1\nf = .na§em { name = \"right\" }"
                     in
-                    fixes report home { from = place, to = place } |> List.map (\{ change } -> Source.change [ change ] text) |> Expect.equal [ "module B exposing (..)\nname x = 1\nf = .name { name = \"right\" }" ]
+                    fixes project report home { from = place, to = place } |> List.map (\{ change } -> Source.change [ change ] text) |> Expect.equal [ "module B exposing (..)\nname x = 1\nf = .name { name = \"right\" }" ]
+            , test "an import, in the order of the names" (mends [ "Import `Colors`" ] "module B exposing (..)\nimport A\nimport Other\nx = Colors.m§ix" "module B exposing (..)\nimport A\nimport Colors\nimport Other\nx = Colors.mix")
+            , test "an import behind the comment of the module" (mends [ "Import `Colors`" ] "module B exposing (..)\n\n{-| About.\n-}\n\nx = Colors.m§ix" "module B exposing (..)\n\n{-| About.\n-}\n\nimport Colors\n\nx = Colors.mix")
+            , test "an import by the last part of its name" (mends [ "Import `Json.Read` as `Read`" ] "module B exposing (..)\nx = Read.r§ead" "module B exposing (..)\n\nimport Json.Read as Read\nx = Read.read")
+            , test "an import of a type" (mends [ "Import `Shade` from `Colors`" ] "module B exposing (..)\nx : Sha§de\nx = x" "module B exposing (..)\n\nimport Colors exposing (Shade)\nx : Shade\nx = x")
+            , test "an import of a constructor, with its type" (mends [ "Import `Color(..)` from `Colors`" ] "module B exposing (..)\nimport Colors exposing (Color, mix)\nx = R§ed" "module B exposing (..)\nimport Colors exposing (Color(..), mix)\nx = Red")
+            , test "no import for a value without its module, nor for what the module keeps" <|
+                \_ -> List.concatMap (withColors >> fixesOf) [ "module B exposing (..)\nx = m§ix", "module B exposing (..)\nx = Colors.own§" ] |> List.map Tuple.first |> Expect.equal []
             , test "an import that is not used" <|
                 \_ ->
                     let
-                        { report, text, place } =
+                        { project, report, text, place } =
                             ask [] "module B exposing (..)\nimport D§ict\nf = 1"
                     in
-                    fixes report home { from = place, to = place } |> List.map (\{ change } -> Source.change [ change ] text) |> Expect.equal [ "module B exposing (..)\nf = 1" ]
+                    fixes project report home { from = place, to = place } |> List.map (\{ change } -> Source.change [ change ] text) |> Expect.equal [ "module B exposing (..)\nf = 1" ]
             , test "layout" <|
                 \_ -> List.map formatted [ "f=1", "f =\n    1\n", "f = (" ] |> Expect.equal [ Just { span = { from = 0, to = 3 }, text = "f = 1\n" }, Nothing, Nothing ]
             ]

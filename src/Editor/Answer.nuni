@@ -11,7 +11,7 @@ module Editor.Answer exposing (answer, layout, diagnostics, unreadable)
 import Compile exposing (Report)
 import Editor exposing (Entry)
 import Editor.Change exposing (Changes)
-import Editor.Complete exposing (complete)
+import Editor.Complete exposing (Suggestion, complete)
 import Editor.Describe exposing (moduleOf)
 import Editor.Protocol exposing (Topic(..), uriOf)
 import Editor.Protocol.Position exposing (Lines, Point, Unit, linesOf, placeOf, pointAt)
@@ -69,7 +69,7 @@ answer unit project report { path, text } topic =
         Complete point ->
             case homeAt report path |> Maybe.andThen (\home -> complete project report home text (at point)) of
                 Just all ->
-                    Ok (Encode.list suggested all)
+                    Ok (Encode.list (suggested unit lines) all)
 
                 Nothing ->
                     Err "This file was not there when the project was checked"
@@ -83,7 +83,7 @@ answer unit project report { path, text } topic =
         Fixes from to ->
             about
                 (\home ->
-                    Editor.Change.fixes report home { from = at from, to = at to }
+                    Editor.Change.fixes project report home { from = at from, to = at to }
                         |> Encode.list
                             (\{ title, problem, change } ->
                                 Encode.object
@@ -177,9 +177,20 @@ outlined unit lines entry =
     item entry [ ( "children", Encode.list (\part -> item part []) entry.parts ) ]
 
 
-suggested : { name : String, symbol : Symbol, about : String } -> Value
-suggested { name, symbol, about } =
-    Encode.object [ ( "label", Encode.string name ), ( "kind", Encode.int (kindInList symbol) ), ( "detail", Encode.string about ) ]
+{-| What needs an `import` first comes behind the others.
+-}
+suggested : Unit -> Lines -> Suggestion -> Value
+suggested unit lines { name, symbol, about, change } =
+    let
+        more =
+            case change of
+                Just import_ ->
+                    [ ( "additionalTextEdits", Encode.list (edit unit lines) [ import_ ] ), ( "sortText", Encode.string ("~" ++ name ++ " " ++ about) ) ]
+
+                Nothing ->
+                    []
+    in
+    Encode.object ([ ( "label", Encode.string name ), ( "kind", Encode.int (kindInList symbol) ), ( "detail", Encode.string about ) ] ++ more)
 
 
 {-| The numbers of the protocol for what is in an outline. They are not those for what is suggested.
