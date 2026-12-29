@@ -53,7 +53,8 @@ move point =
 **[format.blocks]** Keep imports together. Separate top-level declarations by two blank
 lines, keeping an annotation with its definition. Leave one blank line between case
 branches, between local definitions and before `else`. Align `in` and the body with `let`. The lines of a `do` stand
-below it, with a blank line between two where there is one or more.
+below it, with a blank line between two where there is one or more. In a pattern on several lines each `|` begins a line, further right than the branch, and so does
+the `if` before conditions that have a line of their own. Several conditions on several lines have a comma at the beginning of each.
 
 ```nuni
 label : Maybe Int -> String

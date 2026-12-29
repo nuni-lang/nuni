@@ -21,6 +21,12 @@ written; `{ r | f = e }` evaluates `r` before its fields.
 operand only if the left one does not decide, written between their operands or as `(&&) a b`; given to a function or a name, they are functions
 as others, whose arguments are evaluated. `case` evaluates its value, once, and the branch of the first pattern that matches.
 
+<a id="eval.conditions"></a>
+**[eval.conditions]** If a branch has conditions, they are evaluated in order once its pattern matches, up to the first that does not hold: an expression holds if it is `True`,
+and `p <- e` if `p` matches the value of `e`. If all hold, the branch is evaluated, and otherwise `case` goes on with the next one. A branch `p₁ | … | pₙ` is as
+`n` branches in this order with the same conditions and body, and the same is so for a `|` within a pattern: with several, the one further left changes slowest.
+So the conditions may be evaluated more than once, for each way in which the pattern matches.
+
 <a id="eval.once"></a>
 **[eval.once]** A definition in a `let` without parameters is evaluated once, where the `let` stands, also if nothing uses it. The definitions
 come before the body, in the order they are written, but what one needs that is written later comes right before it, also in the order written.

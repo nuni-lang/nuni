@@ -1,6 +1,6 @@
 # More patterns
 
-A proposal of 2026-12-28, not built. Codex has reviewed it, and its remarks are in it. The owner wants pattern matching to be one of the best things about nuni, and the compiler itself to use all of it.
+Approved by the owner on 2026-12-28 and being built. Codex has reviewed it, and its remarks are in it. The owner wants pattern matching to be one of the best things about nuni, and the compiler itself to use all of it.
 
 What is there already: constructors, tuples, lists, records by their fields, numbers, characters and texts, in each other as deep as one likes, and `as`. Each `case` is
 checked: no value is forgotten, and no branch is for nothing. All that is proposed here keeps that check, and no program that is right today changes.

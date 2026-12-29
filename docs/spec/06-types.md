@@ -83,6 +83,15 @@ expression, it is not a `number`), a string pattern `String`, a character patter
 <a id="types.pattern.unit"></a>
 **[types.pattern.unit]** `()` has type `()`.
 
+<a id="types.pattern.choice"></a>
+**[types.pattern.choice]** All patterns of `p₁ | … | pₙ` have one type, which is that of the whole, and a name has the same type in each.
+
+<a id="types.pattern.beginning"></a>
+**[types.pattern.beginning]** `"a" ++ rest` has type `String`, and so has `rest`.
+
+<a id="types.condition"></a>
+**[types.condition]** A condition `e` of a branch has type `Bool`. In `p <- e`, `p` has the type of `e`, which is not made general.
+
 <a id="types.pattern.ctor"></a>
 **[types.pattern.ctor]** `C p₁ … pₙ`, for `C : t₁ -> … -> tₙ -> T a₁ … aₘ`, has type
 `T a₁ … aₘ` with each parameter replaced by a fresh variable (classed by its name, as in
@@ -177,7 +186,7 @@ of the type the new value has (an update never changes a field's type), and has 
 
 <a id="types.record.pattern"></a>
 **[types.record.pattern]** The pattern `{ a, b }` matches a record with at least the fields `a`
-and `b`, and binds each to its field's type.
+and `b`, and binds each to its field's type. In `{ a = p }`, `p` has the type of the field `a`.
 
 <a id="types.record.annotation"></a>
 **[types.record.annotation]** In an annotation, `{ x : t }` is closed and `{ r | x : t }` is

@@ -137,19 +137,33 @@ Node kinds: `TVar`, `TCon` (with its arguments), `TArrow` (flat), `TParen`, `TUn
 ## 3.4 Patterns
 
 ```ebnf
-Pattern     ::= PatternPart ( "::" PatternPart )* ( "as" lower )?
+Pattern     ::= Choice ( "|" Choice )*
+Choice      ::= Beginning ( "::" Beginning )* ( "as" lower )?
+Beginning   ::= String "++" ( lower | "_" ) | PatternPart
 PatternPart ::= Upper PatternTerm* | PatternTerm
-PatternTerm ::= "_" | lower | Upper | Int | String | Char
+PatternTerm ::= "_" | lower | Upper | "-"? Int | String | Char      /* the "-" touching the number */
               | "(" ")" | "(" Pattern ( "," Pattern )* ")" | "[" ( Pattern ( "," Pattern )* )? "]"
-              | "{" ( lower ( "," lower )* )? "}"
+              | "{" ( PatternField ( "," PatternField )* )? "}"
+PatternField ::= field "=" Pattern | lower
 ```
 
 <a id="grammar.pattern.literal"></a>
 **[grammar.pattern.literal]** Integer, string and character literals are patterns; a float
 literal is a syntax error in a pattern. Unit may be written `()` or `( )` in a pattern.
 
+<a id="grammar.pattern.record"></a>
+**[grammar.pattern.record]** A field with a pattern may have the name of a reserved word, as in a record; one alone may not.
+
+<a id="grammar.pattern.choice"></a>
+**[grammar.pattern.choice]** `|` binds loosest, so `a :: b | [] as x` is `(a :: b) | ([] as x)`. A `|` at the column of the
+branches does not continue the pattern (layout.case).
+
+<a id="grammar.pattern.beginning"></a>
+**[grammar.pattern.beginning]** What follows `++` in a pattern is a name or `_`, and what comes before it is one string literal.
+`"a" ++ rest` as the argument of a constructor stands in parentheses.
+
 Node kinds: `PVar`, `PAnything`, `PLiteral`, `PCtor` (with its arguments), `PCons` (flat),
-`PAs`, `PUnit`, `PParen`, `PTuple`, `PList`, `PRecord`.
+`PAs`, `PUnit`, `PParen`, `PTuple`, `PList`, `PRecord`, `PChoice` (flat), `PBeginning`.
 
 ## 3.5 Expressions
 
@@ -164,7 +178,8 @@ Record   ::= "{" "}" | "{" ( lower "|" )? Field ( "," Field )* "}"
 Field    ::= field "=" Expr | lower
 Let      ::= "let" ( Def | PatternTerm "=" Expr )+ "in" Expr
 If       ::= "if" Expr "then" Expr "else" Expr
-Case     ::= "case" Expr "of" ( Pattern "->" Expr )+
+Case     ::= "case" Expr "of" ( Pattern ( "if" Condition ( "," Condition )* )? "->" Expr )+
+Condition ::= Pattern "<-" Expr | Expr
 Lambda   ::= "\" PatternTerm+ "->" Expr
 Do       ::= "do" ( Pattern "<-" Expr | "let" ( Def | PatternTerm "=" Expr )+ | Expr )* Expr
 ```

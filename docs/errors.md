@@ -542,6 +542,41 @@ total =
     List.sum [ 1, 2, 3 ]
 ```
 
+## 3049 NAMES DIFFER
+
+Several patterns with a `|` between them go to one branch, which uses the same names whichever of them matched. So each of them gives all of these names. Where one has nothing to give, it is a branch of its own.
+
+```nuni
+type Shape
+    = Circle Int
+    | Square Int
+    | Dot
+
+
+size : Shape -> Int
+size shape =
+    case shape of
+        Circle n | Square n | Dot ->
+            n
+```
+
+```nuni
+type Shape
+    = Circle Int
+    | Square Int
+    | Dot
+
+
+size : Shape -> Int
+size shape =
+    case shape of
+        Circle n | Square n ->
+            n
+
+        Dot ->
+            0
+```
+
 ## 4001 TYPE MISMATCH
 
 A value is of one type where another is needed. The message shows both, and marks the place where the two first meet, which is not always where the mistake is: a function that gets a wrong argument may be the wrong function. Nothing is converted by itself: use `String.fromInt`, `toFloat`, `round` and the like. All branches of an `if` or a `case`, and all elements of a list, have the same type. With annotations on functions the message is nearer to the mistake.

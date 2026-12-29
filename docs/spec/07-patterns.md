@@ -14,13 +14,16 @@ or *anything*:
 
 | Pattern | Is |
 |---|---|
-| a variable, `_`, a record pattern `{ x, y }` | anything |
+| a variable, `_` | anything |
+| `{ x = p, y }` | the one constructor of its record type, applied to a pattern for each field: `p`, and anything for those without one |
+| `p₁ \| … \| pₙ` | each of them: it matches what one of them matches |
 | `p as x` | `p` |
 | `()` | the one constructor of `()` |
 | `( a, b )`, `( a, b, c )` | the one constructor of its tuple type, applied to the parts |
 | `[]`, `h :: t` | the two constructors of `List`; `[ a, b ]` is `a :: b :: []` |
 | `C p…` | constructor `C` of its union type, local or imported (`True` and `False` of `Bool`) |
 | a literal | one of infinitely many constructors of its type (patterns.literal) |
+| `"a" ++ x` | each text that begins with `"a"` (patterns.beginning) |
 
 A set of patterns is *exhaustive* when every value of the type matches one of them. A union's
 constructors are those its declaration lists, whatever the importing module may name.
@@ -32,13 +35,22 @@ pattern when they have the same 64-bit value (`16` and `0x10`). Two `Char` or `S
 the same pattern when they stand for the same characters, however these are written: `"it's"` and `"it\'s"` are one
 pattern, and so are `'A'` and `'\u{0041}'`.
 
+<a id="patterns.beginning"></a>
+**[patterns.beginning]** `"a" ++ x` matches every text that begins with the characters of `"a"`, that text itself included. So `"" ++ x`
+matches every text. A set of literals and beginnings is exhaustive only if one of them is `"" ++ x` or anything.
+
 ## Checks
 
 <a id="patterns.case"></a>
 **[patterns.case]** In `case e of p₁ -> e₁ … pₙ -> eₙ`, each branch's pattern `pᵢ` MUST match
 some value that no earlier pattern matches; the first that does not is reported (REDUNDANT
 PATTERN, at `pᵢ`), and then nothing else about the `case`. Otherwise the patterns MUST be
-exhaustive (MISSING PATTERNS, at the whole `case`).
+exhaustive (MISSING PATTERNS, at the whole `case`). A branch with conditions counts as one that may not match: it does not make
+any later pattern redundant, and handles no value for exhaustiveness. It is itself redundant as any other.
+
+<a id="patterns.choice"></a>
+**[patterns.choice]** In `p₁ | … | pₙ`, wherever it stands, each `pᵢ` MUST match some value, together with what is around it, that neither an earlier
+branch without conditions nor, if this branch has no conditions, an earlier one of these matches (REDUNDANT PATTERN, at `pᵢ`).
 
 <a id="patterns.argument"></a>
 **[patterns.argument]** Each parameter pattern of a top-level or `let` function and of a lambda

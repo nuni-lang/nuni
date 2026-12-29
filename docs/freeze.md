@@ -36,7 +36,7 @@ otherwise is at the end, with the reason.
 | ☑ | `'A'` and `'\u{0041}'` were two patterns; half characters of UTF-16 could be written | One pattern; a code from D800 to DFFF is an error |
 | ☑ | A module that the library gains could make the one of a package ambiguous | Rule 1 |
 | ☑ | `Int` past 64 bits; shifts by more than 63; `2 ^ -1` | Stay: it wraps, the shift counts modulo 64, and a negative power is 0 but for 1 and -1. Hashes and random numbers need the first, and checking costs time in every loop |
-| ☑ | A local name may not be one of the module; no negative numbers in patterns; tuples of at most three | Stay: all can be allowed later |
+| ☑ | A local name may not be one of the module; no negative numbers in patterns; tuples of at most three | Stay: all can be allowed later. The numbers are since 2026-12-28, in the compiler in nuni (`patterns.md`) |
 
 ## The library
 

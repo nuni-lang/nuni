@@ -79,7 +79,15 @@ group of patterns (a definition's or a lambda's parameters, a branch's pattern, 
 <a id="names.pattern"></a>
 **[names.pattern]** A constructor pattern names a union's constructor, with exactly its
 arguments; a record alias's constructor is not a pattern. A tuple pattern has two or three
-parts.
+parts. A record pattern names each field once. `{ x }` is `{ x = x }`, and binds `x`.
+
+<a id="names.pattern.choice"></a>
+**[names.pattern.choice]** Each pattern of `p₁ | … | pₙ` binds the same names, those of `as` too. A name that all of them bind is one
+name. For names.shadowing, `p₁ | … | pₙ` binds each once.
+
+<a id="names.condition"></a>
+**[names.condition]** The names of a branch's pattern are in scope in its conditions and its body. Those that a condition `p <- e` binds
+are in scope in the conditions after it and in the body, and not in `e`. They follow names.shadowing.
 
 <a id="names.record"></a>
 **[names.record]** A record expression or update gives each field once, and a tuple expression

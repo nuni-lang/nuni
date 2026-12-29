@@ -214,7 +214,7 @@ in Go.
 | A `Json.Decode.Value` cannot be looked into by pattern, `Toml.Value` can | 1 | done: `Json.Value` |
 | `String.trim` removes Unicode spaces too, and formats mean those of ASCII | 1 | open |
 | `String.words ""` is `[ "" ]`, as in Elm | 1 | done: `[]` |
-| `{ version }` in a pattern is refused in a module with a `version` of its own, so the field of `Cli`'s record is called `release` | 1 | open: shadowing is refused everywhere |
+| `{ version }` in a pattern is refused in a module with a `version` of its own, so the field of `Cli`'s record is called `release` | 1 | shadowing stays refused; `{ version = release }` gives the field another name, in the compiler in nuni |
 
 ## Building the tests of `postgres`
 
