@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Finds out whether a change of nuni breaks its packages, which have repositories of their own:
 
-    python3 tests/packages/run.py NUNI DIRECTORY
+    python3 tests/packages/run.py NUNI DIRECTORY [NAME...]
 
-Each is taken from DIRECTORY/NAME, where it is cloned from GitHub if it is not there. Its tests are run, and the example of its README in a
-new project.
+Each, or those that are named, is taken from DIRECTORY/NAME, where it is cloned from GitHub if it is not there. Its tests are run, its format is checked, and the
+example of its README is run in a new project. The CI of each package does the same with its own name (.github/actions/package).
 """
 
 import re
@@ -18,6 +18,7 @@ NAMES = ["cli", "csv", "html", "markdown", "postgres", "redis", "toml", "xml", "
 # The examples of these need a server, so they are only built.
 SERVERS = ["postgres", "redis"]
 NUNI, PLACE = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+CHOSEN = sys.argv[3:] or NAMES
 
 
 def run(*args, cwd):
@@ -35,6 +36,7 @@ def found(name):
 def tried(name):
     package = PLACE / name
     tests = run(NUNI, "test", cwd=package).strip().splitlines()[-1]
+    run(NUNI, "format", "--check", "src", "tests", cwd=package)
     with tempfile.TemporaryDirectory(dir=NUNI.parent) as scratch:
         app = Path(scratch) / "app"
         run(NUNI, "new", app, cwd=scratch)
@@ -58,6 +60,7 @@ def reported(name):
 
 PLACE.mkdir(parents=True, exist_ok=True)
 with ThreadPoolExecutor(3) as pool:
-    list(pool.map(found, NAMES))
-    results = list(pool.map(reported, NAMES))
+    # Those that an example uses beside its own.
+    list(pool.map(found, {*CHOSEN, *(["html"] if "markdown" in CHOSEN else [])}))
+    results = list(pool.map(reported, CHOSEN))
 sys.exit(not all(results))

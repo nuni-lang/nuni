@@ -1,0 +1,31 @@
+# What the CI of each package does: builds nuni from this commit, which may have what is not released yet, and runs the package's tests, the check of its format and
+# the example of its README. The package has to be checked out into a directory of its name.
+name: Test a package of nuni
+description: Builds nuni and tests one of its packages with it
+inputs:
+  name:
+    description: The name of the package, and of the directory it is in
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install what is needed
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends gcc libssl-dev tzdata
+    - name: Build nuni
+      shell: bash
+      # An action comes with all of its repository.
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.."
+        tools/fetch-nuni.sh "$RUNNER_TEMP/before"
+        "$RUNNER_TEMP/before/nuni" build --release
+    - name: Test
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: |
+        nuni=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        python3 "$nuni/tests/packages/run.py" "$nuni/.nuni/Main" "$GITHUB_WORKSPACE" "$NAME"
