@@ -68,7 +68,10 @@ program =
     Env.get "NUNI_CC" |> Maybe.withDefault "cc"
 
 
-{-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types. The rest is as in the repository `nuni`, where each flag has its reason (`toolchain.rs`).
+{-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types.
+
+GCC 16 is wrong in two of the steps that look across functions, so they are off: what a parameter lies between (`ipa-vrp`), and which of its bits are known
+(`ipa-bit-cp`). With the second, `slice 4 6` of a function that begins with `if (from < 0) from = 0;` began at 0 (`runtime/tests/across.c`).
 -}
 flags : Mode -> List String
 flags mode =
@@ -83,7 +86,7 @@ flags mode =
         Checked ->
             [ "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DNUNI_CHECK" ]
     )
-        ++ [ "-std=c11", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
+        ++ [ "-std=c11", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-fno-ipa-bit-cp", "-Wno-free-nonheap-object" ]
 
 
 {-| For a large program that is one file. Its functions are then compiled by four processes after they were seen together. Without that, a program as large as this compiler takes more than eight minutes, and with it less than two.

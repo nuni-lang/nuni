@@ -27,7 +27,8 @@ import Test exposing (Test, describe)
 -}
 programs : List ( String, List Part )
 programs =
-    [ ( "bytes", [] )
+    [ ( "across", [] )
+    , ( "bytes", [] )
     , ( "cells", [] )
     , ( "compress", [ Deflate, Zstd ] )
     , ( "copy", [] )

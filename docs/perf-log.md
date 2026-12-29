@@ -622,3 +622,9 @@ The best of three rounds in ms, on one core, all changes together. Rust is as me
 
 The tasks of nuni are on one core here, and those of Rust on four. In the last row nearly all of the time went to the system: the C library gave each megabyte back when it was free,
 and the next one had its pages cleared again. The runtime now has it keep up to 8 MB (`nuni_keep_large`). The parsers take the same time as before, and 14 MB less to 5 MB more memory.
+
+## A second step of GCC that is wrong (2026-12-29)
+
+With `-O2`, GCC 16.2.1 took a parameter for 0 in all calls when it is 0 in one and the others come from `if (from < 0) from = 0;`. `Bytes.slice 1 2` of two bytes gave both, without a word. It is its
+knowledge of bits across functions; `-fno-ipa-bit-cp` turns that off (`Command.Cc`, `runtime/tests/across.c`). Of 900 small random C programs 327 were wrong before and none after. Other versions of GCC were not
+tried. It costs CSV 5 to 6 %, HTML 4 % and XML 2 %; TOML, YAML and Markdown take the same time within 1.5 %. All releases up to alpha.4 have the mistake in what they build with `--release`.
