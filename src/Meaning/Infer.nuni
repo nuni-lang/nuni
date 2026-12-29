@@ -766,7 +766,7 @@ promise place scope member signature =
     do
         { scheme, named } <- Given.promise scope.variables signature
         if isMore then
-            report (problem AmbiguousType span "This is computed once, so it has one type, and this says that it has any" |> advised "It could be a function.")
+            report (problem OpenValue span "This is computed once, so it has one type, and this says that it has any" |> advised "It could be a function.")
 
         else
             succeed ()

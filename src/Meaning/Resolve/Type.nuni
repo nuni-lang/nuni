@@ -41,7 +41,7 @@ union known global { name, parameters, constructors, deriving } =
 
         constructor written =
             do
-                fields <- each (annotation known (Just own)) written.fields
+                fields <- each (annotation known (Just { names = own, otherwise = UnknownVariable })) written.fields
                 succeed { name = written.name.text, fields = fields }
     in
     do
@@ -67,7 +67,7 @@ alias_ known global { name, parameters, type_ } =
     in
     do
         once NameClash "parameter" parameters
-        found <- annotation known (Just own) type_
+        found <- annotation known (Just { names = own, otherwise = AliasVariables }) type_
         _ <-
             each
                 (\parameter ->
@@ -75,7 +75,7 @@ alias_ known global { name, parameters, type_ } =
                         succeed ()
 
                     else
-                        tell UnusedVariable parameter.span ("`" ++ name.text ++ "` says nothing of `" ++ parameter.text ++ "`")
+                        tell AliasVariables parameter.span ("`" ++ name.text ++ "` says nothing of `" ++ parameter.text ++ "`")
                 )
                 parameters
         succeed { name = global, span = name.span, parameters = own, extended = [], type_ = found, only = Nothing }
@@ -200,9 +200,15 @@ derivedClass known written =
         succeed (Maybe.map (\class -> [ { class = class.global, span = written.span } ]) found |> Maybe.withDefault [])
 
 
+{-| The parameters of a type or an alias, and the mistake to write another variable in it.
+-}
+type alias Parameters =
+    { names : List String, otherwise : Problem.Kind }
+
+
 {-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
 -}
-annotation : Known -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
+annotation : Known -> Maybe Parameters -> Syntax.Type -> State Naming Annotation
 annotation known variables =
     inPlace known variables Complete
 
@@ -222,7 +228,7 @@ type Place
     deriving (Eq)
 
 
-inPlace : Known -> Maybe (List String) -> Place -> Syntax.Type -> State Naming Annotation
+inPlace : Known -> Maybe Parameters -> Place -> Syntax.Type -> State Naming Annotation
 inPlace known variables place (Syntax.Type span form) =
     let
         typeOf =
@@ -261,11 +267,12 @@ inPlace known variables place (Syntax.Type span form) =
     case form of
         Syntax.TypeVariable name arguments ->
             do
-                if Maybe.map (List.member name) variables == Just False then
-                    tell UnknownVariable span ("The type has no parameter `" ++ name ++ "`")
+                case variables of
+                    Just { names, otherwise } if not (List.member name names) ->
+                        tell otherwise span ("The type has no parameter `" ++ name ++ "`")
 
-                else
-                    succeed ()
+                    _ ->
+                        succeed ()
                 found <- each again arguments
                 appliedTo found (Annotation (wordAt span name) (Variable name))
 
