@@ -66,7 +66,7 @@ nuni run long/src/Host.nuni .nuni/Main          # servers with many clients, TLS
 nuni run long/src/Sessions.nuni .nuni/Main      # the commands, as somebody types them at a terminal: `long/sessions`
 
 # More programs made at random than those of `nuni test`, and what they do when they run:
-NUNI_RANDOM=1000-2000 NUNI_RANDOM_OUT=DIRECTORY nuni test tests/RandomProgramTest.nuni
+NUNI_RANDOM=1000-2000 NUNI_RANDOM_MATCH=1000-2000 NUNI_RANDOM_OUT=DIRECTORY nuni test tests/RandomProgramTest.nuni
 nuni run long/src/RandomPrograms.nuni .nuni/Main DIRECTORY
 ```
 

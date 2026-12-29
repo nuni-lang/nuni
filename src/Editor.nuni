@@ -17,7 +17,7 @@ import Dict
 import Editor.Describe exposing (Description, moduleOf)
 import Editor.Written exposing (typeToString)
 import Global exposing (Home)
-import Meaning exposing (Expression(..), Typed)
+import Meaning exposing (Expression(..), Pattern(..), Typed)
 import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
 import Meaning.Type as Type exposing (Type)
 import Source exposing (Span)
@@ -64,14 +64,15 @@ occurrenceAt { facts } home place =
         looks
 
 
-{-| Where the name at this place is defined.
+{-| Where the name at this place is defined. In `Circle n | Square n` it is so twice, and the first is given.
 -}
 definition : Report -> Home -> Int -> Maybe Place
 definition report home place =
     let
         in_ there symbol =
             Dict.get there report.facts
-                |> Maybe.andThen (.occurrences >> List.find (\one -> one.role == Defines && one.symbol == symbol))
+                |> Maybe.map (.occurrences >> List.filter (\one -> one.role == Defines && one.symbol == symbol) >> List.sortBy (\one -> one.span.from))
+                |> Maybe.andThen List.head
                 |> Maybe.map (\{ span } -> { home = there, span = span })
 
         defines { symbol } =
@@ -116,39 +117,55 @@ uses report home place =
             []
 
 
-{-| What there is to say about the thing at this place: the name there, or else the smallest expression around it, of which only the type is known.
+{-| What there is to say about the thing at this place: the name there, or else the smallest expression or pattern around it, of which only the type is known. Of the name of a field in a pattern it is the type of the field.
 -}
 hover : Report -> Home -> Int -> Maybe { span : Span, about : Description }
 hover report home place =
     let
-        ofExpression =
-            Dict.get home report.facts
-                |> Maybe.andThen (\{ program } -> typeAt program place)
-                |> Maybe.map (\{ span, type_ } -> { span = span, about = { code = typeToString report home type_, documentation = "" } })
+        occurrence =
+            occurrenceAt report home place
+
+        around =
+            Dict.get home report.facts |> Maybe.andThen (\{ program } -> typeAt program place)
+
+        code text =
+            { code = text, documentation = "" }
+
+        ofType { span, type_ } =
+            case ( Maybe.map .symbol occurrence, Type.shape type_ ) of
+                ( Just (Field name), Type.Record fields _ ) if Just ( _, field ) <- List.find (Tuple.first >> (==) name) fields ->
+                    { span = Maybe.map .span occurrence |> Maybe.withDefault span, about = code (name ++ " : " ++ typeToString report home field) }
+
+                _ ->
+                    { span = span, about = code (typeToString report home type_) }
     in
-    case occurrenceAt report home place |> Maybe.andThen (\{ span, symbol } -> Editor.Describe.symbol report home symbol |> Maybe.map (\about -> { span = span, about = about })) of
+    case occurrence |> Maybe.andThen (\{ span, symbol } -> Editor.Describe.symbol report home symbol |> Maybe.map (\about -> { span = span, about = about })) of
         Just found ->
             Just found
 
         Nothing ->
-            ofExpression
+            Maybe.map ofType around
 
 
-{-| The smallest expression around a place, and its type.
+{-| The smallest expression or pattern around a place, and its type.
 -}
 typeAt : Typed -> Int -> Maybe { span : Span, type_ : Type }
 typeAt { groups } place =
     let
-        around ((Expression { span, type_ } _) as whole) =
-            (if span.from <= place && place < span.to then
-                [ { span = span, type_ = type_ } ]
+        isAround { span } =
+            span.from <= place && place < span.to
 
-             else
-                []
-            )
-                ++ List.concatMap around (Meaning.within whole)
+        inExpression ((Expression note _) as whole) =
+            note :: List.concatMap inPattern (Meaning.patternsOf whole) ++ List.concatMap inExpression (Meaning.within whole)
+
+        inPattern ((Pattern note _) as whole) =
+            note :: List.concatMap inPattern (Meaning.partsOf whole)
     in
-    List.concat groups |> List.concatMap (.body >> around) |> List.sortBy (\{ span } -> span.to - span.from) |> List.head
+    List.concat groups
+        |> List.concatMap (\{ parameters, body } -> List.concatMap inPattern parameters ++ inExpression body)
+        |> List.filter isAround
+        |> List.sortBy (\{ span } -> span.to - span.from)
+        |> List.head
 
 
 

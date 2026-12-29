@@ -243,6 +243,13 @@ becomes new marked after =
     \_ -> renamed new (ask [] marked) |> Expect.equal (Ok [ after ])
 
 
+{-| A `case` with this pattern in it.
+-}
+inPattern : String -> Asked
+inPattern pattern =
+    ask [] ("module B exposing (..)\ntype Shape = Circle Int | Square Int | Named { label : String, size : Int }\nhalf n = if n > 1 then Just (n // 2) else Nothing\nf shape =\n    case shape of\n        " ++ pattern ++ "\n        _ -> 0")
+
+
 editor : Test
 editor =
     describe "Editor"
@@ -252,6 +259,8 @@ editor =
             , test "a constructor after a point" (inB "Lib.W§rap" |> leadsTo "A 9:14 Wrap")
             , test "a value" (inB "gree§t \"a\"" |> leadsTo "A 6:1 greet")
             , test "a name in a pattern" (inB "-> greet y§" |> leadsTo "B 8:10 y")
+            , test "a name that each of several patterns has" (inPattern "Circle n | Square n -> n§" |> leadsTo "B 6:16 n")
+            , test "a name of a condition" (inPattern "Circle n if Just m <- half n, m > 1 -> m§" |> leadsTo "B 6:26 m")
             , test "a value of the library" (inB "List.ma§p" |> \asked () -> definition asked.report home asked.place |> Maybe.map (.home >> .name) |> Expect.equal (Just "List"))
             , test "in a module with a wrong type and half an expression" (changed "foo r = r.name" "foo r = r.name + gre§et (" |> leadsTo "A 6:1 greet")
             , test "nothing in a text" (inB "\"§a\")" |> leadsTo "")
@@ -285,6 +294,11 @@ editor =
             , test "a type" (inB "val : Th§ing" |> says [ "type Thing = Wrap String | Other", "What there is." ])
             , test "a module" (inB "import A§" |> says [ "module A", "Greetings." ])
             , test "a name in a pattern" (inB "Wrap y§" |> says [ "y : String" ])
+            , test "a name in one of several patterns" (inPattern "Circle n | Square n§ -> n" |> says [ "n : Int" ])
+            , test "the rest of a text" (inPattern "Named { label = \"big \" ++ re§st } -> 1" |> says [ "rest : String" ])
+            , test "a name of a condition" (inPattern "Circle n if Just m§ <- half n -> m" |> says [ "m : Int" ])
+            , test "a field in a pattern" (inPattern "Named { la§bel = \"a\" } -> 1" |> says [ "label : String" ])
+            , test "what has no name in a pattern" (inPattern "Named { label = \"§a\" } -> 1" |> says [ "String" ])
             , test "a parameter" (inB "foo r§" |> says [ "r : { name : String, size : Int }" ])
             , test "a field" (inB "r.na§me" |> says [ "String" ])
             , describe "a record that has a name"
@@ -312,6 +326,9 @@ editor =
             [ test "fields" (changed "r.name" "r.§" |> suggests [ "name : String", "size : Int", "!greet", "!r" ])
             , test "fields that begin so" (changed "r.name" "r.na§" |> suggests [ "name : String", "!size" ])
             , test "fields of a value in parentheses" (changed "r.name" "(identity r).§" |> suggests [ "size : Int" ])
+            , test "fields in a pattern" (inPattern "Named { label = \"a\", § } -> 1" |> suggests [ "size : Int", "!label", "!half" ])
+            , test "names of the conditions before" (inPattern "Circle count if Just middle <- half count, § -> 1" |> suggests [ "count : Int", "middle : Int" ])
+            , test "a constructor in another pattern" (inPattern "Circle n | Sq§ n -> 1" |> suggests [ "Square : Int -> Shape" ])
             , test "fields of a value whose type is open" (changed "foo r = r.name" "bar s = s.§" |> suggests [ "!x_here" ])
             , test "what a module exposes" (changed "r.name" "Lib.§" |> suggests [ "greet : String -> String", "Wrap : String -> Thing", "!private", "!foo", "!Lib" ])
             , test "after an empty `=`" (changed "r.name" "§" |> suggests [ "r : { name : String, size : Int }", "val : Thing", "greet : String -> String", "Lib : module", "List : module", "!y" ])

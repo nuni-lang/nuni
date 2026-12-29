@@ -22,7 +22,7 @@ import Editor.Describe as Describe
 import Editor.Import exposing (called, exposedBy, exposing_, importing, isImported, speaking)
 import Editor.Written exposing (schemeToString, typeToString)
 import Global exposing (Home)
-import Meaning exposing (Expression(..), Form(..), within)
+import Meaning exposing (Expression(..), Form(..), Pattern(..), PatternForm(..), partsOf, patternsOf, within)
 import Meaning.Facts exposing (Facts, Symbol(..), localTypes)
 import Meaning.Type as Type
 import Meaning.Resolve.Import exposing (qualifierOf)
@@ -248,22 +248,26 @@ named report home facts all =
     List.map (\( name, symbol ) -> { name = name, symbol = symbol, about = about symbol, change = Nothing }) all
 
 
-{-| The fields of the value before the point, if this is the name after one, which was put here.
+{-| The fields of the value before the point, if this is the name after one, which was put here. In a pattern as `{ na }` it is those that the pattern does not have yet.
 -}
 fields : Report -> Home -> Facts -> Span -> String -> List Suggestion
 fields report home { program } span put =
     let
         accessed ((Expression _ form) as whole) =
             case form of
-                Access (Expression { type_ } _) field ->
-                    if field.span == span then
-                        fieldsOf type_
-
-                    else
-                        List.concatMap accessed (within whole)
+                Access (Expression { type_ } _) field if field.span == span ->
+                    fieldsOf type_
 
                 _ ->
-                    List.concatMap accessed (within whole)
+                    List.concatMap taken (patternsOf whole) ++ List.concatMap accessed (within whole)
+
+        taken ((Pattern { type_ } form) as whole) =
+            case form of
+                Fields present if List.any (Tuple.first >> (==) put) present ->
+                    List.filter (\( name, _ ) -> not (List.any (Tuple.first >> (==) name) present)) (fieldsOf type_)
+
+                _ ->
+                    List.concatMap taken (partsOf whole)
 
         fieldsOf type_ =
             case Type.shape type_ of
@@ -278,6 +282,6 @@ fields report home { program } span put =
             name == put
     in
     List.concat program.groups
-        |> List.concatMap (.body >> accessed)
+        |> List.concatMap (\{ parameters, body } -> List.concatMap taken parameters ++ accessed body)
         |> List.filter (not << isNew)
         |> List.map (\( name, type_ ) -> { name = name, symbol = Field name, about = typeToString report home type_, change = Nothing })

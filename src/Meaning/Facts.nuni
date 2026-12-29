@@ -16,7 +16,7 @@ There are facts about a module with mistakes too, as far as it was understood. S
 
 import Dict exposing (Dict)
 import Global exposing (Global, Home)
-import Meaning exposing (Expression(..), Form(..), Local, Name(..), Scheme, Typed, bound, within, Condition(..), Pattern)
+import Meaning exposing (Expression(..), Form(..), Local, Name(..), Scheme, Typed, bound, patternsOf, within)
 import Meaning.Exposed exposing (Exposed)
 import Meaning.Type exposing (Type)
 import Source exposing (Span)
@@ -122,16 +122,6 @@ homeOf symbol =
             Nothing
 
 
-matched : Condition note use about -> Maybe (Pattern note)
-matched condition =
-    case condition of
-        Holds _ ->
-            Nothing
-
-        Matches wanted _ ->
-            Just wanted
-
-
 {-| The types of all names within the definitions of a module, by their numbers.
 -}
 localTypes : Typed -> Dict Int (Scheme Type)
@@ -142,24 +132,13 @@ localTypes { groups } =
 
         inside ((Expression _ form) as whole) =
             (case form of
-                Lambda parameters _ ->
-                    inPatterns parameters
-
-                Choose _ branches ->
-                    inPatterns (List.concatMap (\{ wanted, conditions } -> wanted :: List.filterMap matched conditions) branches)
-
-                Take _ taken _ _ ->
-                    inPatterns [ taken ]
-
-                Chain _ taken _ _ ->
-                    inPatterns [ taken ]
-
                 Let definitions _ ->
-                    List.concatMap (\{ name, about, parameters } -> ( name.number, about ) :: inPatterns parameters) definitions
+                    List.map (\{ name, about } -> ( name.number, about )) definitions
 
                 _ ->
                     []
             )
+                ++ inPatterns (patternsOf whole)
                 ++ List.concatMap inside (within whole)
     in
     List.concat groups |> List.concatMap (\{ parameters, body } -> inPatterns parameters ++ inside body) |> Dict.fromList

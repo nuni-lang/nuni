@@ -4,7 +4,7 @@ module Meaning exposing
     , Signature, Constraint, Class, Method, Instance
     , Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
     , variablesOf, replace, constructorsOf
-    , walkDefinition, Steps, within, uses, needs, needsAtOnce
+    , walkDefinition, Steps, within, patternsOf, partsOf, uses, needs, needsAtOnce
     )
 
 {-| The second language: what a program means.
@@ -43,7 +43,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # Walking through a tree
 
-@docs walkDefinition, Steps, within, uses, needs, needsAtOnce
+@docs walkDefinition, Steps, within, patternsOf, partsOf, uses, needs, needsAtOnce
 
 -}
 
@@ -364,6 +364,39 @@ type PatternForm note
     | Mistaken (List (Pattern note))
 
 
+{-| The patterns that this one is made of, in the order they are written.
+-}
+partsOf : Pattern note -> List (Pattern note)
+partsOf (Pattern _ form) =
+    case form of
+        Construct _ inner ->
+            inner
+
+        Fields fields ->
+            List.map Tuple.second fields
+
+        Both first second ->
+            [ first, second ]
+
+        Beginning _ rest ->
+            [ rest ]
+
+        Either inner ->
+            inner
+
+        Mistaken inner ->
+            inner
+
+        Anything ->
+            []
+
+        Bind _ ->
+            []
+
+        Match _ ->
+            []
+
+
 {-| The names in a pattern, from left to right, and what is noted of each. One that several of an `Either` have is there once.
 -}
 bound : Pattern note -> List ( note, Local )
@@ -648,6 +681,39 @@ within (Expression _ form) =
 
         Update value fields ->
             value :: List.map Tuple.second fields
+
+        _ ->
+            []
+
+
+{-| The patterns in an expression, without those of the expressions in it.
+-}
+patternsOf : Expression note use about -> List (Pattern note)
+patternsOf (Expression _ form) =
+    let
+        matched condition =
+            case condition of
+                Holds _ ->
+                    Nothing
+
+                Matches wanted _ ->
+                    Just wanted
+    in
+    case form of
+        Lambda parameters _ ->
+            parameters
+
+        Choose _ branches ->
+            List.concatMap (\{ wanted, conditions } -> wanted :: List.filterMap matched conditions) branches
+
+        Take _ taken _ _ ->
+            [ taken ]
+
+        Chain _ taken _ _ ->
+            [ taken ]
+
+        Let definitions _ ->
+            List.concatMap .parameters definitions
 
         _ ->
             []
