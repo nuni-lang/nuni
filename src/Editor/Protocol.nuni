@@ -85,11 +85,11 @@ read text =
         Ok { id = Just number, method = Just asked, params } ->
             Asks number (question asked params)
 
-        Ok { method = Just told, params } ->
+        Ok { id = Nothing, method = Just told, params } ->
             Tells (notice told params)
 
         -- The answer to something that was asked here. Nothing is.
-        Ok { id = Just _ } ->
+        Ok { id = Just _, method = Nothing } ->
             Tells Other
 
         _ ->
@@ -281,7 +281,7 @@ abilities unit =
 pathOf : String -> Maybe String
 pathOf uri =
     case uri of
-        "file://" ++ written if Just (("/" ++ _) as found) <- Url.percentDecode written ->
+        "file://" ++ written if Just found <- Url.percentDecode written, String.startsWith "/" found ->
             Just found
 
         _ ->

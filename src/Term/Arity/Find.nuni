@@ -279,13 +279,8 @@ usesIn here whose term found =
             Use number how :: inAll terms found
     in
     case term of
-        Let local ((Call { number } _ arguments) as value) body ->
-            case applicationOf here.late local body of
-                Just { values } ->
-                    add number (Exactly (List.length values)) arguments |> usesIn here whose body
-
-                Nothing ->
-                    usesIn here Nothing value found |> usesIn here whose body
+        Let local (Call { number } _ arguments) body if Just { values } <- applicationOf here.late local body ->
+            add number (Exactly (List.length values)) arguments |> usesIn here whose body
 
         Let _ value body ->
             usesIn here Nothing value found |> usesIn here whose body

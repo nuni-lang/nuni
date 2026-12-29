@@ -75,7 +75,12 @@ nameOf symbol =
         Field _ ->
             Err "Other records can have a field of this name, and nobody can tell which are meant"
 
-        Type { name } | Class { name } | Constructor { name } | Value { name } | Method _ name | Within { name } ->
+        Type { name }
+            | Class { name }
+            | Constructor { name }
+            | Value { name }
+            | Method _ name
+            | Within { name } ->
             Ok name
 
 
@@ -319,14 +324,11 @@ importsFor project { home, file, imports } one =
 
         fits { symbol } =
             case ( one.kind, symbol ) of
-                ( UnknownType, Type _ ) | ( UnknownClass, Class _ ) | ( UnknownConstructor, Constructor _ ) ->
-                    True
-
-                ( UnknownConstructor, Type _ ) ->
-                    -- An alias of a record is one too.
-                    True
-
-                ( UnknownName, Value _ | Method _ _ ) ->
+                -- The alias of a record is a constructor too.
+                ( UnknownType, Type _ )
+                    | ( UnknownClass, Class _ )
+                    | ( UnknownConstructor, Constructor _ | Type _ )
+                    | ( UnknownName, Value _ | Method _ _ ) ->
                     True
 
                 _ ->

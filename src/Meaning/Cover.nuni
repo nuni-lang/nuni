@@ -200,14 +200,11 @@ alternativesIn (Pattern _ form) =
 outline : Pattern note -> Exhaustive.Pattern
 outline (Pattern _ form) =
     case form of
-        Anything | Bind _ ->
+        Anything | Bind _ | Mistaken _ ->
             Exhaustive.Anything
 
         Fields fields ->
             Exhaustive.Fields (List.map (Tuple.mapSecond outline) fields)
-
-        Mistaken _ ->
-            Exhaustive.Anything
 
         -- The second is a name.
         Both first _ ->

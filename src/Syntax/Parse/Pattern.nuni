@@ -237,7 +237,14 @@ startsPattern token =
         Mark other ->
             List.member other [ Underscore, Open, OpenList, OpenRecord ]
 
-        Lower Nothing _ | Upper _ _ | Number _ | Smallest | Operator "-" | Fraction _ | Quoted _ | Character _ ->
+        Lower Nothing _
+            | Upper _ _
+            | Number _
+            | Smallest
+            | Operator "-"
+            | Fraction _
+            | Quoted _
+            | Character _ ->
             True
 
         _ ->

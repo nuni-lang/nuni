@@ -252,8 +252,11 @@ step rows =
                 found <- goTo (wanting [ ( value, wish ) ] { first | conditions = later } :: others)
                 naming [ ( value, term ) ] (present found)
 
+        [] ->
+            impossible "a place has rows"
+
         _ ->
-            impossible "the first row of a place wants something"
+            impossible "a row that wants nothing is gone to"
 
 
 present : Maybe a -> a
@@ -442,11 +445,8 @@ deny value denied before =
         ( IsText _, Just question ) ->
             unlessSo (isSame denied question) before
 
-        ( Begins text _, Just (Begins longer _) ) ->
-            unlessSo (String.startsWith text longer) before
-
-        ( Begins text _, Just (IsText whole) ) ->
-            unlessSo (String.startsWith text whole) before
+        ( Begins text _, Just (Begins other _ | IsText other) ) ->
+            unlessSo (String.startsWith text other) before
 
         _ ->
             impossible "only a text is asked for texts"

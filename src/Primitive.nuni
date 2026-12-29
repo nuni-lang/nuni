@@ -106,37 +106,32 @@ result primitive =
         Divide ->
             Floating
 
-        Append ->
+        Append | Begin | Extend _ ->
             Reference
 
-        At element ->
-            element
-
-        Put _ | Push _ ->
-            Slice
-
-        Begin | Extend _ ->
-            Reference
-
-        Finish | SortBy _ _ ->
-            Slice
-
-        PlaceIn _ _ | Fill | IsAlone | Position | HasMore ->
-            Integer
-
-        TakeFirst element ->
-            element
-
-        Past | Write _ | Cut ->
-            Slice
-
-        Outside _ layout ->
+        At layout | TakeFirst layout | Outside _ layout ->
             layout
 
-        MakeList _ | Cons _ ->
+        MakeList _
+            | Cons _
+            | Put _
+            | Push _
+            | Finish
+            | SortBy _ _
+            | Past
+            | Write _
+            | Cut ->
             Slice
 
-        Quotient | Compare _ _ | Order _ | HasFirst ->
+        PlaceIn _ _
+            | Fill
+            | IsAlone
+            | Position
+            | HasMore
+            | Quotient
+            | Compare _ _
+            | Order _
+            | HasFirst ->
             Integer
 
 
@@ -145,7 +140,18 @@ result primitive =
 takes : Primitive -> Bool
 takes primitive =
     case primitive of
-        Append | MakeList _ | Cons _ | Put _ | Push _ | Extend _ | Finish | SortBy _ _ | Fill | Past | Write _ | Cut ->
+        Append
+            | MakeList _
+            | Cons _
+            | Put _
+            | Push _
+            | Extend _
+            | Finish
+            | SortBy _ _
+            | Fill
+            | Past
+            | Write _
+            | Cut ->
             True
 
         Outside function _ ->

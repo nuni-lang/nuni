@@ -129,8 +129,11 @@ declared home source { span, documentation, form } =
         DeclareAlias { name, parameters, type_ = Type _ (Named (Just "Host") _ _) } if home.package == Project.core ->
             always name.text (String.join " " ("type" :: name.text :: List.map .text parameters))
 
-        -- An instance needs the methods of a class, whether or not others can call them.
-        DeclareAlias { name } | DeclareClass { name } ->
+        DeclareAlias { name } ->
+            always name.text (code span)
+
+        -- An instance needs the methods, whether or not others can call them.
+        DeclareClass { name } ->
             always name.text (code span)
 
         _ ->
@@ -235,11 +238,12 @@ toString : Page -> String
 toString { name, about, entries } =
     let
         named line =
-            if String.startsWith "@docs " (String.trimLeft line) then
-                Just (String.dropLeft 6 (String.trimLeft line) |> String.split "," |> List.map (String.trim >> String.filter (\c -> c /= '(' && c /= ')')))
+            case String.trimLeft line of
+                "@docs " ++ names ->
+                    Just (String.split "," names |> List.map (String.trim >> String.filter (\c -> c /= '(' && c /= ')')))
 
-            else
-                Nothing
+                _ ->
+                    Nothing
 
         lines =
             if about == "" then

@@ -970,7 +970,7 @@ ofValue body =
 callsNothing : Expression note Name about -> Bool
 callsNothing (Expression _ form) =
     case form of
-        Literal _ | Use _ ->
+        Literal _ | Use _ | Accessor _ | Lambda _ _ ->
             True
 
         Call (Expression _ (Use (Make _ | MakeRecord _))) arguments ->
@@ -981,9 +981,6 @@ callsNothing (Expression _ form) =
 
         ListOf elements ->
             List.all callsNothing elements
-
-        Accessor _ | Lambda _ _ ->
-            True
 
         _ ->
             False

@@ -291,17 +291,12 @@ newer places here dependencies =
         isForTests name =
             List.any (\one -> one.name == name) here.manifest.testDependencies
 
-        changed text { dependency, now } =
-            case now of
-                Just version ->
-                    case dependency.origin of
-                        Repository address _ ->
-                            Edit.with (isForTests dependency.name) { dependency | origin = Repository address (AtLeast version) } text
+        changed text found =
+            case found of
+                { now = Just version, dependency = ({ origin = Repository address _ } as dependency) } ->
+                    Edit.with (isForTests dependency.name) { dependency | origin = Repository address (AtLeast version) } text
 
-                        Directory _ ->
-                            Ok text
-
-                Nothing ->
+                _ ->
                     Ok text
 
         step { dependency, before, now } =

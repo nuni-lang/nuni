@@ -147,20 +147,11 @@ readLate values =
 within : Term -> List Term
 within term =
     case term of
-        Call _ _ arguments ->
-            arguments
-
-        Close _ captured ->
-            captured
+        Call _ _ parts | Close _ parts | Primitive _ parts | Make _ parts | Go _ parts ->
+            parts
 
         Apply function _ arguments ->
             function :: arguments
-
-        Primitive _ arguments ->
-            arguments
-
-        Make _ parts ->
-            parts
 
         Tag value | Part _ value ->
             [ value ]
@@ -173,9 +164,6 @@ within term =
 
         Join _ _ body rest ->
             [ body, rest ]
-
-        Go _ arguments ->
-            arguments
 
         _ ->
             []
@@ -380,22 +368,16 @@ shifted by term =
 layoutOf : Term -> Layout
 layoutOf term =
     case term of
-        Whole _ ->
+        Whole _ | Tag _ ->
             Integer
 
         Fraction _ ->
             Floating
 
-        Text _ ->
+        Text _ | Close _ _ ->
             Reference
 
-        Get { layout } | Read _ layout | Call _ layout _ ->
-            layout
-
-        Close _ _ ->
-            Reference
-
-        Apply _ layout _ ->
+        Get { layout } | Read _ layout | Call _ layout _ | Apply _ layout _ ->
             layout
 
         Primitive primitive _ ->
@@ -403,9 +385,6 @@ layoutOf term =
 
         Make shape _ ->
             shape.held
-
-        Tag _ ->
-            Integer
 
         Part projection _ ->
             Layout.given projection

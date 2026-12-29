@@ -358,7 +358,7 @@ type PatternForm note
 partsOf : Pattern note -> List (Pattern note)
 partsOf (Pattern _ form) =
     case form of
-        Construct _ inner ->
+        Construct _ inner | Either inner | Mistaken inner ->
             inner
 
         Fields fields ->
@@ -369,9 +369,6 @@ partsOf (Pattern _ form) =
 
         Beginning _ rest ->
             [ rest ]
-
-        Either inner | Mistaken inner ->
-            inner
 
         Anything | Bind _ | Match _ ->
             []
@@ -385,7 +382,7 @@ bound (Pattern note form) =
         Bind local ->
             [ ( note, local ) ]
 
-        Construct _ parts ->
+        Construct _ parts | Mistaken parts ->
             List.concatMap bound parts
 
         Fields fields ->
@@ -403,9 +400,6 @@ bound (Pattern note form) =
                     List.any (\( _, other ) -> other.number == number) found
             in
             List.foldl (\part found -> found ++ List.filter (not << isIn found) (bound part)) [] parts
-
-        Mistaken parts ->
-            List.concatMap bound parts
 
         Anything | Match _ ->
             []
@@ -694,10 +688,8 @@ patternsOf (Expression _ form) =
 
 
 asked : Condition note use about -> Expression note use about
-asked condition =
-    case condition of
-        Holds value | Matches _ value ->
-            value
+asked (Holds value | Matches _ value) =
+    value
 
 
 {-| The definitions of modules that this one names, in the order it is written.

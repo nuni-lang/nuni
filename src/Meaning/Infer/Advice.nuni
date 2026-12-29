@@ -98,7 +98,7 @@ difference field is wanted =
 
     else
         case ( shape is, shape wanted ) of
-            ( Unasked, _ ) | ( _, Unasked ) | ( Mistaken, _ ) | ( _, Mistaken ) ->
+            ( Unasked | Mistaken, _ ) | ( _, Unasked | Mistaken ) ->
                 Nothing
 
             ( Function from to, Function takes gives ) ->

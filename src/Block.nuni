@@ -118,14 +118,11 @@ type Atom
 atomsOf : Operation -> List Atom
 atomsOf operation =
     case operation of
-        Copy value ->
+        Copy value | Tag value | Part _ value ->
             [ value ]
 
-        Call _ arguments ->
-            arguments
-
-        Close _ captured ->
-            captured
+        Call _ parts | Close _ parts | Primitive _ parts | Make _ parts ->
+            parts
 
         Force _ ->
             []
@@ -133,28 +130,16 @@ atomsOf operation =
         Apply function arguments ->
             function :: arguments
 
-        Primitive _ arguments ->
-            arguments
-
-        Make _ parts ->
-            parts
-
-        Tag value | Part _ value ->
-            [ value ]
-
 
 {-| -}
 atomsOfEnd : End -> List Atom
 atomsOfEnd end =
     case end of
-        Return value ->
+        Return value | Branch value _ _ ->
             [ value ]
 
         Jump _ arguments ->
             arguments
-
-        Branch value _ _ ->
-            [ value ]
 
 
 {-| The same operation with something else in the place of each of these.
@@ -224,7 +209,7 @@ targetsOf end =
 layoutOf : Atom -> Layout
 layoutOf atom =
     case atom of
-        Held { layout } ->
+        Held { layout } | Read _ layout | Constant _ layout ->
             layout
 
         Whole _ ->
@@ -235,9 +220,6 @@ layoutOf atom =
 
         Text _ ->
             Reference
-
-        Read _ layout | Constant _ layout ->
-            layout
 
 
 {-| A number that no name and no block of the function has, and neither has one after it.

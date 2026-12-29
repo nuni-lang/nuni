@@ -164,12 +164,8 @@ beforeComment line =
                 ( _, [] ) | ( [], '#' :: _ ) ->
                     before
 
-                ( last :: _, '#' :: rest ) ->
-                    if isBlank last then
-                        before
-
-                    else
-                        go ('#' :: before) rest
+                ( last :: _, '#' :: _ ) if isBlank last ->
+                    before
 
                 ( _, c :: rest ) ->
                     go (c :: before) rest

@@ -65,7 +65,7 @@ beside scope known (Syntax.Pattern span form) =
                 note Facts.Defines span (Facts.Within made)
                 make (Bind made)
 
-        Syntax.WholePattern n ->
+        Syntax.WholePattern n | Syntax.NegativePattern n ->
             make (Match (Whole n))
 
         Syntax.Beginning text rest ->
@@ -75,9 +75,6 @@ beside scope known (Syntax.Pattern span form) =
             do
                 found <- alternatives scope known parts
                 make (Either found)
-
-        Syntax.NegativePattern n ->
-            make (Match (Whole n))
 
         Syntax.TextPattern text ->
             make (Match (Text text))

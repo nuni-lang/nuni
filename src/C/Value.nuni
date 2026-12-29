@@ -545,7 +545,14 @@ primitive one arguments =
         HasFirst ->
             "!" ++ call "nuni_list_empty"
 
-        MakeList _ | Cons _ | At _ | Put _ | Push _ | Extend _ ->
+        MakeList _
+            | Cons _
+            | At _
+            | Put _
+            | Push _
+            | Extend _
+            | SortBy _ _
+            | PlaceIn _ _ ->
             impossible "`assign` writes it"
 
         Begin ->
@@ -553,9 +560,6 @@ primitive one arguments =
 
         Finish ->
             call "nuni_list_end"
-
-        SortBy _ _ | PlaceIn _ _ ->
-            impossible "`assign` writes it"
 
         -- As an expression in C, this is also what was written. Nobody asks for that.
         Fill ->

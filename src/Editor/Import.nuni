@@ -151,12 +151,14 @@ exposing_ file name entry =
             String.replace "(..)" "" text
     in
     case List.find (\one -> one.name.text == name) file.tree.imports of
-        -- It has the type, and lacks the constructors.
-        Just { exposed = Just (Only _ entries) } if Just before <- List.find (\one -> (exposedName one).text == nameOf entry) entries ->
-            { span = (exposedName before).span, text = entry }
+        Just { exposed = Just (Only all entries) } ->
+            case List.find (\one -> (exposedName one).text == nameOf entry) entries of
+                -- It has the type, and lacks the constructors.
+                Just before ->
+                    { span = (exposedName before).span, text = entry }
 
-        Just { exposed = Just (Only all _) } ->
-            behind (all.to - 1) (", " ++ entry)
+                Nothing ->
+                    behind (all.to - 1) (", " ++ entry)
 
         Just { span } ->
             behind span.to (" exposing (" ++ entry ++ ")")

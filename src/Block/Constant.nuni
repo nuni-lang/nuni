@@ -158,12 +158,8 @@ isObject operation =
 exchanged : (Known -> Bool) -> Dict Int Known -> Atom -> Atom
 exchanged isMeant known atom =
     case atom of
-        Held { number } if Just found <- Dict.get number known ->
-            if isMeant found then
-                found.value
-
-            else
-                atom
+        Held { number } if Just found <- Dict.get number known, isMeant found ->
+            found.value
 
         _ ->
             atom
