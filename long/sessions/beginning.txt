@@ -140,7 +140,7 @@ nuni COMMAND …
     help        says all of this in full
 exit 1
 $ nuni --version
-nuni 0.1.0-alpha.4
+nuni 0.1.0-alpha.5
 $ nuni help new
 nuni new DIRECTORY
     Makes a project to begin with.
