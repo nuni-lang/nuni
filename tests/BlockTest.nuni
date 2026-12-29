@@ -198,7 +198,7 @@ programs =
                         Task.succeed (isRight expected project)
                     )
             )
-            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "edges", "endless", "flat", "floats", "functions", "general", "given", "held", "holes", "kinds", "lists", "many", "matching", "names", "numbers", "owners", "pairs", "partial", "patterns", "records", "recursive", "refills", "sorts", "steps", "stops", "texts", "tree", "tuples", "unsettled", "walks" ]
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "edges", "endless", "flat", "floats", "functions", "general", "given", "held", "holes", "kinds", "lists", "many", "matching", "names", "numbers", "owners", "pairs", "partial", "patterns", "records", "recursive", "refills", "roots", "sorts", "steps", "stops", "texts", "tree", "tuples", "unsettled", "walks" ]
         )
 
 

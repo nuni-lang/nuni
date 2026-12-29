@@ -1,0 +1,31 @@
+module Main exposing (main)
+
+-- Values of several words, in which the same text is more than once, or also in a list beside it. All of it has to be freed in the end.
+
+
+person : { name : String, age : Int, tags : List String }
+person =
+    let
+        text =
+            String.fromInt 7
+    in
+    { name = text, age = String.length text, tags = [ text, text ] }
+
+
+twice : ( String, String )
+twice =
+    let
+        text =
+            String.fromInt 8
+    in
+    ( text, text )
+
+
+earlier : ( String, List String )
+earlier =
+    ( person.name, Tuple.first twice :: person.tags )
+
+
+main : String
+main =
+    String.join " " (String.fromInt person.age :: Tuple.second twice :: Tuple.first earlier :: Tuple.second earlier)

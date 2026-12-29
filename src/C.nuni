@@ -321,7 +321,11 @@ computed place { name, layout } =
             place ++ " = " ++ global 'm' name ++ "();"
     in
     if isCounted layout then
-        made ++ String.concat (List.map (\one -> " nuni_immortal(" ++ one ++ ");") (referencesOf layout place))
+        let
+            all_ =
+                referencesOf layout place
+        in
+        made ++ " nuni_immortal_all((nuni_w[]){ " ++ String.join ", " all_ ++ " }, " ++ String.fromInt (List.length all_) ++ ");"
 
     else
         made
