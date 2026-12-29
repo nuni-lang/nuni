@@ -10,7 +10,7 @@ For a program that a person uses in a terminal: colors, a line that says how far
 ```nuni
 failed : String -> String -> Text
 failed file reason =
-    (Terminal.text "error: " |> Terminal.color Red |> Terminal.bold) ++ Terminal.text (file ++ ": " ++ reason)
+    (Terminal.text "error: " |> Terminal.color Terminal.red |> Terminal.bold) ++ Terminal.text (file ++ ": " ++ reason)
 
 
 main : Task String ()
@@ -53,7 +53,7 @@ deploy servers =
         server <- Terminal.choose "Where to?" (\one -> one.name ++ ", " ++ one.region) servers
         sure <- Terminal.confirm ("Replace what runs on " ++ server.name ++ "?")
         if sure then
-            Terminal.print (Terminal.text "Done" |> Terminal.color Green)
+            Terminal.print (Terminal.text "Done" |> Terminal.color Terminal.green)
 
         else
             Task.succeed ()
@@ -65,10 +65,11 @@ deploy servers =
 
 ```nuni
 type Text                                              -- Eq, Append
-type Color = Red | Green | Yellow | Blue | Magenta | Cyan | Gray
+type Color                                             -- Eq
 
 text : String -> Text
 color : Color -> Text -> Text
+red, green, yellow, blue, magenta, cyan, gray : Color
 bold, dim, italic, underline : Text -> Text
 plain : Text -> String                                 -- without its colors
 width : Text -> Int                                    -- the columns it takes: 日 takes two
@@ -97,11 +98,16 @@ Console.withKeys : (Stream x Bytes -> Task x a) -> Task x a     -- each key at o
 Console.errorIsTerminal : () -> Bool                            -- Console.size asks only standard output
 ```
 
-`withKeys` puts the terminal back as it was however the program ends, but for SIGKILL, as `Console.readSecret` does. Ctrl-C still stops the program.
+- `withKeys` gives what the terminal sends, in pieces of any size: one key may come in two, and two in one. The package makes keys of it.
+- It reads from the terminal itself (`/dev/tty`) and not from standard input, so that `ls | program` can ask which one.
+- It puts the terminal back as it was however the program ends, but for SIGKILL: also after a crash, and while Ctrl-Z has it stopped. That includes the cursor and the second screen that
+  full-screen programs use, as only the runtime is still there after a crash.
+- Ctrl-C still stops the program.
 
 ## Why so
 
 - **`text` leaves out what a terminal would obey.** The name of a file or an answer from a server can hold such characters. They cannot clear the screen or change its colors.
+- **`Color` hides what it is**, so that others, as `rgb`, can be added without breaking a program.
 - **Only the seven colors that every terminal has.** The user has chosen how these look, so they can be read on a light and on a dark one. Any other color cannot know that.
 - **Questions and the status line go to standard error**, so that `name=$(program)` gets only the answer.
 - **A question without a terminal is an error and does not wait.** In a script or in CI the program ends and says why. Such a program should also take the answer as an option.
@@ -111,5 +117,19 @@ Console.errorIsTerminal : () -> Bool                            -- Console.size 
 ## Left out until a program needs it
 
 - **Programs that fill the screen**, as an editor or `htop`. With `init`, `update` and `view` as in Elm they would suit nuni well, but they are a larger thing of their own: what changed on the
-  screen, windows that change their size, the mouse. It would be a module `Terminal.App` on top of this. `withKeys` and `Text` are what it needs, so nothing here is in its way.
+  screen, windows that change their size, the mouse. It would be a module `Terminal.App` on top of this; see below.
 - Tables, more colors, links, several status lines at once.
+
+## Is it enough for programs that fill the screen?
+
+Tried on 2026-12-29 with a small one of 50 lines: `init`, `update`, `view` and `events`, which writes only the lines that changed. It ran in a real terminal with keys, a tick each 100 ms and
+a window that changed its size. `Stream.merge` puts the events together and `Stream.foldTask` is the loop, so the library has the hard part.
+
+| Seen | What follows |
+| --- | --- |
+| The screen came back after the end and after Ctrl-C, but **not after a crash** in `update` | The runtime gives it back, in `withKeys`, from the start |
+| Two keys at once, or one in two pieces, were not understood | The package reads keys properly, which `choose` needs too |
+| A new size was seen only at the next event | `Console.sizes`, a stream, is added with `Terminal.App`; it changes nothing that is there |
+| Not tried: Ctrl-C as a key, as an editor may want it; the mouse; pasted text | Also added then, beside `withKeys` as it is |
+
+The trial read standard input and had the terminal prepared from outside, as `withKeys` is not there yet.
