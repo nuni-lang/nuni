@@ -15,7 +15,7 @@ import Editor.Import exposing (called, exposedBy, exposing_, importing, isImport
 import Format
 import Global exposing (Home)
 import Manual
-import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
+import Meaning.Facts exposing (Occurrence, Symbol(..), homeOf)
 import Meaning.Resolve.Import exposing (qualifierOf)
 import Problem exposing (Detail(..), Kind(..), Problem)
 import Project exposing (Project)
@@ -123,7 +123,7 @@ changesOf project report home symbol old new =
                     List.filter (\one -> one.symbol == Field old) (occurrencesIn report module_.home) |> List.map .span
             in
             List.filter (\one -> one.symbol == symbol && isNamed module_ one) (occurrencesIn report module_.home)
-                |> List.map (\{ span, role } -> { span = span, role = role, isField = List.member span fields })
+                |> List.map (\{ span } -> { span = span, isField = List.member span fields })
 
         change { span, isField } =
             { span = span
@@ -146,17 +146,10 @@ changesOf project report home symbol old new =
 
         speaking =
             List.map Tuple.first report.modules |> List.filter speaksOfIt
-
-        all =
-            List.map (\module_ -> ( module_.home, named module_ )) speaking
     in
-    if List.any (Tuple.second >> List.any (\{ role, isField } -> role == Defines && isField)) all then
-        Err ("In a pattern, `" ++ old ++ "` is the name of a field too, which cannot get another one there")
-
-    else
-        List.map2 (\module_ ( there, some ) -> ( there, listed module_ ++ List.map change some )) speaking all
-            |> List.filter (\( _, changes ) -> not (List.isEmpty changes))
-            |> Ok
+    List.map (\module_ -> ( module_.home, listed module_ ++ List.map change (named module_) )) speaking
+        |> List.filter (\( _, changes ) -> not (List.isEmpty changes))
+        |> Ok
 
 
 {-| Whether `@docs` can name it. A constructor and a method are part of something that it names.

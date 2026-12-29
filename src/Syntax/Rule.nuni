@@ -1,5 +1,5 @@
 module Syntax.Rule exposing
-    ( taking, broken, mark, word, several, separated, enclosed, recordFields
+    ( taking, broken, mark, word, several, separated, enclosed, recordFields, field
     , lowerName, upperName, moduleName, fieldName, operatorName
     , operatorIfThere, isLower
     )
@@ -21,13 +21,13 @@ A rule is a `Reader`. These are the small ones, and the ways to make a larger on
 
 # Rules made of rules
 
-@docs several, separated, enclosed, recordFields
+@docs several, separated, enclosed, recordFields, field
 
 -}
 
 import Problem exposing (Kind(..))
 import State exposing (succeed)
-import Syntax exposing (Name)
+import Syntax exposing (Field(..), Name)
 import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, lookWord, spanned, take)
 import Syntax.Token exposing (Mark(..), Token(..), reserved, spelling)
 
@@ -279,7 +279,7 @@ enclosed close message one =
 {-| What is in the braces of a record, as an expression and as a type: `{ x = 1 }`, `{ point | x = 1 }`, `{ r | x : Int }`. Only one that is made of another has to have fields. The `{` is taken already. The text says what has to be before the `|`.
 -}
 recordFields : (Token -> Bool) -> String -> Reader a -> Reader ( Maybe Name, List a )
-recordFields isBase beforeBar field =
+recordFields isBase beforeBar one =
     let
         ending =
             "expected `}`, or `,` and another field"
@@ -291,7 +291,7 @@ recordFields isBase beforeBar field =
             do
                 base <- lowerName
                 take
-                fields <- separated (Mark Comma) field
+                fields <- separated (Mark Comma) one
                 mark CloseRecord ending
                 succeed ( Just base, fields )
 
@@ -301,5 +301,23 @@ recordFields isBase beforeBar field =
 
         else
             do
-                fields <- enclosed CloseRecord ending field
+                fields <- enclosed CloseRecord ending one
                 succeed ( Nothing, fields )
+
+
+{-| Field = field [ "=" value ], where one without a value cannot have the name of a word of the language.
+-}
+field : Reader value -> Reader (Field value)
+field value =
+    do
+        first <- look
+        name <- fieldName
+        next <- look
+        if Maybe.map isLower first == Just True && List.member next [ Just (Mark Comma), Just (Mark CloseRecord) ] then
+            succeed (Shared name)
+
+        else
+            do
+                mark Equals "expected `=` after the name of the field"
+                given <- value
+                succeed (Assigned name given)

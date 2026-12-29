@@ -12,8 +12,8 @@ first place and `patternTerm` for the second.
 import Problem exposing (Kind(..))
 import State exposing (succeed)
 import Syntax exposing (Name, Pattern(..), PatternForm(..))
-import Syntax.Reader exposing (Reader, look, spanned, take)
-import Syntax.Rule exposing (broken, enclosed, lowerName, separated, several, taking)
+import Syntax.Reader exposing (Reader, look, spanned, take, touches)
+import Syntax.Rule exposing (broken, enclosed, field, lowerName, separated, several, taking)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
@@ -89,8 +89,8 @@ patternPart =
                 patternTerm
 
 
-{-| PatternTerm = "\_" | lower | upper | whole number | text | character
-| "(" [ Pattern { "," Pattern } ] ")" | "[" [ Pattern { "," Pattern } ] "]" | "{" [ lower { "," lower } ] "}"
+{-| PatternTerm = "\_" | lower | upper | [ "-" ] whole number | text | character
+| "(" [ Pattern { "," Pattern } ] ")" | "[" [ Pattern { "," Pattern } ] "]" | "{" [ Field { "," Field } ] "}"
 -}
 patternTerm : Reader Pattern
 patternTerm =
@@ -110,6 +110,11 @@ patternTerm =
 
                     Just (Number n) ->
                         taking (WholePattern n)
+
+                    Just (Operator "-") ->
+                        do
+                            take
+                            negative
 
                     Just (Quoted text) ->
                         taking (TextPattern text)
@@ -142,8 +147,8 @@ patternTerm =
                     Just (Mark OpenRecord) ->
                         do
                             take
-                            names <- enclosed CloseRecord "expected `}`, or `,` and another field" lowerName
-                            succeed (RecordPattern names)
+                            fields <- enclosed CloseRecord "expected `}`, or `,` and another field" (field pattern)
+                            succeed (RecordPattern fields)
 
                     Just (Fraction _) ->
                         broken Syntax "A `Float` cannot be a pattern, as two of them that look the same may not be" BrokenPattern
@@ -155,6 +160,24 @@ patternTerm =
                         broken Syntax "expected a pattern" BrokenPattern
                 )
         succeed (Pattern span form)
+
+
+{-| The number after a `-`, which touches it. The smallest `Int` can only be written so.
+-}
+negative : Reader PatternForm
+negative =
+    do
+        found <- look
+        ( touchesBefore, _ ) <- touches
+        case ( touchesBefore, found ) of
+            ( True, Just (Number n) ) ->
+                taking (NegativePattern -n)
+
+            ( True, Just Smallest ) ->
+                taking (NegativePattern -9223372036854775808)
+
+            _ ->
+                broken Syntax "expected a whole number that touches this `-`" BrokenPattern
 
 
 {-| Whether a pattern can begin with this word.
@@ -177,6 +200,9 @@ startsPattern token =
         Smallest ->
             True
 
+        Operator "-" ->
+            True
+
         Fraction _ ->
             True
 
@@ -190,8 +216,8 @@ startsPattern token =
             False
 
 
-{-| What can stand anywhere in one, and a `-`, which cannot but which somebody may try.
+{-| Whether it can stand anywhere in one.
 -}
 isInPattern : Token -> Bool
 isInPattern token =
-    startsPattern token || List.member token [ Mark Comma, Mark Close, Mark CloseList, Mark CloseRecord, Operator "::", Operator "-" ]
+    startsPattern token || List.member token [ Mark Comma, Mark Close, Mark CloseList, Mark CloseRecord, Mark Equals, Operator "::" ]

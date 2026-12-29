@@ -45,6 +45,12 @@ first =
             \_ -> "[] -> 1\n[ _ ] -> 2\n[ 1, _ ] -> 3\n_ :: 2 :: _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5, 4, 5 ] "List Int" [ "[]", "[ 9 ]", "[ 1, 2 ]", "[ 3, 2 ]", "[ 3, 3 ]", "[ 1, 2, 3 ]", "[ 1, 1, 2 ]" ]
         , test "of large numbers" <|
             \_ -> "0 -> 1\n9223372036854775807 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4, 4 ] "Int" [ "0", "9223372036854775807", "1", "-1", "9223372036854775806" ]
+        , test "of numbers below 0" <|
+            \_ -> "-1 -> 1\n-9223372036854775808 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Int" [ "-1", "-9223372036854775808", "1", "0" ]
+        , test "of records by some of their fields" <|
+            \_ -> "{ b = -1 } -> 1\n{ a = Just n, b = 0 } -> n\n{ a } -> Maybe.withDefault 3 a" |> goes [ 1, 7, 8, 3 ] "{ a : Maybe Int, b : Int }" [ "{ a = Just 7, b = -1 }", "{ a = Just 7, b = 0 }", "{ a = Just 8, b = 1 }", "{ a = Nothing, b = 0 }" ]
+        , test "of a record with one field" <|
+            \_ -> "{ a = [ { a = n } ] } -> n\n_ -> 2" |> goes [ 1, 2 ] "{ a : List { a : Int } }" [ "{ a = [ { a = 1 } ] }", "{ a = [] }" ]
         , test "of characters" <|
             \_ -> "'a' -> 1\n'ä' -> 2\n'\\n' -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Char" [ "'a'", "'ä'", "'\\n'", "'b'" ]
         , test "with a name for the whole and its parts" <|

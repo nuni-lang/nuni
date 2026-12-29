@@ -747,6 +747,8 @@ Definition 289 330
           Bind 298 299
           Anything 301 302
     RecordPattern 314 322
+      Field 316 317
+      Field 319 320
     Variable 329 330
 Definition 333 351
   Equation 333 351

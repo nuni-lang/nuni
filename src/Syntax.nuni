@@ -225,8 +225,8 @@ type Form
     | Parentheses Expression
     | Tuple (List Expression)
     | ListOf (List Expression)
-    | Record (List Field)
-    | Update Name (List Field)
+    | Record (List (Field Expression))
+    | Update Name (List (Field Expression))
     | Broken
 
 
@@ -245,10 +245,10 @@ type Step
     | RunStep Expression
 
 
-{-| `Shared` is `{ name }`, which is short for `{ name = name }`.
+{-| A field of a record with its value, or in a pattern with the pattern for its value. `Shared` is `{ name }`, which is short for `{ name = name }`.
 -}
-type Field
-    = Assigned Name Expression
+type Field value
+    = Assigned Name value
     | Shared Name
 
 
@@ -258,7 +258,7 @@ type Pattern
     = Pattern Span PatternForm
 
 
-{-| `Conses` is `a :: b :: rest` with all its parts, two or more, and a `TuplePattern` has that many too.
+{-| `Conses` is `a :: b :: rest` with all its parts, two or more, and a `TuplePattern` has that many too. The number of a `NegativePattern` is less than 0, and written with a `-` as a word of its own.
 -}
 type PatternForm
     = Anything
@@ -266,6 +266,7 @@ type PatternForm
     | As Pattern Name
     | Construct (Maybe String) String (List Pattern)
     | WholePattern Int
+    | NegativePattern Int
     | TextPattern String
     | CharacterPattern Char
     | UnitPattern
@@ -273,7 +274,7 @@ type PatternForm
     | TuplePattern (List Pattern)
     | ListPattern (List Pattern)
     | Conses (List Pattern)
-    | RecordPattern (List Name)
+    | RecordPattern (List (Field Pattern))
     | BrokenPattern
 
 

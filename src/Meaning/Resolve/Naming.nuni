@@ -1,5 +1,5 @@
 module Meaning.Resolve.Naming exposing
-    ( Naming, note, miss, definitionOf, start, tell, report, refuse, once, fresh, largeTuple
+    ( Naming, note, miss, definitionOf, start, tell, report, refuse, once, field, fieldsOf, fresh, largeTuple
     , plural, qualified
     )
 
@@ -8,7 +8,7 @@ module Meaning.Resolve.Naming exposing
 
 # Going through the module
 
-@docs Naming, start, note, miss, definitionOf, tell, report, refuse, once, fresh, largeTuple
+@docs Naming, start, note, miss, definitionOf, tell, report, refuse, once, field, fieldsOf, fresh, largeTuple
 
 
 # Words for messages
@@ -19,11 +19,11 @@ module Meaning.Resolve.Naming exposing
 
 import Dict
 import Meaning exposing (Local)
-import Meaning.Facts exposing (Missing, Occurrence, Role(..), Symbol)
+import Meaning.Facts exposing (Missing, Occurrence, Role(..), Symbol(..))
 import Problem exposing (Detail(..), Kind(..), Problem, problem, advised)
 import Set exposing (Set)
 import Source exposing (Span)
-import State exposing (State, change, get, optional, succeed)
+import State exposing (State, change, each, get, optional, succeed)
 import Syntax
 
 
@@ -101,6 +101,52 @@ once kind what written =
                         go (Dict.insert name.text (Dict.get name.text known |> Maybe.withDefault name.span) known) others
     in
     go Dict.empty written
+
+
+{-| Writes down that a field is named here.
+-}
+field : Syntax.Name -> State Naming ()
+field { span, text } =
+    note Names span (Field text)
+
+
+{-| The fields of a record with what each is, and what a name alone is short for. Each can be there once. A name that stands alone twice is given once, as it would be told twice.
+-}
+fieldsOf : (Syntax.Name -> value) -> List (Syntax.Field value) -> State Naming (List ( String, value ))
+fieldsOf short written =
+    let
+        nameOf one =
+            case one of
+                Syntax.Assigned name _ ->
+                    name
+
+                Syntax.Shared name ->
+                    name
+
+        isAlone name one =
+            case one of
+                Syntax.Assigned _ _ ->
+                    False
+
+                Syntax.Shared other ->
+                    other.text == name
+
+        ofField i one =
+            case one of
+                Syntax.Assigned name value ->
+                    Just ( name.text, value )
+
+                Syntax.Shared name ->
+                    if List.any (isAlone name.text) (List.take i written) then
+                        Nothing
+
+                    else
+                        Just ( name.text, short name )
+    in
+    do
+        once FieldTwice "field" (List.map nameOf written)
+        _ <- each (nameOf >> field) written
+        succeed (List.filterMap identity (List.indexedMap ofField written))
 
 
 {-| Another name within a definition.

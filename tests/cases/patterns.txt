@@ -504,3 +504,63 @@ f x =
     do
         (( a, b ) as c) <- x
         Just (a + b)
+
+# patterns.shape: a field with a pattern is asked too
+type alias R = { a : Bool, b : Bool }
+f : R -> Int
+f r =
+    case r of
+        { a = True } -> 1
+        { b = False } -> 2
+=> 5002 4:5-6:27 This `case` has no branch for `{ a = False, b = True }`
+
+# patterns.shape: a field with a pattern, and all of them
+type alias R = { a : Bool, b : Bool }
+f : R -> Int
+f r =
+    case r of
+        { a = True, b } -> 1
+        { b = False } -> 2
+        { b = True, a = False } -> 3
+
+# patterns.shape: a record after all of its values
+f r =
+    case r of
+        { a = True } -> 1
+        { a = False } -> 2
+        { b } -> b
+=> 5001 5:9-5:14 This branch is never reached, as those before it handle all that it matches
+
+# patterns.shape: an empty record takes everything
+f r =
+    case r of
+        { a = True } -> 1
+        {} -> 2
+
+# patterns.shape: a record in others
+f m =
+    case m of
+        Just { a = [ x ], b } -> x + b
+        Nothing -> 2
+=> 5002 2:5-4:21 This `case` has no branch for `Just { a = [] }`
+
+# patterns.argument: a field that does not take everything
+f { a = Just x } = x
+=> 5003 1:3-1:17 This parameter does not match `{ a = Nothing }`
+
+# patterns.literal: a negative number twice
+f x =
+    case x of
+        -1 -> 1
+        1 -> 2
+        -0x1 -> 3
+        _ -> 4
+=> 5001 5:9-5:13 This branch is never reached, as those before it handle all that it matches
+
+# patterns.literal: zero with a sign
+f x =
+    case x of
+        -0 -> 1
+        0 -> 2
+        _ -> 3
+=> 5001 4:9-4:10 This branch is never reached, as those before it handle all that it matches

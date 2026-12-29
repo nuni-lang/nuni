@@ -185,7 +185,7 @@ Definition 112 126
 1001 6:1-6:3
 
 # name-reserved-if-in-pattern.nuni
-1001 6:5-6:7
+1001 6:8-6:9
 
 # name-type-in-let.nuni
 Header 50 75

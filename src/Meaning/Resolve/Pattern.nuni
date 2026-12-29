@@ -12,7 +12,7 @@ import Meaning exposing (..)
 import Meaning.Known exposing (cons, nil, tuple)
 import Meaning.Facts as Facts
 import Meaning.Resolve.Import exposing (Meant(..), choices, ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, fresh, largeTuple, miss, note, plural, qualified, report, tell)
+import Meaning.Resolve.Naming exposing (Naming, fieldsOf, fresh, largeTuple, miss, note, plural, qualified, report, tell)
 import Meaning.Resolve.Scope exposing (Scope)
 import Problem exposing (Kind(..), advised, problem)
 import Source exposing (Span)
@@ -56,6 +56,9 @@ pattern scope (Syntax.Pattern span form) =
                 make (Bind made)
 
         Syntax.WholePattern n ->
+            make (Match (Whole n))
+
+        Syntax.NegativePattern n ->
             make (Match (Whole n))
 
         Syntax.TextPattern text ->
@@ -134,11 +137,11 @@ pattern scope (Syntax.Pattern span form) =
                     [] ->
                         impossible "there are two parts at least"
 
-        Syntax.RecordPattern names ->
+        Syntax.RecordPattern written ->
             do
-                _ <- each (\name -> note Facts.Names name.span (Facts.Field name.text)) names
-                fields <- eachNamed (pattern scope) (List.map (\name -> ( name.text, named name )) names)
-                make (Fields fields)
+                fields <- fieldsOf named written
+                inner <- eachNamed (pattern scope) fields
+                make (Fields inner)
 
 
 {-| A list that begins with these, where all of it stands at `span`: `[ a, b ]` is `a :: b :: []`.

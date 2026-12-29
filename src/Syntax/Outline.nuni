@@ -248,10 +248,10 @@ expressionOf (Expression span form) =
             node "List" parts
 
         Record fields ->
-            Node "Record" span (List.map fieldOf fields)
+            Node "Record" span (List.map (fieldOf expressionOf) fields)
 
         Update _ fields ->
-            Node "Update" span (List.map fieldOf fields)
+            Node "Update" span (List.map (fieldOf expressionOf) fields)
 
         Broken ->
             node "Broken" []
@@ -280,11 +280,15 @@ stepOf step =
             expressionOf value
 
 
-fieldOf : Field -> Outline
-fieldOf field =
+fieldOf : (value -> Outline) -> Field value -> Outline
+fieldOf outlineOf field =
     case field of
-        Assigned name ((Expression end _) as value) ->
-            Node "Field" (Source.around name.span end) [ expressionOf value ]
+        Assigned name value ->
+            let
+                ((Node _ span _) as inner) =
+                    outlineOf value
+            in
+            Node "Field" (Source.around name.span span) [ inner ]
 
         Shared name ->
             leaf "Field" name.span
@@ -316,6 +320,9 @@ patternOf (Pattern span form) =
         WholePattern _ ->
             node "LiteralPattern" []
 
+        NegativePattern _ ->
+            node "LiteralPattern" []
+
         TextPattern _ ->
             node "LiteralPattern" []
 
@@ -337,8 +344,8 @@ patternOf (Pattern span form) =
         Conses parts ->
             node "Conses" parts
 
-        RecordPattern _ ->
-            node "RecordPattern" []
+        RecordPattern fields ->
+            Node "RecordPattern" span (List.map (fieldOf patternOf) fields)
 
         BrokenPattern ->
             node "Broken" []

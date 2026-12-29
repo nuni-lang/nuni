@@ -660,14 +660,13 @@ f x =
     case x of
         -1 -> 1
         _ -> 2
-=> 1001 3:9-3:10 Expected a branch, such as `_ -> …`
 
 # grammar.pattern: unit with a space
 f ( ) = 1
 
 # grammar.pattern: a record with values
 f { x = 1 } = x
-=> 1001 1:7-1:8 Expected `}`, or `,` and another field
+=> 3001 1:15-1:16 I cannot find a value `x`
 
 # grammar.pattern: a parameter with a constructor needs parentheses
 type T = T Int
@@ -1302,3 +1301,49 @@ f p = 1
 # grammar.expression.record: a constructor is no record
 f = { Point | x = 1 }
 => 1001 1:7-1:12 Expected the name of a record before this `|`, which begins with a small letter
+
+# grammar.pattern.literal: negative ones everywhere
+f x =
+    case x of
+        ( Just -1, [ -2, 3 ] ) -> 1
+        ( _, -9223372036854775808 :: _ ) ->-1
+        _ -> 2
+
+# grammar.pattern.literal: a `-` apart from its number
+f x =
+    case x of
+        - 1 -> 1
+        _ -> 2
+=> 1001 3:11-3:12 Expected a whole number that touches this `-`
+
+# grammar.pattern.literal: a `-` before a name
+f x =
+    case x of
+        -y -> 1
+        _ -> 2
+=> 1001 3:10-3:11 Expected a whole number that touches this `-`
+
+# grammar.pattern.record: fields with patterns
+f { x = ( a, b ), y } = a + b + y
+
+# grammar.pattern.record: a word of the language as a field
+f { if = x, then = y } = x + y
+
+# grammar.pattern.record: a word of the language alone
+f { if } = 1
+=> 1001 1:8-1:9 Expected `=` after the name of the field
+
+# grammar.pattern.record: a field twice
+f { x = a, x = b } = a + b
+=> 3021 1:12-1:13 There is another field `x`
+
+# grammar.pattern.record: a field twice, once with a pattern
+f { x = a, x } = a + x
+=> 3021 1:12-1:13 There is another field `x`
+
+# grammar.pattern.record: in a line of a `do`
+f get =
+    do
+        { x = Just a } <- get
+        get
+=> 5003 3:9-3:23 This pattern does not match `{ x = Nothing }`

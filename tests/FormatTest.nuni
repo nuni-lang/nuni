@@ -56,6 +56,21 @@ f (Just (x :: xs) as y) { a, b } = ( -a.x, f -b .key, (+) x 2 )
 g = \\x -> x - 1
 """
             ]
+        , describe "patterns"
+            [ becomes """f x=case x of
+  {a= -1,b=[c , -2],d} ->c""" """f x =
+    case x of
+        { a = -1, b = [ c, -2 ], d } -> c
+"""
+            , becomes """f {a=
+ Just  {b}
+ ,if=c}=b""" """f { a =
+        Just { b }
+    , if = c
+    } =
+    b
+"""
+            ]
         , describe "declarations and rows"
             [ becomes """type T a=One a
  |Two

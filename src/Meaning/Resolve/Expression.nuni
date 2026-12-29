@@ -18,7 +18,7 @@ import Meaning.Operator as Operator exposing (Effect, Operator, Tree(..), functi
 import Meaning.Facts as Facts exposing (Symbol)
 import Meaning.Known exposing (boolean, tuple)
 import Meaning.Resolve.Import exposing (Meant(..), choices, ambiguous, find, unknown)
-import Meaning.Resolve.Naming exposing (Naming, largeTuple, miss, note, once, report, tell)
+import Meaning.Resolve.Naming exposing (Naming, field, fieldsOf, largeTuple, miss, note, report, tell)
 import Meaning.Resolve.Pattern exposing (pattern)
 import Meaning.Resolve.Scope exposing (Scope, enter)
 import Meaning.Resolve.Type exposing (annotated)
@@ -363,26 +363,11 @@ expression scope (Syntax.Expression span form) =
 
 {-| Each field with its value. `{ name }` is short for `{ name = name }`.
 -}
-fieldsIn : Scope -> List Syntax.Field -> State Naming (List ( String, Named ))
-fieldsIn scope fields =
-    let
-        parts written =
-            case written of
-                Syntax.Assigned name value ->
-                    ( name, value )
-
-                Syntax.Shared name ->
-                    ( name, Syntax.Expression name.span (Syntax.Variable Nothing name.text) )
-    in
+fieldsIn : Scope -> List (Syntax.Field Syntax.Expression) -> State Naming (List ( String, Named ))
+fieldsIn scope written =
     do
-        once FieldTwice "field" (List.map (parts >> Tuple.first) fields)
-        _ <- each (parts >> Tuple.first >> field) fields
-        eachNamed (expression scope) (List.map (parts >> Tuple.mapFirst .text) fields)
-
-
-field : Syntax.Name -> State Naming ()
-field { span, text } =
-    note Facts.Names span (Facts.Field text)
+        fields <- fieldsOf (\name -> Syntax.Expression name.span (Syntax.Variable Nothing name.text)) written
+        eachNamed (expression scope) fields
 
 
 branch : Scope -> ( Syntax.Pattern, Syntax.Expression ) -> State Naming ( Pattern Span, Named )

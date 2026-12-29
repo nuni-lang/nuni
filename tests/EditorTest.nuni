@@ -394,7 +394,8 @@ editor =
             , test "not to one that begins like something else" (inB "-> gre§et y" |> refuses "Greet")
             , test "not what a package has" (inB "List.ma§p" |> refuses "each")
             , test "not a field" (inB "r.na§me" |> refuses "title")
-            , test "not a pattern that takes a field" (ask [] "module B exposing (..)\nf { x§ } = x" |> refuses "y")
+            , test "a name of a pattern keeps the field too" <|
+                becomes "y" "module B exposing (..)\nf { x } = x§" "module B exposing (..)\nf { x = y } = y"
             , test "not while something is wrong" (changed "foo r = r.name" "foo r = gre§et 1" |> refuses "welcome")
             , test "to what another name means where it is named" <|
                 refuses "y" (ask [] "module B exposing (..)\nf x§ = \\y -> x")

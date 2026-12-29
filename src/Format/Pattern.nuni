@@ -8,8 +8,8 @@ Nearly all patterns are on one line. One that is not is laid out as the expressi
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, hasLines)
-import Format.Group exposing (following, grouped, listed, listedClosely)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, hasLines, touching)
+import Format.Group exposing (field, following, grouped, listed, listedClosely)
 import Syntax exposing (..)
 
 
@@ -34,6 +34,9 @@ pattern place before (Pattern span form) =
         Construct _ _ parts ->
             Next start :: following place indent span.from (List.map (\one -> ( patternSpan one, part one )) parts)
 
+        NegativePattern _ ->
+            [ Next start, Next (touching place indent) ]
+
         UnitPattern ->
             listedClosely place start span []
 
@@ -46,8 +49,8 @@ pattern place before (Pattern span form) =
         ListPattern parts ->
             listed place start span (List.map part parts)
 
-        RecordPattern names ->
-            listed place start span (List.map (\_ -> Format.Group.next) names)
+        RecordPattern fields ->
+            listed place start span (List.map (field patternSpan pattern place) fields)
 
         Conses parts ->
             let
@@ -69,8 +72,8 @@ pattern place before (Pattern span form) =
             [ Next start ]
 
 
-{-| Parameters.
+{-| Parameters. If one has several lines, they are to the right of the definition.
 -}
 patterns : Place -> Int -> List Pattern -> List Piece
 patterns place indent several =
-    List.concatMap (pattern place (beside place indent)) several
+    List.concatMap (pattern place (beside place (deeper indent))) several

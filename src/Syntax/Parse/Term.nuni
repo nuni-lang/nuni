@@ -11,9 +11,9 @@ They have others in them, whose rules are in `Syntax.Parse.Expression`. As that 
 import Problem exposing (Kind(..))
 import Source
 import State exposing (succeed)
-import Syntax exposing (Expression(..), Field(..), Form(..), Name, expressionSpan)
+import Syntax exposing (Expression(..), Form(..), Name, expressionSpan)
 import Syntax.Reader as Reader exposing (Reader, fail, look, spanned, take)
-import Syntax.Rule exposing (broken, fieldName, isLower, mark, operatorIfThere, recordFields, separated, taking)
+import Syntax.Rule exposing (broken, fieldName, isLower, mark, operatorIfThere, recordFields, separated, taking, field)
 import Syntax.Token exposing (Mark(..), Token(..))
 
 
@@ -276,24 +276,6 @@ record expression =
                 ( Nothing, fields ) ->
                     Record fields
             )
-
-
-{-| Field = field "=" Expression | lower
--}
-field : Reader Expression -> Reader Field
-field expression =
-    do
-        first <- look
-        name <- fieldName
-        next <- look
-        if Maybe.map isLower first == Just True && List.member next [ Just (Mark Comma), Just (Mark CloseRecord) ] then
-            succeed (Shared name)
-
-        else
-            do
-                mark Equals "expected `=` after the name of the field"
-                value <- expression
-                succeed (Assigned name value)
 
 
 startsTerm : Token -> Bool

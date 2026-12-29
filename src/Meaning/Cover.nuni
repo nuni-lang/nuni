@@ -96,8 +96,8 @@ outline (Pattern _ form) =
         Bind _ ->
             Exhaustive.Anything
 
-        Fields _ ->
-            Exhaustive.Anything
+        Fields fields ->
+            Exhaustive.Fields (List.map (Tuple.mapSecond outline) fields)
 
         Mistaken _ ->
             Exhaustive.Anything
@@ -166,6 +166,15 @@ toString pattern =
 
         Exhaustive.Literal (Character c) ->
             "'" ++ String.fromChar c ++ "'"
+
+        -- Only the fields are told of which something is wanted.
+        Exhaustive.Fields fields ->
+            case List.filter (\( _, part ) -> toString part /= "_") fields of
+                [] ->
+                    "_"
+
+                telling ->
+                    "{ " ++ String.join ", " (List.map (\( name, part ) -> name ++ " = " ++ toString part) telling) ++ " }"
 
         Exhaustive.Anything ->
             "_"

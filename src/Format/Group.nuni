@@ -1,16 +1,18 @@
-module Format.Group exposing (next, optional, withFirst, following, listed, listedClosely, grouped, extended)
+module Format.Group exposing (next, optional, withFirst, following, listed, listedClosely, grouped, extended, field)
 
 {-| What types, patterns and expressions have in common: parts that follow each other, and brackets.
 
 A part is given as a function of the gap before it.
 
-@docs next, optional, withFirst, following, listed, listedClosely, grouped, extended
+@docs next, optional, withFirst, following, listed, listedClosely, grouped, extended, field
 
 -}
 
-import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, hasLines, touching)
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, enter, hasLines, touching, value)
 import Format.Written as Written
 import Source exposing (Span)
+import Syntax exposing (Field(..))
+import Syntax.Token as Token
 
 
 {-| A part that is one word.
@@ -147,7 +149,7 @@ extended place start span parts =
         inner =
             deeper indent
 
-        ( ( bar, comma ), ( field, close ) ) =
+        ( ( bar, comma ), ( name, close ) ) =
             if hasLines place span then
                 ( ( below place inner, closing place inner ), ( beside place (inner + 2), closing place indent ) )
 
@@ -156,6 +158,25 @@ extended place start span parts =
     in
     List.concat
         [ [ Next start, Next (beside place indent) ]
-        , withFirst (\part -> Next bar :: part field) (\part -> Next comma :: part field) parts
+        , withFirst (\part -> Next bar :: part name) (\part -> Next comma :: part name) parts
         , [ Next close ]
         ]
+
+
+{-| A field of a record with what it is, `x = 1`, or only its name.
+-}
+field : (a -> Span) -> (Place -> Gap -> a -> List Piece) -> Place -> Field a -> Gap -> List Piece
+field spanOf laidOut place written before =
+    case written of
+        Shared _ ->
+            [ Next before ]
+
+        Assigned name inner ->
+            let
+                whole =
+                    Source.around name.span (spanOf inner)
+
+                start =
+                    enter place whole before
+            in
+            [ Next start, Sign Token.Equals (beside place start.indent) ] ++ laidOut place (value place whole start) inner

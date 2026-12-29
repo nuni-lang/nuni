@@ -40,11 +40,14 @@ import Meaning exposing (Literal)
 The patterns of one `case` have been given a type before. So all constructors in a column belong to one union, and each has as many arguments as its
 arity says. Nothing here checks that again.
 
+A record is written with the fields that matter, each with its pattern, and another branch can name others.
+
 -}
 type Pattern
     = Anything
     | Literal Literal
     | Constructed Union Constructor (List Pattern)
+    | Fields (List ( String, Pattern ))
 
 
 {-| A type with its constructors, in the order in which they are declared.
@@ -131,6 +134,10 @@ uncovered limit width rows =
                                 |> List.map (rebuild union constructor)
                         )
 
+            Named names ->
+                uncovered limit (List.length names + width - 1) (List.filterMap (assumeFields names) rows)
+                    |> List.map (rebuildFields names)
+
             Partial absent ->
                 -- Only the rows that take anything handle a value that no row names.
                 let
@@ -154,10 +161,16 @@ isUseful above row =
         Literal literal :: _ ->
             isUsefulFor (assumeLiteral literal) above row
 
+        Fields _ :: _ ->
+            isUsefulFor (assumeFields (fieldsIn (row :: above))) above row
+
         Anything :: rest ->
             case firstColumn above of
                 Complete union ->
                     List.any (\constructor -> isUsefulFor (assume constructor) above row) union.constructors
+
+                Named names ->
+                    isUsefulFor (assumeFields names) above row
 
                 Partial _ ->
                     isUseful (List.filterMap assumeOther above) rest
@@ -177,21 +190,25 @@ isUsefulFor assumed above row =
 -- THE FIRST COLUMN
 
 
-{-| Whether the first column names every constructor of its type. If not, these are values that it leaves out.
+{-| Whether the first column names every constructor of its type. If not, these are values that it leaves out. A record has only one way to be made, and these are its fields that matter.
 -}
 type Column
     = Complete Union
+    | Named (List String)
     | Partial (List Pattern)
 
 
 firstColumn : List Row -> Column
 firstColumn rows =
-    case List.filterMap constructorOf rows of
-        [] ->
+    case ( List.filterMap constructorOf rows, fieldsIn rows ) of
+        ( [], [] ) ->
             -- Nobody writes out all numbers or characters, so a column of literals always leaves something out.
             Partial [ Anything ]
 
-        (( union, _ ) :: _) as found ->
+        ( [], names ) ->
+            Named names
+
+        ( (( union, _ ) :: _) as found, _ ) ->
             let
                 names =
                     List.map (\( _, constructor ) -> constructor.name) found
@@ -212,6 +229,22 @@ constructorOf row =
 
         _ ->
             Nothing
+
+
+{-| The fields that the first column names, each once.
+-}
+fieldsIn : List Row -> List String
+fieldsIn rows =
+    let
+        named row =
+            case row of
+                (Fields fields) :: _ ->
+                    List.map Tuple.first fields
+
+                _ ->
+                    []
+    in
+    List.concatMap named rows |> List.unique
 
 
 
@@ -241,6 +274,22 @@ assume constructor row =
             Nothing
 
 
+{-| It is a record, and what is in these fields becomes the first columns.
+-}
+assumeFields : List String -> Row -> Maybe Row
+assumeFields names row =
+    let
+        partOf fields name =
+            List.find (Tuple.first >> (==) name) fields |> Maybe.map Tuple.second |> Maybe.withDefault Anything
+    in
+    case row of
+        (Fields fields) :: rest ->
+            Just (List.map (partOf fields) names ++ rest)
+
+        _ ->
+            assumeOther row |> Maybe.map (\rest -> List.map (\_ -> Anything) names ++ rest)
+
+
 {-| It is this literal.
 -}
 assumeLiteral : Literal -> Row -> Maybe Row
@@ -265,6 +314,10 @@ assumeOther row =
         Anything :: rest ->
             Just rest
 
+        -- This is only asked of a record if no row names a field of it.
+        Fields _ :: rest ->
+            Just rest
+
         _ ->
             Nothing
 
@@ -274,6 +327,11 @@ assumeOther row =
 rebuild : Union -> Constructor -> Row -> Row
 rebuild union constructor row =
     Constructed union constructor (List.take constructor.arity row) :: List.drop constructor.arity row
+
+
+rebuildFields : List String -> Row -> Row
+rebuildFields names row =
+    Fields (List.map2 Tuple.pair names row) :: List.drop (List.length names) row
 
 
 anythings : Constructor -> List Pattern
