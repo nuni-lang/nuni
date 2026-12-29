@@ -1392,7 +1392,8 @@ enum { NUNI_READ_FILE = 0, NUNI_WRITE_FILE = 1, NUNI_APPEND_FILE = 2, NUNI_REMOV
        NUNI_MAKE_DIRECTORY = 5, NUNI_LIST_DIRECTORY = 6, NUNI_INFO = 7, NUNI_OPEN_READ = 8,
        NUNI_OPEN_WRITE = 9, NUNI_LOOKUP = 10, NUNI_PROCESS = 11, NUNI_SQL = 12, NUNI_START = 13,
        NUNI_HASH_PASSWORD = 14, NUNI_CHECK_PASSWORD = 15, NUNI_SYNC = 16, NUNI_TRUNCATE = 17,
-       NUNI_WATCH = 18, NUNI_READ_LINK = 19 };
+       NUNI_WATCH = 18, NUNI_READ_LINK = 19, NUNI_REMOVE_ALL = 20, NUNI_COPY = 21, NUNI_REPLACE = 22,
+       NUNI_TEMPORARY = 23 };
 
 struct nuni_job {
     struct nuni_child *child;
@@ -1762,6 +1763,10 @@ static int64_t nuni_process(nuni_job *j) {
 
 static int64_t nuni_spawn_interactive(nuni_job *j);
 static void nuni_child_give(nuni_job *j);
+static int64_t nuni_remove_all(char *path);
+static int64_t nuni_copy_file(nuni_job *j);
+static int64_t nuni_replace_file(nuni_job *j);
+static int64_t nuni_temporary_directory(nuni_job *j);
 
 #ifdef NUNI_CRYPTO
 static int64_t nuni_hash_password(nuni_job *j);
@@ -1783,6 +1788,10 @@ static int64_t nuni_work(nuni_job *j) {
         case NUNI_SYNC: return nuni_sync(j);
         case NUNI_TRUNCATE: return truncate(j->path, strtoll(j->data, NULL, 10)) == 0 ? 0 : -(int64_t)errno;
         case NUNI_WATCH: return nuni_watch_tree(j);
+        case NUNI_REMOVE_ALL: return nuni_remove_all(j->path);
+        case NUNI_COPY: return nuni_copy_file(j);
+        case NUNI_REPLACE: return nuni_replace_file(j);
+        case NUNI_TEMPORARY: return nuni_temporary_directory(j);
         case NUNI_PROCESS: return nuni_process(j);
         case NUNI_START: return nuni_spawn_interactive(j);
 #ifdef NUNI_CRYPTO
@@ -1880,8 +1889,8 @@ static int nuni_at_hand(const char *path, int regular) {
 static int64_t nuni_host_job(int64_t op, nuni_w path, nuni_w data, nuni_w then) {
     char *name = nuni_c_string(path);
     nuni_drop(path);
-    /* Both rename arguments are paths. Only the terminator we add is allowed. */
-    if (op == NUNI_RENAME) {
+    /* Both arguments of these are paths. Only the terminator we add is allowed. */
+    if (op == NUNI_RENAME || op == NUNI_COPY) {
         if (memchr(nuni_str_bytes(data), 0, (size_t)nuni_str_len(data))) {
             free(name);
             name = NULL;

@@ -1,0 +1,37 @@
+module Main exposing (main)
+
+import Console
+import Env
+import File
+import Path
+import Task exposing (Task)
+
+
+{-| Files that are replaced and copied, in the directory that is given.
+-}
+main : Task String ()
+main =
+    case Env.arguments of
+        dir :: _ ->
+            let
+                path name =
+                    Path.join name (Path.from dir)
+            in
+            do
+                File.write (path "places") "old" |> said
+                File.replace (path "places") "new, é" |> said
+                File.copy { from = path "places", to = path "places.copy" } |> said
+                text <- File.read (path "places.copy") |> said
+                Console.print text
+                onto <- File.copy { from = path "places", to = path "none/x" } |> Task.attempt
+                Console.print (Debug.toString (onto == Err (File.NotFound (path "none/x"))))
+                from <- File.copy { from = path "none", to = path "x" } |> Task.attempt
+                Console.print (Debug.toString (from == Err (File.NotFound (path "none"))))
+
+        [] ->
+            Task.fail "I need a directory"
+
+
+said : Task File.Error a -> Task String a
+said =
+    Task.mapError File.errorToString

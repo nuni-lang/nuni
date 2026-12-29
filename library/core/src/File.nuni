@@ -1,7 +1,8 @@
 module File exposing
     ( read, write, append, readBytes, writeBytes
-    , sync, truncate
-    , list, info, Info, Kind(..), readLink, makeDirectory, remove, rename, watch
+    , replace, replaceBytes, copy, sync, truncate
+    , list, info, Info, Kind(..), readLink, makeDirectory, remove, removeAll, rename, watch
+    , withTemporaryDirectory
     , stream, streamFrom, sink, appending
     , Error(..), errorToString
     )
@@ -13,12 +14,17 @@ module File exposing
 
 # Whole files
 
-@docs read, write, append, readBytes, writeBytes, sync, truncate
+@docs read, write, append, readBytes, writeBytes, replace, replaceBytes, copy, sync, truncate
 
 
 # Directories
 
-@docs list, info, Info, Kind, readLink, makeDirectory, remove, rename, watch
+@docs list, info, Info, Kind, readLink, makeDirectory, remove, removeAll, rename, watch
+
+
+# For a while
+
+@docs withTemporaryDirectory
 
 
 # Large files
@@ -45,6 +51,7 @@ import Bytes
 import Descriptor
 import Dict exposing (Dict)
 import Duration
+import Env
 import Host exposing (Bytes, Sink(..), Step(..), Stream(..), Task)
 import Instant exposing (Instant)
 import List exposing ((::))
@@ -149,17 +156,54 @@ append path text =
 directory. What is written is otherwise in memory for some seconds. It takes a few milliseconds.
 
     do
-        File.write new state
-        File.sync new
-        File.rename { from = new, to = old }
-        File.sync old
+        File.append journal entry
+        File.sync journal
 
-That replaces a file so that there is always either the old one or the new one, and never half of it.
+`replace` does this by itself.
 
 -}
 sync : Path -> Task Error ()
 sync path =
     job Host.Sync path "" (\_ _ -> ())
+
+
+{-| Replace all of a file, or make it, so that there is always either the old text or the new one: also if the program stops or the power
+goes in between. `write` is faster, and may leave half a file then.
+
+    File.replace settings (Toml.toString new)
+
+The file keeps its permissions, and a link still leads to it. A file that is made beside it for a moment has a name that begins with `.nuni-`.
+It waits until the text is on the disk, which takes some milliseconds.
+
+-}
+replace : Path -> String -> Task Error ()
+replace path text =
+    job Host.Replace path text (\_ _ -> ())
+
+
+{-| As `replace`, of bytes.
+-}
+replaceBytes : Path -> Bytes -> Task Error ()
+replaceBytes path (Host.Bytes bytes) =
+    replace path bytes
+
+
+{-| Copy a file, replacing what is in the other one. A new one gets the same permissions. It takes little memory, however large the file is.
+
+    File.copy { from = Path.from "notes.txt", to = Path.from "notes.old" }
+
+-}
+copy : { from : Path, to : Path } -> Task Error ()
+copy { from, to } =
+    job Host.Copy from (Host.pathText to) (\code _ -> code)
+        |> Task.andThen
+            (\code ->
+                if code == 0 then
+                    Task.succeed ()
+
+                else
+                    Task.fail (errorOf to code)
+            )
 
 
 {-| Give a file a size: what is after it is removed. A shorter file is filled up with zeros.
@@ -174,6 +218,14 @@ truncate size path =
 remove : Path -> Task Error ()
 remove path =
     job Host.Remove path "" (\_ _ -> ())
+
+
+{-| Remove a file, or a directory with **all that is in it**. If there is nothing, that is fine. Of a link only the link is removed, and not
+what it leads to.
+-}
+removeAll : Path -> Task Error ()
+removeAll path =
+    job Host.RemoveAll path "" (\_ _ -> ())
 
 
 {-| Give a file another path, replacing what is there.
@@ -191,6 +243,40 @@ rename { from, to } =
 makeDirectory : Path -> Task Error ()
 makeDirectory path =
     job Host.MakeDirectory path "" (\_ _ -> ())
+
+
+{-| A new, empty directory for as long as a task runs. It is removed with all that is in it when the task ends, also if it fails, is
+cancelled, or the program is stopped with Ctrl-C. The function says what an error of the directory itself is for the task.
+
+    File.withTemporaryDirectory File.errorToString
+        (\directory ->
+            do
+                File.write (Path.join "page.html" directory) page |> Task.mapError File.errorToString
+                convert directory
+        )
+
+It is in `TMPDIR`, or in `/tmp`. Only the user whose program it is can look into it, and nobody can guess its name.
+
+-}
+withTemporaryDirectory : (Error -> x) -> (Path -> Task x a) -> Task x a
+withTemporaryDirectory failure use =
+    let
+        place =
+            case Env.get "TMPDIR" of
+                Just directory ->
+                    if directory == "" then
+                        "/tmp"
+
+                    else
+                        directory
+
+                Nothing ->
+                    "/tmp"
+    in
+    Task.bracket
+        (job Host.TemporaryDirectory (Host.Path place) "" (\_ made -> Host.Path made) |> Task.mapError failure)
+        (\directory -> removeAll directory |> Task.onError (\_ -> Task.succeed ()))
+        use
 
 
 {-| The paths of what is in a directory, sorted.

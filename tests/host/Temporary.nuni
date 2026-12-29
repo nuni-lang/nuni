@@ -1,0 +1,64 @@
+module Main exposing (main)
+
+import Console
+import Duration
+import File
+import Path exposing (Path)
+import Task exposing (Task)
+
+
+{-| A temporary directory is gone however its task ends.
+-}
+main : Task String ()
+main =
+    do
+        kept <- File.withTemporaryDirectory File.errorToString (\directory -> filled directory |> Task.map (\_ -> directory))
+        gone "after its end" kept
+        failed <- File.withTemporaryDirectory File.errorToString (\directory -> filled directory |> Task.andThen (\_ -> Task.fail (Path.toString directory))) |> Task.attempt
+        case failed of
+            Err path ->
+                gone "after a failure" (Path.from path)
+
+            Ok () ->
+                Task.fail "it did not fail"
+        first <-
+            Task.race
+                (do
+                    Task.sleep (Duration.milliseconds 50)
+                    Task.succeed "the other one"
+                )
+                [ File.withTemporaryDirectory File.errorToString
+                    (\directory ->
+                        do
+                            filled directory
+                            Console.print "made"
+                            Task.sleep (Duration.seconds 20)
+                            Task.succeed "this one"
+                    )
+                ]
+        Console.print first
+        File.makeDirectory (Path.from "tree/a/b") |> said
+        File.write (Path.from "tree/a/file") "x" |> said
+        File.removeAll (Path.from "tree") |> said
+        File.removeAll (Path.from "tree") |> said
+        gone "the tree" (Path.from "tree")
+
+
+filled : Path -> Task String ()
+filled directory =
+    do
+        File.makeDirectory (Path.join "a/b" directory) |> said
+        File.write (Path.join "a/b/file" directory) "text" |> said
+        File.write (Path.join "file" directory) "text" |> said
+
+
+gone : String -> Path -> Task String ()
+gone when path =
+    do
+        found <- File.info path |> Task.attempt
+        Console.print (when ++ ": " ++ (if found == Err (File.NotFound path) then "gone" else "still there"))
+
+
+said : Task File.Error a -> Task String a
+said =
+    Task.mapError File.errorToString

@@ -555,6 +555,10 @@ type Job
     | Truncate
     | Watch
     | ReadLink
+    | RemoveAll
+    | Copy
+    | Replace
+    | TemporaryDirectory
 
 
 {-| The number of an operation in runtime/src/host.c.
@@ -609,6 +613,18 @@ numberOf what =
 
         ReadLink ->
             19
+
+        RemoveAll ->
+            20
+
+        Copy ->
+            21
+
+        Replace ->
+            22
+
+        TemporaryDirectory ->
+            23
 
 
 {-| Has another thread do something to a path, with some more data.

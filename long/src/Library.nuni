@@ -229,6 +229,9 @@ ran directory name program =
             if name == "Files" then
                 Task.succeed [ "files", "é" ]
 
+            else if name == "Places" then
+                Task.succeed [ "." ]
+
             else if Set.member name needPort then
                 Serving.freePort |> Task.map (\port -> [ String.fromInt port ])
 

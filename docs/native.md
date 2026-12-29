@@ -148,6 +148,12 @@ Built.
 ```nuni
 File.sync : Path -> Task Error ()               -- back when it is on the disk
 File.truncate : Size -> Path -> Task Error ()
+File.replace : Path -> String -> Task Error ()                    -- the old text or the new one, never half of it; replaceBytes too
+File.copy : { from : Path, to : Path } -> Task Error ()
+File.removeAll : Path -> Task Error ()                            -- with all that is in it
+File.withTemporaryDirectory : (Error -> x) -> (Path -> Task x a) -> Task x a
+Env.home : Maybe Path
+Env.directories : String -> Maybe { config : Path, data : Path, state : Path, cache : Path }
 File.watch : Path -> Stream Error Path          -- the path of each change
 
 Net.addresses : String -> Task Error (List Address)  -- of a host's name
@@ -157,6 +163,8 @@ Console.readSecret : Task x (Maybe String)      -- a line that is not shown
 ```
 
 - `File.sync` also puts the file's name on the disk, which is in its directory. Else a new file may be gone after a power cut.
+- `File.removeAll` never follows a link, also if one is put in the place of a directory while it works, and refuses `/` and what ends in `.` or `..`.
+  Its test never asks to remove anything outside of a directory of its own: what is refused is only shown to the function that looks at the text.
 - `File.watch` watches a directory with all below it, also what is made later, or one file. inotify tells of single
   directories, so each is asked about; `node_modules` counts too, and the system has a limit on their number. If more changes than the
   system keeps, it gives the directory's own path.
