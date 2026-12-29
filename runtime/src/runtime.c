@@ -1210,7 +1210,18 @@ static void nuni_three(void) {
     if (fd >= 0) close(fd);
 }
 
+/* Large objects are the C library's. By itself it gives a megabyte back to the system when it is freed, and one that comes
+ * and goes, as an answer of a server does, then has each of its pages cleared each time. So it keeps some of them: what is
+ * larger than the first number still goes back at once, and what is free at the end if it is more than the second. */
+static void nuni_keep_large(void) {
+#ifdef __GLIBC__
+    mallopt(M_MMAP_THRESHOLD, 4 << 20);
+    mallopt(M_TRIM_THRESHOLD, 8 << 20);
+#endif
+}
+
 int main(int argc, char **argv) {
+    nuni_keep_large();
     nuni_three();
     nuni_argc = argc;
     nuni_argv = argv;

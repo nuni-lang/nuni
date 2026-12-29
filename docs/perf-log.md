@@ -607,3 +607,18 @@ The best of three rounds in ms, on one core, all changes together. Rust is as me
 | TOML | 19.5 | 17.4 | 29 (`toml`) |
 | XML | 132.5 | 118.6 | 65 (`roxmltree`) |
 | YAML | 63.1 | 57.8 | 85 (`serde_yaml`) |
+
+## Large objects that come and go (2026-12-29)
+
+`redis` beside the client of Rust (`redis` 1.8, 4 cores for the client, 2 for the server), commands in a second and ms:
+
+| | nuni | Rust |
+|---|---:|---:|
+| `get`, one after the other | 18,100 | 23,200 |
+| `get` by 50 tasks | 295,000 | 487,000 |
+| `get` by 500 tasks | 488,000 | 860,000 |
+| a list of 100,000 texts | 12 | 16.5 |
+| a text of 1 MB, 100 times | 116, now 39 | 27 to 46 |
+
+The tasks of nuni are on one core here, and those of Rust on four. In the last row nearly all of the time went to the system: the C library gave each megabyte back when it was free,
+and the next one had its pages cleared again. The runtime now has it keep up to 8 MB (`nuni_keep_large`). The parsers take the same time as before, and 14 MB less to 5 MB more memory.
