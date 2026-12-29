@@ -1,0 +1,67 @@
+# Makes the first nuni that `nuni-version` names, from nothing but the history of this repository, Rust and a compiler of C. docs/bootstrap.md
+# says how. It is published with a tag such as `bootstrap-1`, as a pre-release, which install.sh never takes.
+name: Bootstrap
+
+on:
+  push:
+    tags: ["bootstrap-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: nuni-linux-${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      NAME: nuni-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Its last step links with all of the C library inside, so that the program runs on any Linux.
+      - name: Make it
+        run: NUNI_CC="$PWD/tools/static-cc.sh" tools/bootstrap.sh "$RUNNER_TEMP/made"
+      # What it makes of the same source has to be itself.
+      - name: Let it make itself
+        run: |
+          cd "$RUNNER_TEMP/made/nuni"
+          cp .nuni/Main .nuni/first
+          NUNI_CC="$PWD/tools/static-cc.sh" .nuni/first build --release
+          cmp .nuni/Main .nuni/first
+      - name: Pack
+        run: tools/pack.sh "$RUNNER_TEMP/made/nuni/.nuni/Main" "$NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: nuni-linux-*.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            printf 'This is no release for anybody to use, but the program that builds the first nuni written in nuni. Later ones are built by the one before.\n\n'
+            printf 'It was made on GitHub from the history of this repository: [how](https://github.com/%s/blob/%s/docs/bootstrap.md).\n\n```\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+            cat nuni-linux-*.sha256
+            printf '```\n'
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" nuni-linux-* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md
