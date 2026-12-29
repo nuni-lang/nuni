@@ -198,8 +198,11 @@ foldWithin step start term =
         Apply function _ arguments ->
             List.foldl step (step function start) arguments
 
-        _ ->
-            List.foldl step start (within term)
+        Call _ _ parts | Close _ parts | Primitive _ parts | Make _ parts | Go _ parts ->
+            List.foldl step start parts
+
+        Whole _ | Fraction _ | Text _ | Get _ | Read _ _ ->
+            start
 
 
 {-| The same term with something else in the place of each term it is made of, from left to right.

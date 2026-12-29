@@ -35,6 +35,9 @@ import Term.Whole exposing (wholeLists)
 
 
 {-| How often a copy leads to another one. A function that is passed on through an object is known after the first time.
+
+The number is measured with this compiler: made with two turns it takes 45 % longer to check a program, and with four it is no faster and a fifth larger.
+
 -}
 turns : Int
 turns =

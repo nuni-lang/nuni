@@ -522,3 +522,17 @@ Of 161 programs 26 have other C, none with more counting. `Lookup`, 8 runs: 106.
 before and 1.18 now, writing its C 7.44 s and 7.34 (5 runs each).
 
 Of the 18 programs only `Parse` is still clearly slower than with alpha.3 (1.18 times). Its loop is the same but for the order in which gcc puts the blocks.
+
+## How many turns the optimizer takes (2026-12-29)
+
+`Term.Optimize` makes copies, looks at how many arguments are given at once, and simplifies, three times. That was a guess. The compiler on its own source, release builds,
+each made with that number of turns:
+
+| Turns | `check` | writing its C | size of its C |
+|---|---:|---:|---:|
+| 2 | 1.68 s | 6.9 s | 35.0 MB |
+| 3 | 1.17 s | 7.0 s | 39.0 MB |
+| 4 | 1.15 s | 8.0 s | 47.1 MB |
+
+So it stays at three. The small programs do not show it: with two turns only 3 of 161 count or call differently. A change of the optimizer has to be measured with the compiler
+itself as well. With one turn `Words` and `Tree` already call functions they do not know.
