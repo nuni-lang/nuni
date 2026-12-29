@@ -66,6 +66,7 @@ large =
             , ( "`let` in `let`", "f = " ++ String.concat (List.map (\i -> "let a" ++ String.fromInt i ++ " = \"a\" in ") (List.range 1 5000)) ++ "\"b\"" )
             , ( "a `case` of many texts", "f x = case x of\n" ++ String.concat (List.map (\i -> "  \"" ++ String.fromInt i ++ "\" -> x\n") (List.range 1 5000)) ++ "  _ -> \"\"" )
             , ( "a pattern with many parts that differ", "type B = Y | N\ntype T = T" ++ String.repeat 16 " B" ++ "\nf x = case x of\n" ++ String.concat (List.map (\i -> "  T" ++ String.repeat i " _" ++ " Y" ++ String.repeat (15 - i) " _" ++ " -> \"a\"\n") (List.range 0 15)) ++ "  T" ++ String.repeat 16 " N" ++ " -> \"b\"" )
+            , ( "a pattern of a long list", "f x = case x of\n  [ " ++ String.join ", " (List.repeat 20000 "_") ++ " ] -> \"a\"\n  " ++ String.repeat 20000 "_ :: " ++ "_ -> \"b\"\n  _ -> \"c\"" )
             , ( "a type that doubles each time", "f0 x = ( x, x )\n" ++ String.concat (List.map (\i -> "f" ++ String.fromInt i ++ " x = f" ++ String.fromInt (i - 1) ++ " ( x, x )\n") (List.range 1 40)) )
             ]
         )
