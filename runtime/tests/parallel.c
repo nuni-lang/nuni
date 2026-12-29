@@ -40,15 +40,19 @@ static nuni_w make(nuni_w self, const nuni_w *args) {
 static const uint8_t pointer[2] = {0, 0};
 static const nuni_info info = {make, 2, 1, pointer};
 
-/* Every page handed out is full, or in the list of its size, or empty in the pool; and with no other thread at work all that
+/* Every page that was used is full, or in the list of its size, or empty in the pool; and with no other thread at work all that
  * is held is ours. */
 static void whole(void) {
     size_t out = 0, found = 0;
     for (nuni_segment *s = nuni_segments; s != NULL; s = s->next)
-        for (size_t i = 1; i < (s == nuni_segments ? nuni_segment_used : NUNI_PAGES); i++, out++) found += s->pages[i].used > 0 && s->pages[i].full;
+        for (size_t i = 1; i < (s == nuni_segments ? nuni_segment_used : NUNI_PAGES); i++) {
+            /* A heap that grows leaves some out on its way to large ones. */
+            out += s->pages[i].words != 0;
+            found += s->pages[i].used > 0 && s->pages[i].full;
+        }
     for (size_t i = 0; i <= NUNI_SMALL; i++)
         for (nuni_page *p = nuni_sizes[i]; p != NULL && p != &nuni_no_page; p = p->next) found++;
-    for (nuni_page *p = nuni_pool.first; p != NULL; p = p->next) found++;
+    for (nuni_page *p = nuni_pool.first; p != NULL; p = p->next) found += p->words != 0;
     expect(out == found, "a page is lost");
     expect(nuni_live_bytes == nuni_all_live(), "bytes are counted wrongly");
 }

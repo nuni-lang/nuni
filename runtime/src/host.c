@@ -2672,6 +2672,14 @@ NUNI_OWN struct {
     int next;
 } nuni_sets;
 
+/* Whether two names of a set are the same. Most are of a few bytes, for which a call takes longer than the rest. */
+static inline int nuni_same_name(const char *a, const char *b, int64_t n) {
+    if (n > 8) return memcmp(a, b, (size_t)n) == 0;
+    for (int64_t i = 0; i < n; i++)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+
 static inline int nuni_in_set(const nuni_byte_set *set, unsigned char c) { return set->bits[c >> 6] >> (c & 63) & 1; }
 
 /* The set of the bytes in `b`, or with `none` of all others. */
@@ -2716,7 +2724,7 @@ static int64_t nuni_bytes_find_any(nuni_w any, nuni_w s, int64_t from, int64_t n
     for (int i = 0; i < NUNI_SETS && set == NULL; i++) {
         const nuni_byte_set *it = &nuni_sets.sets[i];
         /* One never made has no ranges, as the empty set, which it is then. */
-        if (it->size == size && it->none == none && memcmp(it->name, name, (size_t)size) == 0) set = it;
+        if (it->size == size && it->none == none && nuni_same_name(it->name, name, size)) set = it;
     }
     if (set == NULL) set = nuni_set_make(name, size, none);
     int64_t i = from;

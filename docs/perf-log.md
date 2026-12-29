@@ -585,3 +585,25 @@ before the branches what all of them compute, if it is a number made of numbers 
 
 `Parse`: 14 % fewer cycles, 3 % fewer instructions, as when it was tried by hand. Of 161 small programs 5 have other C. The compiler on itself: `check` +0.4 % cycles, writing
 its C +0.9 %.
+
+## Values that are functions, and the packages beside Rust (2026-12-29)
+
+`indexOfAny = indexOfSet 0` is a value that holds a function with one argument. Each use went through that value, with the arguments packed. `Term.Simplify` now sees what a value of
+the program is made of, so an application of it is an ordinary call, and `settings.port` of a record that is written there is known. The value is still made once where it is given on.
+The compiler on itself: `check` +0.1 % cycles, writing its C −1.0 %.
+
+In the runtime, `nuni_utf8_valid` looks at the last bytes of a text in one go, and short sets of bytes are compared without a call. In `markdown`, ordinary ends of lines stay in the
+text around them, and the first byte of a line decides what can begin there (with Codex).
+
+The best of three rounds in ms, on one core, all changes together. Rust is as measured this morning, with the newest releases:
+
+| | Before | After | Rust |
+|---|---:|---:|---|
+| CSV, cells | 115.0 | 88.8 | 54 (`csv`, which keeps no text for each cell; 131 if it does) |
+| CSV, records | 210.7 | 164.7 | 77 (the same; 132 if they are collected) |
+| HTML, Wikipedia | 7.57 | 6.64 | 7.6 (`html5ever`) |
+| HTML, the standard | 15.0 | 13.3 | 11.9 |
+| Markdown | 2.94 | 2.37 | 0.8 (`pulldown-cmark`), 1.8 (`comrak`) |
+| TOML | 19.5 | 17.4 | 29 (`toml`) |
+| XML | 132.5 | 118.6 | 65 (`roxmltree`) |
+| YAML | 63.1 | 57.8 | 85 (`serde_yaml`) |

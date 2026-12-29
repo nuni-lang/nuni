@@ -906,18 +906,19 @@ static int64_t nuni_utf8_width(const unsigned char *b, int64_t n) {
 
 /* The bytes before the first that are not UTF-8. */
 static int64_t nuni_utf8_valid(const char *b, int64_t n) {
+    const uint64_t high = UINT64_C(0x8080808080808080);
     int64_t i = 0;
-    while (i < n) {
+    for (;;) {
         uint64_t w;
-        if (i + 8 <= n && (memcpy(&w, b + i, 8), (w & UINT64_C(0x8080808080808080)) == 0)) {
-            i += 8;
-            continue;
-        }
+        while (i + 8 <= n && (memcpy(&w, b + i, 8), (w & high) == 0)) i += 8;
+        /* What is left of a text without others is looked at in one go, with some of what was before it. */
+        if (n - i < 8 && n >= 8 && (memcpy(&w, b + n - 8, 8), (w >> (8 * (8 - (n - i)) & 63) & high) == 0 || i == n)) return n;
+        while (i < n && !(b[i] & 0x80)) i++;
+        if (i == n) return n;
         int64_t k = nuni_utf8_width((const unsigned char *)b + i, n - i);
-        if (k == 0) break;
+        if (k == 0) return i;
         i += k;
     }
-    return i;
 }
 
 static char nuni_escape(char c, char quote) {

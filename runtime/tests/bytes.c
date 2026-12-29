@@ -1,4 +1,4 @@
-/* Bytes as base 16 and base 64 against the plainest way to write them, and what is no such text. */
+/* Bytes as base 16 and base 64 against the plainest way to write them, and what is no such text; where UTF-8 ends, and the first of a set of bytes, against the same. */
 #include <ctype.h>
 
 static void expect(int ok, const char *what) {
@@ -95,7 +95,61 @@ static void one_is_wrong(size_t n) {
     }
 }
 
+/* By the table of the standard: what may follow each first byte. */
+static size_t plain_valid(const unsigned char *b, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = b[i], low = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80, high = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+        size_t more = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : 9;
+        if (more == 9 || i + more >= n) return i;
+        for (size_t k = 1; k <= more; k++)
+            if (b[i + k] < (k == 1 ? low : 0x80) || b[i + k] > (k == 1 ? high : 0xBF)) return i;
+        i += 1 + more;
+    }
+    return n;
+}
+
+/* The bytes are the end of what was asked for, so that a read behind them is seen. */
+static void where_text_ends(size_t n) {
+    static const char *const some[] = {"a", "\x7F", "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80", "\xED\x9F\xBF", "\xF4\x8F\xBF\xBF", "\x80", "\xC3", "\xED\xA0\x80", "\xC0\x80"};
+    unsigned char *b = malloc(n);
+    int wrong = rnd(3) == 0;
+    for (size_t i = 0; i < n;) {
+        const char *one = rnd(4) ? "a" : some[rnd(wrong ? 11 : 7)];
+        for (; *one && i < n; one++) b[i++] = (unsigned char)*one;
+    }
+    expect((size_t)nuni_utf8_valid((char *)b, (int64_t)n) == plain_valid(b, n), "where UTF-8 ends");
+    free(b);
+}
+
+/* More sets than are kept, of all sizes. Two each are the same but for their last byte. */
+static void first_of_a_set(void) {
+    char names[24][140], b[70];
+    int sizes[24];
+    for (int s = 0; s < 24; s++) {
+        sizes[s] = s < 12 ? s : (int)rnd(140);
+        for (int i = 0; i < sizes[s]; i++) names[s][i] = (char)(s % 3 ? 'a' + i : (int)rnd(256));
+        if (s % 2 && s < 20) {
+            sizes[s] = sizes[s - 1];
+            memcpy(names[s], names[s - 1], sizeof names[s]);
+            if (sizes[s]) names[s][sizes[s] - 1] = 'z';
+        }
+    }
+    for (int round = 0; round < 40000; round++) {
+        int s = (int)rnd(rnd(2) ? 4 + 2 * rnd(2) : 24), n = (int)rnd(sizeof b), from = (int)rnd(8), none = (int)rnd(2), want = -1;
+        for (int i = 0; i < n; i++) b[i] = (char)(rnd(2) ? 'a' + rnd(26) : rnd(256));
+        for (int i = from; i < n && want < 0; i++)
+            if ((sizes[s] && memchr(names[s], b[i], (size_t)sizes[s]) != NULL) != none) want = i;
+        nuni_w any = nuni_str_of(names[s], sizes[s]), text = nuni_str_of(b, n);
+        expect(nuni_bytes_find_any(any, text, from, none) == want, "the first of a set");
+        nuni_drop(any);
+        nuni_drop(text);
+    }
+}
+
 static void nuni_program(void) {
+    for (int i = 0; i < 200000; i++) where_text_ends(1 + rnd(40));
+    first_of_a_set();
     unsigned char b[300];
     for (int i = 0; i < 256; i++) b[i] = (unsigned char)i;
     there_and_back(b, 256);

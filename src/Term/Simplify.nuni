@@ -16,7 +16,7 @@ import Dict exposing (Dict)
 import Graph exposing (Group(..))
 import Set exposing (Set)
 import State
-import Term exposing (Function, Name, Program, Term(..), names, size)
+import Term exposing (Function, Name, Program, Start(..), Term(..), names, size)
 import Term.Simplify.Rewrite as Rewrite exposing (Copied, rewrite)
 import Term.Simplify.Unused exposing (isQuiet, withoutUnused)
 
@@ -29,7 +29,7 @@ type alias Meant =
 {-| What is known of the functions that are done. `meant` says which are to be simplified and which can be copied.
 -}
 type alias Done =
-    { meant : Meant, functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int, quiet : Set Int, uses : Dict Int Int, simple : List Function }
+    { meant : Meant, functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, made : Dict Int Term, onRead : Set Int, quiet : Set Int, uses : Dict Int Int, simple : List Function }
 
 
 {-| A function of at most this size is copied wherever it is called.
@@ -84,6 +84,18 @@ simplifyThose meant { functions, values, main } =
                 _ ->
                     Nothing
 
+        -- A read stays one, so that the object is made once. But `digit = isBetween '0' '9'` can be called as what it is, and `settings.port` is there to be seen.
+        object { name, body, start } =
+            case body of
+                Close _ held if start /= OnRead && List.all isWritten held ->
+                    Just ( name.number, body )
+
+                Make _ parts if start /= OnRead && List.all isWritten parts ->
+                    Just ( name.number, body )
+
+                _ ->
+                    Nothing
+
         -- Each question about this goes through all of a body, so it is asked once.
         needs =
             Dict.fromList (List.map (\one -> ( one.name.number, List.map .number (names one.body) )) functions)
@@ -96,6 +108,7 @@ simplifyThose meant { functions, values, main } =
             , functions = Dict.empty
             , counts = Dict.fromList (List.map (\one -> ( one.name.number, List.length one.captures + List.length one.parameters )) functions)
             , literals = Dict.fromList (List.filterMap literal values)
+            , made = Dict.fromList (List.filterMap object values)
             , onRead = Term.readLate values
             , quiet = Set.empty
             , uses = counted (List.map needsOf functions ++ List.map (.body >> names >> List.map .number) values)
@@ -117,6 +130,18 @@ simplifyThose meant { functions, values, main } =
                 one
     in
     needed { functions = List.reverse done.simple, values = List.map simpleValue values, main = main } { functions = done.quiet, onRead = done.onRead }
+
+
+{-| Whether it means the same everywhere in the program, and costs nothing to write again.
+-}
+isWritten : Term -> Bool
+isWritten term =
+    case term of
+        Whole _ | Fraction _ | Text _ | Read _ _ ->
+            True
+
+        _ ->
+            False
 
 
 {-| How often each number is there.

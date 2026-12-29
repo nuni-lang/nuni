@@ -29,7 +29,7 @@ import Term exposing (Function, Local, Name, Term(..), foldWithin, fresh, freshN
 import Term.Evaluate.Primitive as Evaluate
 
 
-{-| What is known at a place. `functions` are those that can be copied, `counts` how many captures and parameters each function has, `literals` the values of the program that are only a number, a text or a function, and `onRead` those that a read has to compute.
+{-| What is known at a place. `functions` are those that can be copied, `counts` how many captures and parameters each function has, `literals` the values of the program that are only a number, a text or a function, `made` those that are an object of which we know the parts, and `onRead` those that a read has to compute.
 
 `atoms` has what the names stand for that we read, and `joins` the same for joins. `known` is about the names that we write. `goes` says how often each join of the code we read is gone to, and `depth` how many copies we are within.
 
@@ -38,6 +38,7 @@ type alias Here =
     { functions : Dict Int Copied
     , counts : Dict Int Int
     , literals : Dict Int Term
+    , made : Dict Int Term
     , onRead : Set Int
     , atoms : Dict Int Term
     , joins : Dict Int Code
@@ -75,11 +76,12 @@ type alias Work =
 
 {-| Where a function begins. Its parameters have names already.
 -}
-start : { a | functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, onRead : Set Int } -> Term -> List Local -> Here
-start { functions, counts, literals, onRead } body parameters =
+start : { a | functions : Dict Int Copied, counts : Dict Int Int, literals : Dict Int Term, made : Dict Int Term, onRead : Set Int } -> Term -> List Local -> Here
+start { functions, counts, literals, made, onRead } body parameters =
     { functions = functions
     , counts = counts
     , literals = literals
+    , made = made
     , onRead = onRead
     , atoms = List.map (\local -> ( local.number, Get local )) parameters |> Dict.fromList
     , joins = Dict.empty
@@ -368,6 +370,9 @@ knownOf here value =
     case value of
         Get { number } ->
             Dict.get number here.known
+
+        Read { number } _ ->
+            Dict.get number here.made |> Maybe.andThen (knownOf here)
 
         Whole n ->
             Just (Answers (Just n) [])

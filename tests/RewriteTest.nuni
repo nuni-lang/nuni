@@ -1,4 +1,4 @@
-module RewriteTest exposing (known, once, joined, computed, worked, ends)
+module RewriteTest exposing (known, once, joined, computed, worked, ends, values)
 
 {-| `Term.Simplify` works out what is known already. What is inside of a value that is there to be seen may still have to be computed.
 -}
@@ -285,6 +285,47 @@ isOutside term =
 
         _ ->
             False
+
+
+isRead : Term -> Bool
+isRead term =
+    case term of
+        Read _ _ ->
+            True
+
+        _ ->
+            False
+
+
+values : Test
+values =
+    let
+        -- A value is only known once it is simple itself, so this asks after all rounds.
+        leavesAt count isMeant source =
+            Expect.all [ \_ -> same source, \_ -> termsOf source |> Result.map (optimize >> every >> List.filter isMeant >> List.length) |> Expect.equal (Ok count) ] ()
+
+        -- It calls itself, so it stays a function.
+        add =
+            "add : Int -> Int -> Int -> Int\nadd a b c = if a > 0 then add (a - 1) (b + 1) c else b * c\n"
+    in
+    describe "a value of the program"
+        [ test "that is a function with some arguments is called at once" <|
+            \_ -> add ++ "f = add 2\nmain = String.fromInt (f 3 4)" |> leavesAt 0 isApplied
+        , test "also through another one" <|
+            \_ -> add ++ "f = add 2\ng = f 3\nmain = String.fromInt (g 4 + f 3 5)" |> leavesAt 0 isApplied
+        , test "and with a text or another value in it" <|
+            \_ -> "add : String -> String -> Int -> String\nadd a b n = if n > 0 then add a (b ++ a) (n - 1) else b\nword = String.fromInt 7\nf = add word \"b\"\nmain = f 3 ++ f 1" |> leavesAt 0 isApplied
+        , test "with too few arguments it is a function still" <|
+            \_ -> add ++ "f = add 2\nmain = String.fromInt (List.sum (List.map (f 3) [ 4, 5 ]))" |> same
+        , test "that is given on is made once" <|
+            \_ -> add ++ "f = add 2 3\nuse : Int -> (Int -> Int) -> Int\nuse n g = if n > 0 then g n + use (n - 1) g else 0\nmain = String.fromInt (use 3 f)" |> leavesAt 1 isRead
+        , test "that computes something first does it once" <|
+            \_ -> add ++ "f = add (Debug.log \"once\" 2)\nmain = String.fromInt (f 3 4 + f 5 6)" |> same
+        , test "that is a record is not read for what is written in it" <|
+            \_ -> "settings = { port_ = 80, name = \"n\" }\nmain = settings.name ++ String.fromInt settings.port_" |> leavesAt 0 isRead
+        , test "that needs itself is computed when it is read" <|
+            \_ -> "type S = S Int (Int -> S)\na : S\na = S (Debug.log \"a\" 1) (\\_ -> b)\nb : S\nb = S 2 (\\_ -> a)\nmain =\n  case a of\n    S n next -> (case next 0 of\n      S m _ -> String.fromInt (n + m))" |> same
+        ]
 
 
 {-| `f` calls itself, so it stays, and this is what it computes at last.
