@@ -82,7 +82,7 @@ type Kind
     | AmbiguousName
     | ConstructorClash
     | UnknownVariable
-    | UnusedVariable
+    | AliasVariables
     | EndlessAlias
     | OpenAlias
     | NumberOfArguments
@@ -116,6 +116,7 @@ type Kind
     | NoInstance
     | MissingContext
     | AmbiguousType
+    | OpenValue
     | InstanceAbove
     | BadDeriving
     | GrowingType
@@ -243,8 +244,8 @@ describe kind =
         UnknownVariable ->
             ( 3017, "UNKNOWN TYPE VARIABLE" )
 
-        UnusedVariable ->
-            ( 3018, "UNUSED TYPE VARIABLE" )
+        AliasVariables ->
+            ( 3018, "ALIAS PROBLEM" )
 
         EndlessAlias ->
             ( 3020, "ENDLESS TYPE" )
@@ -347,6 +348,9 @@ describe kind =
 
         AmbiguousType ->
             ( 4009, "AMBIGUOUS TYPE" )
+
+        OpenValue ->
+            ( 4013, "OPEN VALUE" )
 
         InstanceAbove ->
             ( 4010, "MISSING INSTANCE" )

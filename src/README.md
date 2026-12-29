@@ -64,7 +64,7 @@ For an editor, the language server of nuni is the absolute path of `.nuni/Main` 
 nuni test                                       # each part by itself, and the cases of the specification
 nuni run long/src/Itself.nuni .nuni/Main        # it compiles itself, twice, and both have to be the same: more than a minute
 nuni run long/src/Library.nuni .nuni/Main       # the programs in `tests`, which use all of the library, and those in `tests/programs`, with checks for memory: many minutes; `run`, `core`, `host`, `programs` or names for a part
-nuni run long/src/Host.nuni .nuni/Main          # servers with many clients, TLS, signals, a terminal, six cores and the thread sanitizer: some minutes; names for a part
+nuni run long/src/Host.nuni .nuni/Main          # servers with many clients, TLS, signals, a terminal, six cores, the thread sanitizer, and programs with little memory: some minutes; names for a part
 nuni run long/src/Sessions.nuni .nuni/Main      # the commands, as somebody types them at a terminal: `long/sessions`
 
 # More programs made at random than those of `nuni test`, and what they do when they run:

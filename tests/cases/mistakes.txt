@@ -894,3 +894,166 @@ main : String
 main =
     "a"
 => 1001 4:8-4:13 Expected `=` and the constructors of the type
+
+# one mistake: in both branches of an `if`
+type U = U
+type T = T U U
+x = if nowhere then 1 else lost
+=> 3001 3:8-3:15 I cannot find a value `nowhere`
+=> 3001 3:28-3:32 I cannot find a value `lost`: Hint: Did you mean `List.last`?
+
+# one mistake: under a `case`
+type U = U
+type T = T U U
+x =
+    case nowhere of
+        ( a, 1 ) -> a
+        _ -> U
+=> 3001 4:10-4:17 I cannot find a value `nowhere`
+
+# one mistake: in a list pattern
+type U = U
+type T = T U U
+x =
+    case nowhere of
+        (T a U) :: rest -> a
+        [ b, U ] -> b
+        _ -> U
+=> 3001 4:10-4:17 I cannot find a value `nowhere`
+
+# one mistake: in a list and a tuple
+type U = U
+type T = T U U
+x = ( [ nowhere, 1 ], -lost )
+=> 3001 3:9-3:16 I cannot find a value `nowhere`
+=> 3001 3:24-3:28 I cannot find a value `lost`: Hint: Did you mean `List.last`?
+
+# one mistake: as a part
+type U = U
+type T = T U U
+x = T nowhere U
+=> 3001 3:7-3:14 I cannot find a value `nowhere`
+
+# one mistake: behind a `let`
+type U = U
+type T = T U U
+x =
+    let
+        ( a, b ) = nowhere
+        y = lost
+    in
+    ( [ a, b, U ], [ y, 1, y ] )
+=> 3001 5:20-5:27 I cannot find a value `nowhere`
+=> 3001 6:13-6:17 I cannot find a value `lost`: Hint: Did you mean `List.last`?
+
+# one mistake: as a function
+type U = U
+type T = T U U
+x =
+    let
+        f : U -> U
+        f y = nowhere y
+    in
+    f U
+=> 3001 6:15-6:22 I cannot find a value `nowhere`
+
+# one mistake: as a record
+type U = U
+type T = T U U
+x =
+    let
+        r = nowhere
+    in
+    ( { r | a = U }, .a r, { a = r, b = U }.a )
+=> 3001 5:13-5:20 I cannot find a value `nowhere`
+
+# one mistake: where it is used again
+type U = U
+type T = T U U
+f = nowhere 1
+g = f "s" 2
+=> 3001 3:5-3:12 I cannot find a value `nowhere`
+
+# one mistake: against a record that is known
+r = { a = "x", b = "y" }
+f q = ( -q.a, [ q, r ], -q.a )
+=> 4001 2:20-2:21 This element of the list has another type than those before it: It is: { a : String, b : String } But those before it are: { a : Int, b : String } The elements of a list all have one type.
+
+# one mistake for each definition
+type U = U
+type V = V
+type alias R = { a : U }
+r : R
+r = { a = V }
+s : R
+s = { a = V }
+t : R
+t = { a = U }
+=> 4001 5:11-5:12 The field `a` gets a value of the wrong type: It is: V But the field is: U
+=> 4001 7:11-7:12 The field `a` gets a value of the wrong type: It is: V But the field is: U
+
+# broken: a type with the names of others
+type T
+    = A
+    | C (
+
+type U
+    = C
+    | D
+
+type alias T =
+    U
+
+z : ()
+z =
+    C
+
+w : T
+w =
+    ()
+=> 1001 5:1-5:5 Expected a type
+
+# broken: an annotation, which still has its name
+f : a -> b c
+
+g =
+    f
+=> 1003 3:1-3:2 The definition of `f` has to come right after its type
+
+# broken: a type whose constructors are matched
+type V
+    = P
+    | Q (
+
+f v =
+    case v of
+        P ->
+            ()
+=> 1001 5:1-5:2 Expected a type
+
+# unknown: a constructor in a pattern, and not that others are missing
+type T = A | B
+type U = X Nope | Y
+f t =
+    case t of
+        Nope -> ()
+        A -> ()
+g u =
+    case u of
+        Y -> ()
+=> 3008 2:12-2:16 I cannot find a type `Nope`
+=> 3026 5:9-5:13 I cannot find a constructor `Nope`
+
+# unknown: a part of a type
+type W a = W1 a | W2
+f : W Nope -> ()
+f (W1 _) = ()
+=> 3008 2:7-2:11 I cannot find a type `Nope`
+
+# main with an unknown name
+main = nope
+=> 3001 1:8-1:12 I cannot find a value `nope`
+
+# main: a function of its own
+main x = x
+=> 6001 1:1-1:5 `main` has to be a `Task String ()` or a `String`, and this is `a -> a`

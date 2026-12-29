@@ -1,4 +1,4 @@
-/* The servers `Tls.nuni` talks to, for `crates/nuni_suite/tests/host.rs`: `tls_server FILE` writes the certificate
+/* The servers `Tls.nuni` talks to, for `long/src/Host.nuni`: `tls_server FILE` writes the certificate
  * to trust to FILE, says its ports in a line, and serves until its standard input ends.
  *
  * The ports: with a good certificate; one too old; one of another host; one of nobody known; TLS 1.1 only; no TLS;

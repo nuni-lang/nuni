@@ -172,7 +172,7 @@ one =
 
 ## 2002 AMBIGUOUS IMPORT
 
-There is more than one module of this name: in two source directories, or in two packages, or the project has one with the name of a module that every module imports by itself, such as `List`. An import cannot say which it means, so one has to have another name. (One of the project comes before one of a package otherwise, and that before one of the library.)
+There is more than one module of this name: in two source directories, or in two packages, or the project has one with the name of a module that every module imports by itself, such as `List`. An import cannot say which it means, so one has to have another name. (One of the project comes before one of a package otherwise, and that before one of the library.) If two packages have it, `modules = { Shape = "…" }` in `nuni.toml` gives one of them another name for this project. That is 2004.
 
 ## 2005 IMPORT CYCLE
 
@@ -616,6 +616,28 @@ push x list =
 ## 4003 TYPE TOO GENERAL
 
 The annotation of this local definition says that it works for any type, but it uses something of one certain type from around it.
+
+## 4004 BAD EXTENSION
+
+An alias such as `Named r` adds fields to the record that is given to it. This type is no record, so there is nothing to add them to.
+
+```nuni
+type alias Named r =
+    { r | name : String }
+
+age : Named Int
+age =
+    1
+```
+
+```nuni
+type alias Named r =
+    { r | name : String }
+
+person : Named { age : Int }
+person =
+    { name = "Ada", age = 36 }
+```
 
 ## 4007 MISSING INSTANCE
 

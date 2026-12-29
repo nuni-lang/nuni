@@ -2,8 +2,8 @@ module Main exposing (main)
 
 -- Code in the order it comes to mind, which held a list where it was changed, so that each turn copied it: an element
 -- read after `List.set` was given the list, records made one from the other, and the first elements of a list used
--- after a call on the rest. The suite runs this with 4,000 times as many turns too (`the_natural_order_copies_nothing`),
--- which copying the lists would make long. What someone else holds stays as it was.
+-- after a call on the rest. `Host.Bounds` in `long` runs this with 4,000 times as many turns too, which copying the
+-- lists would make long. What someone else holds stays as it was.
 
 
 turns : Int
