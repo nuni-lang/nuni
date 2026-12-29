@@ -146,7 +146,7 @@ Bug reports are welcome, best with a program that shows the bug: [CONTRIBUTING.m
 
 ## Licence
 
-[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you like. The syntax, the types and part of the library come from Elm, whose
+[MIT](LICENSE). The syntax, the types and part of the library come from Elm, whose
 licence is in [`library/core/LICENSE`](library/core/LICENSE); the C libraries in [`runtime/vendor`](runtime/vendor) have their own. `nuni licenses` prints them all.
 
 nuni is not part of the Elm project, and being compatible with it is not a goal.

@@ -53,7 +53,7 @@ text { texts } name =
 -}
 parts : List { name : String, about : String, file : Maybe String }
 parts =
-    [ { name = "nuni", about = "It is under the MIT licence or the Apache License 2.0, as you like. This is the first; the second is at\nhttps://www.apache.org/licenses/LICENSE-2.0", file = Just "LICENSE-MIT" }
+    [ { name = "nuni", about = "It is under the MIT licence.", file = Just "LICENSE" }
     , { name = "Elm's syntax, types and part of its core library", about = "In every program.", file = Just "library/core/LICENSE" }
     , { name = "SQLite", about = "In programs that use `Sqlite`. It is in the public domain: https://www.sqlite.org/copyright.html", file = Nothing }
     , { name = "libdeflate", about = "In programs that use `Compress` or `Archive`.", file = Just "runtime/vendor/libdeflate/COPYING" }

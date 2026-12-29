@@ -28,7 +28,7 @@ library/  runtime/  docs/  bench/  install.sh    as today
 The Rust binary has the library and the runtime inside of it. The new one reads them from files, and they are put beside it, as Go does:
 
 ```
-~/.local/share/nuni/0.1.0-alpha.4/    nuni  library/  runtime/  docs/errors.md  LICENSE-MIT  LICENSE-APACHE
+~/.local/share/nuni/0.1.0-alpha.4/    nuni  library/  runtime/  docs/errors.md  LICENSE
 ~/.local/bin/nuni                     a link to the nuni in there
 ```
 

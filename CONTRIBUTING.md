@@ -39,7 +39,7 @@ The source may use only what the version in `nuni-version` knows. If it should u
 - `.nuni/Main format` lays out nuni's code, and there is no other style.
 - For speed, say what you measured before and after.
 
-What you contribute is under the licences of the project, MIT and Apache 2.0.
+What you contribute is under the licence of the project, MIT.
 
 ## Releases
 
