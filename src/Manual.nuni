@@ -1,0 +1,313 @@
+module Manual exposing (Page, page, contents, look, comment, listed)
+
+{-| What do modules say of themselves?
+
+A module has a comment, and so has each thing that it exposes. Together with the declarations that is a page to read:
+
+    module Shop
+
+    Prices, and what they add up to.
+
+        total : List Price -> Price
+            What all of them cost together.
+
+`nuni doc` shows such a page, a list of all, or one thing with everything that is written about it.
+
+@docs Page, page, contents, look, comment, listed
+
+-}
+
+import Global exposing (Home)
+import Project
+import Similar exposing (didYouMean, similar)
+import Source exposing (Span)
+import Syntax exposing (Declaration, DeclarationForm(..), Exposed(..), Exposing(..), Infix, Name, Type(..), TypeForm(..), exposedName)
+import Syntax.Parse exposing (File)
+
+
+{-| `about` still has the lines with `@docs`, which say where the entries belong. Those are only what others can use.
+-}
+type alias Page =
+    { name : String, about : String, entries : List Entry }
+
+
+{-| What something is declared as, without what is nobody's business: how it is computed, or the constructors that only its module knows.
+-}
+type alias Entry =
+    { name : String, code : String, about : String }
+
+
+{-| The page of a module that can be imported by this name.
+-}
+page : ( String, Home ) -> File -> Page
+page ( name, home ) { source, tree } =
+    let
+        visible =
+            case Maybe.map .exposed tree.header of
+                Just (Only _ names) ->
+                    \text -> List.find (\one -> (exposedName one).text == text) names |> Maybe.map isOpen
+
+                _ ->
+                    \_ -> Just True
+
+        isOpen exposed =
+            case exposed of
+                ExposedUnion _ ->
+                    True
+
+                _ ->
+                    False
+
+        entryOf { text, open, closed, about } =
+            visible text |> Maybe.map (\withAll -> { name = text, code = if withAll then open else closed, about = about })
+    in
+    { name = name
+    , about = comment source (Maybe.andThen .documentation tree.header)
+    , entries = List.filterMap (declared home source) tree.declarations ++ List.filterMap (operator source tree.declarations) tree.infixes |> List.filterMap entryOf
+    }
+
+
+{-| Something with a name, and its code with and without what `(..)` shows.
+-}
+type alias Declared =
+    { text : String, open : String, closed : String, about : String }
+
+
+{-| An operator is another name for a function, which only the library has. What there is to say about it is written at that.
+-}
+operator : String -> List Declaration -> Infix -> Maybe Declared
+operator source declarations infix_ =
+    let
+        found { documentation, form } =
+            case form of
+                Define { annotation, equation } if equation.name.text == infix_.function.text ->
+                    Maybe.map (typed documentation "") annotation
+
+                DeclareClass { name, parameter, methods } ->
+                    List.find (\method -> method.annotation.name.text == infix_.function.text) methods
+                        |> Maybe.map (.annotation >> typed documentation (name.text ++ " " ++ parameter.text ++ " => "))
+
+                _ ->
+                    Nothing
+
+        typed documentation context annotation =
+            let
+                -- With the `:` before it.
+                type_ =
+                    String.slice annotation.name.span.to annotation.span.to source |> String.trimLeft |> String.dropLeft 1 |> String.trimLeft
+
+                code =
+                    "(" ++ infix_.operator.text ++ ") : " ++ context ++ type_
+            in
+            { text = infix_.operator.text, open = code, closed = code, about = comment source documentation }
+    in
+    List.filterMap found declarations |> List.head
+
+
+{-| What a declaration names, if it is no instance.
+-}
+declared : Home -> String -> Declaration -> Maybe Declared
+declared home source { span, documentation, form } =
+    let
+        about =
+            comment source documentation
+
+        code { from, to } =
+            String.slice from to source
+
+        always name text =
+            Just { text = name, open = text, closed = text, about = about }
+    in
+    case form of
+        Define { annotation, equation } ->
+            always equation.name.text (Maybe.map (.span >> code) annotation |> Maybe.withDefault equation.name.text)
+
+        DeclareUnion { name, parameters } ->
+            Just { text = name.text, open = code span, closed = String.join " " ("type" :: name.text :: List.map .text parameters), about = about }
+
+        -- Nobody can import this module of the library, so for everybody else that is a type of its own.
+        DeclareAlias { name, parameters, type_ = Type _ (Named (Just "Host") _ _) } if home.package == Project.core ->
+            always name.text (String.join " " ("type" :: name.text :: List.map .text parameters))
+
+        DeclareAlias { name } ->
+            always name.text (code span)
+
+        -- An instance needs the methods, whether or not others can call them.
+        DeclareClass { name } ->
+            always name.text (code span)
+
+        _ ->
+            Nothing
+
+
+{-| The text of a comment `{-| … -}`, which is empty if there is none.
+-}
+comment : String -> Maybe Span -> String
+comment source span =
+    Maybe.map (\{ from, to } -> String.trim (String.slice (from + 3) (to - 2) source)) span |> Maybe.withDefault ""
+
+
+
+-- SHOWING
+
+
+{-| A line for each page: its name, and what it begins with.
+-}
+contents : List Page -> String
+contents pages =
+    let
+        width =
+            List.map (.name >> String.length) pages |> List.maximum |> Maybe.withDefault 0
+    in
+    List.map (\{ name, about } -> String.trimRight (String.padRight width ' ' name ++ "  " ++ summary about)) pages |> String.join "\n"
+
+
+{-| What there is to read about a module (`List`), about something in it (`List.map`), or about all that have this name (`map`). If there is nothing, that says what may have been meant.
+-}
+look : String -> List Page -> Result String String
+look wanted pages =
+    let
+        found { name, entries } =
+            List.filter (\entry -> entry.name == wanted || name ++ "." ++ entry.name == wanted) entries |> List.map (whole name)
+
+        names =
+            if String.contains "." wanted then
+                List.concatMap (\{ name, entries } -> List.map (\entry -> name ++ "." ++ entry.name) entries) pages
+
+            else
+                List.concatMap (.entries >> List.map .name) pages
+    in
+    case ( List.find (\{ name } -> name == wanted) pages, List.concatMap found pages ) of
+        ( Just one, _ ) ->
+            Ok (toString one)
+
+        ( Nothing, [] ) ->
+            Err ("Nothing here is called `" ++ wanted ++ "`" ++ (didYouMean (similar wanted (names ++ List.map .name pages)) |> Maybe.map ((++) ". ") |> Maybe.withDefault ""))
+
+        ( Nothing, several ) ->
+            Ok (String.join "\n\n" several)
+
+
+{-| All that is written about one thing, and where it is from.
+-}
+whole : String -> Entry -> String
+whole module_ { code, about } =
+    String.join "\n" ([ "-- " ++ module_, code ] ++ (if about == "" then [] else [ "", about ]))
+
+
+{-| The names that the comment of a module lists with `@docs`, at their places in the source.
+-}
+listed : File -> List Name
+listed { source, tree } =
+    let
+        go lines place found =
+            case lines of
+                [] ->
+                    List.reverse found
+
+                line :: others ->
+                    go others (place + String.length line + 1) (if String.startsWith "@docs " (String.trimLeft line) then parts (String.split "," line) place found else found)
+
+        -- Of the first one, `@docs` is still before the name.
+        parts texts place found =
+            case texts of
+                [] ->
+                    found
+
+                part :: others ->
+                    let
+                        name =
+                            String.words part |> List.last |> Maybe.withDefault ""
+
+                        from =
+                            place + String.length (String.trimRight part) - String.length name
+                    in
+                    parts others (place + String.length part + 1) ({ span = { from = from, to = from + String.length name }, text = name } :: found)
+    in
+    case Maybe.andThen .documentation tree.header of
+        Just { from, to } ->
+            go (String.split "\n" (String.slice from to source)) from []
+
+        Nothing ->
+            []
+
+
+{-| The comment of the module, with each entry where `@docs` names it, and behind it those that it does not name.
+-}
+toString : Page -> String
+toString { name, about, entries } =
+    let
+        named line =
+            case String.trimLeft line of
+                "@docs " ++ names ->
+                    Just (String.split "," names |> List.map (String.trim >> String.filter (\c -> c /= '(' && c /= ')')))
+
+                _ ->
+                    Nothing
+
+        lines =
+            if about == "" then
+                []
+
+            else
+                String.lines about
+
+        entry one =
+            List.find (\other -> other.name == one) entries
+
+        shown line =
+            case named line of
+                Just names ->
+                    List.filterMap entry names |> List.concatMap brief
+
+                Nothing ->
+                    [ line ]
+
+        told =
+            List.filterMap named lines |> List.concat
+
+        rest =
+            List.filter (\one -> not (List.member one.name told)) entries
+
+        part some =
+            if List.isEmpty some then
+                []
+
+            else
+                "" :: some
+    in
+    String.join "\n" ([ "module " ++ name ] ++ part (List.concatMap shown lines) ++ part (List.concatMap brief rest))
+
+
+{-| How something is declared, and the first sentence about it.
+-}
+brief : Entry -> List String
+brief { code, about } =
+    let
+        first =
+            summary about
+    in
+    List.map ((++) "    ") (String.lines code)
+        ++
+            (if first == "" then
+                []
+
+             else
+                [ "        " ++ first ]
+            )
+
+
+{-| The first sentence, if it ends within the first line, or else that line.
+-}
+summary : String -> String
+summary about =
+    let
+        line =
+            String.lines about |> List.head |> Maybe.withDefault ""
+    in
+    case String.indexes ". " line of
+        end :: _ ->
+            String.left (end + 1) line
+
+        [] ->
+            line

@@ -1,0 +1,15 @@
+module Main exposing (main)
+
+
+half : Int -> Int
+half n =
+    100 // n
+
+
+main : String
+main =
+    let
+        unused =
+            half 0
+    in
+    "never"

@@ -1,0 +1,54 @@
+module Meaning.Resolve.Scope exposing (Scope, enter)
+
+{-| What names mean at some place within a definition.
+
+@docs Scope, enter
+
+-}
+
+import Dict exposing (Dict)
+import Meaning exposing (..)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Facts as Facts
+import Meaning.Resolve.Import exposing (Imported)
+import Meaning.Resolve.Naming exposing (Naming, definitionOf, once, report)
+import Meaning.Resolve.Type exposing (Known)
+import Problem exposing (Detail(..), Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, optional, succeed)
+
+
+{-| `types` is what the names in annotations mean, and `variables` are the variables of those around this place. `own` has all that the module defines, and `locals` what the definition names itself. If the module `isOfNuni`, it can name what the runtime does.
+-}
+type alias Scope =
+    { types : Known, variables : List String, own : Exposed, imported : Imported, locals : Dict String Local, isOfNuni : Bool }
+
+
+{-| The scope with these names too. A name that is there already has two meanings, which nuni does not allow.
+-}
+enter : Scope -> List ( Span, Local ) -> State Naming Scope
+enter scope new =
+    let
+        found name =
+            case Dict.get name scope.locals of
+                Just local ->
+                    Just (Facts.Within local)
+
+                Nothing ->
+                    Dict.get name scope.own.values |> Maybe.andThen Facts.ofName
+    in
+    do
+        _ <-
+            each
+                (\( span, { name } ) ->
+                    optional
+                        (\symbol ->
+                            do
+                                other <- definitionOf symbol
+                                report { kind = Shadowing, span = span, message = "There is a `" ++ name ++ "` here already", more = List.map (Points "This is the other one:") other }
+                        )
+                        (found name)
+                )
+                new
+        once NamedTwice "name" (List.map (\( span, { name } ) -> { span = span, text = name }) new)
+        succeed { scope | locals = List.foldl (\( _, made ) -> Dict.insert made.name made) scope.locals new }

@@ -1,0 +1,76 @@
+module Term.Specialize.Uses exposing (usesIn, locals)
+
+{-| Which names does an expression use at which types, and what does it define itself?
+
+@docs usesIn, locals
+
+-}
+
+import Global
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import Source exposing (Span)
+import Term.Specialize.Copy exposing (Node)
+
+
+{-| All uses in an expression, each with its place. A number that need not be an `Int` uses `fromInt`. What the runtime does has no types of its own, and depends on those of its arguments.
+-}
+usesIn : Expression Node Used (Scheme Type) -> List ( Span, Used )
+usesIn body =
+    let
+        add ((Expression { span, type_ } form) as whole) found =
+            let
+                here =
+                    case form of
+                        Use ({ name = Kernel _ } as used) ->
+                            [ ( span, { used | at = parametersOf type_ } ) ]
+
+                        Use used | Chain used _ _ _ ->
+                            [ ( span, used ) ]
+
+                        Literal (Whole _) ->
+                            if Type.applied type_ == Just ( Global.int, [] ) then
+                                []
+
+                            else
+                                [ ( span, { name = OfClass Global.num "fromInt", at = [ type_ ] } ) ]
+
+                        _ ->
+                            []
+            in
+            List.foldl add (here ++ found) (within whole)
+    in
+    add body [] |> List.reverse
+
+
+parametersOf : Type -> List Type
+parametersOf type_ =
+    case Type.shape type_ of
+        Type.Function from to ->
+            from :: parametersOf to
+
+        _ ->
+            []
+
+
+{-| What a `let` in an expression defines, each with the variables of its own.
+-}
+locals : Expression Node Used (Scheme Type) -> List ( Local, List Int )
+locals body =
+    let
+        add ((Expression _ form) as whole) found =
+            let
+                here =
+                    case form of
+                        Let definitions _ ->
+                            List.map (\{ name, about } -> ( name, about.variables )) definitions
+
+                        Take about pattern _ _ ->
+                            List.map (\( _, local ) -> ( local, about.variables )) (bound pattern)
+
+                        _ ->
+                            []
+            in
+            List.foldl add (here ++ found) (within whole)
+    in
+    add body [] |> List.filter (not << List.isEmpty << Tuple.second)

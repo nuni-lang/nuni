@@ -1,0 +1,136 @@
+module C.Constant exposing (constants)
+
+{-| Objects and lists that are written as data.
+
+    static nu_word nu_k3[] = {NUNI_STATIC_LIST(1, 0, 4, NUNI_EMPTY), 2, 3, 5, 7};
+
+The compiler of C has nothing to do for them but to copy numbers. The header says that nobody counts who holds the object.
+
+A value without an object, such as a pair, is only there as the words of what it is a part of.
+
+@docs constants
+
+-}
+
+import Block exposing (Atom(..), Fixed, Operation(..))
+import C.Value exposing (Data, atom, constantName, entranceName, integer)
+import Dict exposing (Dict)
+import Impossible exposing (impossible)
+import Layout exposing (Layout(..), Shape, arranged, isFlat, placed)
+import Primitive exposing (Primitive(..))
+
+
+{-| The lines for all of them. Each comes after those that are a part of it.
+-}
+constants : Data -> List Fixed -> List String
+constants data all =
+    let
+        known =
+            List.map (\one -> ( one.number, one )) all |> Dict.fromList
+
+        line one =
+            objectOf data known one.operation |> Maybe.map (\words -> "static nu_word " ++ constantName data one.number ++ "[] = {" ++ String.join ", " words ++ "};")
+    in
+    if List.isEmpty all then
+        []
+
+    else
+        "typedef union { nuni_w w; double d; } nu_word;" :: List.filterMap line all
+
+
+{-| The words of the object, with its header, if there is one.
+-}
+objectOf : Data -> Dict Int Fixed -> Operation -> Maybe (List String)
+objectOf data known operation =
+    case operation of
+        Make shape ((_ :: _) as parts) ->
+            if isFlat shape then
+                Nothing
+
+            else
+                Just (("NUNI_STATIC_HDR(NUNI_CON, " ++ String.fromInt shape.tag ++ ", " ++ String.fromInt (placed shape).counted ++ ")") :: ofParts data known shape parts)
+
+        Primitive (MakeList element) ((_ :: _) as elements) ->
+            let
+                { places, counted, width } =
+                    arranged [ element ]
+
+                count =
+                    List.length elements
+            in
+            Just
+                (("NUNI_STATIC_LIST(" ++ String.join ", " (List.map String.fromInt [ width, counted, count ] ++ [ "NUNI_EMPTY" ]) ++ ")")
+                    :: List.concatMap (wordsIn data known) elements
+                )
+
+        _ ->
+            Nothing
+
+
+{-| The words of these parts, each where it belongs.
+-}
+ofParts : Data -> Dict Int Fixed -> Shape -> List Atom -> List String
+ofParts data known shape parts =
+    let
+        { places, counted, width } =
+            placed shape
+
+        there =
+            List.concat (List.map2 (\at part -> List.map2 Tuple.pair at (wordsIn data known part)) places parts) |> Dict.fromList
+
+        -- A constructor of several has its number after the references. What it has no use for has to be there all the same.
+        word place =
+            case Dict.get place there of
+                Just found ->
+                    found
+
+                Nothing ->
+                    if place == counted then
+                        String.fromInt shape.tag
+
+                    else
+                        "NUNI_EMPTY"
+    in
+    List.range 0 (width - 1) |> List.map word
+
+
+{-| The words of a value that is part of a constant.
+-}
+wordsIn : Data -> Dict Int Fixed -> Atom -> List String
+wordsIn data known one =
+    case one of
+        Whole n ->
+            [ integer n ]
+
+        Fraction _ ->
+            [ "{.d = " ++ atom data one ++ "}" ]
+
+        Text _ ->
+            [ atom data one ]
+
+        Constant number layout ->
+            case ( Dict.get number known |> Maybe.map .operation, layout ) of
+                ( Just (Make shape []), Reference ) ->
+                    [ String.fromInt (2 * shape.tag + 1) ]
+
+                ( Just (Primitive _ []), _ ) ->
+                    [ "NUNI_EMPTY", "0" ]
+
+                ( Just (Primitive _ _), _ ) ->
+                    [ "(nuni_w)" ++ constantName data number, "0" ]
+
+                ( Just (Close name _), _ ) ->
+                    [ "(nuni_w)&" ++ entranceName 'c' name 0 ]
+
+                ( Just (Make shape parts), _ ) ->
+                    if isFlat shape then
+                        ofParts data known shape parts
+
+                    else
+                        [ "(nuni_w)" ++ constantName data number ]
+
+                _ ->
+                    impossible "each constant is in the program"
+
+        _ ->
+            impossible "`Block.Constant` takes nothing else"

@@ -1,0 +1,187 @@
+module ExhaustiveTest exposing (forgotten, tried, triedMore, unreached)
+
+import Meaning exposing (Literal(..))
+import Meaning.Exhaustive exposing (..)
+import Expect
+import Test exposing (Test, describe, test)
+
+
+union : List ( String, Int ) -> Union
+union constructors =
+    { constructors = List.map (\( name, arity ) -> { name = name, arity = arity }) constructors }
+
+
+make : Union -> String -> List Pattern -> Pattern
+make of_ name arguments =
+    Constructed of_ { name = name, arity = List.length arguments } arguments
+
+
+nothing : Pattern
+nothing =
+    make (union [ ( "Nothing", 0 ), ( "Just", 1 ) ]) "Nothing" []
+
+
+just : Pattern -> Pattern
+just a =
+    make (union [ ( "Nothing", 0 ), ( "Just", 1 ) ]) "Just" [ a ]
+
+
+bool : Bool -> Pattern
+bool b =
+    make (union [ ( "True", 0 ), ( "False", 0 ) ]) (Debug.toString b) []
+
+
+both : Pattern -> Pattern -> Pattern
+both a b =
+    make (union [ ( "(,)", 2 ) ]) "(,)" [ a, b ]
+
+
+letter : String -> Pattern
+letter name =
+    make (union [ ( "A", 0 ), ( "B", 0 ), ( "C", 0 ), ( "D", 0 ) ]) name []
+
+
+forgotten : Test
+forgotten =
+    describe "missing"
+        [ test "nothing" <| \_ -> missing 4 [ nothing, just Anything ] |> Expect.equal []
+        , test "a constructor" <| \_ -> missing 4 [ just Anything ] |> Expect.equal [ nothing ]
+        , test "within another" <| \_ -> missing 4 [ nothing, just nothing ] |> Expect.equal [ just (just Anything) ]
+        , test "literals never end" <| \_ -> missing 4 [ Literal (Whole 1), Literal (Whole 2) ] |> Expect.equal [ Anything ]
+        , test "the example of the header" <| \_ -> missing 4 [ both nothing Anything, both (just Anything) (bool True) ] |> Expect.equal [ both (just Anything) (bool False) ]
+        , test "in the order of the declaration, up to the limit" <|
+            \_ ->
+                missing 4 [ both (letter "A") Anything, both Anything (letter "A") ]
+                    |> Expect.equal [ both (letter "B") (letter "B"), both (letter "B") (letter "C"), both (letter "B") (letter "D"), both (letter "C") (letter "B") ]
+        ]
+
+
+unreached : Test
+unreached =
+    describe "is not reached"
+        [ test "all are reached" <| \_ -> redundant [ just nothing, Anything ] |> Expect.equal Nothing
+        , test "after all others" <| \_ -> redundant [ nothing, just Anything, Anything ] |> Expect.equal (Just 2)
+        , test "one number written twice" <| \_ -> redundant [ Literal (Whole 16), Literal (Whole 0x10), Anything ] |> Expect.equal (Just 1)
+        , test "a beginning of a beginning" <| \_ -> redundant [ Beginning "a", Beginning "ab", Anything ] |> Expect.equal (Just 1)
+        , test "a text after how it begins, with all that is beside it" <|
+            \_ -> redundant [ both (Beginning "a") (bool True), both (Literal (Text "ab")) (bool False), both (Literal (Text "ab")) Anything ] |> Expect.equal (Just 2)
+        , test "a beginning after one text of it" <|
+            \_ -> redundant [ both (Beginning "a") (bool True), both (Literal (Text "ab")) (bool False), both (Beginning "ab") Anything, Anything ] |> Expect.equal Nothing
+        ]
+
+
+{-| The place of the first branch that no value comes to.
+-}
+redundant : List Pattern -> Maybe Int
+redundant branches =
+    List.range 0 (List.length branches - 1)
+        |> List.find (\i -> not (List.get i branches |> Maybe.map (isReached (List.take i branches)) |> Maybe.withDefault True))
+
+
+{-| Every `case` on two `Bool`s with up to three branches gets the same answers as from trying all four values on it.
+-}
+tried : Test
+tried =
+    let
+        parts =
+            [ Anything, bool True, bool False ]
+
+        patterns =
+            Anything :: List.concatMap (\a -> List.map (both a) parts) parts
+
+        longer cases =
+            List.concatMap (\branches -> List.map (\pattern -> pattern :: branches) patterns) cases
+
+        two =
+            longer [ [] ] |> longer
+
+        values =
+            List.concatMap (\a -> List.map (both (bool a) << bool) [ True, False ]) [ True, False ]
+
+        first branches value =
+            List.indexedMap (\i branch -> ( i, matches branch value )) branches |> List.find Tuple.second |> Maybe.map Tuple.first
+
+        agrees branches =
+            let
+                firsts =
+                    List.map (first branches) values
+
+                comes i =
+                    List.member (Just i) firsts
+            in
+            List.isEmpty (missing 4 branches)
+                == not (List.member Nothing firsts)
+                && redundant branches
+                == List.find (not << comes) (List.range 0 (List.length branches - 1))
+    in
+    test "every short case, against trying it" <|
+        \_ ->
+            (longer [ [] ] ++ two ++ longer two)
+                |> List.filter (not << agrees)
+                |> Expect.equal []
+
+
+{-| The same for texts, records and several patterns in one, with four patterns for each of two values. All texts with up to three of the letters "a" and "b" are tried, and "c", which no pattern names.
+-}
+triedMore : Test
+triedMore =
+    let
+        ofText =
+            [ Beginning "a", Beginning "ab", Literal (Text "ab"), Either [ Literal (Text "a"), Beginning "b" ] ]
+
+        ofRecord =
+            [ Fields [ ( "x", bool True ) ], Fields [ ( "y", bool True ), ( "x", bool False ) ], Either [ Fields [ ( "y", bool False ) ], Fields [ ( "x", Either [ bool True, bool False ] ), ( "y", bool True ) ] ], Anything ]
+
+        patterns =
+            Anything :: List.concatMap (\a -> List.map (both a) ofRecord) ofText
+
+        texts =
+            List.concatMap (\a -> List.concatMap (\b -> List.map (\c -> a ++ b ++ c) [ "", "a", "b", "c" ]) [ "", "a", "b", "c" ]) [ "", "a", "b", "c" ]
+
+        values =
+            texts
+                |> List.concatMap
+                    (\text ->
+                        List.concatMap (\x -> List.map (\y -> both (Literal (Text text)) (Fields [ ( "x", bool x ), ( "y", bool y ) ])) [ True, False ]) [ True, False ]
+                    )
+
+        cases =
+            List.concatMap (\a -> List.concatMap (\b -> List.map (\c -> [ a, b, c ]) patterns) patterns) patterns
+
+        isRight branches =
+            let
+                left =
+                    List.filter (\value -> not (List.any (\branch -> matches branch value) (List.take 2 branches))) values
+
+                last =
+                    List.drop 2 branches
+            in
+            List.all (isReached (List.take 2 branches)) last
+                == List.any (\value -> List.any (\branch -> matches branch value) last) left
+                && List.isEmpty (missing 4 branches)
+                == List.all (\value -> List.any (\branch -> matches branch value) last) left
+    in
+    test "texts and records, against trying them" <|
+        \_ -> List.filter (not << isRight) cases |> List.take 3 |> Expect.equal []
+
+
+matches : Pattern -> Pattern -> Bool
+matches pattern value =
+    case ( pattern, value ) of
+        ( Constructed _ a parts, Constructed _ b others ) ->
+            a.name == b.name && List.all (\( part, other ) -> matches part other) (List.map2 Tuple.pair parts others)
+
+        ( Either parts, _ ) ->
+            List.any (\part -> matches part value) parts
+
+        ( Beginning first, Literal (Text text) ) ->
+            String.startsWith first text
+
+        ( Literal one, Literal other ) ->
+            one == other
+
+        ( Fields wanted, Fields fields ) ->
+            List.all (\( name, part ) -> List.any (\( other, a ) -> name == other && matches part a) fields) wanted
+
+        _ ->
+            pattern == Anything

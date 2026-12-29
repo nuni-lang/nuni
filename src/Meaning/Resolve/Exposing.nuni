@@ -1,0 +1,204 @@
+module Meaning.Resolve.Exposing exposing (Whose(..), select)
+
+{-| Chooses from what a module has, by a list of names after `exposing`.
+
+There are two such lists. The one in the header of a module chooses from all that it defines, and what is left is what others can import. The one of an `import` chooses from that what can be written without the name of the module. They look alike and mean the same, and only the mistakes have
+other names.
+
+@docs Whose, select
+
+-}
+
+import Dict
+import Meaning exposing (Name(..))
+import Meaning.Exposed as Exposed exposing (Exposed)
+import Meaning.Facts as Facts
+import Meaning.Operator exposing (functionOf)
+import Meaning.Resolve.Naming exposing (Naming, note, refuse, report, tell)
+import Problem exposing (Kind(..), advised, problem)
+import Set exposing (Set)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+{-| Whose list it is. That of an import has the name of the module it imports.
+
+`OfEveryModule` is for the imports that nobody wrote, so nobody can have made a mistake in them.
+
+-}
+type Whose
+    = OfHeader
+    | OfImport String
+    | OfEveryModule
+
+
+{-| What the list names. An entry that is wrong is told, and brings nothing.
+-}
+select : Whose -> Exposed -> Syntax.Exposing -> State Naming Exposed
+select whose all written =
+    case written of
+        Syntax.Everything _ ->
+            succeed all
+
+        Syntax.Only _ entries ->
+            do
+                if whose == OfHeader then
+                    twice Set.empty entries
+
+                else
+                    succeed ()
+                chosen <- each (entry whose all) entries
+                succeed (List.foldl Exposed.and Exposed.nothing chosen)
+
+
+entry : Whose -> Exposed -> Syntax.Exposed -> State Naming Exposed
+entry whose all written =
+    let
+        nothing =
+            Exposed.nothing
+
+        missing name =
+            do
+                notThere whose all name
+                succeed nothing
+
+        named name symbol =
+            if whose == OfEveryModule then
+                succeed ()
+
+            else
+                note Facts.Names name.span symbol
+
+        typeWith choose name =
+            case Dict.get name.text all.types of
+                Just known ->
+                    let
+                        chosen =
+                            if known.isAlias then
+                                known.constructors
+
+                            else
+                                choose known.constructors
+                    in
+                    do
+                        named name (Facts.Type known.global)
+                        succeed
+                            { nothing
+                                | types = Dict.singleton name.text { known | constructors = chosen }
+                                , constructors = Dict.filter (\constructor _ -> List.member constructor chosen) all.constructors
+                            }
+
+                Nothing ->
+                    missing name
+    in
+    case written of
+        Syntax.ExposedValue name ->
+            case Dict.get name.text all.values of
+                Just (OfClass class _) ->
+                    do
+                        refuse name.text (problem MethodAlone name.span ("`" ++ name.text ++ "` is a method") |> advised ("`" ++ class.name ++ "(..)` stands for the class with all of them."))
+                        succeed nothing
+
+                Just value ->
+                    do
+                        _ <- State.optional (named name) (Facts.ofName value)
+                        succeed { nothing | values = Dict.singleton name.text value }
+
+                Nothing ->
+                    missing name
+
+        Syntax.ExposedOperator name ->
+            case Dict.get name.text all.operators of
+                Just operator ->
+                    do
+                        _ <- State.optional (named name) (Facts.ofName (functionOf operator.effect))
+                        succeed { nothing | operators = Dict.singleton name.text operator }
+
+                Nothing ->
+                    missing name
+
+        Syntax.ExposedType name ->
+            case Dict.get name.text all.classes of
+                Just class ->
+                    do
+                        named name (Facts.Class class.global)
+                        succeed { nothing | classes = Dict.singleton name.text class }
+
+                Nothing ->
+                    typeWith (\_ -> []) name
+
+        Syntax.ExposedUnion name ->
+            case Dict.get name.text all.classes of
+                Nothing ->
+                    if Dict.get name.text all.types |> Maybe.map .isAlias |> Maybe.withDefault False then
+                        do
+                            tell OpenAlias name.span ("`" ++ name.text ++ "` is an alias, and has no constructors that `(..)` could stand for")
+                            typeWith identity name
+
+                    else
+                        typeWith identity name
+
+                Just class ->
+                    let
+                        methods =
+                            Dict.filter (\method _ -> List.member method class.methods) all.values
+                    in
+                    do
+                        if Dict.isEmpty methods && not (List.isEmpty class.methods) then
+                            report (problem ClosedClass { from = name.span.from, to = name.span.to + String.length "(..)" } ("The methods of `" ++ name.text ++ "` are not exposed by its module") |> advised ("`" ++ name.text ++ "` alone brings the class."))
+
+                        else
+                            succeed ()
+                        named name (Facts.Class class.global)
+                        succeed { nothing | classes = Dict.singleton name.text class, values = methods }
+
+
+{-| `exposing (Just)` is a mistake of its own, as somebody who writes that means `Maybe(..)`.
+-}
+notThere : Whose -> Exposed -> Syntax.Name -> State Naming ()
+notThere whose all { span, text } =
+    case ( whose, Dict.get text all.constructors ) of
+        ( OfHeader, _ ) ->
+            tell NotDefined span ("This module exposes `" ++ text ++ "`, and does not define it")
+
+        ( OfEveryModule, _ ) ->
+            succeed ()
+
+        ( _, Just (Make { union }) ) ->
+            refuse text (problem ConstructorAlone span ("`" ++ text ++ "` is a constructor") |> advised ("`" ++ union.name.name ++ "(..)` brings it, with the others of its type."))
+
+        ( OfImport "List", _ ) ->
+            problem NotExposed
+                span
+                (if text == "List" then
+                    "Every module has the type `List` already, and none exposes it"
+
+                 else
+                    "The module `List` does not expose `" ++ text ++ "`"
+                )
+                |> refuse text
+
+        ( OfImport module_, _ ) ->
+            problem NotExposed span ("The module `" ++ module_ ++ "` does not expose `" ++ text ++ "`") |> refuse text
+
+
+{-| Tells of each name that the list had before. A value, a type and an operator never look the same, so the text is enough.
+-}
+twice : Set String -> List Syntax.Exposed -> State Naming ()
+twice before entries =
+    case entries of
+        [] ->
+            succeed ()
+
+        first :: rest ->
+            let
+                name =
+                    Syntax.exposedName first
+            in
+            do
+                if Set.member name.text before then
+                    tell ExposedTwice name.span ("`" ++ name.text ++ "` is exposed twice")
+
+                else
+                    succeed ()
+                twice (Set.insert name.text before) rest

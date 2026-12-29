@@ -1,0 +1,337 @@
+module Command.Suite exposing (test, bench, input)
+
+{-| The commands that run what a project says of itself:
+
+    nuni test                   the tests in `tests`
+    nuni test PATH…             those in these files and directories
+    nuni test --filter TEXT …   those with this text in their names
+    nuni test --release …       built as a program that is given to others
+    nuni bench …                the benchmarks in `benchmarks`, in the same way, but always `--release`
+
+`Suite` finds them and says what program runs them. This builds that program, and listens to it.
+
+@docs test, bench, input
+
+-}
+
+import Bytes
+import Command.Build
+import Command.Cc exposing (Mode(..))
+import Command.Check
+import Command.Environment
+import Command.Own
+import Command.Places exposing (places)
+import Command.Project
+import Command.Read exposing (fromHere, near)
+import Compile
+import Console
+import Duration
+import Env
+import Path exposing (Path)
+import Process
+import Project.Modules exposing (Module)
+import Sink
+import Stream exposing (Stream)
+import Suite exposing (Suite)
+import Suite.Follow as Follow exposing (End(..), Event(..), Next(..), Progress, Step(..))
+import Suite.Measured as Measured
+import Task exposing (Task)
+
+
+{-| Runs the tests that these arguments ask for.
+-}
+test : List String -> Task String ()
+test arguments =
+    do
+        asked <- options arguments |> Task.fromResult
+        built Suite.tests (if asked.isRelease then Release else Development) asked.paths <|
+            \program ->
+                do
+                    let clock = Duration.start ()
+                    progress <- runFrom 0 program asked.filter Follow.start
+                    case Follow.summary asked.filter (Duration.inWholeMilliseconds (Duration.elapsed clock)) progress of
+                        Ok text ->
+                            Console.print text
+
+                        Err text ->
+                            Task.fail text
+
+
+{-| Measures the benchmarks that these arguments ask for.
+-}
+bench : List String -> Task String ()
+bench arguments =
+    do
+        asked <- options arguments |> Task.fromResult
+        built Suite.benchmarks Release asked.paths (\program -> measure program asked.filter)
+
+
+
+-- WHAT IS ASKED FOR
+
+
+type alias Options =
+    { paths : List Path, filter : String, isRelease : Bool }
+
+
+options : List String -> Result String Options
+options arguments =
+    case arguments of
+        [] ->
+            Ok { paths = [], filter = "", isRelease = False }
+
+        "--filter" :: text :: others ->
+            options others |> Result.map (\asked -> { asked | filter = text })
+
+        [ "--filter" ] ->
+            Err "`--filter` needs a text"
+
+        "--release" :: others ->
+            options others |> Result.map (\asked -> { asked | isRelease = True })
+
+        (("-" ++ _) as option) :: _ ->
+            Err ("I do not know the option `" ++ option ++ "`")
+
+        path :: others ->
+            options others |> Result.map (\asked -> { asked | paths = fromHere path :: asked.paths })
+
+
+{-| The first path among these arguments, whose project it is.
+-}
+input : List String -> Result String (Maybe String)
+input =
+    options >> Result.map (.paths >> List.head >> Maybe.map Path.toString)
+
+
+
+-- BUILDING
+
+
+{-| What to start for the program that was built.
+-}
+type alias Started =
+    { program : String, arguments : List String }
+
+
+{-| Makes the program that runs these, in a directory of its own that is gone afterwards, so that two can run at the same time.
+-}
+built : Suite -> Mode -> List Path -> (Started -> Task String ()) -> Task String ()
+built suite mode paths use =
+    do
+        root <- projectOf (List.head paths |> Maybe.withDefault Env.workingDirectory)
+        known <- places
+        all_ <- Command.Project.read known root
+        let
+            all =
+                Path.join suite.directory root
+
+            isWanted =
+                isIn (if List.isEmpty paths then [ all ] else paths)
+
+            ( first, afterFirst ) =
+                Compile.checkAfter Compile.nothingYet all_
+
+            isRight =
+                List.isEmpty (Compile.mistakes first)
+
+            project =
+                if isRight then
+                    all_
+
+                else
+                    Suite.only isWanted first all_
+
+            ( report, earlier ) =
+                if isRight then
+                    ( first, afterFirst )
+
+                else
+                    Compile.checkAfter afterFirst project
+
+            { shown, hidden } =
+                Suite.found suite isWanted report
+        case ( Compile.mistakes report, hidden, shown ) of
+            ( [], [], [] ) ->
+                Task.fail ("There is no " ++ suite.what ++ " in " ++ String.join ", " (List.map (near >> Path.toString) (if List.isEmpty paths then [ all ] else paths)) ++ ".")
+
+            ( [], [], _ ) ->
+                let
+                    ( whole, _ ) =
+                        Compile.checkAfter earlier (Suite.runner suite shown project)
+                in
+                do
+                    made <- Command.Build.compiled (Suite.start suite project) whole
+                    Command.Own.within (Path.join ".nuni" root) <|
+                        \own ->
+                            let
+                                program =
+                                    Path.toString (Path.join suite.program own)
+                            in
+                            do
+                                Command.Build.make known mode (Just (Command.Build.objectsFor root suite.program)) made program
+                                started <- Command.Environment.starting root program
+                                use started
+
+            ( [], _, _ ) ->
+                Task.fail (String.join "\n" (List.map (\{ home, name } -> "`" ++ home.name ++ "` does not expose its " ++ suite.what ++ " `" ++ name ++ "`, so it would never run.") hidden))
+
+            ( wrong, _, _ ) ->
+                Command.Check.refuse wrong
+
+
+projectOf : Path -> Task String Path
+projectOf path =
+    do
+        found <- Command.Read.projectAround path
+        case found of
+            Just directory ->
+                Task.succeed directory
+
+            Nothing ->
+                Task.fail (Path.toString path ++ " is in no project.")
+
+
+{-| Whether a module is one of these files, or in one of these directories.
+-}
+isIn : List Path -> Module -> Bool
+isIn paths { path } =
+    List.any (\one -> path == Path.toString one || String.startsWith (Path.toString one ++ "/") path) paths
+
+
+
+-- RUNNING TESTS
+
+
+{-| From the test with this number on, until each had its turn.
+-}
+runFrom : Int -> Started -> String -> Progress -> Task String Progress
+runFrom first program filter before =
+    do
+        ( end, progress ) <-
+            Process.start program.program (program.arguments ++ [ String.fromInt first, filter ]) Process.errorToString <|
+                \running ->
+                    do
+                        -- A test that reads from the standard input finds nothing there, and does not wait.
+                        Stream.empty |> Stream.into running.stdin |> Task.mapError Stream.errorToString
+                        stopped <- events running |> Stream.scan Follow.follow (\_ -> []) before |> Stream.concatMap told |> Stream.first
+                        case stopped of
+                            Just progress ->
+                                -- If it still runs, it is killed when we leave.
+                                if Follow.isTooLong progress then
+                                    Task.succeed ( TooLong, progress )
+
+                                else
+                                    Process.wait running |> Task.map (\exit -> ( endOf exit, progress ))
+
+                            Nothing ->
+                                Task.fail "The tests ended without an end"
+        case Follow.next end progress of
+            Done ->
+                Task.succeed progress
+
+            GoOn number after text ->
+                do
+                    Console.print text
+                    runFrom number program filter after
+
+            Broken text ->
+                Task.fail text
+
+
+events : Process.Running -> Stream String Event
+events { stdout, stderr } =
+    Stream.merge
+        [ Stream.append
+            (Stream.merge
+                [ Stream.lines stdout |> Stream.map Wrote
+                , Stream.text stderr |> Stream.map Noise
+                ]
+                |> Stream.mapError Stream.errorToString
+            )
+            (Stream.fromList [ Closed ])
+        , Stream.every (Duration.seconds 1) |> Stream.map (\_ -> Second)
+        ]
+
+
+{-| Does what a step says. Only the last one gives something.
+-}
+told : Step -> Stream String Progress
+told step =
+    case step of
+        Tell text ->
+            quietly (Console.print text)
+
+        Pass text ->
+            quietly (writeError text)
+
+        Stop progress ->
+            Stream.fromList [ progress ]
+
+
+quietly : Task x () -> Stream x a
+quietly task =
+    Stream.fromTask task |> Stream.concatMap (\_ -> Stream.empty)
+
+
+{-| As it is, without a new line.
+-}
+writeError : String -> Task x ()
+writeError text =
+    Sink.write (Bytes.fromString text) Console.stderr
+
+
+endOf : Process.Exit -> End
+endOf exit =
+    case exit of
+        Process.Exited code ->
+            Code code
+
+        Process.Killed signal ->
+            Signal signal
+
+
+
+-- RUNNING BENCHMARKS
+
+
+measure : Started -> String -> Task String ()
+measure program filter =
+    Process.start program.program (program.arguments ++ [ filter ]) Process.errorToString <|
+        \running ->
+            do
+                Stream.empty |> Stream.into running.stdin |> Task.mapError Stream.errorToString
+                last <-
+                    Stream.merge
+                        [ Stream.lines running.stdout |> Stream.map Wrote
+                        , Stream.text running.stderr |> Stream.map Noise
+                        ]
+                        |> Stream.mapError Stream.errorToString
+                        |> Stream.foldTask heard Measured.start
+                exit <- Process.wait running
+                case ( endOf exit, last ) of
+                    ( Code 0, Just _ ) ->
+                        Task.succeed ()
+
+                    ( Code 0, Nothing ) ->
+                        Task.fail ("No benchmark has `" ++ filter ++ "` in its name.")
+
+                    ( end, _ ) ->
+                        Task.fail (Follow.because end)
+
+
+heard : Event -> Measured.Last -> Task x Measured.Last
+heard event last =
+    case event of
+        Wrote text ->
+            case Measured.line text last of
+                Just ( after, row ) ->
+                    Console.print row |> Task.map (\_ -> after)
+
+                Nothing ->
+                    Console.printError text |> Task.map (\_ -> last)
+
+        Noise text ->
+            writeError text |> Task.map (\_ -> last)
+
+        _ ->
+            Task.succeed last

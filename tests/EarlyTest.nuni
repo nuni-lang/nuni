@@ -1,0 +1,96 @@
+module EarlyTest exposing (earlier, inPlace)
+
+{-| `Block.Early` reads an object before somebody takes a part of it, so that nobody holds the object any more when that part is changed.
+-}
+
+import Block exposing (Block, Operation(..), Step(..))
+import Block.Early exposing (early)
+import Blocks exposing (after, functionsOf, right)
+import Expect exposing (Expectation)
+import Primitive exposing (Primitive(..))
+import Test exposing (Test, describe, test)
+
+
+{-| How many times `f` reads something after the first push to a list, in the order of its blocks.
+-}
+readsAfter : List (Block Step) -> Int
+readsAfter blocks =
+    let
+        isPush (Set _ operation) =
+            case operation of
+                Primitive (Push _) _ ->
+                    True
+
+                _ ->
+                    False
+
+        isRead (Set _ operation) =
+            case operation of
+                Part _ _ | Primitive HasFirst _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    List.concatMap .steps blocks |> List.span (isPush >> not) |> Tuple.second |> List.filter isRead |> List.length
+
+
+types : String
+types =
+    "type T = T (List Int) Int Int Int Int Int T | E\ntype alias R = { list : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, g : Int, more : List Int }\nr0 : R\nr0 = { list = [], a = 1, b = 2, c = 3, d = 4, e = 5, g = 6, more = [ 1 ] }\n"
+
+
+{-| `f` changes an object of a type with several constructors, a record, or a list.
+-}
+leaves : Int -> String -> Expectation
+leaves count body =
+    let
+        source =
+            types ++ body ++ "\n"
+    in
+    Expect.all
+        [ \_ -> right early source
+        , \_ -> after early source |> Result.map (functionsOf "f" >> List.map (.blocks >> readsAfter)) |> Expect.equal (Ok [ count ])
+        ]
+        ()
+
+
+earlier : Test
+earlier =
+    describe "a part is read before the list is changed"
+        [ test "in the same block" <|
+            \_ -> "f : Int -> R -> R\nf n r = if n == 0 then r else f (n - 1) { r | list = List.push n r.list, a = r.a + r.b }\nmain = Debug.toString (f 3 r0).list" |> leaves 0
+        , test "if the change is in one of two branches before" <|
+            \_ -> "f : Int -> R -> R\nf n r = if n == 0 then r else f (n - 1) (let old = r.list in { r | list = if n > 2 then List.push n old else old, a = r.a + r.b })\nmain = Debug.toString (f 3 r0).list" |> leaves 0
+        , test "of an object that was asked what it is" <|
+            \_ -> "f : Int -> T -> T\nf n t =\n  if n == 0 then t else\n  case t of\n    T list a b c d e more -> f (n - 1) (T (List.push n list) (a + b) b c d e more)\n    E -> f (n - 1) (T [ n ] 1 2 3 4 5 E)\nmain =\n  case f 3 E of\n    T list _ _ _ _ _ _ -> Debug.toString list\n    E -> \"\"" |> leaves 0
+        ]
+
+
+{-| What a function finds is the same wherever it reads, so all that can be wrong is to read what is not there.
+-}
+inPlace : Test
+inPlace =
+    describe "a part stays behind the question whether it is there"
+        [ test "of another object" <|
+            \_ -> "f : Int -> R -> T -> Int\nf n r t =\n  if n == 0 then r.a else\n  let new = { r | list = List.push n r.list } in\n  case t of\n    T _ a _ _ _ _ more -> f (n - a) new more\n    E -> f (n - 1) new t\nmain = String.fromInt (f 5 r0 (T [] 1 2 3 4 5 E))" |> (++) types |> right early
+        , test "of the part of an object whose list is changed" <|
+            \_ -> "type alias S = { list : List Int, t : T, a : Int, b : Int, c : Int, d : Int }\nf : Int -> S -> Int\nf n s =\n  if n == 0 then List.length s.list else\n  let new = List.push n s.list in\n  case s.t of\n    T _ a _ _ _ _ more -> f (n - a) { s | list = new, t = more }\n    E -> f (n - 1) { s | list = new }\nmain = String.fromInt (f 5 { list = [], t = T [] 1 2 3 4 5 E, a = 1, b = 2, c = 3, d = 4 })" |> (++) types |> right early
+        , test "of a list that was looked up before" <|
+            \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  case more of\n    x :: _ -> f (n - x) { r | list = new }\n    [] -> f (n - 1) { r | list = new, more = [ 1 ] }\nmain = String.fromInt (f 5 r0)" |> leaves 2
+        , test "if the question is asked in one of two branches" <|
+            \_ -> "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  if n > 2 then\n    case more of\n      x :: _ -> f (n - x) { r | list = new }\n      [] -> f (n - 1) { r | list = new, more = [ 1 ] }\n  else f (n - 1) { r | list = new }\nmain = String.fromInt (f 5 r0)" |> leaves 2
+        , test "unless only the question is asked, and in any case" <|
+            \_ -> question "" |> leaves 0
+        , test "but not if it is asked in one of two branches" <|
+            \_ -> question "if n < 3 then f (n - 1) { r | list = new } else " |> leaves 1
+        , test "if the object is needed as a whole anyway" <|
+            \_ -> "f : Int -> R -> List Int -> Int\nf n r other =\n  if n < 0 then List.length other else\n  let new = List.push n r.list in\n  f (n - r.b) r new\nmain = String.fromInt (f 5 r0 [])" |> leaves 1
+        ]
+
+
+{-| `f` asks whether a list is empty that it has looked up before the push.
+-}
+question : String -> String
+question before =
+    "f : Int -> R -> Int\nf n r =\n  if n < 0 then r.a else\n  let\n    more = r.more\n    new = List.push n r.list\n  in\n  " ++ before ++ "if List.isEmpty more then f (n - 1) { r | list = new } else f (n - 2) { r | list = new }\nmain = String.fromInt (f 5 r0)"

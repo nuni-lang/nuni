@@ -1,0 +1,34 @@
+module Main exposing (main)
+
+-- What asks for the size of a list after the list has grown must not be the reason for a copy of it.
+
+
+type alias Bag =
+    { items : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, g : Int, name : String }
+
+
+add : Int -> Bag -> Bag
+add n bag =
+    if n == 0 then
+        bag
+
+    else
+        add (n - 1) { bag | items = List.push n bag.items, b = bag.b + n }
+
+
+step : Int -> Bag -> Bag
+step n bag =
+    let
+        more =
+            add n bag
+    in
+    { more | a = more.a + List.length bag.items }
+
+
+main : String
+main =
+    let
+        { items, a, b } =
+            List.foldl step { items = [], a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, name = "bag" } (List.range 1 9)
+    in
+    String.join " " (List.map String.fromInt [ List.length items, a, b ])

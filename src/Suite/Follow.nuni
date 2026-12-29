@@ -1,0 +1,227 @@
+module Suite.Follow exposing (Event(..), Progress, start, Step(..), follow, End(..), isTooLong, Next(..), next, because, summary)
+
+{-| What does the program that runs the tests say, and what becomes of it?
+
+It writes a line when a test begins and one when it is done, each after a character that no test writes by accident, `␞` here:
+
+    ␞{"number":7,"names":["SlugTest","slug","is lowercase"]}
+    ␞{"passed":false,"message":"…"}
+
+So if the program ends in between, or nothing comes for a minute, we know which test it was. That one has failed, and another run goes on with the one after it: one bad test does not hide what the others have to say.
+
+@docs Event, Progress, start, Step, follow, End, isTooLong, Next, next, because, summary
+
+-}
+
+import Json.Decode as Decode exposing (Decoder)
+import Report
+
+
+{-| What happens while it runs: it writes a line, it says something on the standard error, a second is over, or it is done with writing.
+-}
+type Event
+    = Wrote String
+    | Noise String
+    | Second
+    | Closed
+
+
+{-| How many tests passed and failed so far, the one that has begun, and for how many seconds it runs.
+-}
+type alias Progress =
+    { passed : Int, failed : Int, begun : Maybe Begun, seconds : Int }
+
+
+type alias Begun =
+    { number : Int, names : List String }
+
+
+{-| -}
+start : Progress
+start =
+    { passed = 0, failed = 0, begun = Nothing, seconds = 0 }
+
+
+{-| What there is to do about an event: `Tell` a person a result, pass on what the tests wrote themselves, which is none, or stop to listen.
+-}
+type Step
+    = Tell String
+    | Pass String
+    | Stop Progress
+
+
+{-| Why we stopped to listen: a test takes too long, or the program ended, with a code or by a signal.
+-}
+type End
+    = TooLong
+    | Code Int
+    | Signal Int
+
+
+{-| How long a test may take, in seconds.
+-}
+limit : Int
+limit =
+    60
+
+
+{-| -}
+follow : Event -> Progress -> ( Progress, List Step )
+follow event progress =
+    case event of
+        Wrote line ->
+            case String.split "\u{001E}" line of
+                [ before, text ] ->
+                    let
+                        ( after, steps ) =
+                            hear text progress
+                    in
+                    ( after, (if before == "" then [] else [ Pass before ]) ++ steps )
+
+                _ ->
+                    ( progress, [ Pass (line ++ "\n") ] )
+
+        Noise text ->
+            ( progress, [ Pass text ] )
+
+        Second ->
+            let
+                after =
+                    { progress | seconds = progress.seconds + 1 }
+            in
+            ( after, if isTooLong after then [ Stop after ] else [] )
+
+        Closed ->
+            ( progress, [ Stop progress ] )
+
+
+{-| -}
+isTooLong : Progress -> Bool
+isTooLong { begun, seconds } =
+    begun /= Nothing && seconds >= limit
+
+
+{-| What the program says of a test.
+-}
+type Said
+    = Begins Begun
+    | Passes
+    | Fails String
+
+
+hear : String -> Progress -> ( Progress, List Step )
+hear text progress =
+    case ( Decode.decodeString said text, progress.begun ) of
+        ( Ok (Begins test), _ ) ->
+            ( { progress | begun = Just test, seconds = 0 }, [] )
+
+        ( Ok Passes, Just _ ) ->
+            ( { progress | begun = Nothing, passed = progress.passed + 1 }, [] )
+
+        ( Ok (Fails message), Just test ) ->
+            failure test message progress |> Tuple.mapSecond (Tell >> List.singleton)
+
+        _ ->
+            -- A test wrote this, however it came to do that.
+            ( progress, [ Pass (text ++ "\n") ] )
+
+
+said : Decoder Said
+said =
+    Decode.oneOf
+        [ Decode.map2 (\number names -> Begins { number = number, names = names }) (Decode.field "number" Decode.int) (Decode.field "names" (Decode.list Decode.string))
+        , Decode.map Fails (Decode.field "message" Decode.string)
+        , Decode.map (\_ -> Passes) (Decode.field "passed" Decode.bool)
+        ]
+
+
+failure : Begun -> String -> Progress -> ( Progress, String )
+failure { names } message progress =
+    let
+        indented line =
+            if line == "" then
+                ""
+
+            else
+                "    " ++ line
+    in
+    ( { progress | begun = Nothing, failed = progress.failed + 1 }
+    , String.join "\n" ([ "✗ " ++ String.join " > " names, "" ] ++ List.map indented (String.lines message) ++ [ "" ])
+    )
+
+
+{-| After the end: all tests had their turn, or this is to be told, and another run begins with the test of this number, or it was not the fault of any test.
+-}
+type Next
+    = Done
+    | GoOn Int Progress String
+    | Broken String
+
+
+{-| -}
+next : End -> Progress -> Next
+next end progress =
+    case ( progress.begun, end ) of
+        ( Just test, _ ) ->
+            let
+                ( after, text ) =
+                    failure test (because end) progress
+            in
+            GoOn (test.number + 1) { after | seconds = 0 } text
+
+        ( Nothing, Code 0 ) ->
+            Done
+
+        ( Nothing, _ ) ->
+            Broken ("Outside of any test: " ++ because end)
+
+
+{-| The codes are those the runtime ends a program with.
+-}
+because : End -> String
+because end =
+    case end of
+        TooLong ->
+            "It took longer than " ++ Report.count limit "second" ++ "."
+
+        Code 10 ->
+            "It changed a place outside of a list, shown above."
+
+        Code 11 ->
+            "It divided by zero."
+
+        Code 12 ->
+            "It reached a `Debug.todo`, shown above."
+
+        Code 13 ->
+            "No branch of a `case` was for the value it had."
+
+        Code 20 ->
+            "It ran out of stack: a recursion is too deep."
+
+        Code 21 ->
+            "It ran out of memory."
+
+        Code code ->
+            "It ended the program with the code " ++ String.fromInt code ++ "."
+
+        Signal signal ->
+            "The signal " ++ String.fromInt signal ++ " ended the program."
+
+
+{-| The last line, after so many milliseconds. It is `Err` if that is no success: a test failed, or there was none with such a name.
+-}
+summary : String -> Int -> Progress -> Result String String
+summary wanted milliseconds { passed, failed } =
+    let
+        time =
+            " in " ++ String.fromInt milliseconds ++ " ms."
+    in
+    if passed + failed == 0 then
+        Err ("No test has `" ++ wanted ++ "` in its name.")
+
+    else if failed == 0 then
+        Ok (Report.count passed "test" ++ " passed" ++ time)
+
+    else
+        Err (String.fromInt failed ++ " of " ++ Report.count (passed + failed) "test" ++ " failed" ++ time)

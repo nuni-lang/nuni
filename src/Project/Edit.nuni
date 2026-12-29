@@ -1,0 +1,212 @@
+module Project.Edit exposing (with, without)
+
+{-| Writes a dependency into the text of a `nuni.toml`, or takes one out.
+
+Somebody has written that file and put comments into it, and all of that stays. So this changes one line of the text and does not write the whole file anew:
+
+    [dependencies] # what the shop needs
+    "you/csv" = { git = "https://github.com/you/csv", version = "1.2.0" } # for the prices
+
+It looks for lines as this program writes them. TOML has other ways to say the same, such as a table over several lines. Therefore what comes out is read again, and if it does not say what it should, nothing is changed and the person is told.
+
+@docs with, without
+
+-}
+
+import Project.Manifest as Manifest exposing (Dependency, Manifest)
+
+
+{-| With this dependency in the place of the one that has its name, or behind the others. `True` is for those that only tests need.
+-}
+with : Bool -> Dependency -> String -> Result String String
+with isForTests dependency text =
+    let
+        lines =
+            String.split "\n" text
+
+        table =
+            if isForTests then
+                "dev-dependencies"
+
+            else
+                "dependencies"
+
+        line comment =
+            Manifest.quoted dependency.name ++ " = " ++ Manifest.written dependency ++ comment
+
+        others =
+            List.filter (\other -> other.name /= dependency.name)
+
+        expected manifest =
+            if isForTests then
+                { manifest | dependencies = others manifest.dependencies, testDependencies = dependency :: others manifest.testDependencies }
+
+            else
+                { manifest | dependencies = dependency :: others manifest.dependencies, testDependencies = others manifest.testDependencies }
+
+        changed =
+            case find dependency.name lines of
+                Just ( before, { inside, content }, after ) ->
+                    if inside == table then
+                        before ++ line (commentOf content) :: after
+
+                    else
+                        -- It moves with what is said about it.
+                        insert table (line (commentOf content)) (before ++ after)
+
+                Nothing ->
+                    insert table (line "") lines
+    in
+    checked expected text (String.join "\n" changed) |> Result.mapError (\_ -> "I cannot change `nuni.toml` as it is written. This belongs into `[" ++ table ++ "]`:\n\n    " ++ line "")
+
+
+{-| Without the dependency of this name.
+-}
+without : String -> String -> Result String String
+without name text =
+    let
+        others =
+            List.filter (\other -> other.name /= name)
+
+        expected manifest =
+            { manifest | dependencies = others manifest.dependencies, testDependencies = others manifest.testDependencies }
+
+        changed =
+            case find name (String.split "\n" text) of
+                Just ( before, _, after ) ->
+                    String.join "\n" (before ++ after)
+
+                Nothing ->
+                    text
+    in
+    checked expected text changed |> Result.mapError (\_ -> "I cannot change `nuni.toml` as it is written. Take `" ++ name ++ "` out of it yourself")
+
+
+{-| The new text, if it says what the old one would after this change. In which order the dependencies are is no matter.
+-}
+checked : (Manifest -> Manifest) -> String -> String -> Result String String
+checked change before after =
+    let
+        inOrder manifest =
+            { manifest | dependencies = List.sortBy .name manifest.dependencies, testDependencies = List.sortBy .name manifest.testDependencies }
+    in
+    do
+        old <- Manifest.decode before
+        new <- Manifest.decode after
+        if inOrder new == inOrder (change old) then
+            Ok after
+
+        else
+            Err "This is something else"
+
+
+
+-- LINES
+
+
+{-| The lines before that of a dependency, the line with the table it is in, and the lines after it.
+-}
+find : String -> List String -> Maybe ( List String, { inside : String, content : String }, List String )
+find name lines =
+    let
+        go inside before rest =
+            case rest of
+                [] ->
+                    Nothing
+
+                content :: after ->
+                    if List.member inside [ "dependencies", "dev-dependencies" ] && isEntry name content then
+                        Just ( List.reverse before, { inside = inside, content = content }, after )
+
+                    else
+                        go (Maybe.withDefault inside (headerOf content)) (content :: before) after
+    in
+    go "" [] lines
+
+
+{-| Whether a line gives this name a value.
+-}
+isEntry : String -> String -> Bool
+isEntry name line =
+    let
+        begins quote =
+            String.startsWith (quote ++ name ++ quote) (String.trimLeft line)
+                && String.startsWith "=" (String.trimLeft (String.dropLeft (String.length name + 2) (String.trimLeft line)))
+    in
+    begins "\"" || begins "'"
+
+
+{-| The name of the table that a line begins: `[dependencies]`.
+-}
+headerOf : String -> Maybe String
+headerOf line =
+    case String.split "]" (String.trimLeft line) of
+        ("[" ++ name) :: _ :: _ ->
+            Just (String.trim name)
+
+        _ ->
+            Nothing
+
+
+{-| Puts a line behind the last one of a table that says something. If there is no such table, it comes to the end of the file.
+-}
+insert : String -> String -> List String -> List String
+insert table line lines =
+    let
+        saysSomething content =
+            String.trim content /= "" && not (String.startsWith "#" (String.trimLeft content))
+
+        ( before, from ) =
+            List.span (\content -> headerOf content /= Just table) lines
+    in
+    case from of
+        header :: rest ->
+            let
+                ( inside, after ) =
+                    List.span (\content -> headerOf content == Nothing) rest
+
+                ( last, own ) =
+                    List.reverse inside |> List.span (not << saysSomething)
+            in
+            before ++ header :: List.reverse own ++ line :: List.reverse last ++ after
+
+        [] ->
+            let
+                ( last, own ) =
+                    List.reverse lines |> List.span ((==) "")
+            in
+            List.reverse own ++ List.repeat (max 1 (List.length last)) "" ++ [ "[" ++ table ++ "]", line, "" ]
+
+
+{-| What follows the value on its line, with the spaces before it. A `#` in quotes begins no comment, and in `"…"` a `\\` belongs to the character after it.
+-}
+commentOf : String -> String
+commentOf line =
+    let
+        -- How many characters are before the comment. The first argument is the quote of the text that we are in.
+        before quote count rest =
+            case ( quote, rest ) of
+                ( _, [] ) | ( Nothing, '#' :: _ ) ->
+                    count
+
+                ( Nothing, c :: others ) ->
+                    if c == '"' || c == '\'' then
+                        before (Just c) (count + 1) others
+
+                    else
+                        before Nothing (count + 1) others
+
+                ( Just '"', '\\' :: _ :: others ) ->
+                    before quote (count + 2) others
+
+                ( Just open, c :: others ) ->
+                    if c == open then
+                        before Nothing (count + 1) others
+
+                    else
+                        before quote (count + 1) others
+
+        value =
+            String.left (before Nothing 0 (String.toList line)) line |> String.trimRight
+    in
+    String.dropLeft (String.length value) line

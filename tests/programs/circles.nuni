@@ -1,0 +1,115 @@
+module Main exposing (main)
+
+{-| Functions that call each other last are one loop, whatever they get. The interpreter does not run this one, as it calls itself for each turn.
+-}
+
+
+type alias Pos =
+    { line : Int, column : Int }
+
+
+isEven : Int -> Bool
+isEven n =
+    if n == 0 then
+        True
+
+    else
+        isOdd (n - 1)
+
+
+isOdd : Int -> Bool
+isOdd n =
+    if n == 0 then
+        False
+
+    else
+        isEven (n - 1)
+
+
+{-| They have other parameters, and in another order.
+-}
+words : Pos -> Float -> List Char -> List String -> Result String (List String)
+words place weight chars found =
+    case chars of
+        [] ->
+            Ok found
+
+        ' ' :: rest ->
+            gap { place | column = place.column + 1 } rest found weight
+
+        '!' :: _ ->
+            Err ("stopped at " ++ String.fromInt place.line ++ ":" ++ String.fromInt place.column)
+
+        c :: rest ->
+            word c place rest 1 weight found
+
+
+gap : Pos -> List Char -> List String -> Float -> Result String (List String)
+gap place chars found weight =
+    case chars of
+        '\n' :: rest ->
+            words { line = place.line + 1, column = 1 } (weight + 0.5) rest found
+
+        _ ->
+            words place weight chars found
+
+
+word : Char -> Pos -> List Char -> Int -> Float -> List String -> Result String (List String)
+word first place chars width weight found =
+    case chars of
+        c :: rest ->
+            if c == first then
+                word first place rest (width + 1) weight found
+
+            else
+                words { place | column = place.column + width } (weight * 0.5) chars (keep first width weight found)
+
+        [] ->
+            gap place [] (keep first width weight found) weight
+
+
+keep : Char -> Int -> Float -> List String -> List String
+keep c width weight found =
+    (String.fromChar c ++ String.fromInt width ++ "/" ++ String.fromFloat weight) :: List.take 2 found
+
+
+{-| One makes a list, and the other goes on with it.
+-}
+ups : Int -> List Int
+ups n =
+    if n > 300000 then
+        []
+
+    else
+        n :: downs (n + 1)
+
+
+downs : Int -> List Int
+downs n =
+    if modBy 3 n == 0 then
+        ups (n + 1)
+
+    else
+        -n :: ups (n + 1)
+
+
+run : String -> String
+run text =
+    case words { line = 1, column = 1 } 1 (String.toList text) [] of
+        Ok found ->
+            String.join " " found
+
+        Err message ->
+            message
+
+
+main : String
+main =
+    String.join "\n"
+        [ Debug.toString ( isEven 1000000, isOdd 1000001 )
+        , run "aabbb  cc \nd"
+        , run "aa b\n!"
+        , run (String.repeat 100000 "ab ")
+        , String.fromInt (List.sum (ups 1))
+        , List.map isEven [ 1, 2, 3 ] |> Debug.toString
+        ]

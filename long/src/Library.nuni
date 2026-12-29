@@ -1,0 +1,324 @@
+module Library exposing (main)
+
+{-| Builds the programs in `nuni/tests`, which use all of the library, and those in `tests/programs`, which are there for the optimizations, and looks whether each writes what is in the files beside it.
+
+    nuni run long/src/Library.nuni .nuni/Main [run|core|host|programs|NAME…]
+
+It takes about a quarter of an hour. They are compiled with the checks of the compiler of C and of the runtime, which find an object that is used after it is freed, or never freed. Those in `host`, which work with files, processes and the network, are also made in the two ways a person makes them, as they meet another system then. Those in `programs` are also made without the checks, some of several modules.
+
+What a program prints is in its file `.out`, and at the end of it how the program stops, if not well. What it says on the standard error is in the file `.err`. If there is none, and `spoken` has nothing either, it has to say nothing there.
+
+A few of `host` need a server, a terminal or several cores of their own. `Host` runs them.
+
+-}
+
+import Bytes exposing (Bytes)
+import Console
+import Dict exposing (Dict)
+import Duration
+import Env
+import Expecting
+import File
+import Making exposing (Way(..))
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Random
+import Running
+import Serving
+import Set exposing (Set)
+import Stream
+import Task exposing (Task)
+
+
+cases : Path
+cases =
+    Path.from "../nuni/tests"
+
+
+own : Path
+own =
+    Path.from "tests/programs"
+
+
+{-| Those of `Host`.
+-}
+elsewhere : Set String
+elsewhere =
+    Set.fromList
+        [ "Again"
+        , "Cells"
+        , "Channels"
+        , "Client"
+        , "ComputeServer"
+        , "Contended"
+        , "Busy"
+        , "Input"
+        , "ParallelExit"
+        , "ParallelForever"
+        , "ParallelLimits"
+        , "ParallelLog"
+        , "ParallelTodo"
+        , "Silent"
+        , "TcpShared"
+        , "Terminal"
+        , "Tls"
+        , "TlsShared"
+        ]
+
+
+needPort : Set String
+needPort =
+    Set.fromList [ "Network", "Sockets", "Bodies", "Forms", "Transfer" ]
+
+
+{-| What a program reads.
+-}
+inputs : Dict String Bytes
+inputs =
+    Dict.fromList
+        [ ( "Repeat", Bytes.fromString "one\ntwo\n" )
+        , ( "Files", Bytes.concat [ Bytes.fromString "one\r\ntwo\n\nstop\nrest ", Bytes.fromList [ 255 ], Bytes.fromString "\nend" ] )
+        , ( "Watching", Bytes.fromString "no terminal\n" )
+        , ( "Transfer", Bytes.fromString "skip\nabcdef" )
+        ]
+
+
+{-| What these say on the standard error, though no file beside them has it.
+-}
+spoken : Dict String String
+spoken =
+    Dict.fromList
+        [ ( "functions_worked_out", "condition: True\nargument: 7\nsecond: 4\nfirst: 3\nfirst: 5\nthen: 6\n" )
+        , ( "Display", "record: { x = Just 3 }\n" )
+        , ( "Bodies", "Http: a response stopped: it broke\n" )
+        , ( "Deep", "nuni: trap stack\n" )
+        , ( "Tasks", "first: 1\nsecond: 2\nthe end\n" )
+        , ( "Unfinished", "nuni: trap stack\n" )
+        ]
+
+
+main : Task String ()
+main =
+    case Env.arguments of
+        compiler :: names ->
+            do
+                here <- Process.run "realpath" [ compiler ] |> Task.mapError Process.errorToString
+                files <- Task.sequence (List.map casesIn (own :: List.map (\part -> Path.join part cases) [ "run", "core", "host" ])) |> Task.map List.concat
+                let
+                    isAsked file =
+                        not (Path.name (Path.parent file) == "host" && Set.member (nameOf file) elsewhere)
+                            && (List.isEmpty names || List.member (nameOf file) names || List.member (Path.name (Path.parent file)) names)
+
+                    asked =
+                        List.filter isAsked files
+
+                    directory =
+                        Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-library-" ++ String.fromInt (Random.int 0 1000000000))
+                if List.isEmpty asked then
+                    Task.fail "No program has such a name, or `Host` runs it"
+
+                else
+                    Task.succeed ()
+                -- Each mistake is told as soon as it is found, as the rest may take long.
+                wrong <-
+                    Stream.fromList asked
+                        |> Stream.mapTask 4 (judged (String.trim here.stdout) directory)
+                        |> Stream.filterMap identity
+                        |> Stream.foldTask (\problem count -> Console.print problem |> Task.map (\_ -> count + 1)) 0
+                        |> Task.finally (Process.run "rm" [ "-rf", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
+                Console.print (String.fromInt (List.length asked - wrong) ++ " of " ++ String.fromInt (List.length asked) ++ " right")
+                if wrong == 0 then
+                    Task.succeed ()
+
+                else
+                    Process.exit 1
+
+        [] ->
+            Task.fail "nuni run long/src/Library.nuni COMPILER [run|core|host|programs|NAME…]"
+
+
+nameOf : Path -> String
+nameOf file =
+    Path.name file |> String.replace ".nuni" ""
+
+
+{-| The programs in a directory that say what they print. One can be a project, which is a directory itself.
+-}
+casesIn : Path -> Task String (List Path)
+casesIn place =
+    do
+        found <- File.list place |> Task.mapError File.errorToString
+        let
+            isExpected file =
+                List.member (Path.extension file) [ Just "nuni", Nothing ] && List.member (beside ".out" file) found
+        Task.succeed (List.filter isExpected found)
+
+
+beside : String -> Path -> Path
+beside extension file =
+    Path.join (nameOf file ++ extension) (Path.parent file)
+
+
+
+-- ONE PROGRAM
+
+
+{-| What is wrong with this one.
+-}
+judged : String -> Path -> Path -> Task String (Maybe String)
+judged compiler directory file =
+    let
+        name =
+            nameOf file
+
+        part =
+            Path.name (Path.parent file)
+
+        -- Two directories have programs of the same name.
+        place =
+            { compiler = compiler, directory = Path.join (part ++ "/" ++ name) directory }
+
+        ways =
+            case part of
+                "host" ->
+                    Making.ways
+
+                "programs" ->
+                    [ Development, Checked ]
+
+                _ ->
+                    [ Checked ]
+
+        inOne expected way =
+            do
+                program <- Making.programFrom place way file
+                found <- ran (Path.join ("in" ++ Debug.toString way) place.directory) name program |> Task.map (written part >> settled name expected)
+                let
+                    whatOf what =
+                        name ++ ", " ++ Debug.toString way ++ ": what it " ++ what
+                Task.succeed
+                    (List.filterMap identity
+                        [ Expecting.difference (whatOf "prints") expected.printed found.printed
+                        , Expecting.difference (whatOf "says on the standard error") expected.said found.said
+                        ]
+                    )
+    in
+    do
+        File.makeDirectory place.directory |> Task.mapError File.errorToString
+        expected <- expectedOf name file
+        result <- Task.sequence (List.map (inOne expected) ways) |> Task.map List.concat |> Task.attempt
+        Task.succeed
+            (case result of
+                Ok [] ->
+                    Nothing
+
+                Ok problems ->
+                    Just ("-- " ++ String.join "\n" problems)
+
+                Err problem ->
+                    Just ("-- " ++ name ++ "\n" ++ problem)
+            )
+
+
+{-| Runs a program in this directory, with all that its name asks for.
+-}
+ran : Path -> String -> String -> Task String Running.Ended
+ran directory name program =
+    let
+        arguments =
+            if name == "Files" then
+                Task.succeed [ "files", "é" ]
+
+            else if Set.member name needPort then
+                Serving.freePort |> Task.map (\port -> [ String.fromInt port ])
+
+            else
+                Task.succeed []
+
+        memory =
+            if name == "Chains" then
+                "128M"
+
+            else
+                "256M"
+
+        input =
+            if name == "JsonTexts" then
+                File.readBytes (Path.join "host/JsonTexts.txt" cases) |> Task.mapError File.errorToString
+
+            else
+                Task.succeed (Dict.get name inputs |> Maybe.withDefault Bytes.empty)
+    in
+    do
+        File.makeDirectory (Path.join "files" directory) |> Task.mapError File.errorToString
+        given <- arguments
+        read <- input
+        -- A program takes some seconds. With the checks for memory it may be some minutes on a slow processor.
+        Running.command program given
+            |> Running.at directory
+            |> Running.with [ ( "NUNI_TEST", "yes" ), ( "NUNI_CORES", "4" ), ( "NUNI_MEMORY", memory ) ]
+            |> Running.reading read
+            |> Running.ended (Duration.minutes 5)
+
+
+{-| What a program writes, in the shape of the files beside it.
+-}
+type alias Written =
+    { printed : Bytes, said : Bytes }
+
+
+expectedOf : String -> Path -> Task String Written
+expectedOf name file =
+    do
+        printed <- File.readBytes (beside ".out" file) |> Task.mapError File.errorToString
+        said <-
+            File.readBytes (beside ".err" file)
+                |> Task.onError (\_ -> Task.succeed (Dict.get name spoken |> Maybe.withDefault "" |> Bytes.fromString))
+        Task.succeed { printed = printed, said = said }
+
+
+{-| In all but `host`, the file has also what the program says when it stops because of a mistake, after what it prints.
+-}
+written : String -> Running.Ended -> Written
+written part { exit, stdout, stderr } =
+    let
+        end =
+            Bytes.fromString (Expecting.ending exit)
+    in
+    if part == "host" || exit == Exited 0 then
+        { printed = Bytes.append stdout end, said = Expecting.told stderr }
+
+    else
+        { printed = Bytes.concat [ stdout, Expecting.told stderr, end ], said = Bytes.empty }
+
+
+{-| The values of a module are computed before `main`, each after those it needs. In which order besides is not specified, and the files have only one. So what was found is as expected here if it is in another order that is allowed.
+-}
+settled : String -> Written -> Written -> Written
+settled name expected found =
+    let
+        first =
+            Bytes.fromString "needed: ()\ntop: ()\nunread: ()\n"
+
+        firstLines =
+            Bytes.toStringLossy found.said |> String.lines |> List.take 3
+    in
+    case name of
+        -- `top` needs `needed`, and nobody needs `unread`.
+        "Order" ->
+            if List.member firstLines [ [ "unread: ()", "needed: ()", "top: ()" ], [ "needed: ()", "unread: ()", "top: ()" ] ] then
+                { found | said = Bytes.append first (Bytes.slice (Bytes.width first) (Bytes.width found.said) found.said) }
+
+            else
+                found
+
+        -- Both values stop the program, and so only one of them does.
+        "eval_order" ->
+            if found.printed == Bytes.fromString "nuni: trap todo: zeta\nexit 12\n" then
+                expected
+
+            else
+                found
+
+        _ ->
+            found

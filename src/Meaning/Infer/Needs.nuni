@@ -1,0 +1,433 @@
+module Meaning.Infer.Needs exposing (Given, given, Left(..), needOf, applied, look, needing, decide)
+
+{-| Looks for the instances that a definition needs.
+
+`describe x` needs an instance of `Describe` for the type of `x`. What is known of that type says where it comes from:
+
+    Color           an instance that is declared, or none
+    List Color      the same, and what that instance needs itself: Describe Color
+    { x : Color }   for `Eq` and `Ord`, what each field and the rest need
+    a               what is written above the definition, `Describe a =>`, or a class below it
+    unknown         nobody can say yet
+
+Which instance it is does not matter here, but only that there is one. There is never a second one, so `Term.Specialize` can find it again when all types are known. (Philip Wadler and Stephen Blott, _How to make ad-hoc polymorphism less ad hoc_, 1989, and Mark P. Jones, _Typing Haskell in Haskell_, 1999.)
+
+@docs Given, given, Left, needOf, applied, look, needing, decide
+
+-}
+
+import Dict
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Meaning exposing (Predicate, variablesOf)
+import Meaning.Structural as Structural exposing (Structural(..))
+import Meaning.Declared exposing (Declared)
+import Meaning.Type as Type
+import Meaning.Unify exposing (unify)
+import Meaning.Unknown as Unknown exposing (Part, partOf, Learning, Need, Sort(..), Type(..), describe, known, last, levelOf, opened, report, row, sortOf, tell)
+import Problem exposing (Kind(..), advised, problem)
+import Set exposing (Set)
+import State exposing (change, each, get, succeed)
+
+
+{-| What a definition can rely on, as its signature says so: the classes and the numbers of the variables.
+-}
+type alias Given =
+    Set ( Global, Int )
+
+
+{-| All that follows from this context. Who has `Ord a` has `Eq a` as well, as `Eq` is above `Ord`.
+-}
+given : Declared -> List (Predicate Type) -> Given
+given declared context =
+    let
+        add class n before =
+            if Set.member ( class, n ) before then
+                before
+
+            else
+                Dict.get class declared.classes
+                    |> Maybe.map .above
+                    |> Maybe.withDefault []
+                    |> List.foldl (\above -> add above.class n) (Set.insert ( class, n ) before)
+    in
+    List.foldl
+        (\{ class, type_ } ->
+            case type_ of
+                Shaped (Type.Variable n) ->
+                    add class n
+
+                _ ->
+                    identity
+        )
+        Set.empty
+        context
+
+
+{-| What is left of a need: it waits for a type that is not known yet, or there is no instance, or the signature does not say that there is one.
+-}
+type Left
+    = Waiting Need
+    | Without Need
+    | Unsaid Need
+
+
+{-| Follows a need through the instances, until nothing is left of it or nobody can go on.
+
+A type can have the same part in many places, and thirty steps can lead to a billion of them. So each part is asked about once.
+
+-}
+look : Given -> Need -> Learning (List Left)
+look relied need =
+    follow relied need ( Set.empty, [] ) |> State.map (Tuple.second >> List.reverse)
+
+
+{-| Which class was asked of which part.
+-}
+type alias Asked =
+    ( Global, Part )
+
+
+follow : Given -> Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+follow relied need ( asked, found ) =
+    do
+        end <- last need.type_
+        let
+            part =
+                partOf end |> Maybe.map (Tuple.pair need.class)
+        if Maybe.map (\one -> Set.member one asked) part |> Maybe.withDefault False then
+            succeed ( asked, found )
+
+        else
+            step relied need ( Maybe.map (\one -> Set.insert one asked) part |> Maybe.withDefault asked, found )
+
+
+step : Given -> Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+step relied need ( asked, found ) =
+    let
+        and left =
+            succeed ( asked, left :: found )
+    in
+    do
+        spine <- applied need.type_ []
+        { declared } <- get
+        case spine of
+            ( Unknown _, _ ) ->
+                do
+                    type_ <- known need.type_
+                    and (Waiting { need | type_ = type_ })
+
+            ( Shaped (Type.Variable n), [] ) ->
+                if Set.member ( need.class, n ) relied then
+                    succeed ( asked, found )
+
+                else
+                    and (Unsaid need)
+
+            ( Shaped (Type.Constructor name), arguments ) ->
+                case Dict.get ( need.class, name ) declared.instances of
+                    Just { head, context } ->
+                        let
+                            images =
+                                Dict.fromList (List.map2 Tuple.pair (variablesOf head) arguments)
+                        in
+                        case Maybe.sequence (List.map (\constraint -> Dict.get constraint.variable images |> Maybe.map (\type_ -> { need | class = constraint.class, type_ = type_ })) context) of
+                            Just parts ->
+                                followAll relied parts ( asked, found )
+
+                            Nothing ->
+                                and (Without need)
+
+                    Nothing ->
+                        and (Without need)
+
+            ( Shaped Type.Mistaken, _ ) ->
+                succeed ( asked, found )
+
+            -- Of a record, each field and the rest need what it needs.
+            ( Shaped (Type.Record fields rest), _ ) ->
+                if Structural.ofClass need.class == Nothing then
+                    and (Without need)
+
+                else
+                    do
+                        whole <- row fields rest
+                        followAll relied (List.map (\type_ -> { need | type_ = type_ }) (Type.parts (Type.Record whole.fields whole.rest))) ( asked, found )
+
+            _ ->
+                and (Without need)
+
+
+followAll : Given -> List Need -> ( Set Asked, List Left ) -> Learning ( Set Asked, List Left )
+followAll relied parts before =
+    case parts of
+        [] ->
+            succeed before
+
+        first :: others ->
+            do
+                after <- follow relied first before
+                followAll relied others after
+
+
+{-| A type and what it is applied to: `Result String Int` is `Result` with `String` and `Int`.
+-}
+applied : Type -> List Type -> Learning ( Type, List Type )
+applied type_ arguments =
+    do
+        outside <- known type_
+        let
+            shape =
+                case outside of
+                    Settled found ->
+                        Shaped (opened found)
+
+                    _ ->
+                        outside
+        case shape of
+            Shaped (Type.Apply function argument) ->
+                applied function (argument :: arguments)
+
+            _ ->
+                succeed ( shape, arguments )
+
+
+{-| The messages for what cannot be there. One that waits is no mistake yet.
+
+Nothing is told where something is wrong already, which are these `places`: in `size n`, the call and `size` begin at one. And what the annotation does not say is told once, as in `x + 1` both the `+` and the `1` need the same of it.
+
+-}
+tellLeft : List Int -> List Left -> Learning ()
+tellLeft places all =
+    let
+        go unsaid rest =
+            case rest of
+                [] ->
+                    succeed ()
+
+                left :: others ->
+                    if List.member (needOf left).span.from places then
+                        go unsaid others
+
+                    else
+                        case left of
+                            Waiting _ ->
+                                go unsaid others
+
+                            Without { span, class, type_ } ->
+                                do
+                                    shown <- describe type_
+                                    tell NoInstance span ("This needs an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and there is none")
+                                    go unsaid others
+
+                            Unsaid { span, class, type_ } ->
+                                do
+                                    ( head, _ ) <- applied type_ []
+                                    if List.member ( class, head ) unsaid then
+                                        go unsaid others
+
+                                    else
+                                        do
+                                            shown <- describe type_
+                                            tell MissingContext span ("This works only if there is an instance of `" ++ class.name ++ "` for `" ++ shown ++ "`, and the type annotation does not say so")
+                                            go (( class, head ) :: unsaid) others
+    in
+    go [] all
+
+
+{-| -}
+needOf : Left -> Need
+needOf left =
+    case left of
+        Waiting need | Without need | Unsaid need ->
+            need
+
+
+{-| -}
+waitingFor : Left -> Maybe Need
+waitingFor left =
+    case left of
+        Waiting need ->
+            Just need
+
+        _ ->
+            Nothing
+
+
+{-| The unknown that a need waits for, and whether it is applied to something: `f` for `f Int`.
+-}
+headOf : Type -> Learning ( Int, Bool )
+headOf type_ =
+    do
+        ( head, arguments ) <- applied type_ []
+        case head of
+            Unknown i ->
+                succeed ( i, not (List.isEmpty arguments) )
+
+            _ ->
+                impossible "only what waits for an unknown is asked for it"
+
+
+{-| Each need once, and none that follows from another: `Ord a` says `Eq a` as well.
+-}
+shortened : List Need -> Learning (List Need)
+shortened needs =
+    do
+        { declared } <- get
+        about <- each (.type_ >> headOf >> State.map Tuple.first) needs
+        let
+            all =
+                List.map2 (\{ class } n -> ( class, n )) needs about
+
+            -- What follows from others, without the class itself.
+            implied ( class, n ) =
+                Set.remove ( class, n ) (given declared [ { class = class, type_ = Shaped (Type.Variable n) } ])
+
+            fromOthers =
+                List.foldl (\one -> Set.union (implied one)) Set.empty all
+
+            keep ( need, key ) ( seen, kept ) =
+                if Set.member key seen then
+                    ( seen, kept )
+
+                else
+                    ( Set.insert key seen, need :: kept )
+        succeed (List.foldl keep ( fromOthers, [] ) (List.map2 Tuple.pair needs all) |> Tuple.second |> List.reverse)
+
+
+
+-- WHERE A DEFINITION BECOMES GENERAL
+
+
+{-| Does these steps, and gives back what they need and nobody can say yet. What is known not to be there is told.
+
+If there was a mistake in one of the steps, that can be why nobody can say it. If `double` is for all that is a `Container`, the mistake in `double 1.5` is the number, and not that a type is open. So nothing is asked for then.
+
+-}
+needing : Given -> Learning a -> Learning ( a, List Need )
+needing relied steps =
+    do
+        { needs, problems } <- get
+        change (\learned -> { learned | needs = [] })
+        a <- steps
+        found <- get
+        change (\learned -> { learned | needs = needs })
+        left <- each (look relied) (List.reverse found.needs) |> State.map List.concat
+        let
+            new =
+                List.take (List.length found.problems - List.length problems) found.problems
+        tellLeft (List.map (.span >> .from) new) left
+        succeed
+            ( a
+            , if not (List.isEmpty new) then
+                []
+
+              else
+                List.filterMap waitingFor left
+            )
+
+
+{-| What becomes of the needs of a definition when all is known of it. The unknowns are those in its type.
+
+  - If one speaks of an unknown from outside, it is for the definition around it to look again.
+  - If it speaks of one in the type, it becomes part of the context.
+  - And if of none of these, nothing will ever say which instance is meant. That is told once for each unknown. Only a number is then an `Int`.
+
+-}
+decide : Int -> List Int -> List Need -> Learning (List Need)
+decide level open all =
+    let
+        go told rest context =
+            case rest of
+                [] ->
+                    shortened (List.reverse context)
+
+                need :: others ->
+                    do
+                        ( head, isApplied ) <- headOf need.type_
+                        deep <- levelOf head
+                        if deep <= level then
+                            do
+                                Unknown.need need
+                                go told others context
+
+                        else if isApplied then
+                            do
+                                shown <- describe need.type_
+                                report (problem NoInstance need.span ("This needs an instance of `" ++ need.class.name ++ "` for `" ++ shown ++ "`, and nothing says what type that is") |> advised "A type annotation can.")
+                                go (Set.insert head told) others context
+
+                        else if List.member head open then
+                            go told others (need :: context)
+
+                        else if Set.member head told then
+                            go told others context
+
+                        else
+                            do
+                                report (problem AmbiguousType need.span ("Nothing says which instance of `" ++ need.class.name ++ "` is meant here") |> advised "A type annotation can.")
+                                go (Set.insert head told) others context
+    in
+    do
+        waiting <- withDefaults level open all
+        go Set.empty waiting []
+
+
+{-| In `show 1` nothing says what type of number 1 is. Where a need waits for such an unknown, this gives it a type if one will do. What is still needed after that comes back.
+-}
+withDefaults : Int -> List Int -> List Need -> Learning (List Need)
+withDefaults level open waiting =
+    do
+        { declared } <- get
+        about <-
+            each
+                (\need ->
+                    do
+                        ( head, isApplied ) <- headOf need.type_
+                        deep <- levelOf head
+                        sort <- sortOf head
+                        succeed ( ( head, sort == OfRecords ), { need = need, isFree = not isApplied && deep > level && not (List.member head open) } )
+                )
+                waiting
+        let
+            together =
+                List.foldl (\( head, one ) -> Dict.update head (Maybe.withDefault [] >> (::) one >> Just)) Dict.empty about
+
+            chosen =
+                Dict.toList together
+                    |> List.filter (Tuple.second >> List.all .isFree)
+                    |> List.filterMap (\( ( _, isRecord ), several ) -> default declared isRecord (List.map (.need >> .class) several) |> Maybe.map (\type_ -> List.map (\{ need } -> ( need.type_, type_ )) several))
+                    |> List.concat
+        if List.isEmpty chosen then
+            succeed waiting
+
+        else
+            do
+                _ <- each (\( type_, is ) -> unify is type_) chosen
+                left <- each (look Set.empty) waiting |> State.map List.concat
+                tellLeft [] left
+                succeed (List.filterMap waitingFor left)
+
+
+{-| The type for what only has to be of these classes. A number is an `Int`, if that is of all the others too. In `Nothing == Nothing` it does not matter at all, and `()` is the simplest type there is. But what is read by `Decode` says what the text has to be, so that is no such class. The rest of a record is `{}`.
+-}
+default : Declared -> Bool -> List Global -> Maybe Type
+default declared isRecord classes =
+    let
+        isNumber_ =
+            List.member Global.num classes && List.all (\class -> Dict.member ( class, Global.int ) declared.instances) classes
+    in
+    if isNumber_ then
+        Just (Unknown.applied Global.int [])
+
+    else if List.all (\class -> List.member (Structural.ofClass class) [ Just Equality, Just Ordering, Just Encoding ]) classes then
+        Just
+            (if isRecord then
+                Unknown.record [] Nothing
+
+             else
+                Unknown.applied Global.unit []
+            )
+
+    else
+        Nothing

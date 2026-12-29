@@ -1,0 +1,132 @@
+module Format.Type exposing (type_, qualified, context, constraint)
+
+{-| The gaps in a type.
+
+A type of several lines has one for each argument of the function, with the arrow in front:
+
+    List a
+    -> Int
+    -> Maybe a
+
+@docs type_, qualified, context, constraint
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, enter, hasLines)
+import Format.Group exposing (extended, following, grouped, listed, listedClosely)
+import Source exposing (Span)
+import Syntax exposing (..)
+import Syntax.Token as Token
+
+
+{-| One type, after this gap.
+-}
+type_ : Place -> Gap -> Type -> List Piece
+type_ place before (Type span form) =
+    let
+        start =
+            enter place span before
+
+        indent =
+            start.indent
+
+        part one gap =
+            type_ place gap one
+    in
+    case form of
+        TypeVariable _ arguments | Named _ _ arguments ->
+            Next start :: following place indent span.from (List.map (\one -> ( typeSpan one, part one )) arguments)
+
+        Arrows parts ->
+            arrows place start span parts
+
+        UnitType ->
+            listedClosely place start span []
+
+        ParenthesesType inner ->
+            grouped place start span ( typeSpan inner, part inner )
+
+        TupleType parts ->
+            listed place start span (List.map part parts)
+
+        RecordType base fields ->
+            (if base == Nothing then
+                listed
+
+             else
+                extended
+            )
+                place
+                start
+                span
+                (List.map (field place) fields)
+
+        BrokenType ->
+            []
+
+
+{-| On several lines, each arrow begins one:
+
+    a
+    -> b
+
+-}
+arrows : Place -> Gap -> Span -> List Type -> List Piece
+arrows place start span parts =
+    let
+        ( arrow, side ) =
+            if hasLines place span then
+                ( below place start.indent, beside place (start.indent + 3) )
+
+            else
+                ( beside place start.indent, beside place start.indent )
+    in
+    case parts of
+        first :: others ->
+            type_ place start first ++ List.concatMap (\one -> Sign Token.Arrow arrow :: type_ place side one) others
+
+        [] ->
+            []
+
+
+field : Place -> ( Name, Type ) -> Gap -> List Piece
+field place ( name, about ) before =
+    let
+        whole =
+            Source.around name.span (typeSpan about)
+
+        start =
+            enter place whole before
+    in
+    [ Next start, Next (beside place start.indent) ] ++ type_ place (Format.Gap.value place whole start) about
+
+
+{-| What is after the `:` of an annotation. If that has several lines, what is required of the types has one of its own.
+-}
+qualified : Place -> Gap -> Qualified -> List Piece
+qualified place start written =
+    case written.context of
+        Just required ->
+            context place start required ++ type_ place start written.type_
+
+        Nothing ->
+            type_ place start written.type_
+
+
+{-| With its `=>`.
+-}
+context : Place -> Gap -> Context -> List Piece
+context place start { span, constraints } =
+    case constraints of
+        [ only ] ->
+            constraint place start only ++ [ Next (beside place start.indent) ]
+
+        _ ->
+            listedClosely place start span (List.map (\one gap -> constraint place gap one) constraints) ++ [ Next (beside place start.indent) ]
+
+
+{-| `Eq a`: the class, and beside it the type.
+-}
+constraint : Place -> Gap -> Constraint -> List Piece
+constraint place start one =
+    Next start :: type_ place (beside place start.indent) one.type_

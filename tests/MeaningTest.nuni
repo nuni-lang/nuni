@@ -1,0 +1,213 @@
+module MeaningTest exposing (levels, operators, records, shared, types)
+
+import Compile
+import Expect
+import Global exposing (Global)
+import Meaning exposing (schemeToString)
+import Meaning.Operator as Operator exposing (Tree(..))
+import Syntax exposing (Side(..))
+import Syntax.Operator exposing (strength)
+import Meaning.Scheme as Scheme
+import Meaning.Declared as Declared
+import Meaning.Unify as Unify
+import Meaning.Unknown as Unknown
+import Problem exposing (Kind(..))
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import Small
+import State
+import Test exposing (Test, describe, test)
+
+
+{-| `a - b * c` with all parentheses.
+-}
+grouped : String -> List ( String, String ) -> String
+grouped first others =
+    let
+        find text =
+            strength text |> Maybe.withDefault { precedence = 0, side = ToNeither }
+
+        show tree =
+            case tree of
+                Leaf operand ->
+                    operand
+
+                Branch operator left right ->
+                    "(" ++ show left ++ operator ++ show right ++ ")"
+    in
+    case Operator.clash find (List.map Tuple.first others) of
+        Just ( left, right ) ->
+            left ++ " or " ++ right
+
+        Nothing ->
+            Operator.tree find first others |> show
+
+
+operators : Test
+operators =
+    describe "operators"
+        [ test "the higher one comes first" <| \_ -> grouped "a" [ ( "+", "b" ), ( "*", "c" ), ( "==", "d" ) ] |> Expect.equal "((a+(b*c))==d)"
+        , test "from the left" <| \_ -> grouped "a" [ ( "-", "b" ), ( "-", "c" ) ] |> Expect.equal "((a-b)-c)"
+        , test "from the right" <| \_ -> grouped "a" [ ( "++", "b" ), ( "++", "c" ) ] |> Expect.equal "(a++(b++c))"
+        , test "nobody knows" <| \_ -> grouped "a" [ ( "==", "b" ), ( "+", "c" ), ( "<", "d" ) ] |> Expect.equal "== or <"
+        , test "one in between that is lower" <| \_ -> grouped "a" [ ( "==", "b" ), ( "&&", "c" ), ( "==", "d" ) ] |> Expect.equal "((a==b)&&(c==d))"
+        ]
+
+
+{-| The types of all definitions but `main`, in the order in which they were found.
+-}
+typesOf : String -> Result (List Kind) (List String)
+typesOf source =
+    let
+        report =
+            Compile.check (Small.alone (source ++ "\nmain = \"\"\n"))
+    in
+    case Compile.stages { home = { package = "program", name = "Main" }, name = "main" } report of
+        Err wrong ->
+            Err (List.concatMap Tuple.second wrong |> List.map .kind)
+
+        Ok _ ->
+            Ok (List.concatMap typesIn report.modules |> List.filter (not << String.startsWith "main"))
+
+
+{-| The definitions of instances have a point in their names.
+-}
+isWritten : { r | name : Global } -> Bool
+isWritten { name } =
+    not (String.contains "." name.name)
+
+
+typesIn : ( Module, Outcome Compile.Checked ) -> List String
+typesIn ( { home }, outcome ) =
+    case outcome of
+        Accepted { program } ->
+            if home.package /= "program" then
+                []
+
+            else
+                List.concat program.groups |> List.filter isWritten |> List.map (\{ name, about } -> name.name ++ " : " ++ schemeToString about)
+
+        _ ->
+            []
+
+
+types : Test
+types =
+    describe "types"
+        [ test "nobody has to write one" <| \_ -> typesOf "f x y = if x == 1 then y else y ++ \"a\"" |> Expect.equal (Ok [ "f : (Eq a, Num a) => a -> String -> String" ])
+        , test "a definition is general after its group" <|
+            \_ ->
+                typesOf "i x = x\nk = i 1\nm = i \"a\"\n"
+                    |> Expect.equal (Ok [ "i : a -> a", "k : Num a => a", "m : String" ])
+        , test "a value from outside is not general within" <| \_ -> typesOf "f x =\n  let\n    y = x\n  in\n  y + 1" |> Expect.equal (Ok [ "f : Num a => a -> a" ])
+        , test "a value that calls nothing is" <|
+            \_ ->
+                typesOf "type M a = N | J a\nf m n = case m of\n  J _ -> case n of\n    J _ -> 1\n    N -> 2\n  N -> 3\ng =\n  let\n    n = N\n  in\n  f (if True then n else J 1) (if True then n else J \"\")"
+                    |> Expect.equal (Ok [ "f : Num c => M a -> M b -> c", "g : Num b => b" ])
+        , test "one that calls is not" <|
+            \_ ->
+                typesOf "type M a = N | J a\ni x = x\ng =\n  let\n    n = i N\n  in\n  if n == J 1 then 1 else if n == J \"\" then 2 else 3"
+                    |> Expect.equal (Err [ TypeMismatch ])
+        , test "one mistake is told once" <| \_ -> typesOf "f x = g (x + \"a\") x 1\ng a b c = a" |> Expect.equal (Err [ TypeMismatch ])
+        , test "nor by those who have the same variable" <|
+            \_ -> typesOf "same : a -> a -> a\nsame a b = a\nx : String\nx = same True \"\"" |> Expect.equal (Err [ TypeMismatch ])
+        , test "tuples" <| \_ -> typesOf "f ( a, b ) = ( b, (), Just ( a, 1 ) )" |> Expect.equal (Ok [ "f : Num c => ( a, b ) -> ( b, (), Maybe ( a, c ) )" ])
+        , test "are nothing applied to its parts" <| \_ -> typesOf "f : g a -> a -> a\nf _ a = a\nx = f ( 1, 2 ) 1" |> Expect.equal (Err [ TypeMismatch ])
+        , test "and have no more than three" <| \_ -> typesOf "x = ( 1, 2, 3, 4 )" |> Expect.equal (Err [ LargeTuple ])
+        , test "are complete with one branch" <| \_ -> typesOf "f x = case x of\n  ( _, () ) -> 1" |> Expect.equal (Ok [ "f : Num b => ( a, () ) -> b" ])
+        , test "of itself" <| \_ -> typesOf "f x = x x" |> Expect.equal (Err [ InfiniteType ])
+        , test "a type with a billion parts" <|
+            \_ ->
+                typesOf ("type P a b = P a b\nx0 = \"\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)))
+                    |> Expect.ok
+        , test "or with a billion places for one variable" <|
+            \_ ->
+                typesOf ("type P a b = P a b\ng0 x = x\n" ++ String.concat (List.map (\i -> "g" ++ String.fromInt i ++ " x = P (g" ++ String.fromInt (i - 1) ++ " x) (g" ++ String.fromInt (i - 1) ++ " x)\n") (List.range 1 30)))
+                    |> Expect.ok
+        , test "the same within a definition" <|
+            \_ ->
+                typesOf ("type P a b = P a b\nf =\n  let\n    x0 = 1\n" ++ String.concat (List.map (\i -> "    x" ++ String.fromInt i ++ " = P x" ++ String.fromInt (i - 1) ++ " x" ++ String.fromInt (i - 1) ++ "\n") (List.range 1 30)) ++ "  in\n  x0")
+                    |> Expect.equal (Ok [ "f : Num a => a" ])
+        ]
+
+
+records : Test
+records =
+    describe "records"
+        [ test "a field that is asked for" <| \_ -> typesOf "f r = { r | x = r.y }" |> Expect.equal (Ok [ "f : { b | x : a, y : a } -> { b | x : a, y : a }" ])
+        , test "the order does not matter" <| \_ -> typesOf "f : { a : Int, b : Int } -> { b : Int, a : Int }\nf r = r" |> Expect.equal (Ok [ "f : { a : Int, b : Int } -> { a : Int, b : Int }" ])
+        , test "each brings what the other lacks" <|
+            \_ -> typesOf "s a b = if True then a else b\nf a b = s { a | x = 1 } { b | y = \"\" }" |> Expect.equal (Ok [ "s : a -> a -> a", "f : Num a => { b | x : a, y : String } -> { b | x : a, y : String } -> { b | x : a, y : String }" ])
+        , test "a rest cannot make up for itself" <|
+            \_ -> typesOf "f : { r | x : Int } -> { r | y : Int } -> Bool\nf a b = a == b" |> Expect.equal (Err [ TypeMismatch ])
+        , test "one without a rest has no more fields" <| \_ -> typesOf "f r = r.b\nx = f { a = 1 }" |> Expect.equal (Err [ TypeMismatch ])
+        , test "a rest is a record, wherever else it is" <|
+            \_ -> typesOf "f : { r | x : Int } -> r -> Int\nf _ _ = 1\ny r = f r 5" |> Expect.equal (Err [ TypeMismatch ])
+        , test "no record is a part of itself" <| \_ -> typesOf "f r = { r | x = r }" |> Expect.equal (Err [ InfiniteType ])
+        , test "comparing one says something of its rest" <|
+            \_ -> typesOf "f a b = a.x == 1 && a == b" |> Expect.equal (Ok [ "f : (Eq a, Num a, Eq b) => { b | x : a } -> { b | x : a } -> Bool" ])
+        , test "which the annotation has to say" <| \_ -> typesOf "f : { r | x : Int } -> { r | x : Int } -> Bool\nf a b = a == b" |> Expect.equal (Err [ MissingContext ])
+        , test "other classes have none" <| \_ -> typesOf "class D a where\n  d : a -> Int\nx = d { a = 1 }" |> Expect.equal (Err [ NoInstance ])
+        , test "an alias of one makes it" <|
+            \_ -> typesOf "type alias B a = { value : a, count : Int }\nx = B \"\"  1" |> Expect.equal (Ok [ "x : { count : Int, value : String }" ])
+        , test "but not if it has a rest" <| \_ -> typesOf "type alias N r = { r | n : Int }\nx = N 1" |> Expect.equal (Err [ UnknownConstructor ])
+        , test "only a record can be extended" <| \_ -> typesOf "type alias N r = { r | n : Int }\ntype alias M r = List (N r)\nf : M (Maybe Int) -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
+        , test "the outer field is the one that is there" <| \_ -> typesOf "type alias N r = { r | n : String }\nf : N { n : Int } -> String\nf r = r.n\nx = f { n = \"\" }" |> Expect.ok
+        , test "also where it is compared" <|
+            \_ -> typesOf "type alias N r = { r | n : String }\ntype T = T (N { n : Int -> Int }) deriving (Ord)\nf : N { n : Int -> Int } -> Bool\nf r = r == r" |> Expect.equal (Ok [ "f : { n : String } -> Bool" ])
+        , test "two that fit are not made one" <|
+            \_ -> typesOf "s : a -> a -> a\ns a b = a\nm : r -> { r | x : Int }\nm r = m r\nf : { x : Int } -> { x : Int }\nf a = s a (m a)" |> Expect.equal (Ok [ "s : a -> a -> a", "m : a -> { a | x : Int }", "f : { x : Int } -> { x : Int }" ])
+        , test "so a mistake with one says nothing of the other" <|
+            \_ -> typesOf "f : Bool -> Bool -> Int\nf a b =\n  let\n    t = [ a, b ]\n    u = [ a, \"\" ]\n    v = [ b, \"\" ]\n  in\n  1" |> Expect.equal (Err [ TypeMismatch, TypeMismatch ])
+        , test "what stood in the way of an instance is told" <|
+            \_ -> typesOf "type T f a = Leaf a | More (T f (f Int)) deriving (Ord)" |> Expect.equal (Err [ BadDeriving ])
+        , test "an alias of a parameter does not hide what is extended" <|
+            \_ -> typesOf "type alias I a = a\ntype alias N r = { r | n : Int }\ntype alias M a = N (I a)\nf : M Int -> Int\nf _ = 1" |> Expect.equal (Err [ BadExtension ])
+        , test "nobody guesses a rest for other classes" <|
+            \_ -> typesOf "class D a where\n  d : Maybe a -> String\nf : D r => Maybe { r | x : Int } -> Maybe r -> String\nf _ v = d v\ny = f Nothing Nothing" |> Expect.equal (Err [ AmbiguousType ])
+        , test "with a billion parts" <|
+            \_ ->
+                typesOf ("x0 = \"\"\n" ++ String.concat (List.map (\i -> "x" ++ String.fromInt i ++ " = { a = x" ++ String.fromInt (i - 1) ++ ", b = x" ++ String.fromInt (i - 1) ++ " }\n") (List.range 1 30)) ++ "y = x30 == x30")
+                    |> Expect.ok
+        ]
+
+
+{-| Each line uses the one before twice, thirty times.
+-}
+shared : Test
+shared =
+    let
+        lines first next =
+            first ++ "\n" ++ String.concat (List.map (\i -> next (String.fromInt i) (String.fromInt (i - 1)) ++ "\n") (List.range 1 30))
+    in
+    describe "a billion places for one type"
+        [ test "in aliases with a parameter" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = A" ++ before ++ " (A" ++ before ++ " a)") ++ "x : A30 Int\nx = 1") |> Expect.equal (Ok [ "x : Int" ])
+        , test "in aliases of one another's arguments" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = A" ++ before ++ " ( a, a )") ++ "x = 1") |> Expect.ok
+        , test "in a type that is known and one that is written" <|
+            \_ -> typesOf (lines "type alias A0 a = a" (\i before -> "type alias A" ++ i ++ " a = ( A" ++ before ++ " a, A" ++ before ++ " a )") ++ "f : A30 String -> Int\nf _ = 1\ng : A30 String -> Int\ng x = f x") |> Expect.ok
+        , test "in a type that is compared" <|
+            \_ -> typesOf (lines "type alias A0 = String" (\i before -> "type alias A" ++ i ++ " = ( A" ++ before ++ ", A" ++ before ++ " )") ++ "type T = T A30\nf : T -> Bool\nf x = x == x") |> Expect.equal (Ok [ "f : T -> Bool" ])
+        , test "in two that have to be one" <|
+            \_ -> typesOf ("s : a -> a -> a\ns a b = a\nf x =\n  let\n" ++ lines "    a0 = ( x, x )" (\i before -> "    a" ++ i ++ " = ( a" ++ before ++ ", a" ++ before ++ " )") ++ "  in\n  case s a30 a30 of\n    _ -> x\n") |> Expect.equal (Ok [ "s : a -> a -> a", "f : a -> a" ])
+        , test "in two copies that have to be one" <|
+            \_ -> typesOf ("s : a -> a -> a\ns a b = a\n" ++ lines "a0 x = ( x, x )" (\i before -> "a" ++ i ++ " x = ( a" ++ before ++ " x, a" ++ before ++ " x )") ++ "f x y = case s (a30 x) (a30 y) of\n  _ -> x\n") |> Expect.ok
+        ]
+
+
+{-| What is known outside of a definition is not general in it, even if it became so only after it was made there.
+-}
+levels : Test
+levels =
+    test "an unknown that one from outside becomes is not general" <|
+        \_ ->
+            State.run (Unknown.start "" Declared.none [])
+                (do
+                    outside <- Unknown.unknown
+                    inside <- Unknown.deeper Unknown.unknown
+                    _ <- Unify.unify outside (Unknown.function [ inside ] inside)
+                    Scheme.generalize True [ inside ]
+                )
+                |> Tuple.first
+                |> Expect.equal []

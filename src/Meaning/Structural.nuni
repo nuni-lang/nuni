@@ -1,0 +1,61 @@
+module Meaning.Structural exposing (Structural(..), ofClass, classOf, methodOf)
+
+{-| `Eq`, `Ord`, `Encode` and `Decode`, which the compiler knows better than other classes.
+
+A type can have them without anybody saying how, as what they say of a value follows from its parts: two are equal if their parts are. That is so for types with constructors and for records, and `Meaning.Derive` writes it down.
+
+@docs Structural, ofClass, classOf, methodOf
+
+-}
+
+import Global exposing (Global)
+
+
+{-| -}
+type Structural
+    = Equality
+    | Ordering
+    | Encoding
+    | Decoding
+    deriving (Eq)
+
+
+{-| -}
+ofClass : Global -> Maybe Structural
+ofClass class =
+    List.find (\one -> classOf one == class) [ Equality, Ordering, Encoding, Decoding ]
+
+
+{-| -}
+classOf : Structural -> Global
+classOf one =
+    case one of
+        Equality ->
+            Global.eq
+
+        Ordering ->
+            Global.ord
+
+        Encoding ->
+            Global.codec "Encode"
+
+        Decoding ->
+            Global.codec "Decode"
+
+
+{-| The one method that follows from the parts. The class says the others.
+-}
+methodOf : Structural -> String
+methodOf one =
+    case one of
+        Equality ->
+            "eq"
+
+        Ordering ->
+            "compare"
+
+        Encoding ->
+            "encode"
+
+        Decoding ->
+            "decode"

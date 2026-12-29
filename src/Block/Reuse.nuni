@@ -1,0 +1,415 @@
+module Block.Reuse exposing (reuse)
+
+{-| Takes objects apart where nobody else holds them, and makes new ones in their memory.
+
+    move point =
+        { point | x = point.x + 1 }
+
+After its parts are read, nobody here needs the old point, so it is released, and then a new one is made of the same size. If no one else holds the old one either, that frees memory only to ask for as much again. So we write the new parts over the old ones instead, and the function that makes no change to anything makes one all the same, where nobody can see it. (Alex Reinking, Ningning Xie, Leonardo de Moura and Daan Leijen, _Perceus: garbage free reference counting with reuse_, 2021.)
+
+
+# Taking apart
+
+    before                      after
+        name = part 0 point         name = part 0 point
+        Share name                  Open point, and `name` is ours
+        Release point
+
+`Share` gives `name` a holder of its own, as the point may go. If it does go, it was the one that held `name` before, and so that can stay as it is: nobody counts. That is an `Open`. If somebody else holds the point, it does what was there before.
+
+This is what lets a list in an object grow where it is. Between the `Share` and the `Release` it had two holders, and who changes a list with two has to copy it.
+
+
+# Memory
+
+An object that is flat has no memory of its own, and nobody else holds it, so its parts always go on uncounted. After an `Open` of another one the name of the object stands for its memory, or for none if others still hold the object. The next object of the same size is made there (`Reuse`). Where the ways part, that can be on some of them only, and the others `Free` it.
+
+@docs reuse
+
+-}
+
+import Block exposing (Atom(..), Block, Counted(..), End(..), Operation(..), Program, Step(..), targetsOf)
+import Block.Lend exposing (Lent, lentOf, usesOf)
+import Dict exposing (Dict)
+import Layout exposing (Projection(..), Shape, arranged, isCounted, isFlat)
+import Set exposing (Set)
+import Term exposing (Local)
+
+
+{-| -}
+reuse : Program Counted -> Program Counted
+reuse ({ functions, values } as program) =
+    let
+        lent =
+            lentOf program
+
+        better blocks =
+            List.map (opened lent) blocks |> inMemory
+    in
+    { program
+        | functions = List.map (\one -> { one | blocks = better one.blocks }) functions
+        , values = List.map (\one -> { one | blocks = better one.blocks }) values
+    }
+
+
+
+-- TAKING APART
+
+
+{-| What was read in this block: each part with what it is a part of. `waiting` are those of them that get a holder of their own, which we have not written yet: we wait for the `Release` of the whole. `done` is in reverse.
+-}
+type alias Reading =
+    { parts : Dict Int ( Local, Projection ), waiting : Dict Int Local, done : List Counted }
+
+
+opened : Lent -> Block Counted -> Block Counted
+opened lent block =
+    let
+        end =
+            List.foldl (open lent) { parts = Dict.empty, waiting = Dict.empty, done = [] } block.steps |> share (\_ _ -> True)
+    in
+    { block | steps = List.reverse end.done }
+
+
+open : Lent -> Counted -> Reading -> Reading
+open lent step reading =
+    case step of
+        Share local if Dict.member local.number reading.parts && not (Dict.member local.number reading.waiting) ->
+            { reading | waiting = Dict.insert local.number local reading.waiting }
+
+        Release local ->
+            release local (share (\number _ -> number == local.number) reading)
+
+        Do (Set local operation) ->
+            let
+                taken =
+                    List.filterMap numberOf (usesOf lent operation).kept |> Set.fromList
+
+                -- Who takes a part needs its holder now, and who takes the whole can let it go.
+                ready =
+                    share (\number whole -> Set.member number taken || Set.member whole taken) reading |> write step
+            in
+            case operation of
+                Part projection (Held whole) ->
+                    { ready | parts = Dict.insert local.number ( whole, projection ) ready.parts }
+
+                _ ->
+                    ready
+
+        _ ->
+            write step reading
+
+
+write : Counted -> Reading -> Reading
+write step reading =
+    { reading | done = step :: reading.done }
+
+
+numberOf : Atom -> Maybe Int
+numberOf atom =
+    case atom of
+        Held { number } ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+{-| Writes those that wait and are meant, by their number and that of the whole.
+-}
+share : (Int -> Int -> Bool) -> Reading -> Reading
+share isMeant reading =
+    let
+        ( now, later ) =
+            waitingFor isMeant reading
+    in
+    List.foldl (Share >> write) { reading | waiting = later } (List.map .part now)
+
+
+type alias Waiting =
+    { part : Local, projection : Projection }
+
+
+{-| Those that are meant, in the order of their numbers, and the others.
+-}
+waitingFor : (Int -> Int -> Bool) -> Reading -> ( List Waiting, Dict Int Local )
+waitingFor isMeant { parts, waiting } =
+    let
+        sort local ( now, later ) =
+            case Dict.get local.number parts of
+                Just ( whole, projection ) ->
+                    if isMeant local.number whole.number then
+                        ( { part = local, projection = projection } :: now, Dict.remove local.number later )
+
+                    else
+                        ( now, later )
+
+                Nothing ->
+                    ( now, later )
+    in
+    List.foldl sort ( [], waiting ) (Dict.values waiting) |> Tuple.mapFirst (List.sortBy (.part >> .number))
+
+
+release : Local -> Reading -> Reading
+release whole reading =
+    let
+        ( all, later ) =
+            waitingFor (\_ number -> number == whole.number) reading
+
+        -- The whole held each part once. If one was read twice, the second needs a holder all the same.
+        ( ours, more ) =
+            List.foldl
+                (\one ( some, others ) ->
+                    if List.any (\{ projection } -> projection == one.projection) some then
+                        ( some, one :: others )
+
+                    else
+                        ( one :: some, others )
+                )
+                ( [], [] )
+                all
+                |> Tuple.mapBoth List.reverse List.reverse
+
+        ready =
+            List.foldl (.part >> Share >> write) { reading | waiting = later } more
+
+        read =
+            Dict.values reading.parts |> List.filter (\( other, _ ) -> other.number == whole.number) |> List.map Tuple.second
+
+        shapeIn projection =
+            case projection of
+                Field shape _ ->
+                    Just shape
+
+                _ ->
+                    Nothing
+
+        fieldOf { part, projection } =
+            case projection of
+                Field _ i ->
+                    Just ( i, part )
+
+                _ ->
+                    Nothing
+
+        oursAt projection =
+            List.find (\one -> one.projection == projection) ours |> Maybe.map .part
+
+        elementIn projection =
+            case projection of
+                Head layout ->
+                    Just layout
+
+                _ ->
+                    Nothing
+
+        element =
+            List.filterMap elementIn read |> List.head
+    in
+    case ( List.filterMap shapeIn read, oursAt Tail ) of
+        ( shape :: _, _ ) ->
+            write (Open whole shape (List.filterMap fieldOf ours)) ready
+
+        ( [], Just rest ) ->
+            write
+                (Pass
+                    { list = whole
+                    , first = element |> Maybe.andThen (Head >> oursAt)
+                    , isPlain = Maybe.map (isCounted >> not) element |> Maybe.withDefault False
+                    , rest = rest
+                    }
+                )
+                ready
+
+        _ ->
+            write (Release whole) (share (\_ number -> number == whole.number) reading)
+
+
+
+-- MEMORY
+
+
+{-| Memory that waits for an object: the name that stands for it, and how many words it has.
+-}
+type alias Memory =
+    { local : Local, width : Int }
+
+
+widthOf : Shape -> Int
+widthOf { parts } =
+    (arranged parts).width
+
+
+{-| The widths of the objects that a step makes.
+-}
+made : Counted -> Maybe Int
+made step =
+    case step of
+        Do (Set _ (Make shape (_ :: _))) ->
+            if isFlat shape then
+                Nothing
+
+            else
+                Just (widthOf shape)
+
+        _ ->
+            Nothing
+
+
+{-| Where a block goes, but for a jump back to the start: memory ends with a round of a loop.
+-}
+nextOf : Int -> End -> List Int
+nextOf start end =
+    List.filter ((/=) start) (targetsOf end)
+
+
+{-| For each block, what widths are made there or after it. Blocks are only reached from those before them, so we begin with the last.
+-}
+wantedIn : Int -> List (Block Counted) -> Dict Int (Set Int)
+wantedIn start blocks =
+    let
+        block { number, steps, end } known =
+            Dict.insert number (List.foldl (among known >> Set.union) (List.filterMap made steps |> Set.fromList) (nextOf start end)) known
+    in
+    List.foldr block Dict.empty blocks
+
+
+among : Dict Int (Set Int) -> Int -> Set Int
+among known number =
+    Dict.get number known |> Maybe.withDefault Set.empty
+
+
+{-| What is known on the way: the memory that every way to a block brings, and what each block still has at its end.
+-}
+type alias Way =
+    { brought : Dict Int (List Memory), left : Dict Int (List Memory), blocks : List (Block Counted) }
+
+
+inMemory : List (Block Counted) -> List (Block Counted)
+inMemory blocks =
+    let
+        start =
+            List.head blocks |> Maybe.map .number |> Maybe.withDefault -1
+
+        wanted =
+            wantedIn start blocks
+
+        way =
+            List.foldl (through start wanted) { brought = Dict.empty, left = Dict.empty, blocks = [] } blocks
+    in
+    List.foldl (\one done -> freeing start way one :: done) [] way.blocks |> freeAtStart way
+
+
+{-| One block. Several ways can lead to one, and what one of them does not bring, none does.
+-}
+through : Int -> Dict Int (Set Int) -> Block Counted -> Way -> Way
+through start wanted block way =
+    let
+        next =
+            nextOf start block.end
+
+        after =
+            List.foldl (among wanted >> Set.union) Set.empty next
+
+        ( steps, left ) =
+            place after block.steps [] (Dict.get block.number way.brought |> Maybe.withDefault [])
+
+        bring target =
+            Dict.update target
+                (\before ->
+                    case before of
+                        Just others ->
+                            Just (List.filter (\one -> List.member one others) left)
+
+                        Nothing ->
+                            Just (List.filter (\{ width } -> Set.member width (among wanted target)) left)
+                )
+    in
+    { brought = List.foldl bring way.brought next, left = Dict.insert block.number left way.left, blocks = { block | steps = steps } :: way.blocks }
+
+
+{-| Gives memory to the objects that are made, as long as there is some. `done` is in reverse.
+-}
+place : Set Int -> List Counted -> List Counted -> List Memory -> ( List Counted, List Memory )
+place after steps done held =
+    case steps of
+        [] ->
+            ( List.reverse done, held )
+
+        ((Open whole shape parts) as step) :: rest ->
+            let
+                width =
+                    widthOf shape
+            in
+            if isFlat shape then
+                place after rest (step :: done) held
+
+            else if Set.member width after || List.member width (List.filterMap made rest) then
+                place after rest (step :: done) (held ++ [ { local = whole, width = width } ])
+
+            else if List.isEmpty parts then
+                place after rest (Release whole :: done) held
+
+            else
+                place after rest (Free whole :: step :: done) held
+
+        ((Do (Set local (Make shape parts))) as step) :: rest ->
+            case List.find (\{ width } -> made step == Just width) held of
+                Just memory ->
+                    place after rest (Reuse local memory.local shape parts :: done) (List.filter ((/=) memory) held)
+
+                Nothing ->
+                    place after rest (step :: done) held
+
+        step :: rest ->
+            place after rest (step :: done) held
+
+
+{-| What a block has at its end and the next one does not want. After a `Branch` that is for the block it goes to.
+-}
+freeing : Int -> Way -> Block Counted -> Block Counted
+freeing start way block =
+    case block.end of
+        Branch _ _ _ ->
+            block
+
+        _ ->
+            { block | steps = block.steps ++ List.concatMap (unwanted way block.number) (atEnd (nextOf start block.end)) }
+
+
+{-| A block that goes nowhere frees all.
+-}
+atEnd : List Int -> List (Maybe Int)
+atEnd next =
+    case next of
+        [] ->
+            [ Nothing ]
+
+        _ ->
+            List.map Just next
+
+
+unwanted : Way -> Int -> Maybe Int -> List Counted
+unwanted { brought, left } from to =
+    let
+        goesOn =
+            to |> Maybe.andThen (\target -> Dict.get target brought) |> Maybe.withDefault []
+    in
+    Dict.get from left |> Maybe.withDefault [] |> List.filter (\one -> not (List.member one goesOn)) |> List.map (.local >> Free)
+
+
+freeAtStart : Way -> List (Block Counted) -> List (Block Counted)
+freeAtStart way blocks =
+    let
+        targets { number, end } =
+            case end of
+                Branch _ cases others ->
+                    List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.map (\target -> ( target, unwanted way number (Just target) ))
+
+                _ ->
+                    []
+
+        first =
+            List.concatMap targets blocks |> Dict.fromList
+    in
+    List.map (\block -> { block | steps = (Dict.get block.number first |> Maybe.withDefault []) ++ block.steps }) blocks

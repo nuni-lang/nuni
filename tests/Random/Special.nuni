@@ -1,0 +1,546 @@
+module Random.Special exposing (special, choosing, Make)
+
+{-| What can be done with a type because of what it is: numbers are added, lists are sorted, and `case` takes something apart.
+
+@docs special, choosing, Make
+
+-}
+
+import Random.Choice exposing (Random, below, fresh, oneOf, often)
+import Random.Kind exposing (Kind(..), isOrdered, isSized)
+import Random.Types exposing (plain)
+import Random.Scope exposing (Scope, forEach)
+import Random.Write exposing (branches, filled, flow, letting, nest, parens)
+import Random.Literal exposing (literal)
+import State exposing (succeed)
+
+
+{-| How the expressions within one of these are made: of so many levels, from what is in scope, and of this type (`Random.Expression`).
+-}
+type alias Make =
+    Int -> Scope -> Kind -> Random String
+
+
+{-| What belongs to the type.
+-}
+special : Make -> Int -> Scope -> Kind -> Random String
+special make depth scope kind =
+    let
+        smaller =
+            make (depth - 1) scope
+
+        all shape kinds =
+            do
+                parts <- State.each smaller kinds
+                succeed (filled shape (List.map parens parts))
+
+        lambda takes gives =
+            do
+                a <- fresh "x"
+                body <- make (depth - 1) (forEach [ ( a, takes ), ( a, takes ) ] scope) gives
+                succeed ("(\\" ++ a ++ " -> " ++ flow body ++ ")")
+
+        -- Needs a function, so this has it in the place of `?`, after which come the others.
+        with takes gives shape kinds =
+            do
+                function <- lambda takes gives
+                others <- State.each smaller kinds
+                succeed (filled shape (function :: List.map parens others))
+    in
+    case kind of
+        Whole ->
+            do
+                sized <- plain 1
+                items <- plain 0
+                i <- below 29
+                case i of
+                    0 ->
+                        all "? + ?" [ Whole, Whole ]
+
+                    1 ->
+                        all "? - ?" [ Whole, Whole ]
+
+                    2 ->
+                        all "? * ?" [ Whole, Whole ]
+
+                    3 ->
+                        all "? // 3" [ Whole ]
+
+                    4 ->
+                        all "modBy 7 ?" [ Whole ]
+
+                    5 ->
+                        do
+                            isRisky <- often 50
+                            if isRisky then
+                                all "? // ?" [ Whole, Whole ]
+
+                            else
+                                all "remainderBy -5 ?" [ Whole ]
+
+                    6 ->
+                        all "String.length ?" [ Words ]
+
+                    7 ->
+                        all "List.sum ?" [ Lists Whole ]
+
+                    8 ->
+                        all "List.length ?" [ Lists items ]
+
+                    9 ->
+                        all "?.x" [ Point ]
+
+                    10 ->
+                        all "?.age" [ Person ]
+
+                    11 ->
+                        all "Tuple.first ?.at" [ Person ]
+
+                    12 ->
+                        all "Char.toCode ?" [ Letter ]
+
+                    13 ->
+                        all "round ?" [ Decimal ]
+
+                    14 ->
+                        all "Dict.size ?" [ Table items ]
+
+                    15 ->
+                        all "Dict.get ? ? |> Maybe.withDefault ?" [ Whole, Table Whole, Whole ]
+
+                    16 ->
+                        all "Bitwise.xor ? ?" [ Whole, Whole ]
+
+                    17 ->
+                        all "Tuple.second ?" [ Pair items Whole ]
+
+                    18 ->
+                        all "max ? ?" [ Whole, Whole ]
+
+                    22 ->
+                        all "total ?" [ Lists Words ]
+
+                    23 ->
+                        all "bump ? ? |> .x" [ Whole, Point ]
+
+                    24 ->
+                        all "Set.size (Set.fromList ?)" [ Lists (if isOrdered items then items else Whole) ]
+
+                    25 ->
+                        all "String.foldl (\\c n -> n * 31 + Char.toCode c) 7 ?" [ Words ]
+
+                    26 ->
+                        all "Dict.foldl (\\k _ n -> k + n) 0 ?" [ Table items ]
+
+                    27 ->
+                        all "Bitwise.shiftLeftBy (modBy 64 ?) ?" [ Whole, Whole ]
+
+                    28 ->
+                        all "Bitwise.and ? ?" [ Whole, Whole ]
+
+                    19 ->
+                        all "negate ?" [ Whole ]
+
+                    _ ->
+                        if isSized sized then
+                            all "twiceAsLarge ?" [ sized ]
+
+                        else
+                            all "sizeOf ?" [ Tree ]
+
+        Decimal ->
+            oneOf (all "? + ?" [ Decimal, Decimal ]) [ all "? * ?" [ Decimal, Decimal ], all "? / ?" [ Decimal, Decimal ], all "toFloat ?" [ Whole ], all "?.y" [ Point ], all "min ? ?" [ Decimal, Decimal ], all "sqrt ?" [ Decimal ], all "List.sum ?" [ Lists Decimal ] ]
+
+        Words ->
+            do
+                items <- plain 1
+                oneOf (all "? ++ ?" [ Words, Words ])
+                    [ all "? ++ ? ++ ?" [ Words, Words, Words ]
+                    , all "String.fromInt ?" [ Whole ]
+                    , all "Debug.toString ?" [ items ]
+                    , all "String.join \"-\" ?" [ Lists Words ]
+                    , all "String.fromChar ?" [ Letter ]
+                    , all "?.name" [ Person ]
+                    , all "String.left 5 ?" [ Words ]
+                    , all "String.toUpper ?" [ Words ]
+                    , all "String.fromFloat ?" [ Decimal ]
+                    , with Letter Truth "String.filter ? ?" [ Words ]
+                    , all "String.concat ?" [ Lists Words ]
+                    , all "String.reverse ?" [ Words ]
+                    , all "String.replace ? ? ?" [ Words, Words, Words ]
+                    , all "String.words ? |> String.concat" [ Words ]
+                    , with Letter Letter "String.map ? ?" [ Words ]
+                    ]
+
+        Letter ->
+            oneOf (all "Char.fromCode (modBy 90 ? + 33)" [ Whole ]) [ all "String.toList ? |> List.head |> Maybe.withDefault 'z'" [ Words ], literal kind ]
+
+        Truth ->
+            do
+                one <- plain 1
+                i <- below 11
+                case i of
+                    0 ->
+                        all "? && ?" [ Truth, Truth ]
+
+                    1 ->
+                        all "? || ?" [ Truth, Truth ]
+
+                    2 ->
+                        all "not ?" [ Truth ]
+
+                    3 ->
+                        with one Truth "List.any ? ?" [ Lists one ]
+
+                    4 ->
+                        with one Truth "List.all ? ?" [ Lists one ]
+
+                    5 ->
+                        all "? < ?" [ Whole, Whole ]
+
+                    6 ->
+                        if isOrdered one then
+                            all "? < ?" [ one, one ]
+
+                        else
+                            all "? /= ?" [ one, one ]
+
+                    7 ->
+                        all "List.member ? ?" [ one, Lists one ]
+
+                    8 ->
+                        all "Set.member ? (Set.fromList ?)" [ Pair Whole Words, Lists (Pair Whole Words) ]
+
+                    9 ->
+                        all "Dict.member ? ?" [ Whole, Table one ]
+
+                    _ ->
+                        all "? == ?" [ one, one ]
+
+        Colour ->
+            literal kind
+
+        Point ->
+            oneOf (all "{ x = ?, y = ? }" [ Whole, Decimal ]) [ all "bump ? ?" [ Whole, Point ], changed make depth scope kind [ ( "x", Whole ), ( "y", Decimal ) ], changed make depth scope kind [ ( "x", Whole ) ] ]
+
+        Person ->
+            oneOf (all "{ name = ?, age = ?, tags = ?, at = ?, best = ? }" [ Words, Whole, Lists Words, Pair Whole Whole, Perhaps Colour ])
+                [ changed make depth scope kind [ ( "age", Whole ), ( "tags", Lists Words ) ]
+                , changed make depth scope kind [ ( "tags", Lists Words ) ]
+                , changed make depth scope kind [ ( "at", Pair Whole Whole ), ( "name", Words ) ]
+                ]
+
+        Tree ->
+            oneOf (all "Node ? ? ?" [ Tree, Whole, Tree ]) [ with Whole Whole "mapTree ? ?" [ Tree ], all "insert ? ?" [ Whole, Tree ], all "List.foldl insert ? ?" [ Tree, Lists Whole ] ]
+
+        Shape ->
+            oneOf (all "Circle ?" [ Decimal ]) [ all "Plate ? ? ?" [ Whole, Words, Perhaps Whole ], all "Group ?" [ Lists Shape ] ]
+
+        Union _ constructors ->
+            do
+                i <- below (List.length constructors)
+                case List.get i constructors of
+                    Just ( name, kinds ) ->
+                        all (String.join " " (name :: List.map (\_ -> "?") kinds)) kinds
+
+                    Nothing ->
+                        literal kind
+
+        Fields _ fields ->
+            do
+                i <- below (List.length fields)
+                isReversed <- often 50
+                let
+                    ordered =
+                        if isReversed then
+                            List.reverse fields
+
+                        else
+                            fields
+                oneOf (all ("{ " ++ String.join ", " (List.map (\( field, _ ) -> field ++ " = ?") ordered) ++ " }") (List.map Tuple.second ordered))
+                    [ changed make depth scope kind (List.drop i fields |> List.take 2)
+                    , changed make depth scope kind (List.drop i fields |> List.take 1)
+                    ]
+
+        Box one ->
+            oneOf (all "One ?" [ one ]) [ all "Two ? ?" [ one, Box one ], all "Two ? ?" [ one, Box one ], succeed "Empty" ]
+
+        Lists one ->
+            do
+                other <- plain 1
+                i <- below 22
+                case i of
+                    0 ->
+                        all "? :: ?" [ one, Lists one ]
+
+                    1 ->
+                        all "? ++ ?" [ Lists one, Lists one ]
+
+                    2 ->
+                        with other one "List.map ? ?" [ Lists other ]
+
+                    3 ->
+                        with one Truth "List.filter ? ?" [ Lists one ]
+
+                    4 ->
+                        with other (Perhaps one) "List.filterMap ? ?" [ Lists other ]
+
+                    5 ->
+                        with other (Lists one) "List.concatMap ? ?" [ Lists other ]
+
+                    6 ->
+                        all "List.reverse ?" [ Lists one ]
+
+                    7 ->
+                        all "List.push ? ?" [ one, Lists one ]
+
+                    8 ->
+                        all "List.take 2 ?" [ Lists one ]
+
+                    9 ->
+                        all "List.drop ? ?" [ Whole, Lists one ]
+
+                    10 ->
+                        do
+                            -- Outside of the list it stops the program.
+                            isRisky <- often 15
+                            if isRisky then
+                                all "List.set 1 ? ?" [ one, Lists one ]
+
+                            else
+                                all "List.set 1 ? (? :: ? :: ?)" [ one, one, one, Lists one ]
+
+                    11 ->
+                        with one one "List.update 0 ? (? :: ?)" [ one, Lists one ]
+
+                    12 ->
+                        with Whole one "List.range -1 3 |> List.map ?" []
+
+                    13 ->
+                        if isOrdered one then
+                            all "List.sort ?" [ Lists one ]
+
+                        else
+                            all "toList ?" [ Box one ]
+
+                    14 ->
+                        with one Whole "List.sortBy ? ?" [ Lists one ]
+
+                    15 ->
+                        all "Dict.toList ? |> List.sortBy Tuple.first |> List.map Tuple.second" [ Table one ]
+
+                    16 ->
+                        do
+                            a <- fresh "x"
+                            b <- fresh "x"
+                            body <- make (depth - 1) (forEach [ ( a, one ), ( b, other ) ] scope) one
+                            left <- smaller (Lists one)
+                            right <- smaller (Lists other)
+                            succeed ("List.map2 (\\" ++ a ++ " " ++ b ++ " -> " ++ flow body ++ ") " ++ parens left ++ " " ++ parens right)
+
+                    17 ->
+                        with one Truth "List.partition ? ? |> Tuple.second" [ Lists one ]
+
+                    18 ->
+                        do
+                            first <- lambda other one
+                            second <- lambda one Truth
+                            third <- lambda one one
+                            items <- smaller (Lists other)
+                            succeed (parens items ++ "\n    |> List.map " ++ first ++ "\n    |> List.filter " ++ second ++ "\n    |> List.map " ++ third)
+
+                    _ ->
+                        all "[ ?, ?, ? ]" [ one, one, one ]
+
+        Perhaps one ->
+            do
+                other <- plain 1
+                oneOf (all "Just ?" [ one ])
+                    [ with other one "Maybe.map ? ?" [ Perhaps other ]
+                    , with other (Perhaps one) "Maybe.andThen ? ?" [ Perhaps other ]
+                    , all "List.head ?" [ Lists one ]
+                    , all "List.get ? ?" [ Whole, Lists one ]
+                    , all "Dict.get ? ?" [ Whole, Table one ]
+                    , all "Dict.get ? (Dict.fromList [ ( ?, ? ), ( ?, ? ) ])" [ Words, Words, one, Words, one ]
+                    , with one Truth "List.find ? ?" [ Lists one ]
+                    , bound make depth scope (\inner -> Perhaps inner) one (\result -> "Just " ++ parens result)
+                    ]
+
+        Outcome one ->
+            do
+                other <- plain 1
+                oneOf (all "Ok ?" [ one ]) [ all "Err ?" [ Words ], with other one "Result.map ? ?" [ Outcome other ], all "Result.fromMaybe ? ?" [ Words, Perhaps one ], bound make depth scope (\inner -> Outcome inner) one (\result -> "Ok " ++ parens result) ]
+
+        Pair one other ->
+            oneOf (all "( ?, ? )" [ one, other ]) [ all "swap ?" [ Pair other one ], all "Tuple.pair ? ?" [ one, other ], all "Tuple.mapFirst (\\_ -> ?) ?" [ one, Pair one other ] ]
+
+        Table one ->
+            oneOf (all "Dict.insert ? ? ?" [ Whole, one, Table one ])
+                [ all "Dict.fromList ?" [ Lists (Pair Whole one) ]
+                , all "Dict.remove ? ?" [ Whole, Table one ]
+                , with (Perhaps one) (Perhaps one) "Dict.update 1 ? ?" [ Table one ]
+                , all "Dict.union ? ?" [ Table one, Table one ]
+                , all "Dict.intersect ? ?" [ Table one, Table one ]
+                , all "Dict.diff ? ?" [ Table one, Table one ]
+                , all "Dict.filter (\\k _ -> k > 1) ?" [ Table one ]
+                , all "List.indexedMap Tuple.pair ? |> Dict.fromList" [ Lists one ]
+                , do
+                    a <- fresh "x"
+                    body <- make (depth - 1) (forEach [ ( a, one ) ] scope) one
+                    rest <- smaller (Table one)
+                    succeed ("Dict.map (\\_ " ++ a ++ " -> " ++ flow body ++ ") " ++ parens rest)
+                ]
+
+        Step one ->
+            oneOf (all "give ?" [ one ]) [ bound make depth scope (\inner -> Step inner) one (\result -> "give " ++ parens result) ]
+
+        Function one (Function two last) ->
+            do
+                a <- fresh "x"
+                b <- fresh "x"
+                body <- make (depth - 1) (forEach [ ( a, one ), ( b, two ), ( b, two ) ] scope) last
+                oneOf (succeed ("(\\" ++ a ++ " " ++ b ++ " -> " ++ flow body ++ ")")) [ lambda one (Function two last) ]
+
+        Function one other ->
+            do
+                between <- plain 0
+                oneOf (lambda one other)
+                    [ lambda one other
+                    , do
+                        first <- lambda one between
+                        second <- lambda between other
+                        succeed (first ++ " >> " ++ second)
+                    , do
+                        -- A function that got one of its arguments.
+                        a <- fresh "x"
+                        b <- fresh "x"
+                        body <- make (depth - 1) (forEach [ ( a, between ), ( b, one ) ] scope) other
+                        first <- smaller between
+                        succeed ("(\\" ++ a ++ " " ++ b ++ " -> " ++ flow body ++ ") " ++ parens first)
+                    ]
+
+
+{-| A record with other values in some of its fields. They can be made from the old ones.
+-}
+changed : Make -> Int -> Scope -> Kind -> List ( String, Kind ) -> Random String
+changed make depth scope kind fields =
+    do
+        name <- fresh "r"
+        value <- make (depth - 1) scope kind
+        let
+            old =
+                List.map (\( field, one ) -> ( name ++ "." ++ field, one )) fields
+        parts <- State.each (\( field, one ) -> make (depth - 1) { scope | values = old ++ old ++ scope.values } one |> State.map (\part -> field ++ " = " ++ flow part)) fields
+        succeed (letting name value ("{ " ++ name ++ " | " ++ String.join ", " parts ++ " }"))
+
+
+{-| A `do` of two steps in a type that has `andThen`.
+-}
+bound : Make -> Int -> Scope -> (Kind -> Kind) -> Kind -> (String -> String) -> Random String
+bound make depth scope of_ kind last =
+    do
+        first <- plain 0
+        a <- fresh "s"
+        b <- fresh "s"
+        c <- fresh "s"
+        one <- make (depth - 1) scope (of_ first)
+        other <- make (depth - 1) { scope | values = ( a, first ) :: scope.values } (of_ kind)
+        value <- make (depth - 1) { scope | values = ( a, first ) :: ( b, kind ) :: scope.values } first
+        result <- make 1 { scope | values = [ ( c, first ), ( b, kind ), ( b, kind ) ] ++ scope.values } kind
+        succeed ("do\n    " ++ a ++ " <- " ++ nest (flow one) ++ "\n    " ++ b ++ " <- " ++ nest (flow other) ++ "\n    let\n        " ++ c ++ " =\n            " ++ nest (nest (nest value)) ++ "\n    " ++ nest (last result))
+
+
+{-| A `case` of a value of one type that gives one of another.
+-}
+choosing : Make -> Int -> Scope -> Kind -> Kind -> Random String
+choosing make depth scope other kind =
+    let
+        smaller =
+            make (depth - 1) scope
+
+        within more =
+            make (depth - 1) { scope | values = more ++ scope.values } kind
+
+        rest =
+            State.map (Tuple.pair "_") (within [])
+
+        one pattern more =
+            State.map (Tuple.pair pattern) (within more)
+
+        -- No name may shadow another, so the fields only get names of their own where they are none yet.
+        record name fields =
+            if List.any (\( field, _ ) -> List.any (\( taken, _ ) -> taken == field) scope.values) fields then
+                one name (List.map (\( field, inner ) -> ( name ++ "." ++ field, inner )) fields)
+
+            else
+                one ("{ " ++ String.join ", " (List.map Tuple.first fields) ++ " }") fields
+    in
+    do
+        value <- smaller other
+        a <- fresh "p"
+        b <- fresh "p"
+        c <- fresh "p"
+        cases <-
+            State.each identity
+                (case other of
+                    Whole ->
+                        [ one "0" [], one "3" [], one a [ ( a, Whole ) ] ]
+
+                    Words ->
+                        [ one "\"\"" [], one "\"ab\"" [], one a [ ( a, Words ) ] ]
+
+                    Letter ->
+                        [ one "'a'" [], rest ]
+
+                    Truth ->
+                        [ one "True" [], one "False" [] ]
+
+                    Colour ->
+                        [ one "Green" [], one "Red" [], rest ]
+
+                    Point ->
+                        [ record a [ ( "x", Whole ), ( "y", Decimal ) ] ]
+
+                    Person ->
+                        [ record a [ ( "age", Whole ), ( "tags", Lists Words ), ( "at", Pair Whole Whole ) ] ]
+
+                    Tree ->
+                        [ one ("Node (Node _ " ++ a ++ " _) _ " ++ b) [ ( a, Whole ), ( b, Tree ) ], one ("Node _ " ++ c ++ " _") [ ( c, Whole ) ], one "Leaf" [] ]
+
+                    Shape ->
+                        [ one ("Plate " ++ a ++ " _ (Just " ++ b ++ ")") [ ( a, Whole ), ( b, Whole ) ], one ("Group (Circle " ++ c ++ " :: _)") [ ( c, Decimal ) ], one "Dot" [], rest ]
+
+                    Union _ constructors ->
+                        List.map
+                            (\( name, kinds ) ->
+                                do
+                                    names <- State.each (\_ -> fresh "p") kinds
+                                    one (String.join " " (name :: names)) (List.map2 Tuple.pair names kinds)
+                            )
+                            constructors
+
+                    Fields _ fields ->
+                        [ one a (( a, other ) :: List.map (\( field, inner ) -> ( a ++ "." ++ field, inner )) fields) ]
+
+                    Box inner ->
+                        [ one "Empty" [], one ("Two " ++ a ++ " (One " ++ b ++ ")") [ ( a, inner ), ( b, inner ) ], one ("One " ++ c) [ ( c, inner ) ], rest ]
+
+                    Lists inner ->
+                        [ one ("[ " ++ a ++ " ]") [ ( a, inner ) ], one (b ++ " :: " ++ c) [ ( b, inner ), ( c, Lists inner ) ], one "[]" [] ]
+
+                    Perhaps inner ->
+                        [ one ("Just " ++ a) [ ( a, inner ) ], one "Nothing" [] ]
+
+                    Outcome inner ->
+                        [ one ("Ok " ++ a) [ ( a, inner ) ], one ("Err " ++ b) [ ( b, Words ) ] ]
+
+                    Pair (Perhaps left) (Perhaps right) ->
+                        [ one ("( Just " ++ a ++ ", Just " ++ b ++ " )") [ ( a, left ), ( b, right ) ], one ("( Just " ++ c ++ ", _ )") [ ( c, left ) ], rest ]
+
+                    Pair left right ->
+                        [ one ("( " ++ a ++ ", " ++ b ++ " )") [ ( a, left ), ( b, right ), ( b, right ) ] ]
+
+                    _ ->
+                        [ one a [ ( a, other ) ] ]
+                )
+        succeed (branches value cases)

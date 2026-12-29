@@ -1,0 +1,427 @@
+module Syntax.Reader exposing (Reader, read, look, lookWord, lookBeyond, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless)
+
+{-| Reads words one after the other, and knows about layout and about mistakes, so that the grammar (`Syntax.Parse`) can speak of neither.
+
+
+# Layout
+
+nuni has no signs for where a block ends. The column says it:
+
+    case m of
+        Just n ->
+            n
+          + 1
+        Nothing ->
+            0
+
+The first branch starts at some column, and so does each other one. What is further to the right belongs to the branch, and what is further to the left is no part of the `case`. This is Peter Landin's rule (_The next 700 programming
+languages_, 1966).
+
+An item begins with a word at the column of its block. After that, **a word that is not further to the right is not seen**. Whoever reads the `n` above finds that `+ 1` goes on, and at `Nothing` that nothing is left, as at the end of the file. Then `Nothing` is
+the first word of the next item.
+
+The lines of a `do` have an exception. `then`, `else`, `in` and a closing bracket never begin a line, so at the column of the block they are seen as well:
+
+    do
+        if isReady then
+            start
+
+        else
+            wait
+        next
+
+
+# Mistakes
+
+A mistake does not end the reading. If something else is there than the grammar wants, `fail` tells it and skips what is left of the item, which is all that is seen. After that nothing is told until the next item begins,
+as it would only be a consequence. So each branch, each definition and each declaration can have a mistake of its own.
+
+@docs Reader, read, look, lookWord, lookBeyond, lookAfter, isAhead, take, takeSign, touches, spanned, items, block, lines, join, goOnAfterIn, isAtEnd, column, fail, tellAt, unless
+
+-}
+
+import Problem exposing (Kind(..), Problem, problem)
+import Source exposing (Span)
+import State exposing (State, change, get, succeed)
+import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Word as Word exposing (Word)
+
+
+{-| Takes some of the words and makes an `a` of them. It can tell mistakes, and gives an `a` all the same.
+-}
+type alias Reader a =
+    State Reading a
+
+
+{-| `indent` is the column of the block, which is 1 for what is declared in the file. `start` is where the item begins: its first word is at the indent, and seen all the same. `isDo` is whether the items are the lines of a `do`. `end` is where the last word that was taken ends.
+-}
+type alias Reading =
+    { rest : List Word, indent : Int, start : Int, isDo : Bool, end : Int, isLost : Bool, problems : List Problem }
+
+
+{-| What a reader makes of these words, and the mistakes, the first one first.
+-}
+read : Reader a -> List Word -> ( a, List Problem )
+read reader words =
+    State.run
+        { rest = List.filter (\word -> word.token /= Blank && word.token /= Return && word.token /= Comment) words
+        , indent = 1
+        , start = -1
+        , isDo = False
+        , end = 0
+        , isLost = False
+        , problems = []
+        }
+        reader
+        |> Tuple.mapSecond (\reading -> List.reverse reading.problems)
+
+
+{-| The next word, if there is one to see.
+-}
+look : Reader (Maybe Token)
+look =
+    do
+        reading <- get
+        succeed (seen reading |> Maybe.map .token)
+
+
+{-| The same with its place and its text.
+-}
+lookWord : Reader (Maybe Word)
+lookWord =
+    State.map seen get
+
+
+{-| The next word, wherever it is. What is not seen can say why something is missing.
+-}
+lookBeyond : Reader (Maybe Token)
+lookBeyond =
+    State.map (\{ rest } -> List.head rest |> Maybe.map .token) get
+
+
+{-| The word after the next one, wherever it is.
+-}
+lookAfter : Reader (Maybe Token)
+lookAfter =
+    do
+        { rest } <- get
+        succeed (List.get 1 rest |> Maybe.map .token)
+
+
+{-| Whether this comes before anything that is not of the wanted kind. `Just x <- y` is a line of its own kind in a `do`, and only the `<-` after the pattern says so. What stands in brackets is not looked at.
+-}
+isAhead : (Token -> Bool) -> (Token -> Bool) -> Reader Bool
+isAhead isWanted isBefore =
+    let
+        -- `depth` is how many brackets are open.
+        search depth reading =
+            case ( seen reading, reading.rest ) of
+                ( Just { token }, _ :: rest ) ->
+                    let
+                        after =
+                            { reading | rest = rest }
+                    in
+                    if opens token then
+                        search (depth + 1) after
+
+                    else if closes token then
+                        depth > 0 && search (depth - 1) after
+
+                    else if depth > 0 then
+                        search depth after
+
+                    else
+                        isWanted token || isBefore token && search depth after
+
+                _ ->
+                    False
+    in
+    State.map (search 0) get
+
+
+opens : Token -> Bool
+opens token =
+    List.member token [ Mark Open, Mark OpenList, Mark OpenRecord ]
+
+
+closes : Token -> Bool
+closes token =
+    List.member token [ Mark Close, Mark CloseList, Mark CloseRecord ]
+
+
+{-| Whether nothing is left to see.
+-}
+isAtEnd : Reader Bool
+isAtEnd =
+    State.map (\reading -> seen reading == Nothing) get
+
+
+seen : Reading -> Maybe Word
+seen { rest, indent, start, isDo } =
+    case rest of
+        word :: _ ->
+            if word.column > indent || word.span.from == start || isDo && word.column == indent && continues word.token then
+                Just word
+
+            else
+                Nothing
+
+        [] ->
+            Nothing
+
+
+{-| What no line of a `do` begins with.
+-}
+continues : Token -> Bool
+continues token =
+    case token of
+        Mark mark ->
+            List.member mark [ Then, Else, Of, In, Comma, Close, CloseList, CloseRecord ]
+
+        _ ->
+            False
+
+
+{-| Takes the next word, if there is one to see.
+-}
+take : Reader ()
+take =
+    change
+        (\reading ->
+            case ( seen reading, reading.rest ) of
+                ( Just word, _ :: rest ) ->
+                    { reading | rest = rest, end = word.span.to }
+
+                _ ->
+                    reading
+        )
+
+
+{-| Takes only this many characters of the next word, which is a row of signs. In `x=-1`, the `=` ends where the grammar says so.
+-}
+takeSign : Int -> Reader ()
+takeSign size =
+    change
+        (\reading ->
+            case reading.rest of
+                word :: rest ->
+                    let
+                        ( first, second ) =
+                            Word.cut size word
+                    in
+                    { reading | rest = second :: rest, end = first.span.to }
+
+                [] ->
+                    reading
+        )
+
+
+{-| The column of the next word, whether it is seen or not. There is none at the end of the file.
+-}
+column : Reader (Maybe Int)
+column =
+    State.map (\{ rest } -> List.head rest |> Maybe.map .column) get
+
+
+{-| Whether nothing is between the last word and the next one, and between that and the one after it. It tells `a -b` from `a - b` and `a-b`.
+-}
+touches : Reader ( Bool, Bool )
+touches =
+    do
+        { rest } <- get
+        succeed
+            (case rest of
+                first :: second :: _ ->
+                    ( first.touches, second.touches )
+
+                first :: _ ->
+                    ( first.touches, False )
+
+                [] ->
+                    ( False, False )
+            )
+
+
+{-| What a reader gives, with the span of all it took.
+-}
+spanned : Reader a -> Reader ( Span, a )
+spanned reader =
+    do
+        before <- get
+        a <- reader
+        after <- get
+        let
+            from =
+                List.head before.rest |> Maybe.map (\word -> word.span.from) |> Maybe.withDefault before.end
+        succeed ( { from = from, to = max from after.end }, a )
+
+
+{-| Items that begin at the column of the next word, as long as this kind of word begins one. There are none if no word is seen.
+-}
+block : (Token -> Bool) -> Reader a -> Reader (List a)
+block starts =
+    within False (State.map (Maybe.map starts >> Maybe.withDefault False) look)
+
+
+{-| The lines of a `do`, which are a block too.
+-}
+lines : Reader a -> Reader (List a)
+lines =
+    within True (State.map (Maybe.map (not << continues) >> Maybe.withDefault False) look)
+
+
+within : Bool -> Reader Bool -> Reader a -> Reader (List a)
+within isDo starts item =
+    do
+        outside <- get
+        case seen outside of
+            Nothing ->
+                succeed []
+
+            Just first ->
+                do
+                    change (\reading -> { reading | isDo = isDo })
+                    found <- items first.column starts item
+                    change (\reading -> { reading | indent = outside.indent, start = outside.start, isDo = outside.isDo })
+                    succeed found
+
+
+{-| The next items at this column. `starts` is asked at the first word of each, and may look at what follows.
+-}
+items : Int -> Reader Bool -> Reader a -> Reader (List a)
+items at starts item =
+    do
+        before <- get
+        change (\reading -> joined { reading | indent = at })
+        isItem <- starts
+        if isItem && Maybe.map .column (List.head before.rest) == Just at then
+            do
+                change (\reading -> { reading | isLost = False })
+                a <- item
+                others <- items at starts item
+                succeed (a :: others)
+
+        else
+            do
+                change (\reading -> { reading | indent = before.indent, start = before.start })
+                succeed []
+
+
+{-| Makes the next item a part of this one, if such a word begins it, and says whether it did: the type of a definition is followed by the definition.
+-}
+join : (Token -> Bool) -> Reader Bool
+join isWanted =
+    do
+        reading <- get
+        case reading.rest of
+            word :: _ ->
+                if word.column == reading.indent && isWanted word.token then
+                    do
+                        change joined
+                        succeed True
+
+                else
+                    succeed False
+
+            [] ->
+                succeed False
+
+
+{-| Goes on after an `in`, where a line of a `do` has one more exception: the next word may be at the column of the block too.
+
+    do
+        let
+            a = 1
+        in
+        f a
+
+-}
+goOnAfterIn : Reader ()
+goOnAfterIn =
+    do
+        { isDo, isLost } <- get
+        if isDo && not isLost then
+            State.map (\_ -> ()) (join (\_ -> True))
+
+        else
+            succeed ()
+
+
+joined : Reading -> Reading
+joined reading =
+    { reading | start = List.head reading.rest |> Maybe.map (\word -> word.span.from) |> Maybe.withDefault reading.start }
+
+
+{-| Tells a mistake at the next word, whether it is seen or not, and skips what is left of the item.
+-}
+fail : Kind -> String -> Reader ()
+fail kind message =
+    change
+        (\reading ->
+            let
+                place =
+                    case reading.rest of
+                        word :: _ ->
+                            word.span
+
+                        [] ->
+                            { from = reading.end, to = reading.end }
+
+                told =
+                    case List.head reading.rest |> Maybe.map .token of
+                        Just (Unreadable found) ->
+                            -- A bad name can begin the next item, and has nothing to do with what is missing before it.
+                            if found.kind == BadName && seen reading == Nothing then
+                                problem kind place message
+
+                            else
+                                found
+
+                        _ ->
+                            problem kind place message
+
+                -- If an item ends too early, that is told at the first word of the next one. That this begins no item either is a consequence.
+                isConsequence =
+                    told.kind /= BadName && Maybe.map .span (List.head reading.problems) == Just told.span
+            in
+            if reading.isLost || isConsequence then
+                skip { reading | isLost = True }
+
+            else
+                skip { reading | isLost = True, problems = told :: reading.problems }
+        )
+
+
+skip : Reading -> Reading
+skip reading =
+    case ( seen reading, reading.rest ) of
+        ( Just word, _ :: rest ) ->
+            skip { reading | rest = rest, end = word.span.to }
+
+        _ ->
+            reading
+
+
+{-| Tells a mistake in what has been read already.
+-}
+tellAt : Span -> Kind -> String -> Reader ()
+tellAt span kind message =
+    change
+        (\reading ->
+            if reading.isLost then
+                reading
+
+            else
+                { reading | problems = problem kind span message :: reading.problems }
+        )
+
+
+{-| Fails unless this is so.
+-}
+unless : Bool -> Kind -> String -> Reader ()
+unless isFine kind message =
+    if isFine then
+        succeed ()
+
+    else
+        fail kind message

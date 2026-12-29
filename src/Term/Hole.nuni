@@ -1,0 +1,263 @@
+module Term.Hole exposing (withHoles, hole)
+
+{-| Takes an element out of its list while it is changed.
+
+    let
+        part = at i list                part = at i list
+                                        hollow = put i hole list
+        changed = insert x part         changed = insert x part
+    in
+    put i changed list                  put i changed hollow
+
+On the left, `insert` gets something that has two holders, `part` and the list, so it has to copy what it changes. But nobody looks at the list before the new element is there. So we put something else in that place first. If nobody else holds the list, that costs next to nothing, and `part` has one holder. If somebody does, the list is copied, which `put` at the end would have done anyway.
+
+The hole is a value that is no object, so nobody has to count it.
+
+
+# Where that is right
+
+From the hole on, on each way to the end, the first that anything does with the list has to be to put an element in this place, and after that nobody may need the old list. A way that does nothing with the list is not right: if somebody else holds it, it would be copied there for nothing. If that is not so after `part` is read, it can still be so in some branches further on, and then the hole is made there.
+
+`List.update i insert list` reads the element within what it puts there: `put i (insert (at i list)) list`. Then the element gets its name first, and the rest is the same.
+
+@docs withHoles, hole
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), isCounted)
+import Primitive exposing (Primitive(..))
+import State exposing (eachNamed, optional, succeed)
+import Term exposing (Local, Numbering, Program, Term(..), foldWithin, fresh, mapWithin, mentions, rebuild)
+
+
+{-| -}
+withHoles : Program -> Program
+withHoles program =
+    let
+        better one =
+            let
+                ( body, { next } ) =
+                    State.run { next = one.size } (inTerm one.body)
+            in
+            { one | body = body, size = next }
+    in
+    { program | functions = List.map better program.functions }
+
+
+inTerm : Term -> Numbering {} Term
+inTerm term =
+    case term of
+        Let local ((Primitive (At element) [ Get list, place ]) as value) body ->
+            do
+                after <- inTerm body
+                if isCounted element && isAtom place then
+                    State.map (Let local value) (hollow { list = list, place = place, element = element } after)
+
+                else
+                    succeed (Let local value after)
+
+        Primitive (Put element) [ (Get list) as whole, place, value ] ->
+            let
+                read =
+                    Primitive (At element) [ whole, place ]
+            in
+            if isCounted element && isAtom place && isWithin read value then
+                do
+                    part <- fresh "" element
+                    let
+                        changed =
+                            exchanged read (Get part) value
+                    if mentions list changed then
+                        rebuild inTerm term
+
+                    else
+                        do
+                            hollow_ <- fresh list.text Slice
+                            after <- inTerm changed
+                            succeed (Let part read (Let hollow_ (Primitive (Put element) [ whole, place, hole element ]) (Primitive (Put element) [ Get hollow_, place, after ])))
+
+            else
+                rebuild inTerm term
+
+        _ ->
+            rebuild inTerm term
+
+
+isWithin : Term -> Term -> Bool
+isWithin wanted term =
+    term == wanted || foldWithin (\one found -> found || isWithin wanted one) False term
+
+
+{-| The term with another one wherever this one is.
+-}
+exchanged : Term -> Term -> Term -> Term
+exchanged old new term =
+    if term == old then
+        new
+
+    else
+        mapWithin (exchanged old new) term
+
+
+isAtom : Term -> Bool
+isAtom term =
+    case term of
+        Get _ | Whole _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A place in a list, and how the elements are held.
+-}
+type alias Place =
+    { list : Local, place : Term, element : Layout }
+
+
+{-| What a term does with the list: nothing, first of all it puts an element in this place and that is all, or something else.
+-}
+type Use
+    = None
+    | Fills
+    | Other
+    deriving (Ord)
+
+
+{-| Makes the hole where it is right: here, or in some of the branches.
+-}
+hollow : Place -> Term -> Numbering {} Term
+hollow place term =
+    case ( useOf place Dict.empty term, term ) of
+        ( Fills, _ ) ->
+            do
+                new <- fresh place.list.text Slice
+                State.map (Let new (Primitive (Put place.element) [ Get place.list, place.place, hole place.element ])) (instead place.list new term)
+
+        ( None, _ ) ->
+            succeed term
+
+        ( Other, Let local value body ) ->
+            State.map (Let local value) (hollow place body)
+
+        ( Other, Switch asked cases others ) ->
+            do
+                some <- eachNamed (hollow place) cases
+                State.map (Switch asked some) (optional (hollow place) others)
+
+        ( Other, Join number parameters body rest ) ->
+            do
+                last <- hollow place body
+                State.map (Join number parameters last) (hollow place rest)
+
+        _ ->
+            succeed term
+
+
+{-| A constructor without parts is a number and no object, and an empty list is none either.
+-}
+hole : Layout -> Term
+hole element =
+    case element of
+        Integer ->
+            Whole 0
+
+        Floating ->
+            Fraction 0
+
+        Reference ->
+            Make { tag = 0, parts = [], held = Reference } []
+
+        Slice ->
+            Primitive (MakeList Integer) []
+
+        Several parts ->
+            Make { tag = 0, parts = parts, held = element } (List.map hole parts)
+
+        OneOf constructors ->
+            let
+                parts =
+                    List.head constructors |> Maybe.withDefault []
+            in
+            Make { tag = 0, parts = parts, held = element } (List.map hole parts)
+
+
+{-| `joins` has what each join does that is within the term. One outside of it has the list as it was, by its old name, so it does nothing with the one that has the hole.
+-}
+useOf : Place -> Dict Int Use -> Term -> Use
+useOf place joins term =
+    let
+        go =
+            useOf place joins
+    in
+    case term of
+        Get { number } ->
+            if number == place.list.number then
+                Other
+
+            else
+                None
+
+        Primitive (Put _) [ Get { number }, at, value ] if number == place.list.number && at == place.place ->
+            and Fills (go value)
+
+        Let _ value body ->
+            and (go body) (go value)
+
+        Switch asked cases others ->
+            and (either (List.map (Tuple.second >> go) cases ++ List.filterMap (Maybe.map go) [ others ])) (go asked)
+
+        Join number _ body rest ->
+            useOf place (Dict.insert number (go body) joins) rest
+
+        Go number arguments ->
+            List.foldl (\one before -> and (go one) before) None arguments |> and (Dict.get number joins |> Maybe.withDefault None)
+
+        _ ->
+            foldWithin (\one before -> and (go one) before) None term
+
+
+{-| What two do of which the second here comes first: `value |> go |> and later`.
+-}
+and : Use -> Use -> Use
+and later before =
+    case ( before, later ) of
+        ( None, _ ) ->
+            later
+
+        ( _, None ) ->
+            before
+
+        _ ->
+            Other
+
+
+{-| What is done whichever way it goes, if that is the same on all of them.
+-}
+either : List Use -> Use
+either uses =
+    case List.unique uses of
+        [ one ] ->
+            one
+
+        _ ->
+            Other
+
+
+{-| The term with another name for the list.
+-}
+instead : Local -> Local -> Term -> Numbering {} Term
+instead old new term =
+    case term of
+        Get { number } ->
+            succeed
+                (if number == old.number then
+                    Get new
+
+                 else
+                    term
+                )
+
+        _ ->
+            rebuild (instead old new) term

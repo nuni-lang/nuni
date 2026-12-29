@@ -1,0 +1,485 @@
+module Block.Lend exposing (Lent, lend, lentOf, holders, usesOf, parted)
+
+{-| Finds the parameters that a function only looks at, so that nobody has to count for them.
+
+    sum acc list =
+        case list of
+            [] -> acc
+            x :: rest -> sum (acc + x) rest
+
+If a function takes over each reference it gets, this one has to share `rest` and release `list` for every element. But it keeps nothing of the list. So the list is _lent_ to it: whoever calls it goes on holding the list until it is done, and `rest` is there as long as the whole list is. (Sebastian Ullrich and Leonardo de Moura, _Counting immutable beans_, 2019.)
+
+
+# Who can be lent what
+
+At first every parameter is lent, and then we take back what cannot be, until all functions agree:
+
+  - what is kept, as a function that returns its argument does, has to be its own;
+  - so has what is worth taking apart (`Block.Reuse`): a list whose elements are kept, a flat value whose parts are, or an object if one of the same size is made afterwards;
+  - so has what something changes a part of. A list can only grow where it is if nobody else holds it, and who lends it does;
+  - a function that calls itself last leaves nothing behind that could release something afterwards. So what the next turn is lent must have been lent to this one;
+  - who calls a function without knowing which one it is gives it all as its own.
+
+@docs Lent, lend, lentOf, holders
+
+
+# Taking and looking
+
+@docs usesOf, parted
+
+-}
+
+import Block exposing (Atom(..), End(..), Function, Operation(..), Program, Step(..), targetsOf)
+import Dict exposing (Dict)
+import Graph
+import Layout exposing (Projection(..), arranged, isCounted, isFlat)
+import Primitive exposing (Primitive(..))
+import Set exposing (Set)
+import Term exposing (Local)
+
+
+{-| For the number of each function, which of its parameters are lent, by their places.
+-}
+type alias Lent =
+    Dict Int (Set Int)
+
+
+{-| -}
+lentOf : Program step -> Lent
+lentOf { functions } =
+    List.map (\one -> ( one.name.number, one.lent )) functions |> Dict.fromList
+
+
+{-| What a function does with its names. `wholes` has what a name is a part of, which is nothing for a part of a value of the whole program. `kept` are those that something takes over, and `changed` those of them that it could change where they are.
+-}
+type alias Habits =
+    { wholes : Dict Int (Maybe Local), kept : Set Int, changed : Set Int }
+
+
+{-| The program with the places of what is lent.
+-}
+lend : Program Step -> Program Step
+lend program =
+    let
+        { functions, values, constants } =
+            program
+
+        operations =
+            (List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.map (\(Set _ operation) -> operation))
+                ++ List.map .operation constants
+
+        asValues =
+            List.filterMap
+                (\operation ->
+                    case operation of
+                        Close { number } _ ->
+                            Just number
+
+                        _ ->
+                            Nothing
+                )
+                operations
+                |> Set.fromList
+
+        first one =
+            if Set.member one.name.number asValues then
+                Set.empty
+
+            else
+                List.indexedMap Tuple.pair (parametersOf one) |> List.filter (\( _, { layout } ) -> isCounted layout) |> List.map Tuple.first |> Set.fromList
+
+        together =
+            Graph.groups (.name >> .number) calledBy functions
+                |> List.indexedMap (\i group -> List.map (\one -> ( one.name.number, i )) (Graph.members group))
+                |> List.concat
+                |> Dict.fromList
+
+        callers =
+            List.foldl (\one known -> List.foldl (\called -> Dict.update called (Maybe.withDefault [] >> (::) one >> Just)) known (List.unique (calledBy one))) Dict.empty functions
+
+        found =
+            settle together callers functions (Dict.fromList (List.map (\one -> ( one.name.number, first one )) functions))
+    in
+    { program | functions = List.map (\one -> { one | lent = Dict.get one.name.number found |> Maybe.withDefault Set.empty }) functions }
+
+
+{-| Looks at these functions, and at the callers of those that need more than was thought, until there are none.
+-}
+settle : Dict Int Int -> Dict Int (List (Function Step)) -> List (Function Step) -> Lent -> Lent
+settle together callers waiting lent =
+    let
+        take ( number, place ) ( known, again ) =
+            case Dict.get number known of
+                Just places ->
+                    if Set.member place places then
+                        ( Dict.insert number (Set.remove place places) known, Set.insert number again )
+
+                    else
+                        ( known, again )
+
+                Nothing ->
+                    ( known, again )
+
+        ( next, changed ) =
+            List.foldl (\one ( known, again ) -> List.foldl take ( known, again ) (needsOwn together known one)) ( lent, Set.empty ) waiting
+
+        -- Those that changed themselves too, as they can call themselves.
+        others =
+            List.concatMap (\number -> Dict.get number callers |> Maybe.withDefault []) (Set.toList changed)
+                ++ List.filter (\one -> Set.member one.name.number changed) waiting
+                |> List.map (\one -> ( one.name.number, one ))
+                |> Dict.fromList
+                |> Dict.values
+    in
+    if Set.isEmpty changed then
+        next
+
+    else
+        settle together callers others next
+
+
+parametersOf : Function step -> List Local
+parametersOf { blocks } =
+    List.head blocks |> Maybe.map .parameters |> Maybe.withDefault []
+
+
+calledBy : Function Step -> List Int
+calledBy { blocks } =
+    List.concatMap .steps blocks
+        |> List.filterMap
+            (\(Set _ operation) ->
+                case operation of
+                    Call { number } _ ->
+                        Just number
+
+                    _ ->
+                        Nothing
+            )
+
+
+{-| The parameters that cannot be lent, by the number of the function and the place: those of this function, and those of functions that it calls last.
+-}
+needsOwn : Dict Int Int -> Lent -> Function Step -> List ( Int, Int )
+needsOwn together lent one =
+    let
+        own =
+            one.name.number
+
+        habits =
+            habitsOf lent one
+
+        parameters =
+            parametersOf one
+
+        changedWholes =
+            Set.map (wholeOf habits >> Maybe.withDefault -1) habits.changed
+
+        worthOpening =
+            Set.map (wholeOf habits >> Maybe.withDefault -1) (opened habits one)
+
+        itself =
+            List.indexedMap Tuple.pair parameters
+                |> List.filter (\( _, { number } ) -> Set.member number habits.kept || Set.member number changedWholes || Set.member number worthOpening)
+                |> List.map (\( place, _ ) -> ( own, place ))
+
+        lentHere =
+            alwaysThere (Dict.get own lent |> Maybe.withDefault Set.empty) one
+
+        stays atom =
+            case atom of
+                Held { number, layout } ->
+                    not (isCounted layout) || (wholeOf habits number |> Maybe.map (\whole -> Set.member whole lentHere) |> Maybe.withDefault True)
+
+                _ ->
+                    True
+
+        forNext { steps, end } =
+            case ( end, List.last steps ) of
+                ( Jump target arguments, _ ) ->
+                    if isStart one target then
+                        List.map (Tuple.pair own) (placesOf (stays >> not) arguments)
+
+                    else
+                        []
+
+                ( Return (Held result), Just (Set local (Call { number } arguments)) ) ->
+                    if result.number == local.number && Dict.get number together == Dict.get own together then
+                        List.map (Tuple.pair number) (placesOf (stays >> not) arguments)
+
+                    else
+                        []
+
+                _ ->
+                    []
+    in
+    itself ++ List.concatMap forNext one.blocks
+
+
+placesOf : (a -> Bool) -> List a -> List Int
+placesOf holds list =
+    List.indexedMap Tuple.pair list |> List.filter (Tuple.second >> holds) |> List.map Tuple.first
+
+
+isStart : Function step -> Int -> Bool
+isStart { blocks } target =
+    Maybe.map .number (List.head blocks) == Just target
+
+
+{-| The numbers of the parameters that are lent.
+-}
+alwaysThere : Set Int -> Function step -> Set Int
+alwaysThere places one =
+    List.indexedMap Tuple.pair (parametersOf one) |> List.filter (\( place, _ ) -> Set.member place places) |> List.map (Tuple.second >> .number) |> Set.fromList
+
+
+{-| The name that all of this is a part of in the end, or nothing for a part of a value of the program.
+-}
+wholeOf : Habits -> Int -> Maybe Int
+wholeOf habits number =
+    case Dict.get number habits.wholes of
+        Just (Just whole) ->
+            wholeOf habits whole.number
+
+        Just Nothing ->
+            Nothing
+
+        Nothing ->
+            Just number
+
+
+habitsOf : Lent -> Function Step -> Habits
+habitsOf lent one =
+    let
+        numbers atoms =
+            List.filterMap
+                (\atom ->
+                    case atom of
+                        Held { number, layout } if isCounted layout ->
+                            Just number
+
+                        _ ->
+                            Nothing
+                )
+                atoms
+
+        keep atoms habits =
+            { habits | kept = List.foldl Set.insert habits.kept (numbers atoms) }
+
+        change atoms habits =
+            keep atoms { habits | changed = List.foldl Set.insert habits.changed (numbers atoms) }
+
+        owned places arguments =
+            List.indexedMap Tuple.pair arguments |> List.filter (\( place, _ ) -> not (Set.member place places)) |> List.map Tuple.second
+
+        step (Set local operation) habits =
+            case operation of
+                Call { number } arguments ->
+                    change (owned (Dict.get number lent |> Maybe.withDefault Set.empty) arguments) habits
+
+                Apply called arguments ->
+                    keep [ called ] (change arguments habits)
+
+                Part _ (Held whole) ->
+                    { habits | wholes = Dict.insert local.number (Just whole) habits.wholes }
+
+                Part _ _ ->
+                    { habits | wholes = Dict.insert local.number Nothing habits.wholes }
+
+                Tag _ ->
+                    habits
+
+                Primitive primitive arguments ->
+                    if Primitive.takes primitive then
+                        ofPrimitive primitive arguments habits
+
+                    else
+                        habits
+
+                _ ->
+                    keep (Block.atomsOf operation) habits
+
+        -- An element is only put somewhere, but the list it is put into can change where it is.
+        ofPrimitive primitive arguments habits =
+            case ( primitive, arguments ) of
+                ( MakeList _, _ ) ->
+                    keep arguments habits
+
+                ( Cons _, [ first, rest ] ) ->
+                    keep [ first ] (change [ rest ] habits)
+
+                ( Outside _ _, _ ) ->
+                    change arguments habits
+
+                ( _, first :: rest ) ->
+                    change [ first ] (keep rest habits)
+
+                _ ->
+                    habits
+
+        ending end habits =
+            case end of
+                Return value ->
+                    keep [ value ] habits
+
+                Jump target arguments ->
+                    change
+                        (if isStart one target then
+                            owned (Dict.get one.name.number lent |> Maybe.withDefault Set.empty) arguments
+
+                         else
+                            arguments
+                        )
+                        habits
+
+                Branch _ _ _ ->
+                    habits
+
+        block { steps, end } habits =
+            ending end (List.foldl step habits steps)
+    in
+    List.foldl block { wholes = Dict.empty, kept = Set.empty, changed = Set.empty } one.blocks
+
+
+{-| The names that are worth taking apart.
+-}
+opened : Habits -> Function Step -> Set Int
+opened { kept } one =
+    let
+        start =
+            List.head one.blocks |> Maybe.map .number
+
+        -- From the last step to the first, with the widths of the objects that are made after it.
+        step (Set local operation) ( widths, found ) =
+            case operation of
+                Make shape (_ :: _) ->
+                    if isFlat shape then
+                        ( widths, found )
+
+                    else
+                        ( Set.insert (arranged shape.parts).width widths, found )
+
+                Part (Field shape _) (Held whole) ->
+                    if goesOn local kept && isFlat shape || not (isFlat shape) && Set.member (arranged shape.parts).width widths then
+                        ( widths, Set.insert whole.number found )
+
+                    else
+                        ( widths, found )
+
+                Part (Head _) (Held whole) if goesOn local kept ->
+                    ( widths, Set.insert whole.number found )
+
+                _ ->
+                    ( widths, found )
+
+        next end =
+            List.filter (\target -> Just target /= start) (targetsOf end)
+
+        block { number, steps, end } ( known, found ) =
+            let
+                after =
+                    List.foldl (\target -> Set.union (Dict.get target known |> Maybe.withDefault Set.empty)) Set.empty (next end)
+
+                ( widths, more ) =
+                    List.foldr step ( after, found ) steps
+            in
+            ( Dict.insert number widths known, more )
+    in
+    List.foldr block ( Dict.empty, Set.empty ) one.blocks |> Tuple.second
+
+
+{-| Whether somebody goes on to hold what is in this value.
+-}
+goesOn : Local -> Set Int -> Bool
+goesOn { number, layout } kept =
+    isCounted layout && Set.member number kept
+
+
+{-| The names that nobody counts, each with the name that has to be held as long as it is used. That is nothing if somebody else holds it all the time: what a function is lent, a value of the program, and their parts.
+
+A part of what the function holds itself is among them if nothing takes over any part of the same. Otherwise it gets a holder of its own, so that the whole can be taken apart as soon as all of them are read.
+
+-}
+holders : Lent -> Function Step -> Dict Int (Maybe Local)
+holders lent one =
+    let
+        habits =
+            habitsOf lent one
+
+        places =
+            Dict.get one.name.number lent |> Maybe.withDefault Set.empty
+
+        there =
+            alwaysThere places one
+
+        divided =
+            Set.toList habits.kept |> List.filter (\number -> Dict.member number habits.wholes) |> List.map (wholeOf habits >> Maybe.withDefault -1) |> Set.fromList
+
+        part (Set { number, layout } operation) known =
+            case operation of
+                Part _ from ->
+                    let
+                        whole =
+                            case from of
+                                Held local ->
+                                    Dict.get local.number known |> Maybe.withDefault (Just local)
+
+                                _ ->
+                                    Nothing
+
+                        isFree =
+                            whole == Nothing || not (Set.member (wholeOf habits number |> Maybe.withDefault -1) divided)
+                    in
+                    if isCounted layout && isFree then
+                        Dict.insert number whole known
+
+                    else
+                        known
+
+                _ ->
+                    known
+    in
+    List.foldl part (Set.toList there |> List.map (\number -> ( number, Nothing )) |> Dict.fromList) (List.concatMap .steps one.blocks)
+
+
+
+-- TAKING AND LOOKING
+
+
+{-| Which references an operation takes over, and at which it only looks.
+-}
+usesOf : Lent -> Operation -> { kept : List Atom, seen : List Atom }
+usesOf lent operation =
+    let
+        atoms =
+            Block.atomsOf operation
+
+        takes isTaken =
+            if isTaken then
+                { kept = atoms, seen = [] }
+
+            else
+                { kept = [], seen = atoms }
+    in
+    case operation of
+        Call { number } arguments ->
+            parted (Dict.get number lent |> Maybe.withDefault Set.empty) arguments
+
+        Primitive primitive _ ->
+            takes (Primitive.takes primitive)
+
+        Tag _ | Part _ _ ->
+            takes False
+
+        _ ->
+            takes True
+
+
+{-| The arguments at these places are lent, and the others given.
+-}
+parted : Set Int -> List Atom -> { kept : List Atom, seen : List Atom }
+parted places arguments =
+    let
+        ( seen, kept ) =
+            List.indexedMap Tuple.pair arguments |> List.partition (\( place, _ ) -> Set.member place places)
+    in
+    { kept = List.map Tuple.second kept, seen = List.map Tuple.second seen }

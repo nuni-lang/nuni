@@ -1,0 +1,294 @@
+module Editor.Protocol exposing
+    ( Message(..), Question(..), Topic(..), Notice(..), read
+    , answered, refused, notified, abilities
+    , pathOf, uriOf
+    )
+
+{-| How does an editor ask, and how is it answered?
+
+This is the Language Server Protocol: an editor starts a program and sends it messages in JSON. One with an `id` is a question, and the answer has the same `id`. One without says that something happened.
+
+    {"id": 1, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file:///p/A.nuni"}, "position": {"line": 3, "character": 7}}}
+
+Here such a text becomes a value, and an answer becomes a text. What the answers are is for `Editor.Answer`.
+
+
+# Messages
+
+@docs Message, Question, Topic, Notice, read
+
+
+# Answers
+
+@docs answered, refused, notified, abilities
+
+
+# Files
+
+@docs pathOf, uriOf
+
+-}
+
+import Editor.Protocol.Position exposing (Point, Unit(..))
+import Json.Decode as Decode exposing (Decoder, decodeString, required, succeed)
+import Json.Encode as Encode exposing (Value)
+import Url
+
+
+{-| The `id` is given back as it came. A text that is no message is `Unreadable`.
+-}
+type Message
+    = Asks Value Question
+    | Tells Notice
+    | Unreadable
+
+
+{-| `Begin` has what the editor can count in. `About` is a question about a file, which is named by its path.
+-}
+type Question
+    = Begin Unit
+    | End
+    | About String Topic
+    | NotKnown String
+
+
+{-| -}
+type Topic
+    = Hover Point
+    | Definition Point
+    | References Point Bool
+    | Rename Point String
+    | Complete Point
+    | Outline
+    | Layout
+    | Fixes Point Point
+
+
+{-| What an editor tells. An open file has the text that it says, whatever is on the disk. `Changed` is for files that are not open.
+-}
+type Notice
+    = Opened { path : String, version : Int, text : String }
+    | Closed String
+    | Changed
+    | Leaves
+    | Other
+
+
+
+-- READING
+
+
+{-| -}
+read : String -> Message
+read text =
+    case decodeString envelope text of
+        Ok { id = Just number, method = Just asked, params } ->
+            Asks number (question asked params)
+
+        Ok { id = Nothing, method = Just told, params } ->
+            Tells (notice told params)
+
+        -- The answer to something that was asked here. Nothing is.
+        Ok { id = Just _, method = Nothing } ->
+            Tells Other
+
+        _ ->
+            Unreadable
+
+
+envelope : Decoder { id : Maybe Value, method : Maybe String, params : Value }
+envelope =
+    succeed (\id method params -> { id = id, method = method, params = params })
+        |> Decode.optional "id" (Decode.map Just Decode.value) Nothing
+        |> Decode.optional "method" (Decode.map Just Decode.string) Nothing
+        |> Decode.optional "params" Decode.value Encode.null
+
+
+{-| What cannot be read is treated as something that is not known.
+-}
+question : String -> Value -> Question
+question method params =
+    let
+        with decoder =
+            Decode.map2 About (Decode.at [ "textDocument", "uri" ] path) decoder |> readFrom params |> Maybe.withDefault (NotKnown method)
+
+        here =
+            Decode.field "position" point
+    in
+    case method of
+        "initialize" ->
+            Begin (readFrom params (Decode.at [ "capabilities", "general", "positionEncodings" ] (Decode.list Decode.string)) |> Maybe.withDefault [] |> unitFrom)
+
+        "shutdown" ->
+            End
+
+        "textDocument/hover" ->
+            with (Decode.map Hover here)
+
+        "textDocument/definition" ->
+            with (Decode.map Definition here)
+
+        "textDocument/references" ->
+            with (Decode.map2 References here (Decode.at [ "context", "includeDeclaration" ] Decode.bool))
+
+        "textDocument/rename" ->
+            with (Decode.map2 Rename here (Decode.field "newName" Decode.string))
+
+        "textDocument/completion" ->
+            with (Decode.map Complete here)
+
+        "textDocument/documentSymbol" ->
+            with (succeed Outline)
+
+        "textDocument/formatting" ->
+            with (succeed Layout)
+
+        "textDocument/codeAction" ->
+            with (Decode.map2 Fixes (Decode.at [ "range", "start" ] point) (Decode.at [ "range", "end" ] point))
+
+        _ ->
+            NotKnown method
+
+
+notice : String -> Value -> Notice
+notice method params =
+    let
+        file =
+            Decode.field "textDocument" (Decode.field "uri" path)
+
+        version =
+            Decode.at [ "textDocument", "version" ] Decode.int
+
+        opened text =
+            Decode.map3 (\where_ number whole -> Opened { path = where_, version = number, text = whole }) file version text
+    in
+    case method of
+        "textDocument/didOpen" ->
+            readFrom params (opened (Decode.at [ "textDocument", "text" ] Decode.string)) |> Maybe.withDefault Other
+
+        -- Each change is the whole text, as `abilities` asks for it, and the last one is what it is now.
+        "textDocument/didChange" ->
+            readFrom params (opened (Decode.field "contentChanges" (Decode.list (Decode.field "text" Decode.string)) |> Decode.andThen (\texts -> List.last texts |> Maybe.map succeed |> Maybe.withDefault (Decode.fail "a change"))))
+                |> Maybe.withDefault Other
+
+        "textDocument/didClose" ->
+            readFrom params file |> Maybe.map Closed |> Maybe.withDefault Other
+
+        "textDocument/didSave" ->
+            Changed
+
+        "workspace/didChangeWatchedFiles" ->
+            Changed
+
+        "exit" ->
+            Leaves
+
+        _ ->
+            Other
+
+
+readFrom : Value -> Decoder a -> Maybe a
+readFrom params decoder =
+    decodeString decoder (Encode.encode 0 params) |> Result.toMaybe
+
+
+point : Decoder Point
+point =
+    succeed (\line character -> { line = line, character = character })
+        |> required "line" Decode.int
+        |> required "character" Decode.int
+
+
+path : Decoder String
+path =
+    Decode.string |> Decode.andThen (\uri -> pathOf uri |> Maybe.map succeed |> Maybe.withDefault (Decode.fail "a file"))
+
+
+{-| Characters are what the compiler counts. An editor that says nothing counts the units of UTF-16.
+-}
+unitFrom : List String -> Unit
+unitFrom known =
+    if List.member "utf-32" known then
+        Characters
+
+    else
+        Utf16
+
+
+
+-- WRITING
+
+
+{-| The answer to the question with this `id`.
+-}
+answered : Value -> Value -> String
+answered id result =
+    message [ ( "id", id ), ( "result", result ) ]
+
+
+{-| Why there is none. The number says of what kind the mistake is.
+-}
+refused : Value -> Int -> String -> String
+refused id number why =
+    message [ ( "id", id ), ( "error", Encode.object [ ( "code", Encode.int number ), ( "message", Encode.string why ) ] ) ]
+
+
+{-| Something that the editor did not ask for.
+-}
+notified : String -> Value -> String
+notified method params =
+    message [ ( "method", Encode.string method ), ( "params", params ) ]
+
+
+message : List ( String, Value ) -> String
+message parts =
+    Encode.encode 0 (Encode.object (( "jsonrpc", Encode.string "2.0" ) :: parts))
+
+
+{-| What an editor can ask, and what is counted in its answers. Of a file that changes we want all of the text.
+-}
+abilities : Unit -> Value
+abilities unit =
+    let
+        yes name =
+            ( name, Encode.bool True )
+    in
+    Encode.object
+        [ ( "serverInfo", Encode.object [ ( "name", Encode.string "nuni" ) ] )
+        , ( "capabilities"
+          , Encode.object
+                [ ( "positionEncoding", Encode.string (if unit == Characters then "utf-32" else "utf-16") )
+                , ( "textDocumentSync", Encode.object [ yes "openClose", ( "change", Encode.int 1 ), yes "save" ] )
+                , ( "completionProvider", Encode.object [ ( "triggerCharacters", Encode.list Encode.string [ "." ] ) ] )
+                , ( "codeActionProvider", Encode.object [ ( "codeActionKinds", Encode.list Encode.string [ "quickfix" ] ) ] )
+                , yes "hoverProvider"
+                , yes "definitionProvider"
+                , yes "referencesProvider"
+                , yes "renameProvider"
+                , yes "documentSymbolProvider"
+                , yes "documentFormattingProvider"
+                ]
+          )
+        ]
+
+
+
+-- FILES
+
+
+{-| The path in `file:///p/a%20b.nuni`. What is somewhere else has none.
+-}
+pathOf : String -> Maybe String
+pathOf uri =
+    case uri of
+        "file://" ++ written if Just found <- Url.percentDecode written, String.startsWith "/" found ->
+            Just found
+
+        _ ->
+            Nothing
+
+
+{-| -}
+uriOf : String -> String
+uriOf file =
+    "file://" ++ (String.split "/" file |> List.map Url.percentEncode |> String.join "/")

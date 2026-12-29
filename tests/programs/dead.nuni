@@ -1,0 +1,25 @@
+module Main exposing (main)
+
+-- A value that is only named by one that nobody uses runs all the same.
+
+
+type Option a
+    = None
+    | Some a
+
+
+bad =
+    if 1 // 0 == 0 then
+        None
+
+    else
+        None
+
+
+main : String
+main =
+    let
+        unused =
+            bad
+    in
+    "never"

@@ -1,0 +1,248 @@
+module CommandTest exposing (formatting, fixing, answering, running, finding, naming, belonging)
+
+{-| What `nuni format` answers and changes, what `check --fix` removes, and which arguments of `run` are for the program.
+-}
+
+import Bytes
+import Command.Build exposing (forProgram)
+import Command.Format exposing (answer, laidOut)
+import Command.Places exposing (places)
+import Command.Program
+import Command.Project
+import Command.Read exposing (near)
+import Env
+import Expect exposing (Expectation)
+import Files exposing (read, within, write)
+import Path exposing (Path)
+import Project
+import Report exposing (Report(..), changes, objects, report)
+import Small
+import Source
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+{-| What is printed, a part of what is told about a mistake, and how the program ends.
+-}
+gives : Int -> String -> String -> { printed : String, told : List String, code : Int } -> Expectation
+gives code printed mistake found =
+    if found.code == code && found.printed == printed && String.contains mistake (String.concat found.told) && List.isEmpty found.told == (mistake == "") then
+        Expect.pass
+
+    else
+        Expect.fail (Debug.toString found)
+
+
+formatting : Test
+formatting =
+    describe "format"
+        [ describe "the standard input"
+            [ input False "x=1\n" 0 "x = 1\n" ""
+            , input False "" 1 "" "<stdin>:1:1"
+            , input False "x = (\n" 1 "" "<stdin>:1:6"
+
+            -- Without the carriage return, `-.` would be one operator. So this cannot be laid out, and is refused.
+            , input False "x = f -\r.y\n" 1 "" "The formatter is wrong"
+            , input True "x=1\n" 1 "-\n" ""
+            , input True "x = 1\n" 0 "" ""
+            , test "a byte that is no text, after a character of two" <|
+                \_ -> laidOut False (Bytes.concat [ Bytes.fromString "x = \"é", Bytes.fromList [ 255 ], Bytes.fromString "\"\n" ]) |> gives 1 "" "<stdin>:1:7"
+            ]
+        , Test.task "files and directories" (within "format" files)
+        ]
+
+
+input : Bool -> String -> Int -> String -> String -> Test
+input isCheck source code printed mistake =
+    test (Debug.toString source) <|
+        \_ -> laidOut isCheck (Bytes.fromString source) |> gives code printed mistake
+
+
+{-| A mistake in one file does not keep the others from being done.
+-}
+files : Path -> Task String Expectation
+files here =
+    let
+        at name =
+            Path.join name here
+
+        nameOf name =
+            Path.toString (at name)
+
+        texts =
+            [ ( "nuni.toml", "" )
+            , ( "src/A.nuni", "x=1\n" )
+            , ( "src/B/C.nuni", "x = 1\n" )
+            , ( "src/B/D.nuni", "x = (\n" )
+            , ( "src/.hidden/E.nuni", "x=1\n" )
+            , ( "src/B/.F.nuni", "x=1\n" )
+            , ( "src/G.txt", "x=1\n" )
+            ]
+
+        asked inside arguments =
+            answer inside (Task.succeed Bytes.empty) arguments
+    in
+    do
+        Task.forEach (\( name, text ) -> write (at name) text) texts
+        checked <- asked here [ "--check" ]
+        below <- asked (at "src/B") [ "--check" ]
+        named <- asked here [ "--check", nameOf "src/.hidden", nameOf "src/G.txt", nameOf "src/.hidden/E.nuni" ]
+        mixed <- asked here [ "-", "src" ]
+        unknown <- asked here [ "--fast" ]
+        missing <- asked here [ nameOf "nothing" ]
+        homeless <- answer (Path.from "/") (Task.succeed Bytes.empty) []
+        done <- asked here []
+        after <- Task.sequence (List.map (Tuple.first >> at >> read) texts)
+        Task.succeed
+            (Expect.all
+                [ \_ -> gives 1 (nameOf "src/A.nuni" ++ "\n") "src/B/D.nuni:1:6" checked
+                , \_ -> gives 1 (nameOf "src/A.nuni" ++ "\n") "D.nuni" below
+                , \_ -> gives 1 (nameOf "src/.hidden/E.nuni" ++ "\n" ++ nameOf "src/G.txt" ++ "\n") "" named
+                , \_ -> gives 2 "" "standard input" mixed
+                , \_ -> gives 2 "" "--fast" unknown
+                , \_ -> gives 2 "" "nothing" missing
+                , \_ -> gives 2 "" "no project" homeless
+                , \_ -> gives 1 "" "D.nuni" done
+                , \_ -> List.map2 Tuple.pair (List.map Tuple.first texts) after |> Expect.equal (( "nuni.toml", "" ) :: ( "src/A.nuni", "x = 1\n" ) :: List.drop 2 texts)
+                ]
+                ()
+            )
+
+
+
+-- REMOVING IMPORTS
+
+
+fixing : Test
+fixing =
+    describe "check --fix"
+        [ fixes "what is not used goes with its line, and a comment stays" []
+            (\imports -> "module Main exposing (main)\n\n" ++ imports ++ "\n\nf : Dict Int Int -> B.Bytes\nf _ =\n    B.empty\n\n\nmain =\n    \"a\"\n")
+            "import Dict exposing (Dict, empty)\nimport Set\nimport Bytes as B exposing (Bytes)\nimport Char exposing\n    ( isDigit -- why\n    )"
+            -- Only a person knows whether the comment is still needed.
+            "import Dict exposing (Dict)\nimport Bytes as B\nimport Char exposing\n    ( isDigit -- why\n    )"
+        , fixes "who is asked for by name wins, so nothing uses `(..)`"
+            [ ( "A", "module A exposing (size)\n\nsize = 1\n" ), ( "B", "module B exposing (size)\n\nsize = 2\n" ) ]
+            (\imports -> "module Main exposing (main)\n\n" ++ imports ++ "\nmain = String.fromInt size\n")
+            "import B exposing (size)\nimport A exposing (..)\n"
+            "import B exposing (size)\n"
+        ]
+
+
+answering : Test
+answering =
+    let
+        answer text =
+            report (Small.project [ ( "Main", text ) ]) |> objects
+    in
+    describe "check --json"
+        [ test "an object for each problem" <|
+            \_ ->
+                answer "module Main exposing (main)\nmain =\n    nobody\n"
+                    |> Expect.equal [ "{\"kind\":\"mistake\",\"code\":3001,\"title\":\"UNKNOWN NAME\",\"file\":\"Main.nuni\",\"start\":{\"line\":3,\"column\":5},\"end\":{\"line\":3,\"column\":11},\"text\":\"I cannot find a value `nobody`\"}" ]
+        , test "what is not used is no mistake" <|
+            \_ -> answer "module Main exposing (main)\nimport Dict\nmain = \"a\"\n" |> List.map (String.left 16) |> Expect.equal [ "{\"kind\":\"unused\"" ]
+        , test "nothing if all is well" <| \_ -> answer "module Main exposing (main)\nmain = \"a\"\n" |> Expect.equal []
+        ]
+
+
+{-| With these modules beside it, a `Main` with the first imports becomes one with the second.
+-}
+fixes : String -> List ( String, String ) -> (String -> String) -> String -> String -> Test
+fixes name others main before after =
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            let
+                { root } =
+                    Small.project (others ++ [ ( "Main", main before ) ])
+            case report { root = root, packages = library } of
+                Idle idle ->
+                    List.map (\( { file }, change ) -> Source.change change file.source) (changes idle) |> Expect.equal [ main after ] |> Task.succeed
+
+                other ->
+                    Task.fail (Debug.toString other)
+        )
+
+
+running : Test
+running =
+    let
+        splits text ours given =
+            test text <| \_ -> forProgram (String.words text) |> Expect.equal ( ours, given )
+    in
+    describe "the arguments of a program that is run"
+        [ splits "--release" [ "--release" ] []
+        , splits "-- Ada" [] [ "Ada" ]
+        , splits "--release -- --release" [ "--release" ] [ "--release" ]
+        , splits "hello.nuni Ada --release" [ "hello.nuni" ] [ "Ada", "--release" ]
+        , splits "--release hello.nuni -- Ada" [ "--release", "hello.nuni" ] [ "--", "Ada" ]
+        , splits "-- hello.nuni" [] [ "hello.nuni" ]
+        ]
+
+
+finding : Test
+finding =
+    Test.task "a program is made without the tests of its project, so a mistake in those stops nobody" <|
+        within "finding" <|
+            \here ->
+                do
+                    write (Path.join "nuni.toml" here) "[project]\nname = \"app\"\n"
+                    write (Path.join "src/Main.nuni" here) "module Main exposing (main)\n\nmain =\n    \"a\"\n"
+                    write (Path.join "tests/MainTest.nuni" here) "module MainTest exposing (x)\n\nx =\n    nobody\n"
+                    known <- places
+                    whole <- Command.Project.read known here
+                    { project } <- Command.Program.find known (Just (Path.toString here))
+                    Task.succeed (Expect.equal ( 1, 0 ) ( List.length (wrongIn whole), List.length (wrongIn project) ))
+
+
+{-| A module can only be checked with those it imports, and a file in no project is alone.
+-}
+belonging : Test
+belonging =
+    Test.task "a module is checked with its project, and any other file by itself" <|
+        within "belonging" <|
+            \here ->
+                do
+                    write (Path.join "nuni.toml" here) "[project]\nname = \"app\"\n"
+                    write (Path.join "src/Main.nuni" here) "module Main exposing (main)\n\nimport Shop.Till\n\nmain =\n    Shop.Till.name\n"
+                    write (Path.join "src/Shop/Till.nuni" here) "module Shop.Till exposing (name)\n\nname =\n    \"a\"\n"
+                    write (Path.join "tests/TillTest.nuni" here) "module TillTest exposing (x)\n\nimport Shop.Till\n\nx =\n    Shop.Till.name\n"
+                    write (Path.join "hello.nuni" here) "module Main exposing (main)\n\nmain =\n    \"a\"\n"
+                    found <- Task.sequence (List.map (\name -> Command.Program.around (Path.join name here)) [ "src/Main.nuni", "src/Shop/Till.nuni", "tests/TillTest.nuni", "hello.nuni" ])
+                    Task.succeed (Expect.equal [ here, here, here, Path.join "hello.nuni" here ] found)
+
+
+{-| The modules with mistakes.
+-}
+wrongIn : Project.Project -> List String
+wrongIn project =
+    case report project of
+        Wrong all _ ->
+            List.map (Tuple.first >> .path) all
+
+        _ ->
+            []
+
+
+{-| How a file is named in what is told: as short as it can be written here.
+-}
+naming : Test
+naming =
+    let
+        isNamed name path =
+            test path <|
+                \_ -> near (Path.from path) |> Expect.equal (Path.from name)
+
+        here =
+            Path.toString Env.workingDirectory
+    in
+    describe "the names of files"
+        [ isNamed "src/A.nuni" "./src/A.nuni"
+        , isNamed "src/A.nuni" "src/A.nuni"
+        , isNamed "src/A.nuni" (here ++ "/src/A.nuni")
+        , isNamed "." here
+        , isNamed (here ++ "er/A.nuni") (here ++ "er/A.nuni")
+        , isNamed "../A.nuni" "../A.nuni"
+        ]

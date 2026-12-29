@@ -1,0 +1,71 @@
+module CTest exposing (jumps, places, waiting)
+
+import Block exposing (Atom(..), End(..))
+import C
+import C.Closure
+import C.Function
+import Compile
+import Dict
+import Expect
+import Layout exposing (Layout(..))
+import Set
+import Small
+import Test exposing (Test, test)
+
+
+{-| `f a b` goes on as `f b a`. After `a = b`, the old `a` would be gone.
+-}
+jumps : Test
+jumps =
+    test "a jump reads all before it writes" <|
+        \_ ->
+            let
+                a =
+                    { number = 1, text = "a", layout = Integer }
+
+                b =
+                    { number = 2, text = "b", layout = Integer }
+
+                name =
+                    { number = 0, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }
+            in
+            C.Function.function "static " { texts = Dict.empty, constants = Dict.empty }
+                'f'
+                { name = name, lent = Set.empty, result = Integer, blocks = [ { number = 3, parameters = [ a, b ], steps = [], end = Jump 3 [ Held b, Held a ] } ] }
+                |> List.filter (String.contains "goto")
+                |> Expect.equal [ "    { int64_t n1 = v2$b; int64_t n2 = v1$a; v1$a = n1; v2$b = n2; goto b3; }" ]
+
+
+{-| Where a program stopped is told by the functions that it was in. If C put all of them into the start, there would be none.
+-}
+places : Test
+places =
+    test "what makes a value stays a function of its own" <|
+        \_ ->
+            Compile.check (Small.alone "main = String.fromInt (less 1000000000)\nless n = if n < 100 then n else less (n - 7)")
+                |> Compile.compile { home = { package = "program", name = "Main" }, name = "main" }
+                |> Result.map (C.print >> String.lines >> List.filter (\line -> String.contains "noinline" line && String.contains "$Main$main(void)" line) >> List.length)
+                |> Result.toMaybe
+                |> Expect.equal (Just 1)
+
+
+{-| A function that nobody knows can get some of its arguments and wait for the others. The runtime counts who holds those that are objects. A pair of numbers is none, but it is put into one on the way.
+-}
+waiting : Test
+waiting =
+    test "arguments of several words are references for the runtime" <|
+        \_ ->
+            let
+                local number layout =
+                    { number = number, text = "a", layout = layout }
+
+                name =
+                    { number = 0, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }
+
+                parameters =
+                    [ local 1 (Several [ Integer, Floating ]), local 2 Integer, local 3 Reference, local 4 Slice, local 5 Floating ]
+            in
+            C.Closure.entrance 0 { name = name, lent = Set.empty, result = Integer, blocks = [ { number = 9, parameters = parameters, steps = [], end = Return (Held (local 2 Integer)) } ] }
+                |> List.filter (String.contains "uint8_t")
+                |> List.filterMap (String.split " = " >> List.last)
+                |> Expect.equal [ "{ 1, 0, 1, 1, 0 };" ]

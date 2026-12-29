@@ -1,0 +1,185 @@
+module Block.Ahead exposing (ahead)
+
+{-| How can a function make an object without waiting for a part that a call of itself gives?
+
+    copy stack =
+        case stack of
+            Empty -> Empty
+            Push x rest -> Push x (copy rest)
+
+Here the call is not the last thing that is done: `Push` comes after it. With a million elements a million calls would wait for each other, and with the object first it is a loop. So the object is made first, with nothing where the part belongs, and whoever makes the part gets the address of that place:
+
+    copy stack:                             copyTo place stack:
+        if stack is Empty: return Empty         if stack is Empty: write Empty at place, and return
+        top = Push x _                          next = Push x _
+        copyTo (the place in top) rest          write next at place
+        return top                              go on with copyTo (the place in next) rest
+
+Nobody can see an object that is not finished: until `copy` returns, only we know of it. (_Tail recursion modulo cons_: Daan Leijen and Anton Lorenzen, _Tail Recursion Modulo Context_, 2023.) A list is no object, and `Term.Build` does the same for lists in another way.
+
+This is done on blocks, as terms have no word for writing in something that is there.
+
+@docs ahead
+
+-}
+
+import Block exposing (Atom(..), Block, End(..), Function, Operation(..), Program, Step(..), freshName, freshNumber)
+import Layout exposing (Layout(..), Shape, isFlat)
+import Primitive exposing (Primitive(..))
+import Term exposing (Local, Name)
+
+
+{-| The end of a block that makes an object, and has one of its fields from a call of the function itself: the arguments of that call, the object, and the fields of that before and after this one.
+-}
+type alias RecursiveField =
+    { arguments : List Atom, object : Local, shape : Shape, before : List Atom, after : List Atom }
+
+
+{-| The program with a second function for each that does this. It is among the first to come after `Block.Sequence`, as all others know what `PlaceIn` and `Fill` are, but not which steps belong together here.
+-}
+ahead : Program Step -> Program Step
+ahead program =
+    let
+        both one ( next, done ) =
+            if one.result == Reference && List.any (\block -> recursiveField one.name block /= Nothing) one.blocks then
+                let
+                    writer =
+                        { number = next, copyOf = one.name.copyOf }
+                in
+                ( next + 1, writing writer one :: making writer one :: done )
+
+            else
+                ( next, one :: done )
+    in
+    { program | functions = List.foldl both ( freshName program, [] ) program.functions |> Tuple.second |> List.reverse }
+
+
+{-| The call has to come right before the object, as everything else between them would be done in another order.
+
+A flat value has no object, so there is no address of a field. And the writer writes to one place, so the result has to be in one field only.
+
+-}
+recursiveField : Name -> Block Step -> Maybe RecursiveField
+recursiveField { number } { steps, end } =
+    case ( List.drop (List.length steps - 2) steps, end ) of
+        ( [ Set part (Call called arguments), Set object (Make shape parts) ], Return result ) ->
+            case List.span ((/=) (Held part)) parts of
+                ( before, _ :: after ) ->
+                    if called.number == number && result == Held object && not (isFlat shape) && not (List.member (Held part) after) then
+                        Just { arguments = arguments, object = object, shape = shape, before = before, after = after }
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+{-| The function under its old name, which makes the first object.
+-}
+making : Name -> Function Step -> Function Step
+making writer one =
+    let
+        fresh =
+            freshNumber one
+
+        block same =
+            case recursiveField one.name same of
+                Just found ->
+                    let
+                        new =
+                            namesFor fresh same
+                    in
+                    { same | steps = List.dropLast 2 same.steps ++ started new found ++ [ Set new.done (Call writer (onwards new found)) ] }
+
+                Nothing ->
+                    same
+    in
+    { one | blocks = List.map block one.blocks }
+
+
+{-| The function that writes its result to a place, the first of its parameters.
+-}
+writing : Name -> Function Step -> Function Step
+writing writer one =
+    let
+        start =
+            List.head one.blocks |> Maybe.map .number |> Maybe.withDefault -1
+
+        fresh =
+            freshNumber one
+
+        place =
+            { number = fresh, text = "place", layout = Integer }
+
+        ending same =
+            let
+                new =
+                    namesFor fresh same
+
+                write value =
+                    Set new.done (Primitive Fill [ Held place, value ])
+            in
+            case ( recursiveField one.name same, same.end ) of
+                ( Just found, _ ) ->
+                    { same | steps = List.dropLast 2 same.steps ++ started new found ++ [ write (Held found.object) ], end = Jump start (onwards new found) }
+
+                ( Nothing, Return result ) ->
+                    { same | steps = List.push (write result) same.steps, end = Return (Whole 0) }
+
+                -- This turn made no object, as `filter` does when it leaves an element out. So the next one still has to fill the same place.
+                ( Nothing, Jump target arguments ) ->
+                    if target == start then
+                        { same | end = Jump start (Held place :: arguments) }
+
+                    else
+                        same
+
+                _ ->
+                    same
+
+        withPlace same =
+            if same.number == start then
+                { same | parameters = place :: same.parameters }
+
+            else
+                same
+    in
+    { one | name = writer, result = Integer, blocks = List.map (ending >> withPlace) one.blocks }
+
+
+{-| New names for one block: what is in the field for now, the address of the field, and what the writer gives, which nobody asks for. To all others an address is a number, as nobody holds the object by it.
+-}
+type alias New =
+    { empty : Local, address : Local, done : Local }
+
+
+{-| `fresh` itself is the parameter of the writer. Behind it each block has three numbers of its own.
+-}
+namesFor : Int -> Block Step -> New
+namesFor fresh { number } =
+    let
+        local i layout =
+            { number = fresh + 1 + 3 * number + i, text = "", layout = layout }
+    in
+    { empty = local 0 Reference, address = local 1 Integer, done = local 2 Integer }
+
+
+{-| Makes the object with nothing in that field, and asks for the address of it.
+-}
+started : New -> RecursiveField -> List Step
+started { empty, address } { object, shape, before, after } =
+    [ Set empty (Make { tag = 0, parts = [], held = Reference } [])
+    , Set object (Make shape (before ++ Held empty :: after))
+    , Set address (Primitive (PlaceIn shape (List.length before)) [ Held object ])
+    ]
+
+
+{-| What the writer is given to fill that field.
+-}
+onwards : New -> RecursiveField -> List Atom
+onwards { address } { arguments } =
+    Held address :: arguments

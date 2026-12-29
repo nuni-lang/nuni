@@ -1,0 +1,69 @@
+module Syntax.Word.Character exposing (count, isBlank, isSmall, isCapital, isInName, isOperator)
+
+{-| Which characters words are made of.
+
+@docs count, isBlank, isSmall, isCapital, isInName, isOperator
+
+-}
+
+import Syntax.Word.Letter as Letter
+
+
+{-| How many characters at the start are of this kind.
+-}
+count : (Char -> Bool) -> String -> Int
+count isWanted text =
+    let
+        from n rest =
+            case String.uncons rest of
+                Just ( c, others ) ->
+                    if isWanted c then
+                        from (n + 1) others
+
+                    else
+                        n
+
+                Nothing ->
+                    n
+    in
+    from 0 text
+
+
+{-| What stands between words. A tab is not among them: nuni refuses it.
+-}
+isBlank : Char -> Bool
+isBlank c =
+    c == ' ' || c == '\n' || c == '\u{000D}'
+
+
+{-| Whether it begins the name of a value.
+-}
+isSmall : Char -> Bool
+isSmall c =
+    Char.isLower c || isBeyondAscii c && Letter.isSmall c
+
+
+{-| Whether it begins the name of a type, a constructor or a module.
+-}
+isCapital : Char -> Bool
+isCapital c =
+    Char.isUpper c || isBeyondAscii c && Letter.isCapital c
+
+
+{-| Whether it can come later in a name.
+-}
+isInName : Char -> Bool
+isInName c =
+    Char.isAlphaNum c || c == '_' || isBeyondAscii c && Letter.isLetter c
+
+
+isBeyondAscii : Char -> Bool
+isBeyondAscii c =
+    Char.toCode c > 127
+
+
+{-| The signs that operators are made of.
+-}
+isOperator : Char -> Bool
+isOperator c =
+    String.contains (String.fromChar c) "+-*/=.<>:&|^?%!"

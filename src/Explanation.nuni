@@ -1,0 +1,143 @@
+module Explanation exposing (Page, pages, look)
+
+{-| What does a kind of mistake mean?
+
+The documentation of nuni has a page for each, with an example and a way out:
+
+    ## 3002 SHADOWING
+
+    Here a name is given to something while …
+
+`nuni explain 3002` and `nuni explain shadowing` show it.
+
+@docs Page, pages, look
+
+-}
+
+import Similar exposing (didYouMean, similar)
+
+
+{-| -}
+type alias Page =
+    { code : String, title : String, text : String }
+
+
+{-| The pages of the document.
+-}
+pages : String -> List Page
+pages document =
+    let
+        page part =
+            case String.lines part of
+                head :: rest if code :: ((_ :: _) as title) <- String.split " " head ->
+                    Just { code = code, title = String.join " " title, text = String.trim (String.join "\n" rest) }
+
+                _ ->
+                    Nothing
+    in
+    String.split "\n## " document |> List.drop 1 |> List.filterMap page
+
+
+{-| The page with this code or title, as it is shown in a terminal, or what may have been meant. A code that has no page of its own is named in another.
+-}
+look : String -> List Page -> Result String String
+look asked all =
+    let
+        wanted =
+            String.toUpper asked
+
+        isIt page =
+            page.code == wanted || page.title == wanted
+
+        names page =
+            Maybe.map (isNamedIn page.text) (codeIn wanted) == Just True
+    in
+    case List.filter isIt all ++ List.filter names all of
+        { code, title, text } :: _ ->
+            Ok (title ++ " (" ++ code ++ ")\n\n" ++ shown text)
+
+        [] ->
+            Err ("No mistake is called `" ++ wanted ++ "`" ++ (didYouMean (similar wanted (List.map .title all)) |> Maybe.map ((++) ". ") |> Maybe.withDefault ""))
+
+
+{-| The text for a terminal. Of the two examples, the first has the mistake and the second does not.
+-}
+shown : String -> String
+shown text =
+    let
+        -- What is between two fences is every other part.
+        part i one =
+            if modBy 2 i == 0 then
+                String.lines (String.trim one) |> List.map folded |> String.join "\n"
+
+            else
+                (if i == 1 then "This is wrong:" else "This is right:")
+                    ++ "\n\n"
+                    ++ (String.lines one |> List.drop 1 |> List.map (\line -> if line == "" then "" else "    " ++ line) |> String.join "\n" |> String.trimRight)
+    in
+    String.split "```" text |> List.indexedMap part |> List.filter ((/=) "") |> String.join "\n\n"
+
+
+{-| Whether a text has this number, or two with `to` between that it lies between: `9002 to 9006`.
+-}
+isNamedIn : String -> Int -> Bool
+isNamedIn text number =
+    let
+        go words =
+            case words of
+                from :: "to" :: to :: rest ->
+                    case ( codeIn from, codeIn to ) of
+                        ( Just first, Just last ) ->
+                            first <= number && number <= last || go rest
+
+                        _ ->
+                            go ("to" :: to :: rest)
+
+                word :: rest ->
+                    codeIn word == Just number || go rest
+
+                [] ->
+                    False
+    in
+    go (String.words text)
+
+
+{-| A code has four digits, and in a sentence a sign may stand beside it: `(9002`.
+-}
+codeIn : String -> Maybe Int
+codeIn word =
+    let
+        digits =
+            String.filter (\c -> not (List.member c [ '(', ')', ',', '.' ])) word
+    in
+    if String.length digits == 4 && String.all Char.isDigit digits then
+        String.toInt digits
+
+    else
+        Nothing
+
+
+{-| A paragraph is one line in the document. Here its lines have at most 88 characters. Code is as it is, as it has no longer ones.
+-}
+folded : String -> String
+folded line =
+    let
+        add word ( done, last ) =
+            if last == "" then
+                ( done, word )
+
+            else if String.length last + 1 + String.length word > 88 then
+                ( last :: done, word )
+
+            else
+                ( done, last ++ " " ++ word )
+    in
+    if String.length line > 88 then
+        let
+            ( done, last ) =
+                List.foldl add ( [], "" ) (String.split " " line)
+        in
+        String.join "\n" (List.reverse (last :: done))
+
+    else
+        line

@@ -1,0 +1,126 @@
+module Meaning.Main exposing (check, starting)
+
+{-| What the `main` of a module has to be. A program is started by it. If it is a text, it prints that, and if it is a task, it does it.
+
+@docs check, starting
+
+-}
+
+import Global exposing (Global, Home, mainOf)
+import Graph exposing (Group(..))
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import Problem exposing (Kind(..), Problem, problem)
+import Source exposing (Span)
+
+
+{-| In another module than `Main`, a function may be called `main` too, such as an element of a page.
+-}
+check : Home -> Typed -> List Problem
+check home program =
+    case List.concat program.groups |> List.find (\{ name } -> name == mainOf home) of
+        Nothing ->
+            []
+
+        Just { name, span, about } ->
+            if isText about then
+                if needsItself name program then
+                    [ problem EndlessMain span "`main` is a text, and needs itself to be computed" ]
+
+                else
+                    []
+
+            else if isTask about || isFunction about.type_ && home.name /= "Main" then
+                []
+
+            else
+                [ problem BadMain span ("`main` has to be a `Task String ()` or a `String`, and this is `" ++ schemeToString about ++ "`") ]
+
+
+{-| The definition that a program starts with, if it can start with this one, and what has to be added for that. A text is printed as it is. For a task there is its first step, after which the runtime goes on:
+
+    start.main = Host.perform main
+
+-}
+starting : Global -> List Typed -> Maybe { start : Global, added : List (Definition Global Span Name (Maybe Signature)) }
+starting start programs =
+    let
+        first { span } =
+            let
+                use name =
+                    Expression span (Use (Top name))
+            in
+            { name = { start | name = "start." ++ start.name }, span = span, about = Nothing, parameters = [], body = Expression span (Call (use (Global.inLibrary "Host" "perform")) [ use start ]) }
+    in
+    case List.concatMap (.groups >> List.concat) programs |> List.find (\{ name } -> name == start) of
+        Nothing ->
+            Nothing
+
+        Just definition ->
+            if isText definition.about then
+                Just { start = start, added = [] }
+
+            else if isTask definition.about then
+                Just { start = (first definition).name, added = [ first definition ] }
+
+            else
+                Nothing
+
+
+isText : Scheme Type -> Bool
+isText { type_ } =
+    Type.shape type_ == Type.Constructor Global.string
+
+
+{-| `Task String ()`, or with a variable for one or for both: a task that never ends can be a `Task x a`. But one variable for both would be two types.
+-}
+isTask : Scheme Type -> Bool
+isTask { type_, context } =
+    let
+        isVariable part =
+            case Type.shape part of
+                Type.Variable _ ->
+                    True
+
+                _ ->
+                    False
+
+        is name part =
+            Type.applied part == Just ( name, [] )
+    in
+    case Type.applied type_ of
+        Just ( name, [ failure, result ] ) ->
+            (name == Global.task)
+                && List.isEmpty context
+                && (is Global.string failure || isVariable failure)
+                && (is Global.unit result || isVariable result)
+                && (failure /= result)
+
+        _ ->
+            False
+
+
+isFunction : Type -> Bool
+isFunction type_ =
+    case Type.shape type_ of
+        Type.Function _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether it is reached again from itself, also through functions.
+-}
+needsItself : Global -> Typed -> Bool
+needsItself name { groups } =
+    Graph.groups .name (needs .name) (List.concat groups)
+        |> List.any
+            (\group ->
+                case group of
+                    Cycle members ->
+                        List.any (\one -> one.name == name) members
+
+                    Single _ ->
+                        False
+            )

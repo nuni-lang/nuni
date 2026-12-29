@@ -1,0 +1,323 @@
+module Syntax.Rule exposing
+    ( taking, broken, mark, word, several, separated, enclosed, recordFields, field
+    , lowerName, upperName, moduleName, fieldName, operatorName
+    , operatorIfThere, isLower
+    )
+
+{-| What many rules of the grammar are made of.
+
+A rule is a `Reader`. These are the small ones, and the ways to make a larger one of another: `several`, `separated` and `enclosed` are the `*`, the lists and the brackets of the specification.
+
+
+# Words and signs
+
+@docs taking, broken, mark, word
+
+
+# Names
+
+@docs lowerName, upperName, moduleName, fieldName, operatorName, operatorIfThere, isLower
+
+
+# Rules made of rules
+
+@docs several, separated, enclosed, recordFields, field
+
+-}
+
+import Problem exposing (Kind(..))
+import State exposing (succeed)
+import Syntax exposing (Field(..), Name)
+import Syntax.Reader as Reader exposing (Reader, fail, look, lookAfter, lookWord, spanned, take)
+import Syntax.Token exposing (Mark(..), Token(..), reserved, spelling)
+
+
+{-| Takes the next word, which has been looked at.
+-}
+taking : a -> Reader a
+taking a =
+    do
+        take
+        succeed a
+
+
+{-| Tells a mistake, and gives this in the place of what should be there.
+-}
+broken : Kind -> String -> a -> Reader a
+broken kind message a =
+    do
+        fail kind message
+        succeed a
+
+
+
+-- WORDS AND SIGNS
+
+
+{-| A word or a sign that has to come next, or this is told.
+-}
+mark : Mark -> String -> Reader ()
+mark wanted message =
+    do
+        found <- look
+        case ( found, spelling wanted ) of
+            ( Just (Operator signs), Just text ) ->
+                if String.startsWith text signs then
+                    Reader.takeSign (String.length text)
+
+                else
+                    fail Syntax message
+
+            _ ->
+                expect (Mark wanted) message
+
+
+{-| The same for a word that is a name elsewhere, such as `exposing`.
+-}
+word : String -> String -> Reader ()
+word wanted message =
+    expect (Lower Nothing wanted) message
+
+
+expect : Token -> String -> Reader ()
+expect wanted message =
+    do
+        found <- look
+        if found == Just wanted then
+            take
+
+        else
+            fail Syntax message
+
+
+
+-- NAMES
+
+
+{-| The name of a value or of a type variable, without a module in front of it.
+-}
+lowerName : Reader Name
+lowerName =
+    called lower "expected a name with a small letter"
+
+
+{-| The name of a type, a constructor or a class that is defined here, so without a module as well.
+-}
+upperName : Reader Name
+upperName =
+    called upper "expected a name with a capital letter"
+
+
+{-| `Json.Decode`, as one text.
+-}
+moduleName : Reader Name
+moduleName =
+    called
+        (\token ->
+            case token of
+                Upper home text ->
+                    Just (Maybe.map (\before -> before ++ "." ++ text) home |> Maybe.withDefault text)
+
+                _ ->
+                    Nothing
+        )
+        "expected the name of a module"
+
+
+{-| The name of a field, which may be a word such as `if` as well.
+-}
+fieldName : Reader Name
+fieldName =
+    do
+        found <- lookWord
+        case found of
+            Just { token, text, span } ->
+                if isLower token || reserved text /= Nothing then
+                    taking { span = span, text = text }
+
+                else
+                    noField
+
+            Nothing ->
+                noField
+
+
+noField : Reader Name
+noField =
+    broken Syntax "expected the name of a field" { span = { from = 0, to = 0 }, text = "" }
+
+
+{-| An operator in parentheses, with nothing between them: `(+)`. The `(` is taken already.
+-}
+operatorName : Reader Name
+operatorName =
+    do
+        found <- operatorIfThere
+        case found of
+            Just name ->
+                succeed name
+
+            Nothing ->
+                broken Syntax "expected an operator and `)` right after `(`" { span = { from = 0, to = 0 }, text = "" }
+
+
+{-| The same, or nothing if something else is there.
+-}
+operatorIfThere : Reader (Maybe Name)
+operatorIfThere =
+    do
+        first <- look
+        second <- lookAfter
+        isTight <- Reader.touches
+        case ( first, second, isTight ) of
+            ( Just (Operator text), Just (Mark Close), ( True, True ) ) ->
+                do
+                    ( span, _ ) <- spanned take
+                    take
+                    succeed (Just { span = span, text = text })
+
+            _ ->
+                succeed Nothing
+
+
+called : (Token -> Maybe String) -> String -> Reader Name
+called textOf message =
+    do
+        found <- look
+        ( span, text ) <-
+            spanned
+                (case Maybe.andThen textOf found of
+                    Just name ->
+                        taking name
+
+                    Nothing ->
+                        broken Syntax message ""
+                )
+        succeed { span = span, text = text }
+
+
+lower : Token -> Maybe String
+lower token =
+    case token of
+        Lower Nothing text ->
+            Just text
+
+        _ ->
+            Nothing
+
+
+upper : Token -> Maybe String
+upper token =
+    case token of
+        Upper Nothing text ->
+            Just text
+
+        _ ->
+            Nothing
+
+
+{-| Whether it is a name with a small letter, without a module in front of it.
+-}
+isLower : Token -> Bool
+isLower token =
+    lower token /= Nothing
+
+
+
+-- RULES MADE OF RULES
+
+
+{-| As many as there are, as long as the next word can begin one.
+-}
+several : (Token -> Bool) -> Reader a -> Reader (List a)
+several starts one =
+    do
+        next <- look
+        if Maybe.map starts next == Just True then
+            do
+                first <- one
+                others <- several starts one
+                succeed (first :: others)
+
+        else
+            succeed []
+
+
+{-| One or more, with this between them.
+-}
+separated : Token -> Reader a -> Reader (List a)
+separated separator one =
+    do
+        first <- one
+        next <- look
+        if next == Just separator then
+            do
+                take
+                others <- separated separator one
+                succeed (first :: others)
+
+        else
+            succeed [ first ]
+
+
+{-| What stands between brackets, with commas: none, one or more. The bracket that opens is taken already.
+-}
+enclosed : Mark -> String -> Reader a -> Reader (List a)
+enclosed close message one =
+    do
+        next <- look
+        found <-
+            if next == Just (Mark close) then
+                succeed []
+
+            else
+                separated (Mark Comma) one
+        mark close message
+        succeed found
+
+
+{-| What is in the braces of a record, as an expression and as a type: `{ x = 1 }`, `{ point | x = 1 }`, `{ r | x : Int }`. Only one that is made of another has to have fields. The `{` is taken already. The text says what has to be before the `|`.
+-}
+recordFields : (Token -> Bool) -> String -> Reader a -> Reader ( Maybe Name, List a )
+recordFields isBase beforeBar one =
+    let
+        ending =
+            "expected `}`, or `,` and another field"
+    in
+    do
+        first <- look
+        second <- lookAfter
+        if Maybe.map isBase first == Just True && second == Just (Mark Bar) then
+            do
+                base <- lowerName
+                take
+                fields <- separated (Mark Comma) one
+                mark CloseRecord ending
+                succeed ( Just base, fields )
+
+        -- After `{}`, the `|` belongs to what is around it, as in `type T = A {} | B`.
+        else if first /= Just (Mark CloseRecord) && second == Just (Mark Bar) then
+            broken Syntax beforeBar ( Nothing, [] )
+
+        else
+            do
+                fields <- enclosed CloseRecord ending one
+                succeed ( Nothing, fields )
+
+
+{-| Field = field [ "=" value ], where one without a value cannot have the name of a word of the language.
+-}
+field : Reader value -> Reader (Field value)
+field value =
+    do
+        first <- look
+        name <- fieldName
+        next <- look
+        if Maybe.map isLower first == Just True && List.member next [ Just (Mark Comma), Just (Mark CloseRecord) ] then
+            succeed (Shared name)
+
+        else
+            do
+                mark Equals "expected `=` after the name of the field"
+                given <- value
+                succeed (Assigned name given)

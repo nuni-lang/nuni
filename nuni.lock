@@ -1,0 +1,4 @@
+# `nuni add`, `remove` and `update` write this file.
+
+[packages]
+"nuni/toml" = { git = "https://github.com/nuni-lang/toml", version = "0.2.0", rev = "7a574350d6eb77dae0e2c07dc685ffb26905c2e3", sha256 = "4ef0e8de65f7965659499c6de355d0692ff3f16ef8ce9e8fd511d8718919ff5a" }

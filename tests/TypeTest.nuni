@@ -1,0 +1,100 @@
+module TypeTest exposing (types)
+
+import Expect
+import Global
+import Meaning.Declared as Declared
+import Meaning.Type as Type exposing (Shape(..))
+import Meaning.Unify exposing (Match(..), unify)
+import Meaning.Unknown as Unknown exposing (Learning, Type(..), applied, function, unknown)
+import State exposing (succeed)
+import Test exposing (Test, describe, test)
+
+
+int : Type
+int =
+    applied Global.int []
+
+
+text : Type
+text =
+    applied Global.string []
+
+
+{-| `Result` with these arguments.
+-}
+result : List Type -> Type
+result =
+    applied { home = { package = "nuni/core", name = "Result" }, name = "Result" }
+
+
+on : Type -> Type -> Type
+on f a =
+    Shaped (Apply f a)
+
+
+{-| How two types match, and then what the first of these unknowns is. They are made from two new unknowns.
+-}
+matched : (Type -> Type -> ( Type, Type )) -> ( Match, String )
+matched make =
+    let
+        steps : Learning ( Match, String )
+        steps =
+            do
+                f <- unknown
+                a <- unknown
+                let
+                    ( left, right ) =
+                        make f a
+                match <- unify left right
+                said <- Unknown.describe f
+                succeed ( match, said )
+    in
+    State.run (Unknown.start "" Declared.none []) steps |> Tuple.first
+
+
+types : Test
+types =
+    describe "types"
+        [ test "a variable for a type that is applied to something" <|
+            \_ -> matched (\f a -> ( on f a, result [ text, int ] )) |> Expect.equal ( Fits, "Result String" )
+        , test "and for one that is applied to more" <|
+            \_ -> matched (\f a -> ( on (on f a) int, result [ text, int ] )) |> Expect.equal ( Fits, "Result" )
+        , test "no function is one" <|
+            \_ -> matched (\f a -> ( on f a, function [ text ] int )) |> Tuple.first |> Expect.equal Differs
+        , test "nor is a type that is applied to nothing" <|
+            \_ -> matched (\f a -> ( on f a, int )) |> Tuple.first |> Expect.equal Differs
+        , test "the same variable is one type" <|
+            \_ -> matched (\f _ -> ( function [ on f int ] (on f text), function [ result [ int, int ] ] (result [ text, text ]) )) |> Tuple.first |> Expect.equal Differs
+        , test "a type is no part of itself" <|
+            \_ -> matched (\f _ -> ( f, result [ text, f ] )) |> Tuple.first |> Expect.equal Endless
+        , test "types of one name in two modules are two" <|
+            \_ ->
+                matched (\_ _ -> ( int, applied { home = { package = "p", name = "Basics" }, name = "Int" } [] )) |> Tuple.first |> Expect.equal Differs
+        , test "each type is made once, whatever its shape" <|
+            \_ ->
+                let
+                    settled type_ =
+                        Unknown.settle type_ |> State.map Type.number
+
+                    all =
+                        State.each settled [ result [ text, int ], function [ text ] int, result [ text, int ], function [ text ] int, on (Shaped Unasked) int ]
+                in
+                case State.run (Unknown.start "" Declared.none []) all |> Tuple.first of
+                    [ one, other, again, once, last ] ->
+                        Expect.equal ( True, True, False ) ( one == again, other == once, one == other || one == last )
+
+                    _ ->
+                        Expect.fail "there are five"
+        , test "as a person writes them" <|
+            \_ ->
+                let
+                    said type_ =
+                        State.run (Unknown.start "" Declared.none []) (Unknown.describe type_) |> Tuple.first
+                in
+                List.map said
+                    [ result [ function [ int ] text, result [ int, int ] ]
+                    , function [ function [ int ] text, int ] (result [ int, int ])
+                    , on (Shaped (Variable 5)) int
+                    ]
+                    |> Expect.equal [ "Result (Int -> String) (Result Int Int)", "(Int -> String) -> Int -> Result Int Int", "f Int" ]
+        ]

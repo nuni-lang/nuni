@@ -1,0 +1,208 @@
+module Main exposing (main)
+
+{-| `Maybe`, `Result` and other small types with several constructors have no object. They are held by the number of the constructor, with room for the parts of any: in names, lists, records, functions as values and in each other.
+-}
+
+import Dict
+
+
+type Shape
+    = Circle Float
+    | Square Float
+    | Named String
+    | Empty
+
+
+type Problem
+    = Missing Int
+    | Wrong String Int
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+type Nested
+    = Deep (Maybe (Result String Int))
+    | Flat
+
+
+type alias Person =
+    { name : String, age : Maybe Int, email : Maybe String }
+
+
+type Step a
+    = Done a
+    | Next (() -> Step a)
+
+
+area : Shape -> Float
+area shape =
+    case shape of
+        Circle r ->
+            3 * r * r
+
+        Square a ->
+            a * a
+
+        Named _ ->
+            -1
+
+        Empty ->
+            0
+
+
+insert : Int -> Tree -> Tree
+insert n tree =
+    case tree of
+        Leaf ->
+            Node Leaf n Leaf
+
+        Node left m right ->
+            if n < m then
+                Node (insert n left) m right
+
+            else
+                Node left m (insert n right)
+
+
+least : Tree -> Maybe Int
+least tree =
+    case tree of
+        Leaf ->
+            Nothing
+
+        Node left n _ ->
+            Just (least left |> Maybe.withDefault n)
+
+
+divide : Int -> Int -> Result Problem Int
+divide a b =
+    if b == 0 then
+        Err (Missing a)
+
+    else if modBy b a /= 0 then
+        Err (Wrong ("rest of " ++ String.fromInt a) b)
+
+    else
+        Ok (a // b)
+
+
+tell : Result Problem Int -> String
+tell result =
+    case result of
+        Ok n ->
+            "ok " ++ String.fromInt n
+
+        Err (Missing n) ->
+            "missing " ++ String.fromInt n
+
+        Err (Wrong text n) ->
+            text ++ " by " ++ String.fromInt n
+
+
+person : Int -> Person
+person i =
+    { name = "P" ++ String.fromInt i
+    , age =
+        if modBy 2 i == 0 then
+            Just i
+
+        else
+            Nothing
+    , email =
+        if modBy 3 i == 0 then
+            Just ("p" ++ String.fromInt i ++ "@x")
+
+        else
+            Nothing
+    }
+
+
+describe : Person -> String
+describe { name, age, email } =
+    name ++ (Maybe.map String.fromInt age |> Maybe.withDefault "?") ++ (email |> Maybe.withDefault "-")
+
+
+run : Int -> Step String -> String
+run n step =
+    case step of
+        Done text ->
+            text ++ String.fromInt n
+
+        Next more ->
+            run (n + 1) (more ())
+
+
+count : Int -> Step String
+count n =
+    if n == 0 then
+        Done "steps "
+
+    else
+        Next (\_ -> count (n - 1))
+
+
+nested : Nested -> String
+nested value =
+    case value of
+        Deep (Just (Ok n)) ->
+            String.fromInt n
+
+        Deep (Just (Err text)) ->
+            text
+
+        Deep Nothing ->
+            "nothing"
+
+        Flat ->
+            "flat"
+
+
+apply : (a -> b) -> a -> b
+apply f x =
+    f x
+
+
+chosen : Int -> List (Maybe String -> Maybe String) -> Maybe String -> Maybe String
+chosen n functions =
+    List.get n functions |> Maybe.withDefault identity
+
+
+main : String
+main =
+    let
+        shapes =
+            [ Circle 1, Square 2, Named "x", Empty ]
+
+        tree =
+            List.foldl insert Leaf [ 5, 3, 8, 1 ]
+
+        people =
+            List.map person (List.range 1 6)
+
+        ages =
+            Dict.fromList (List.map (\one -> ( one.age, one )) people)
+
+        functions =
+            [ Maybe.map String.toUpper, \_ -> Nothing, Maybe.andThen String.uncons >> Maybe.map Tuple.second ]
+    in
+    String.join "\n"
+        [ String.join " " (List.map (area >> String.fromFloat) shapes)
+        , Debug.toString shapes
+        , Debug.toString (least tree)
+        , Debug.toString (least Leaf)
+        , String.join ", " (List.map tell [ divide 6 3, divide 6 0, divide 7 2 ])
+        , String.join " " (List.map describe people)
+        , Dict.get (Just 4) ages |> Maybe.map describe |> Maybe.withDefault "none"
+        , run 0 (count 5)
+        , String.join " " (List.map nested [ Deep (Just (Ok 1)), Deep (Just (Err "e")), Deep Nothing, Flat ])
+        , Debug.toString (List.map (\n -> chosen n functions (Just ("abc" ++ String.fromInt n))) [ 0, 1, 2, 3 ])
+        , Debug.toString (apply (List.map (Result.toMaybe >> Maybe.map ((+) 1))) [ divide 4 2, divide 1 0 ])
+        , Debug.toString (List.maximum [ Just "a", Nothing, Just "b" ] == Just (Just "b"))
+        , Debug.toString (compare (Just 1) Nothing)
+        , Debug.toString (List.filterMap String.toInt [ "1", "x", "3" ])
+        , Debug.toString (String.uncons "hello")
+        , Debug.toString (List.sortBy (\one -> Maybe.withDefault 0 one.age) people |> List.map .name)
+        ]

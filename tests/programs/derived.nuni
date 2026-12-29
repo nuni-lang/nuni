@@ -1,0 +1,134 @@
+module Main exposing (main)
+
+-- Instances that nobody writes, and what numbers and comparisons are for types of a program.
+
+
+type Suit
+    = Clubs
+    | Hearts
+    | Spades
+    deriving (Ord)
+
+
+type Shape a
+    = Dot
+    | Line a a
+    | Named String (Shape a)
+    deriving (Ord)
+
+
+type Tree a
+    = Tree a (Forest a)
+    deriving (Ord)
+
+
+type Forest a
+    = None
+    | More (Tree a) (Forest a)
+    deriving (Ord)
+
+
+
+-- Equal if they are the same after 12.
+
+
+type Hour
+    = Hour Int
+
+
+instance Eq Hour where
+    eq (Hour a) (Hour b) =
+        a - a // 12 * 12 == b - b // 12 * 12
+
+
+type Money
+    = Money Int
+    deriving (Ord)
+
+
+instance Num Money where
+    fromInt n =
+        Money (n * 100)
+
+    add (Money a) (Money b) =
+        Money (a + b)
+
+    sub (Money a) (Money b) =
+        Money (a - b)
+
+    mul (Money a) (Money b) =
+        Money (a * b // 100)
+
+
+cents : Money -> String
+cents (Money n) =
+    String.fromInt n
+
+
+yes : Bool -> String
+yes is =
+    if is then
+        "1"
+
+    else
+        "0"
+
+
+order : Order -> String
+order found =
+    case found of
+        LT ->
+            "<"
+
+        EQ ->
+            "="
+
+        GT ->
+            ">"
+
+
+all : Ord a => a -> a -> String
+all a b =
+    order (compare a b) ++ yes (a == b) ++ yes (a /= b) ++ yes (a < b) ++ yes (a <= b) ++ yes (a > b) ++ yes (a >= b) ++ " "
+
+
+double x =
+    x + x
+
+
+tree a b =
+    Tree a (More (Tree b None) None)
+
+
+main : String
+main =
+    let
+        three =
+            3
+    in
+    all Clubs Spades
+        ++ all Hearts Hearts
+        ++ all True False
+        ++ all 1 2
+        ++ all "b" "a"
+        ++ all Dot (Line 1 2)
+        ++ all (Line 1 3) (Line 1 2)
+        ++ all (Named "a" Dot) (Line 1 2)
+        ++ all (Named "a" (Line 1 1)) (Named "a" (Line 1 1))
+        ++ all (tree 1 2) (tree 1 3)
+        ++ all (tree "x" "y") (Tree "x" None)
+        ++ all (Just 1) Nothing
+        ++ yes (Ok 1 == Err "a")
+        ++ yes (Nothing == Nothing)
+        ++ yes (Hour 1 == Hour 13)
+        ++ yes (Hour 1 /= Hour 13)
+        ++ yes (Just (Hour 1) == Just (Hour 25))
+        ++ " "
+        ++ cents (double 2 * 3 - 1)
+        ++ " "
+        ++ cents -(max 5 (Money 3))
+        ++ " "
+        ++ String.fromInt (double three)
+        ++ " "
+        ++ cents (Money three + 1)
+        ++ yes (xor True False && not False || False)

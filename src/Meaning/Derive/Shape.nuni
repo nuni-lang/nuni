@@ -1,0 +1,95 @@
+module Meaning.Derive.Shape exposing (Shape, Kind(..), Variant, ofUnion, ofRecord)
+
+{-| What the values of a type can look like, whether it has constructors or is a record.
+
+A value of `type Shape = Dot | Line Point Point` is one of two variants, and one of `{ x : Int, y : Int }` can only be one. Each variant has parts, and one can take a value apart into them and make one of them. That is all that a derived instance has to know.
+
+@docs Shape, Kind, Variant, ofUnion, ofRecord
+
+-}
+
+import Global exposing (Global)
+import Meaning exposing (..)
+import Meaning.Derive.Tree exposing (Tree)
+import Source exposing (Span)
+
+
+{-| `type_` is the type itself, with its parameters.
+-}
+type alias Shape =
+    { name : Global, span : Span, parameters : List String, type_ : Annotation, kind : Kind, variants : List Variant }
+
+
+{-| How a person writes such a value.
+-}
+type Kind
+    = WithName
+    | Tuple
+    | WithFields
+
+
+{-| `names` are those of the parts: only fields have one. `apart` is the pattern with these patterns for the parts, and `made` a value with these parts.
+-}
+type alias Variant =
+    { name : String, tag : Int, types : List Annotation, names : List String, apart : List (Pattern Span) -> PatternForm Span, made : List Tree -> Tree }
+
+
+{-| -}
+ofUnion : Union -> Shape
+ofUnion union =
+    let
+        at =
+            Annotation union.span
+
+        variant ( name, constructed ) =
+            let
+                constructor =
+                    Expression union.span (Use (Make constructed))
+            in
+            { name = name
+            , tag = constructed.tag
+            , types = constructed.constructor.fields
+            , names = List.map (\_ -> "") constructed.constructor.fields
+            , apart = Construct constructed
+            , made =
+                \parts ->
+                    if List.isEmpty parts then
+                        constructor
+
+                    else
+                        Expression union.span (Call constructor parts)
+            }
+    in
+    { name = union.name
+    , span = union.span
+    , parameters = union.parameters
+    , type_ = List.foldl (\name before -> at (Applied before (at (Variable name)))) (at (Named union.name)) union.parameters
+    , kind =
+        if Global.isTuple union.name then
+            Tuple
+
+        else
+            WithName
+    , variants = List.map variant (constructorsOf union)
+    }
+
+
+{-| Any record with these fields, in this order. What a field holds is a parameter with its name.
+-}
+ofRecord : List String -> Shape
+ofRecord names =
+    let
+        nowhere =
+            { from = 0, to = 0 }
+
+        types =
+            List.map (\name -> Annotation nowhere (Variable name)) names
+    in
+    { name = Global.record names
+    , span = nowhere
+    , parameters = names
+    , type_ = Annotation nowhere (RecordType (List.map2 Tuple.pair names types) Nothing)
+    , kind = WithFields
+    , variants =
+        [ { name = "", tag = 0, types = types, names = names, apart = List.map2 Tuple.pair names >> Fields, made = List.map2 Tuple.pair names >> Record >> Expression nowhere } ]
+    }

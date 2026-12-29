@@ -1,0 +1,60 @@
+module LayoutTest exposing (words, each)
+
+import Expect
+import Layout exposing (..)
+import Test exposing (Test, describe, test)
+
+
+words : Test
+words =
+    describe "where the words are"
+        [ test "what is counted comes first" <|
+            \_ -> arranged [ Integer, Slice, Reference ] |> Expect.equal { places = [ [ 2 ], [ 0, 3 ], [ 1 ] ], counted = 2, width = 4 }
+        , test "a list as an element" <|
+            \_ -> arranged [ Slice ] |> Expect.equal { places = [ [ 0, 1 ] ], counted = 1, width = 2 }
+        , test "values side by side have their references first too" <|
+            \_ -> arranged [ Several [ Integer, Reference ], Reference ] |> Expect.equal { places = [ [ 0, 2 ], [ 1 ] ], counted = 2, width = 3 }
+        , test "one of several has its number after its references" <|
+            \_ -> placed { tag = 1, parts = [ Integer, Reference ], held = OneOf [ [], [ Integer, Reference ], [ Slice ] ] } |> Expect.equal { places = [ [ 2 ], [ 0 ] ], counted = 1, width = 3 }
+        , test "nothing" <|
+            \_ -> arranged [] |> Expect.equal { places = [], counted = 0, width = 0 }
+        ]
+
+
+{-| Whatever stands together, each word has a place of its own, there is no hole, and what the runtime counts comes first.
+-}
+each : Test
+each =
+    let
+        some =
+            [ [ Integer ], [ Reference, Floating ], [ Slice, Integer, Slice ], [ Several [ Slice, Floating, Reference ], Integer, Reference ], [ OneOf [ [], [ Slice, Integer ], [ Reference, Reference ] ], Slice ], [ Several [ OneOf [ [ Integer ], [ Reference ] ], Several [ Reference, Integer ] ], Floating ] ]
+
+        areFirst parts { places, counted } =
+            List.map2 (\layout own -> List.map (\place -> place < counted) own == List.repeat (references layout) True ++ List.repeat (width layout - references layout) False) parts places |> List.all identity
+
+        isWhole parts =
+            let
+                found =
+                    arranged parts
+            in
+            areFirst parts found && List.sort (List.concat found.places) == List.range 0 (found.width - 1)
+
+        isWithin constructors tag parts =
+            let
+                held =
+                    OneOf constructors
+
+                found =
+                    placed { tag = tag, parts = parts, held = held }
+
+                own =
+                    List.concat found.places
+            in
+            areFirst parts found && List.length (List.unique own) == List.length own && List.all (\place -> place /= references held && place < width held) own
+    in
+    describe "each word has its own place"
+        [ test "in an object" <|
+            \_ -> List.filter (not << isWhole) some |> Expect.equal []
+        , test "in a choice, beside the number of the constructor" <|
+            \_ -> List.indexedMap (isWithin some) some |> Expect.equal (List.repeat (List.length some) True)
+        ]

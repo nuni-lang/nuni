@@ -1,0 +1,344 @@
+module Term.Evaluate exposing (evaluate, observe, observeWithin, Outcome)
+
+{-| What a program means.
+
+This is the shortest exact answer to what a term is: it computes it, as one would by hand. It is slow, and no program is run like this. But the tests run each program both ways, here and through all that comes after this, and compare what they
+give (John Reynolds, _Definitional interpreters for higher-order programming languages_, 1972).
+
+`Term.Evaluate.Primitive` has the values, and what a primitive makes of them.
+
+@docs evaluate, observe, observeWithin, Outcome
+
+-}
+
+import Dict exposing (Dict)
+import Primitive exposing (Primitive(..))
+import Term exposing (Function, Program, Term(..))
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..), apply, partOf)
+
+
+{-| What is known of a value of the program: how it is computed, or what came out.
+-}
+type Entry
+    = Waiting Term
+    | Started
+    | Ready Value
+
+
+{-| What there is besides the terms: the values of the program, what was written with `Debug.log`, the last one first, and how many more calls there may be.
+-}
+type alias World =
+    { values : Dict Int Entry, written : List String, calls : Int }
+
+
+{-| Computes something, and on the way perhaps values of the program that are remembered from then on. What was written stays written, also if the program is stopped.
+-}
+type Run a
+    = Run (World -> ( Result Stop a, World ))
+
+
+instance Chain Run where
+    andThen next first =
+        Run
+            (\world ->
+                case run first world of
+                    ( Ok a, after ) ->
+                        run (next a) after
+
+                    ( Err stop, after ) ->
+                        ( Err stop, after )
+            )
+
+
+run : Run a -> World -> ( Result Stop a, World )
+run (Run step) =
+    step
+
+
+{-| What does not depend on any value of the program.
+-}
+from : Result Stop a -> Run a
+from result =
+    Run (\world -> ( result, world ))
+
+
+remember : Int -> Entry -> Run ()
+remember number entry =
+    Run (\world -> ( Ok (), { world | values = Dict.insert number entry world.values } ))
+
+
+{-| One call more.
+-}
+call : Run ()
+call =
+    calls 1
+
+
+{-| So many calls more, or something that takes as long.
+-}
+calls : Int -> Run ()
+calls count =
+    Run
+        (\world ->
+            if world.calls < count then
+                ( Err Endless, world )
+
+            else
+                ( Ok (), { world | calls = world.calls - count } )
+        )
+
+
+{-| What a primitive makes of these. A long text takes as long as some calls: one that is put together from itself in each round would fill the memory long before there were many of those.
+-}
+computed : Primitive -> List Value -> Run Value
+computed primitive given =
+    do
+        -- Before it is made, as these make a text that is as long as two others multiplied.
+        case ( primitive, given ) of
+            ( Outside { name } _, [ Characters between, Sequence parts ] ) ->
+                calls (if name == "String.join" then String.length between * List.length parts // 64 else 0)
+
+            ( Outside { name } _, [ Integer times, Characters part ] ) ->
+                calls (if name == "String.repeat" then clamp 0 0xFFFFFFFF times * String.length part // 64 else 0)
+
+            _ ->
+                from (Ok ())
+        value <- from (apply primitive given)
+        case value of
+            Characters text ->
+                calls (String.length text // 64)
+
+            _ ->
+                from (Ok ())
+        from (Ok value)
+
+
+write : String -> Run ()
+write line =
+    Run (\world -> ( Ok (), { world | written = line :: world.written } ))
+
+
+{-| What names stand for: values, and for a `Join` what is done with the values it is given.
+-}
+type alias Scope =
+    { functions : Dict Int Function, locals : Dict Int Value, joins : Dict Int (List Value -> Run Value) }
+
+
+{-| The value of `main`. All others are computed before it, in their order, but one that needs itself perhaps already when another one reads it.
+-}
+evaluate : Program -> Result Stop Value
+evaluate =
+    observe >> .result
+
+
+{-| All that somebody can see of a program: its result, or why it has none, and what it wrote with `Debug.log` before that.
+-}
+type alias Outcome =
+    { written : List String, result : Result Stop Value }
+
+
+{-| The same as `evaluate`, with what was written. Two programs that mean the same have the same outcome: nothing is left out, done twice, or done in another order.
+-}
+observe : Program -> Outcome
+observe =
+    observeWithin 0x7FFFFFFFFFFFFFFF
+
+
+{-| The same for a program that may have no end: after so many calls it is `Endless`. (A long text counts as some.)
+-}
+observeWithin : Int -> Program -> Outcome
+observeWithin limit { functions, values, main } =
+    let
+        scope =
+            { functions = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, locals = Dict.empty, joins = Dict.empty }
+
+        waiting =
+            List.map (\{ name, body } -> ( name.number, Waiting body )) values |> Dict.fromList
+
+        all_ =
+            do
+                _ <- all (.name >> .number >> read scope) values
+                read scope main.number
+
+        ( result, { written } ) =
+            run all_ { values = waiting, written = [], calls = limit }
+    in
+    { written = List.reverse written, result = result }
+
+
+{-| A value of the program.
+-}
+read : Scope -> Int -> Run Value
+read scope number =
+    do
+        entry <- Run (\world -> ( find "value" number world.values, world ))
+        case entry of
+            Ready value ->
+                from (Ok value)
+
+            Started ->
+                from (Err Endless)
+
+            Waiting body ->
+                do
+                    remember number Started
+                    value <- term { scope | locals = Dict.empty, joins = Dict.empty } body
+                    remember number (Ready value)
+                    from (Ok value)
+
+
+find : String -> Int -> Dict Int a -> Result Stop a
+find what number known =
+    Dict.get number known |> Result.fromMaybe (Broken ("no " ++ what ++ " " ++ String.fromInt number))
+
+
+all : (a -> Run b) -> List a -> Run (List b)
+all f list =
+    case list of
+        [] ->
+            from (Ok [])
+
+        a :: rest ->
+            do
+                b <- f a
+                others <- all f rest
+                from (Ok (b :: others))
+
+
+term : Scope -> Term -> Run Value
+term scope whole =
+    case whole of
+        Whole n ->
+            from (Ok (Integer n))
+
+        Fraction x ->
+            from (Ok (Floating x))
+
+        Text text ->
+            from (Ok (Characters text))
+
+        Get { number } ->
+            from (find "name" number scope.locals)
+
+        Read { number } _ ->
+            read scope number
+
+        Call { number } _ arguments ->
+            do
+                function <- from (find "function" number scope.functions)
+                given <- all (term scope) arguments
+                enter scope function given
+
+        Close { number } captured ->
+            do
+                function <- from (find "function" number scope.functions)
+                given <- all (term scope) captured
+                from (Ok (Closure function given))
+
+        Apply function _ arguments ->
+            do
+                found <- term scope function
+                given <- all (term scope) arguments
+                supply scope found given
+
+        Primitive primitive arguments ->
+            do
+                given <- all (term scope) arguments
+                case ( primitive, given ) of
+                    ( Outside { name } _, [ Characters label, Characters text ] ) if name == "Debug.log" ->
+                        do
+                            write (label ++ ": " ++ text)
+                            from (Ok (Integer 0))
+
+                    _ ->
+                        computed primitive given
+
+        Make { tag } parts ->
+            do
+                given <- all (term scope) parts
+                from (Ok (Made tag given))
+
+        Tag value ->
+            do
+                found <- term scope value
+                case found of
+                    Made tag _ ->
+                        from (Ok (Integer tag))
+
+                    _ ->
+                        from (Err (Broken "a tag of what has none"))
+
+        Part projection value ->
+            do
+                found <- term scope value
+                from (partOf projection found)
+
+        Let local value body ->
+            do
+                found <- term scope value
+                term { scope | locals = names [ local ] [ found ] scope.locals } body
+
+        Switch value cases others ->
+            do
+                found <- term scope value
+                case List.find (\( number, _ ) -> found == Integer number) cases of
+                    Just ( _, next ) ->
+                        term scope next
+
+                    Nothing ->
+                        do
+                            next <- from (Result.fromMaybe (Broken "a switch without its number") others)
+                            term scope next
+
+        Join number parameters body rest ->
+            term { scope | joins = Dict.insert number (\given -> term { scope | locals = names parameters given scope.locals } body) scope.joins } rest
+
+        Go number arguments ->
+            do
+                join <- from (find "join" number scope.joins)
+                given <- all (term scope) arguments
+                join given
+
+
+{-| The result of a function for all its values.
+-}
+enter : Scope -> Function -> List Value -> Run Value
+enter scope { captures, parameters, body } given =
+    do
+        call
+        term { scope | locals = names (captures ++ parameters) given Dict.empty, joins = Dict.empty } body
+
+
+{-| Gives a function some values more. Its body waits until it has all.
+-}
+supply : Scope -> Value -> List Value -> Run Value
+supply scope called given =
+    case called of
+        Closure function before ->
+            let
+                wanted =
+                    List.length function.captures + List.length function.parameters
+
+                values =
+                    before ++ given
+            in
+            if List.length values < wanted then
+                from (Ok (Closure function values))
+
+            else
+                do
+                    result <- enter scope function (List.take wanted values)
+                    case List.drop wanted values of
+                        [] ->
+                            from (Ok result)
+
+                        rest ->
+                            supply scope result rest
+
+        _ ->
+            from (Err (Broken "a call of what is no function"))
+
+
+names : List Term.Local -> List Value -> Dict Int Value -> Dict Int Value
+names locals values known =
+    List.foldl (\( { number }, value ) -> Dict.insert number value) known (List.map2 Tuple.pair locals values)

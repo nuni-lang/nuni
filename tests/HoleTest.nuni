@@ -1,0 +1,101 @@
+module HoleTest exposing (holes, whole)
+
+{-| `Term.Hole` takes an element out of its list while it is changed, if nobody looks at the list before there is another one.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, primitives, termsOf)
+import Primitive exposing (Primitive(..))
+import Term exposing (Program)
+import Term.Copy exposing (forFunctions)
+import Term.Hole exposing (withHoles)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+puts : Program -> Int
+puts =
+    primitives
+        (\primitive ->
+            case primitive of
+                Put _ ->
+                    True
+
+                _ ->
+                    False
+        )
+
+
+{-| What comes before it: `List.update` is copied to where it is called, with the function that changes the element.
+-}
+prepared : Program -> Program
+prepared =
+    simplify >> forFunctions >> simplify
+
+
+{-| How many holes there are, and that nobody can tell. Everything that is there already is a `Put` as well, so the holes are what is more than before.
+-}
+makes : Int -> String -> Expectation
+makes expected source =
+    let
+        count program =
+            let
+                before =
+                    prepared program
+            in
+            puts (withHoles before) - puts before
+    in
+    Expect.all
+        [ \_ -> keeps (prepared >> withHoles) source
+        , \_ -> keeps optimize source
+        , \_ -> termsOf source |> Result.map count |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+{-| `f` changes the element at this place of a list of lists. It calls itself, so it is not copied to where it is called.
+-}
+changing : String -> String
+changing body =
+    "f : Int -> List (List Int) -> List (List Int)\nf i xs =\n  if i < 0 then xs else\n  f (i - 1) (" ++ body ++ ")\nmain = Debug.toString (f 2 [ [ 1 ], [], [ 2, 3 ] ])\n"
+
+
+holes : Test
+holes =
+    describe "an element that is changed is not in its list"
+        [ test "with a function" <|
+            \_ -> changing "List.update i (List.push i) xs" |> makes 1
+        , test "if something else is written before the list is whole again" <|
+            \_ -> changing "List.update i (\\one -> List.push (Debug.log \"new\" i) one) xs" |> makes 1
+        , test "if each way puts something back" <|
+            \_ -> changing "List.update i (\\one -> if List.isEmpty one then [ 9 ] else List.push i one) xs" |> makes 1
+        , test "with a function that is called with it" <|
+            \_ -> "g : Int -> List Int -> List Int\ng n list = if n == 0 then list else g (n - 1) (List.push n list)\n" ++ changing "List.update i (g 2) xs" |> makes 1
+        , test "if it is read by a name first" <|
+            \_ -> changing "case List.get i xs of\n    Just one -> List.set i (List.push i one) xs\n    Nothing -> xs" |> makes 1
+        , test "an object with parts" <|
+            \_ -> "type T = T Int T | E\nf : Int -> List T -> List T\nf i xs = if i < 0 then xs else f (i - 1) (List.update i (\\one -> T i one) xs)\nmain = Debug.toString (f 1 [ E, T 1 E ])" |> makes 1
+        , test "one of several words" <|
+            \_ -> "f : Int -> List ( Int, List Int ) -> List ( Int, List Int )\nf i xs = if i < 0 then xs else f (i - 1) (List.update i (\\( a, b ) -> ( a + 1, List.push a b )) xs)\nmain = Debug.toString (f 1 [ ( 1, [] ), ( 2, [ 3 ] ) ])" |> makes 1
+        ]
+
+
+whole : Test
+whole =
+    describe "the list stays as it is"
+        [ test "if the elements are numbers" <|
+            \_ -> "f : Int -> List Int -> List Int\nf i xs = if i < 0 then xs else f (i - 1) (List.update i (\\one -> one + i) xs)\nmain = Debug.toString (f 2 [ 1, 2, 3 ])" |> makes 0
+        , test "if the change looks at the list" <|
+            \_ -> changing "List.update i (\\one -> List.push (List.sum (List.map List.length xs)) one) xs" |> makes 0
+        , test "if the change writes the list" <|
+            \_ -> changing "List.update i (\\one -> List.push (List.length (Debug.log \"xs\" xs)) one) xs" |> makes 0
+        , test "if it is needed afterwards" <|
+            \_ -> changing "case List.get i xs of\n    Just one -> if List.length (List.set i (List.push i one) xs) == List.length xs then xs else []\n    Nothing -> xs" |> makes 0
+        , test "if it is needed after the ways have met again" <|
+            \_ -> changing "\n    let\n      ys =\n        case List.get i xs of\n          Just one -> List.set i (List.push i one) xs\n          Nothing -> []\n    in\n    if List.length ys == List.length xs then List.map (List.push 1) ys else List.map (List.push 2) xs" |> makes 0
+        , test "if the new element goes to another place" <|
+            \_ -> changing "case List.get i xs of\n    Just one -> List.set (i - 1) (List.push i one) xs\n    Nothing -> xs" |> makes 0
+        , test "if one way puts nothing back" <|
+            \_ -> changing "case List.get i xs of\n    Just one -> if List.isEmpty one then xs else List.set i (List.push i one) xs\n    Nothing -> xs" |> keeps optimize
+        ]

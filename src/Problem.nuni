@@ -1,0 +1,522 @@
+module Problem exposing (Problem, Kind(..), Detail(..), problem, advised, code, title, toString, explained, short)
+
+{-| What is wrong with a program, as it is told to the person who wrote it.
+
+@docs Problem, Kind, Detail, problem, advised, code, title, toString, explained, short
+
+-}
+
+import Similar exposing (didYouMean)
+import Source exposing (Span)
+
+
+{-| The message is one sentence. A person reads it above the line that it is about, and what else there is to say below it. It has no `.` at its end, as a `:` comes there.
+-}
+type alias Problem =
+    { kind : Kind, span : Span, message : String, more : List Detail }
+
+
+{-| A sentence, something of the program that stands on lines of its own, as a type does, or what may solve it. Sentences have their `.` or `:`. `Replaces` has what may have been meant instead of what stands at the place of the problem. `Points` is another place that has to do with it, in the same source.
+-}
+type Detail
+    = Says String
+    | Shows String
+    | Advises String
+    | Replaces (List String)
+    | Points String Span
+
+
+{-| One of which there is no more to say.
+-}
+problem : Kind -> Span -> String -> Problem
+problem kind span message =
+    { kind = kind, span = span, message = message, more = [] }
+
+
+{-| With what may solve it. A sentence, with its `.`.
+-}
+advised : String -> Problem -> Problem
+advised hint one =
+    { one | more = one.more ++ [ Advises hint ] }
+
+
+{-| `NotChecked` is no mistake of the module where it is told, but says that one it uses has some.
+
+`NotYet` is for what is right in nuni, and what this compiler does not know so far. It goes when the compiler is complete.
+
+`NotUsed` is no mistake either, but advice.
+
+-}
+type Kind
+    = Syntax
+    | Tab
+    | NameMismatch
+    | EndlessComment
+    | EndlessString
+    | UnexpectedCharacter
+    | Indentation
+    | BadName
+    | BadNumber
+    | UnknownEscape
+    | BadCharacter
+    | NotText
+    | ModuleNameMismatch
+    | ModuleNameMissing
+    | UnknownModule
+    | AmbiguousImport
+    | AmbiguousPackage
+    | ImportCycle
+    | NotChecked
+    | UnknownName
+    | UnknownType
+    | UnknownConstructor
+    | Shadowing
+    | NamedTwice
+    | CyclicValue
+    | NameClash
+    | DuplicateType
+    | NotDefined
+    | ExposedTwice
+    | NotExposed
+    | ConstructorAlone
+    | AmbiguousName
+    | ConstructorClash
+    | UnknownVariable
+    | UnusedVariable
+    | EndlessAlias
+    | OpenAlias
+    | NumberOfArguments
+    | NumberOfParts
+    | LargeTuple
+    | FieldTwice
+    | NamesDiffer
+    | ConstructorOfRecord
+    | BadExtension
+    | UnknownOperator
+    | ParenthesesMissing
+    | BadAnnotation
+    | TypeMismatch
+    | InfiniteType
+    | KindMismatch
+    | RedundantPattern
+    | MissingBranches
+    | UnsafePattern
+    | MethodAlone
+    | ClosedClass
+    | UnknownClass
+    | ConstraintOnType
+    | ClassVariable
+    | NoMethod
+    | MissingMethod
+    | MethodTwice
+    | BadInstance
+    | ForeignInstance
+    | SecondInstance
+    | ClassCycle
+    | NoInstance
+    | MissingContext
+    | AmbiguousType
+    | InstanceAbove
+    | BadDeriving
+    | GrowingType
+    | DebugInPackage
+    | BadMain
+    | EndlessMain
+    | TooLarge
+    | NotYet
+    | NotUsed
+
+
+{-| The number by which the documentation explains a kind: `nuni explain 3001`.
+-}
+code : Kind -> Int
+code kind =
+    describe kind |> Tuple.first
+
+
+{-| Its name, for a person.
+-}
+title : Kind -> String
+title kind =
+    describe kind |> Tuple.second
+
+
+describe : Kind -> ( Int, String )
+describe kind =
+    case kind of
+        Syntax ->
+            ( 1001, "SYNTAX ERROR" )
+
+        Tab ->
+            ( 1002, "TAB" )
+
+        NameMismatch ->
+            ( 1003, "NAME MISMATCH" )
+
+        EndlessComment ->
+            ( 1004, "ENDLESS COMMENT" )
+
+        EndlessString ->
+            ( 1005, "ENDLESS STRING" )
+
+        UnexpectedCharacter ->
+            ( 1006, "UNEXPECTED CHARACTER" )
+
+        Indentation ->
+            ( 1009, "UNEXPECTED INDENTATION" )
+
+        BadName ->
+            ( 1011, "BAD NAME" )
+
+        BadNumber ->
+            ( 1012, "BAD NUMBER" )
+
+        UnknownEscape ->
+            ( 1013, "UNKNOWN ESCAPE" )
+
+        BadCharacter ->
+            ( 1014, "BAD CHARACTER" )
+
+        NotText ->
+            ( 1019, "NOT UTF-8" )
+
+        ModuleNameMismatch ->
+            ( 1008, "MODULE NAME MISMATCH" )
+
+        ModuleNameMissing ->
+            ( 1010, "MODULE NAME MISSING" )
+
+        UnknownModule ->
+            ( 2001, "MODULE NOT FOUND" )
+
+        AmbiguousImport ->
+            ( 2002, "AMBIGUOUS IMPORT" )
+
+        AmbiguousPackage ->
+            ( 2004, "AMBIGUOUS IMPORT" )
+
+        ImportCycle ->
+            ( 2005, "IMPORT CYCLE" )
+
+        NotChecked ->
+            ( 2006, "NOT CHECKED" )
+
+        UnknownName ->
+            ( 3001, "UNKNOWN NAME" )
+
+        Shadowing ->
+            ( 3002, "SHADOWING" )
+
+        NamedTwice ->
+            ( 3003, "NAME CLASH" )
+
+        CyclicValue ->
+            ( 3004, "CYCLIC VALUE" )
+
+        NameClash ->
+            ( 3005, "NAME CLASH" )
+
+        DuplicateType ->
+            ( 3014, "NAME CLASH" )
+
+        NotDefined ->
+            ( 3006, "BAD EXPOSING" )
+
+        ExposedTwice ->
+            ( 3007, "BAD EXPOSING" )
+
+        NotExposed ->
+            ( 3010, "BAD IMPORT" )
+
+        ConstructorAlone ->
+            ( 3011, "BAD IMPORT" )
+
+        AmbiguousName ->
+            ( 3013, "AMBIGUOUS NAME" )
+
+        UnknownType ->
+            ( 3008, "UNKNOWN NAME" )
+
+        ConstructorClash ->
+            ( 3015, "NAME CLASH" )
+
+        UnknownVariable ->
+            ( 3017, "UNKNOWN TYPE VARIABLE" )
+
+        UnusedVariable ->
+            ( 3018, "UNUSED TYPE VARIABLE" )
+
+        EndlessAlias ->
+            ( 3020, "ENDLESS TYPE" )
+
+        OpenAlias ->
+            ( 3025, "BAD EXPOSING" )
+
+        NumberOfArguments ->
+            ( 3016, "WRONG NUMBER OF ARGUMENTS" )
+
+        NumberOfParts ->
+            ( 3028, "WRONG NUMBER OF PARTS" )
+
+        LargeTuple ->
+            ( 3022, "LARGE TUPLE" )
+
+        FieldTwice ->
+            ( 3021, "NAME CLASH" )
+
+        NamesDiffer ->
+            ( 3049, "NAMES DIFFER" )
+
+        ConstructorOfRecord ->
+            ( 3029, "BAD PATTERN" )
+
+        BadExtension ->
+            ( 4004, "BAD EXTENSION" )
+
+        UnknownConstructor ->
+            ( 3026, "UNKNOWN NAME" )
+
+        UnknownOperator ->
+            ( 3027, "UNKNOWN OPERATOR" )
+
+        BadAnnotation ->
+            ( 3030, "BAD ANNOTATION" )
+
+        ParenthesesMissing ->
+            ( 3031, "PARENTHESES MISSING" )
+
+        TypeMismatch ->
+            ( 4001, "TYPE MISMATCH" )
+
+        InfiniteType ->
+            ( 4002, "INFINITE TYPE" )
+
+        KindMismatch ->
+            ( 4011, "KIND MISMATCH" )
+
+        RedundantPattern ->
+            ( 5001, "REDUNDANT PATTERN" )
+
+        MissingBranches ->
+            ( 5002, "MISSING BRANCHES" )
+
+        UnsafePattern ->
+            ( 5003, "UNSAFE PATTERN" )
+
+        MethodAlone ->
+            ( 3040, "METHOD ALONE" )
+
+        ClosedClass ->
+            ( 3034, "CLOSED CLASS" )
+
+        UnknownClass ->
+            ( 3037, "UNKNOWN NAME" )
+
+        ConstraintOnType ->
+            ( 3038, "BAD CONTEXT" )
+
+        ClassVariable ->
+            ( 3039, "BAD METHOD" )
+
+        NoMethod ->
+            ( 3041, "BAD INSTANCE" )
+
+        MissingMethod ->
+            ( 3042, "MISSING METHOD" )
+
+        MethodTwice ->
+            ( 3043, "NAME CLASH" )
+
+        BadInstance ->
+            ( 3044, "BAD INSTANCE" )
+
+        ForeignInstance ->
+            ( 3045, "BAD INSTANCE" )
+
+        SecondInstance ->
+            ( 3046, "SECOND INSTANCE" )
+
+        ClassCycle ->
+            ( 3047, "CYCLIC CLASS" )
+
+        NoInstance ->
+            ( 4007, "NO INSTANCE" )
+
+        MissingContext ->
+            ( 4008, "MISSING CONTEXT" )
+
+        AmbiguousType ->
+            ( 4009, "AMBIGUOUS TYPE" )
+
+        InstanceAbove ->
+            ( 4010, "MISSING INSTANCE" )
+
+        BadDeriving ->
+            ( 4012, "BAD DERIVING" )
+
+        DebugInPackage ->
+            ( 3032, "DEBUG IN A PACKAGE" )
+
+        GrowingType ->
+            ( 8005, "GROWING TYPE" )
+
+        BadMain ->
+            ( 6001, "BAD MAIN" )
+
+        EndlessMain ->
+            ( 6003, "BAD MAIN" )
+
+        TooLarge ->
+            ( 9006, "TOO LARGE" )
+
+        NotYet ->
+            ( 0, "NOT YET" )
+
+        NotUsed ->
+            ( 3048, "NOT USED" )
+
+
+{-| For a terminal, with the line it is about:
+
+    -- UNKNOWN NAME ------------------------------ Main.nuni:7:5
+
+    I cannot find `aera`:
+
+    7|     aera r
+           ^^^^
+
+    Hint: Did you mean `area`?
+
+-}
+toString : { path : String, source : String } -> Problem -> String
+toString { path, source } { kind, span, message, more } =
+    let
+        { line, column } =
+            Source.position source span.from
+
+        place =
+            " " ++ path ++ ":" ++ String.fromInt line ++ ":" ++ String.fromInt column
+
+        head =
+            "-- " ++ title kind ++ " "
+    in
+    [ String.padRight (80 - String.length place) '-' head ++ place
+    , ""
+    , wrapped (capital message ++ ":")
+    , ""
+    , marked source span
+    , ""
+    ]
+        ++ List.concatMap (\one -> [ one, "" ]) (details (Just source) more)
+        |> String.join "\n"
+
+
+{-| The line with this place, which is underlined. One of several lines is so to the end of the first.
+-}
+marked : String -> Span -> String
+marked source span =
+    let
+        { line, column } =
+            Source.position source span.from
+
+        text =
+            String.split "\n" source |> List.get (line - 1) |> Maybe.withDefault ""
+
+        margin =
+            String.fromInt line ++ "| "
+
+        width =
+            min (span.to - span.from) (String.length text - column + 1) |> max 1
+    in
+    margin ++ text ++ "\n" ++ String.repeat (String.length margin + column - 1) " " ++ String.repeat width "^"
+
+
+{-| Without the lines of the source, for an editor, which shows them already.
+-}
+explained : Problem -> String
+explained { message, more } =
+    case details Nothing more of
+        [] ->
+            capital message
+
+        found ->
+            String.join "\n\n" ((capital message ++ ":") :: found)
+
+
+details : Maybe String -> List Detail -> List String
+details shown =
+    List.filterMap
+        (\one ->
+            case one of
+                Says sentence ->
+                    Just (wrapped sentence)
+
+                Shows code_ ->
+                    Just ("    " ++ code_)
+
+                Advises sentence ->
+                    Just (wrapped ("Hint: " ++ sentence))
+
+                Replaces names ->
+                    didYouMean names |> Maybe.map (\sentence -> wrapped ("Hint: " ++ sentence))
+
+                Points sentence span ->
+                    Maybe.map (\source -> wrapped sentence ++ "\n\n" ++ marked source span) shown
+        )
+
+
+{-| The parser says `expected …`, which begins the sentence here.
+-}
+capital : String -> String
+capital sentence =
+    String.toUpper (String.left 1 sentence) ++ String.dropLeft 1 sentence
+
+
+{-| On lines of at most 80 characters. What is in one pair of backquotes stays on one line, as it is no text to read but something to look for.
+-}
+wrapped : String -> String
+wrapped sentence =
+    let
+        -- What is between two backquotes is every other part.
+        pieces =
+            String.split "`" sentence
+                |> List.indexedMap
+                    (\i part ->
+                        if modBy 2 i == 1 then
+                            String.replace " " "\u{00A0}" part
+
+                        else
+                            part
+                    )
+                |> String.join "`"
+                |> String.split " "
+
+        add word { lines, line } =
+            if line == "" then
+                { lines = lines, line = word }
+
+            else if String.length line + 1 + String.length word > 80 then
+                { lines = line :: lines, line = word }
+
+            else
+                { lines = lines, line = line ++ " " ++ word }
+
+        all =
+            List.foldl add { lines = [], line = "" } pieces
+    in
+    List.reverse (all.line :: all.lines) |> String.join "\n" |> String.replace "\u{00A0}" " "
+
+
+{-| For a program that reads it, on one line: `3001 7:5-7:9`.
+-}
+short : String -> Problem -> String
+short source { kind, span } =
+    let
+        place at =
+            let
+                { line, column } =
+                    Source.position source at
+            in
+            String.fromInt line ++ ":" ++ String.fromInt column
+    in
+    String.fromInt (code kind) ++ " " ++ place span.from ++ "-" ++ place span.to

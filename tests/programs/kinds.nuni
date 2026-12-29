@@ -1,0 +1,62 @@
+module Main exposing (main)
+
+
+type Holder f
+    = Holder (f Int)
+
+
+type Pair a b
+    = Pair a b
+
+
+type Both f g a
+    = Both (f a) (g a)
+
+
+type Fix f
+    = End
+    | Fix (f (Fix f))
+
+
+held : Holder Maybe
+held =
+    Holder (Just 41)
+
+
+same : f a -> f a
+same x =
+    x
+
+
+twice : f Int -> Both f f Int
+twice x =
+    Both x x
+
+
+size : Fix Maybe -> Int
+size x =
+    case x of
+        Fix (Just inner) ->
+            1 + size inner
+
+        _ ->
+            0
+
+
+named : Holder (Pair String) -> String
+named (Holder (Pair text n)) =
+    text ++ String.fromInt n
+
+
+main =
+    case held of
+        Holder (Just n) ->
+            case twice (same (Just n)) of
+                Both (Just a) (Just b) ->
+                    String.fromInt (a + b) ++ named (Holder (Pair " is " (size (Fix (Just (Fix (Just End)))))))
+
+                _ ->
+                    "none"
+
+        _ ->
+            "none"

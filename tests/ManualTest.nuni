@@ -1,0 +1,99 @@
+module ManualTest exposing (pages, looking)
+
+import Expect
+import Manual exposing (Page)
+import Project
+import Syntax.Parse exposing (parse)
+import Test exposing (Test, describe, test)
+
+
+shop : Page
+shop =
+    page "p" "Shop" """module Shop exposing (Price, Kind(..), total, hidden)
+
+{-| Prices. And more.
+
+@docs Price, total
+
+
+# Kinds
+
+@docs Kind
+-}
+
+{-| What something costs.
+It is never less than nothing.
+-}
+type Price = Cents Int
+
+type Kind = Small | Large
+
+{-| What all cost. Together. -}
+total : List Price -> Price
+total prices = Cents 0
+
+secret = 1
+
+hidden = 2
+"""
+
+
+page : String -> String -> String -> Page
+page package name text =
+    Manual.page ( name, { package = package, name = name } ) (parse text)
+
+
+pages : Test
+pages =
+    describe "pages"
+        [ test "a module with what others can use, where it says so" <|
+            \_ ->
+                Manual.look "Shop" [ shop ]
+                    |> Expect.equal
+                        (Ok
+                            """module Shop
+
+Prices. And more.
+
+    type Price
+        What something costs.
+    total : List Price -> Price
+        What all cost.
+
+
+# Kinds
+
+    type Kind = Small | Large
+
+    hidden"""
+                        )
+        , test "all modules, each with its first sentence" <|
+            \_ -> Manual.contents [ shop, page "p" "B" "module B exposing (..)\nx = 1" ] |> Expect.equal "Shop  Prices.\nB"
+        , test "an operator is a name of its function, whether or not that can be used itself" <|
+            \_ ->
+                (page "p" "B" "module B exposing ((::), (==))\ninfix right 5 (::) = cons\ninfix non 4 (==) = eq\n{-| Before. -}\ncons : a -> List a -> List a\ncons = x\nclass Eq a where\n    eq : a -> a -> Bool\n").entries
+                    |> List.map (\{ code, about } -> ( code, about ))
+                    |> Expect.equal [ ( "(::) : a -> List a -> List a", "Before." ), ( "(==) : Eq a => a -> a -> Bool", "" ) ]
+        , test "a type of the library that is one of the host is a type of its own" <|
+            \_ ->
+                List.map (\package -> page package "Task" "module Task exposing (..)\ntype alias Task x a = Host.Task x a" |> .entries |> List.map .code) [ Project.core, "p" ]
+                    |> Expect.equal [ [ "type Task x a" ], [ "type alias Task x a = Host.Task x a" ] ]
+        ]
+
+
+looking : Test
+looking =
+    let
+        cart =
+            page "p" "Cart" "module Cart exposing (..)\ntotal = 3"
+
+        asked name result =
+            test name <| \_ -> Manual.look name [ shop, cart ] |> Expect.equal result
+    in
+    describe "one thing"
+        [ asked "Shop.total" (Ok "-- Shop\ntotal : List Price -> Price\n\nWhat all cost. Together.")
+        , asked "total" (Ok "-- Shop\ntotal : List Price -> Price\n\nWhat all cost. Together.\n\n-- Cart\ntotal")
+        , asked "secret" (Err "Nothing here is called `secret`")
+        , asked "totl" (Err "Nothing here is called `totl`. Did you mean `total`?")
+        , asked "Shp.total" (Err "Nothing here is called `Shp.total`. Did you mean `Shop.total`?")
+        ]

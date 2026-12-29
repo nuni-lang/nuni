@@ -1,0 +1,775 @@
+module Meaning exposing
+    ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, View(..), view, outside, Union, Derived, Constructor, Constructed
+    , Expression(..), Form(..), Branch, Condition(..), always, Field, Name(..), Local, Pattern(..), PatternForm(..), bound, Literal(..)
+    , Signature, Constraint, Class, Method, Instance
+    , Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
+    , variablesOf, replace, constructorsOf
+    , walkDefinition, Steps, within, patternsOf, partsOf, uses, needs, needsAtOnce
+    )
+
+{-| The second language: what a program means.
+
+Here each name is a definite thing, and the same name in two places is the same thing. Each operator has its operands, and `if` is a `case` on `True` and `False`, as there is no difference in what
+they mean.
+
+There are two versions of it, which differ only in what is noted beside each node. `Resolved` has the place in the file, and comes from `Meaning.Resolve`. `Typed` has the type as well, and comes
+from `Meaning.Infer`. What does not care about the notes works on both.
+
+
+# Programs
+
+@docs Program, Definition, Annotation, AnnotationForm, variablesOf, replace, Alias, fieldsOf, View, view, outside, Union, Derived, Constructor, Constructed
+
+
+# Classes
+
+@docs Signature, Constraint, Class, Method, Instance
+
+
+# Expressions
+
+@docs Expression, Form, Branch, Condition, always, Field, Name, Local, Pattern, PatternForm, Literal
+
+
+# The two versions
+
+@docs Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
+
+
+# Constructors
+
+@docs constructorsOf
+
+
+# Walking through a tree
+
+@docs walkDefinition, Steps, within, patternsOf, partsOf, uses, needs, needsAtOnce
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Meaning.Type as Type exposing (Type)
+import Source exposing (Span)
+import State exposing (State, each, eachNamed, succeed)
+
+
+{-| The definitions are in groups: those of one need each other, and else only those of the groups before it. What classes and instances say of their methods comes last, each alone, as nobody can need it by its name (`Meaning.Class`).
+-}
+type alias Program note use about =
+    { unions : Dict Global Union, aliases : List Alias, classes : List Class, instances : List Instance, groups : List (List (Definition Global note use about)) }
+
+
+{-| One of a module, where the name is a `Global`, or of a `let`, where it is a `Local`. `about` is the annotation at first, and later the scheme that was found.
+-}
+type alias Definition name note use about =
+    { name : name, span : Span, about : about, parameters : List (Pattern note), body : Expression note use about }
+
+
+{-| A type as it was written, with its names understood. It is an ordinary tree: nobody writes a type that is too large to walk through. `Unclear` is where a mistake is that has been told.
+-}
+type Annotation
+    = Annotation Span AnnotationForm
+
+
+{-| A type takes one other at a time, as in `Meaning.Type`: `Result String Int` is `Result String`, applied to `Int`.
+
+A `RecordType` has its fields in the order in which they are written, and what it extends.
+
+`Short` is the name of an alias with all its arguments. It stands for another type and is none itself, but what it stands for can be large and written in many places. So it is kept as it is, and `outside` says what it is.
+
+-}
+type AnnotationForm
+    = Variable String
+    | Named Global
+    | Applied Annotation Annotation
+    | Arrow Annotation Annotation
+    | RecordType (List ( String, Annotation )) (Maybe Annotation)
+    | Short Global (List Annotation)
+    | Unclear
+
+
+{-| The variables of a type, each once, in the order in which they are written.
+-}
+variablesOf : Annotation -> List String
+variablesOf annotation =
+    let
+        add (Annotation _ form) known =
+            case form of
+                Variable name ->
+                    if List.member name known then
+                        known
+
+                    else
+                        known ++ [ name ]
+
+                Applied function argument ->
+                    add argument (add function known)
+
+                Arrow from to ->
+                    add to (add from known)
+
+                RecordType fields rest ->
+                    List.foldl add known (List.filterMap identity [ rest ] ++ List.map Tuple.second fields)
+
+                Short _ arguments ->
+                    List.foldl add known arguments
+
+                Named _ | Unclear ->
+                    known
+    in
+    add annotation []
+
+
+{-| A type with these in the place of its variables.
+-}
+replace : Dict String Annotation -> Annotation -> Annotation
+replace images ((Annotation span form) as annotation) =
+    case form of
+        Variable name ->
+            Dict.get name images |> Maybe.withDefault annotation
+
+        Applied function argument ->
+            Annotation span (Applied (replace images function) (replace images argument))
+
+        Arrow from to ->
+            Annotation span (Arrow (replace images from) (replace images to))
+
+        RecordType fields rest ->
+            Annotation span (RecordType (List.map (Tuple.mapSecond (replace images)) fields) (Maybe.map (replace images) rest))
+
+        Short name arguments ->
+            Annotation span (Short name (List.map (replace images) arguments))
+
+        Named _ | Unclear ->
+            annotation
+
+
+{-| `type alias Table a = Dict String a`: a shorter name for a type. Its parameters are exactly the variables of the type. `extended` are those that stand for a record, as `r` in `{ r | name : String }`. `only` is the parameter that is all of the type, if one is, as in `type alias Same a = a`.
+-}
+type alias Alias =
+    { name : Global, span : Span, parameters : List String, extended : List String, type_ : Annotation, only : Maybe String }
+
+
+{-| The fields of an alias of a record without a rest, in the order in which they are written. Such an alias is a constructor too: `Point 1 2` is `{ x = 1, y = 2 }`.
+-}
+fieldsOf : Alias -> Maybe (List ( String, Annotation ))
+fieldsOf { type_ } =
+    case type_ of
+        Annotation _ (RecordType fields Nothing) ->
+            Just fields
+
+        _ ->
+            Nothing
+
+
+{-| A type as it is written, and what its variables stand for. To put those in their places would need a copy of the type for each alias it goes through, and it can double each time.
+-}
+type View
+    = View (Dict String View) Annotation
+
+
+{-| A type whose variables stand for themselves.
+-}
+view : Annotation -> View
+view =
+    View Dict.empty
+
+
+{-| The same type, seen so that its outside is not the name of an alias.
+-}
+outside : Dict Global Alias -> View -> View
+outside aliases ((View variables (Annotation _ form)) as whole) =
+    case form of
+        Variable name ->
+            Dict.get name variables |> Maybe.map (outside aliases) |> Maybe.withDefault whole
+
+        Short name arguments if Just { parameters, only, type_ } <- Dict.get name aliases ->
+            let
+                given =
+                    List.map2 (\parameter argument -> ( parameter, View variables argument )) parameters arguments |> Dict.fromList
+            in
+            -- Without this short cut, `type alias B a = A (A a)` would go through `A` twice, and thirty such lines a billion times.
+            case Maybe.andThen (\parameter -> Dict.get parameter given) only of
+                Just argument ->
+                    outside aliases argument
+
+                Nothing ->
+                    outside aliases (View given type_)
+
+        _ ->
+            whole
+
+
+{-| A type with its constructors, in the order in which they are declared. One that the runtime knows, such as `Int`, has none.
+-}
+type alias Union =
+    { name : Global, span : Span, parameters : List String, constructors : List Constructor, derived : List Derived }
+
+
+{-| A class after `deriving`.
+-}
+type alias Derived =
+    { class : Global, span : Span }
+
+
+{-| -}
+type alias Constructor =
+    { name : String, fields : List Annotation }
+
+
+{-| A constructor with the type it is one of, and its place there. Whoever has one can ask what else a value may be, without looking anything up.
+-}
+type alias Constructed =
+    { union : Union, constructor : Constructor, tag : Int }
+
+
+{-| The type of a definition as it is written, and what has to be so for the types in the place of its variables: `Describe a => a -> String`.
+
+In a `let`, a variable of an annotation further out is that same variable, and is not among these.
+-}
+type alias Signature =
+    { variables : List String, context : List Constraint, type_ : Annotation }
+
+
+{-| `Describe a`: the type `a` has an instance of the class.
+-}
+type alias Constraint =
+    { class : Global, variable : String, span : Span }
+
+
+{-| `class (Eq a) => Ord a where …`. `above` are the classes that a type has to be of first.
+-}
+type alias Class =
+    { name : Global, span : Span, variable : String, above : List Constraint, methods : List Method }
+
+
+{-| The signature is as it is written, so it does not speak of the class. `hasDefault` is whether the class says what the method does where an instance does not.
+-}
+type alias Method =
+    { name : String, span : Span, signature : Signature, hasDefault : Bool }
+
+
+{-| `instance Describe a => Describe (List a) where …`. `type_` is `List`, and `head` is `List a`. `methods` are those that it says something of.
+-}
+type alias Instance =
+    { home : Home, class : Global, type_ : Global, head : Annotation, span : Span, context : List Constraint, methods : List String }
+
+
+{-| -}
+type Expression note use about
+    = Expression note (Form note use about)
+
+
+{-| The fields of a `Record` are in the order in which they are written, as they are computed in that order. `Lambda` is `\x y -> x`, `Accessor` is `.name`, and `Update` is `{ point | x = 1 }`.
+
+`Let` has one group of definitions, and the next group is a `Let` within it. `Take` is `( a, b ) = e` in one, with what comes after it: each name has a type of its own, and what is said about them has the variables that all of these may have.
+
+`Chain` is `p <- e` in a `do`, with the lines after it. It names the method that is called: `andThen (\p -> rest) e`.
+
+`Mistake` stands where something is wrong that has been told already. A program with one goes no further than its types (`Compile`).
+-}
+type Form note use about
+    = Literal Literal
+    | Use use
+    | Call (Expression note use about) (List (Expression note use about))
+    | If (Expression note use about) (Expression note use about) (Expression note use about)
+    | Choose (Expression note use about) (List (Branch note use about))
+    | Let (List (Definition Local note use about)) (Expression note use about)
+    | Take about (Pattern note) (Expression note use about) (Expression note use about)
+    | Chain use (Pattern note) (Expression note use about) (Expression note use about)
+    | Record (List ( String, Expression note use about ))
+    | ListOf (List (Expression note use about))
+    | Lambda (List (Pattern note)) (Expression note use about)
+    | Accessor String
+    | Access (Expression note use about) Field
+    | Update (Expression note use about) (List ( String, Expression note use about ))
+    | Mistake
+
+
+{-| The name of a field where it is asked for, as in `point.x`.
+-}
+type alias Field =
+    { name : String, span : Span }
+
+
+{-| `Here` is a name within the definition, and `Top` one of the whole program. `OfClass` is a method, with its class: which definition it is depends on the type it is used at. `MakeRecord` is the name of an alias of a record. `Kernel` is something that the runtime does, `Basics.add` for `Nuni.Kernel.Basics.add`. Only the library names those, and they have whatever type it says.
+-}
+type Name
+    = Here Local
+    | Top Global
+    | OfClass Global String
+    | Make Constructed
+    | MakeRecord Alias
+    | Kernel String
+
+
+{-| A branch of a `case`. Its body is what comes out if the pattern matches and all conditions hold, and each of them knows the names that those before it give.
+-}
+type alias Branch note use about =
+    { wanted : Pattern note, conditions : List (Condition note use about), body : Expression note use about }
+
+
+{-| `Holds` is a `Bool`, and `Matches` is `p <- e`.
+-}
+type Condition note use about
+    = Holds (Expression note use about)
+    | Matches (Pattern note) (Expression note use about)
+
+
+{-| A branch without conditions.
+-}
+always : Pattern note -> Expression note use about -> Branch note use about
+always wanted body =
+    { wanted = wanted, conditions = [], body = body }
+
+
+{-| A name within a definition. The number is another for each in the definition, as two branches may use the same word for different things.
+-}
+type alias Local =
+    { number : Int, name : String }
+
+
+{-| -}
+type Pattern note
+    = Pattern note (PatternForm note)
+
+
+{-| `Fields` is `{ x, y }`, where each part is a name. `Both` is `p as x`: the value has to match both, and the second is a name.
+
+`Mistaken` is a constructor that is wrong. The names in its parts are there all the same, so that they are not told to be missing.
+
+`Beginning` is `"text" ++ rest`, and `Either` is `p | q`, where a name that is in all of them is one name.
+-}
+type PatternForm note
+    = Anything
+    | Bind Local
+    | Construct Constructed (List (Pattern note))
+    | Match Literal
+    | Fields (List ( String, Pattern note ))
+    | Both (Pattern note) (Pattern note)
+    | Beginning String (Pattern note)
+    | Either (List (Pattern note))
+    | Mistaken (List (Pattern note))
+
+
+{-| The patterns that this one is made of, in the order they are written.
+-}
+partsOf : Pattern note -> List (Pattern note)
+partsOf (Pattern _ form) =
+    case form of
+        Construct _ inner | Either inner | Mistaken inner ->
+            inner
+
+        Fields fields ->
+            List.map Tuple.second fields
+
+        Both first second ->
+            [ first, second ]
+
+        Beginning _ rest ->
+            [ rest ]
+
+        Anything | Bind _ | Match _ ->
+            []
+
+
+{-| The names in a pattern, from left to right, and what is noted of each. One that several of an `Either` have is there once.
+-}
+bound : Pattern note -> List ( note, Local )
+bound (Pattern note form) =
+    case form of
+        Bind local ->
+            [ ( note, local ) ]
+
+        Construct _ parts | Mistaken parts ->
+            List.concatMap bound parts
+
+        Fields fields ->
+            List.concatMap (Tuple.second >> bound) fields
+
+        Both first second ->
+            bound first ++ bound second
+
+        Beginning _ rest ->
+            bound rest
+
+        Either parts ->
+            let
+                isIn found ( _, { number } ) =
+                    List.any (\( _, other ) -> other.number == number) found
+            in
+            List.foldl (\part found -> found ++ List.filter (not << isIn found) (bound part)) [] parts
+
+        Anything | Match _ ->
+            []
+
+
+{-| It is the value and not its text: `16` and `0x10` are the same. No pattern is a `Fraction`.
+-}
+type Literal
+    = Whole Int
+    | Fraction Float
+    | Text String
+    | Character Char
+
+
+{-| -}
+type alias Resolved =
+    Program Span Name (Maybe Signature)
+
+
+{-| -}
+type alias Typed =
+    Program { span : Span, type_ : Type } Used (Scheme Type)
+
+
+{-| A type that holds for all types in the place of these variables that the context allows. The type is one that is known, or one that is still being found (`Meaning.Unknown`). Their numbers are unique within a definition of the module, so that a scheme of a `let` can speak of the variables around it too.
+-}
+type alias Scheme t =
+    { variables : List Int, context : List (Predicate t), type_ : t }
+
+
+{-| The type has an instance of the class.
+-}
+type alias Predicate t =
+    { class : Global, type_ : t }
+
+
+{-| As a person writes it above a definition: `Describe a => a -> String`.
+-}
+schemeToString : Scheme Type -> String
+schemeToString =
+    schemeToStringWith Type.toString
+
+
+{-| The same with another way to write a type.
+-}
+schemeToStringWith : (Type -> String) -> Scheme Type -> String
+schemeToStringWith toString { context, type_ } =
+    let
+        predicate one =
+            one.class.name ++ " " ++ toString one.type_
+    in
+    (case context of
+        [] ->
+            ""
+
+        [ one ] ->
+            predicate one ++ " => "
+
+        several ->
+            "(" ++ String.join ", " (List.map predicate several) ++ ") => "
+    )
+        ++ toString type_
+
+
+{-| A name, and the types that the variables of its scheme have here, in that order: `Just 1` uses `Just` at `Int`.
+-}
+type alias Used =
+    { name : Name, at : List Type }
+
+
+
+-- CONSTRUCTORS
+
+
+{-| The constructors of a type by their names. They are numbered in the order they are written.
+-}
+constructorsOf : Union -> List ( String, Constructed )
+constructorsOf known =
+    List.indexedMap (\tag constructor -> ( constructor.name, { union = known, constructor = constructor, tag = tag } )) known.constructors
+
+
+
+-- WALKING THROUGH A TREE
+
+
+walk : Steps s a b use used about said -> Expression a use about -> State s (Expression b used said)
+walk steps (Expression a form) =
+    let
+        again =
+            walk steps
+
+        branch { wanted, conditions, body } =
+            do
+                newWanted <- walkPattern steps.note wanted
+                newConditions <- each asks conditions
+                newBody <- again body
+                succeed { wanted = newWanted, conditions = newConditions, body = newBody }
+
+        asks one =
+            case one of
+                Holds value ->
+                    State.map Holds (again value)
+
+                Matches pattern value ->
+                    do
+                        newPattern <- walkPattern steps.note pattern
+                        State.map (Matches newPattern) (again value)
+    in
+    do
+        b <- steps.note a
+        new <-
+            case form of
+                Literal literal ->
+                    succeed (Literal literal)
+
+                Use name ->
+                    do
+                        used <- steps.use name
+                        succeed (Use used)
+
+                Call function arguments ->
+                    do
+                        newFunction <- again function
+                        newArguments <- each again arguments
+                        succeed (Call newFunction newArguments)
+
+                If condition yes no ->
+                    do
+                        newCondition <- again condition
+                        newYes <- again yes
+                        newNo <- again no
+                        succeed (If newCondition newYes newNo)
+
+                Choose value branches ->
+                    do
+                        newValue <- again value
+                        newBranches <- each branch branches
+                        succeed (Choose newValue newBranches)
+
+                Let definitions body ->
+                    do
+                        newDefinitions <- each (walkDefinition steps) definitions
+                        newBody <- again body
+                        succeed (Let newDefinitions newBody)
+
+                Take about pattern value rest ->
+                    do
+                        newAbout <- steps.about about
+                        newPattern <- walkPattern steps.note pattern
+                        newValue <- again value
+                        newRest <- again rest
+                        succeed (Take newAbout newPattern newValue newRest)
+
+                Chain use pattern step rest ->
+                    do
+                        used <- steps.use use
+                        newPattern <- walkPattern steps.note pattern
+                        newStep <- again step
+                        newRest <- again rest
+                        succeed (Chain used newPattern newStep newRest)
+
+                Record fields ->
+                    eachNamed again fields |> State.map Record
+
+                ListOf elements ->
+                    each again elements |> State.map ListOf
+
+                Lambda parameters body ->
+                    do
+                        newParameters <- each (walkPattern steps.note) parameters
+                        newBody <- again body
+                        succeed (Lambda newParameters newBody)
+
+                Accessor field ->
+                    succeed (Accessor field)
+
+                Access value field ->
+                    do
+                        newValue <- again value
+                        succeed (Access newValue field)
+
+                Update value fields ->
+                    do
+                        newValue <- again value
+                        newFields <- eachNamed again fields
+                        succeed (Update newValue newFields)
+
+                Mistake ->
+                    succeed Mistake
+        succeed (Expression b new)
+
+
+{-| -}
+type alias Steps s a b use used about said =
+    { note : a -> State s b, use : use -> State s used, about : about -> State s said }
+
+
+{-| Does a step for the note of each node, for each name, and for what is said about each definition of a `let`. The results are in the same tree.
+-}
+walkDefinition : Steps s a b use used about said -> Definition name a use about -> State s (Definition name b used said)
+walkDefinition steps { name, span, about, parameters, body } =
+    do
+        newAbout <- steps.about about
+        newParameters <- each (walkPattern steps.note) parameters
+        newBody <- walk steps body
+        succeed { name = name, span = span, about = newAbout, parameters = newParameters, body = newBody }
+
+
+{-| All names in an expression, in the order they are written.
+-}
+uses : Expression note use about -> List use
+uses body =
+    State.run [] (walk { note = succeed, use = \use -> State.change ((::) use), about = succeed } body) |> Tuple.second |> List.reverse
+
+
+{-| The expressions that this one is made of, in the order they are written.
+-}
+within : Expression note use about -> List (Expression note use about)
+within (Expression _ form) =
+    case form of
+        Call function arguments ->
+            function :: arguments
+
+        If condition yes no ->
+            [ condition, yes, no ]
+
+        Choose value branches ->
+            value :: List.concatMap (\{ conditions, body } -> List.map asked conditions ++ [ body ]) branches
+
+        Let definitions body ->
+            List.map .body definitions ++ [ body ]
+
+        Take _ _ value rest ->
+            [ value, rest ]
+
+        Chain _ _ step rest ->
+            [ step, rest ]
+
+        Record fields ->
+            List.map Tuple.second fields
+
+        ListOf elements ->
+            elements
+
+        Lambda _ body ->
+            [ body ]
+
+        Access value _ ->
+            [ value ]
+
+        Update value fields ->
+            value :: List.map Tuple.second fields
+
+        _ ->
+            []
+
+
+{-| The patterns in an expression, without those of the expressions in it.
+-}
+patternsOf : Expression note use about -> List (Pattern note)
+patternsOf (Expression _ form) =
+    let
+        matched condition =
+            case condition of
+                Holds _ ->
+                    Nothing
+
+                Matches wanted _ ->
+                    Just wanted
+    in
+    case form of
+        Lambda parameters _ ->
+            parameters
+
+        Choose _ branches ->
+            List.concatMap (\{ wanted, conditions } -> wanted :: List.filterMap matched conditions) branches
+
+        Take _ taken _ _ | Chain _ taken _ _ ->
+            [ taken ]
+
+        Let definitions _ ->
+            List.concatMap .parameters definitions
+
+        _ ->
+            []
+
+
+asked : Condition note use about -> Expression note use about
+asked (Holds value | Matches _ value) =
+    value
+
+
+{-| The definitions of modules that this one names, in the order it is written.
+-}
+needs : (use -> Name) -> Definition name note use about -> List Global
+needs nameOf { body } =
+    uses body |> List.filterMap (nameOf >> ofModule)
+
+
+{-| Those that this one needs as soon as it is computed. What a function in it names is needed only when somebody calls that.
+-}
+needsAtOnce : (use -> Name) -> Definition name note use about -> List Global
+needsAtOnce nameOf { body } =
+    let
+        again ((Expression _ form) as whole) =
+            case form of
+                Use one ->
+                    [ nameOf one ]
+
+                Lambda _ _ ->
+                    []
+
+                Chain used _ step _ ->
+                    nameOf used :: again step
+
+                Let definitions result ->
+                    List.concatMap again (List.map .body (List.filter (.parameters >> List.isEmpty) definitions) ++ [ result ])
+
+                _ ->
+                    List.concatMap again (within whole)
+    in
+    again body |> List.filterMap ofModule
+
+
+ofModule : Name -> Maybe Global
+ofModule name =
+    case name of
+        Top global ->
+            Just global
+
+        _ ->
+            Nothing
+
+
+{-| -}
+walkPattern : (a -> State s b) -> Pattern a -> State s (Pattern b)
+walkPattern note (Pattern a form) =
+    do
+        b <- note a
+        new <-
+            case form of
+                Construct constructed parts ->
+                    do
+                        newParts <- each (walkPattern note) parts
+                        succeed (Construct constructed newParts)
+
+                Anything ->
+                    succeed Anything
+
+                Bind local ->
+                    succeed (Bind local)
+
+                Match literal ->
+                    succeed (Match literal)
+
+                Mistaken parts ->
+                    each (walkPattern note) parts |> State.map Mistaken
+
+                Either parts ->
+                    each (walkPattern note) parts |> State.map Either
+
+                Beginning text rest ->
+                    walkPattern note rest |> State.map (Beginning text)
+
+                Fields fields ->
+                    eachNamed (walkPattern note) fields |> State.map Fields
+
+                Both first second ->
+                    do
+                        newFirst <- walkPattern note first
+                        newSecond <- walkPattern note second
+                        succeed (Both newFirst newSecond)
+        succeed (Pattern b new)

@@ -1,0 +1,57 @@
+module KindTest exposing (declarations, uses)
+
+{-| Which types take others.
+-}
+
+import Compile
+import Expect exposing (Expectation)
+import Problem
+import Small
+import Test exposing (Test, describe, test)
+
+
+{-| What is wrong with this program, as a code and the text there.
+-}
+wrong : List ( Int, String ) -> String -> (() -> Expectation)
+wrong expected text =
+    \_ ->
+        Compile.check (Small.alone text)
+            |> Compile.mistakes
+            |> List.concatMap Tuple.second
+            |> List.map (\{ kind, span } -> ( Problem.code kind, String.slice span.from span.to text ))
+            |> Expect.equal expected
+
+
+right : String -> (() -> Expectation)
+right =
+    wrong []
+
+
+declarations : Test
+declarations =
+    describe "the kinds of types that are declared"
+        [ test "what is in a value takes nothing" <| wrong [ ( 4011, "Maybe" ) ] "type T = T (List Maybe)"
+        , test "a parameter that takes a type" <| right "type T f = T (f Int)\ntype U = U (T Maybe)"
+        , test "is not one that does not" <| wrong [ ( 4011, "Int" ) ] "type T f = T (f Int)\ntype U = U (T Int)"
+        , test "nor one that takes such a type itself" <| wrong [ ( 4011, "T" ) ] "type T f = T (f Int)\ntype U = U (T T)"
+        , test "what is left when some are given" <| right "type T f = T (f Int)\ntype U = U (T (Result String))"
+        , test "types that need each other" <| right "type T f = T (f Int) (U f)\ntype U f = U (T f) | V"
+        , test "one kind for a parameter" <| wrong [ ( 4011, "f" ) ] "type T f = T (f Int) f"
+        , test "no parameter takes itself" <| wrong [ ( 4011, "f" ) ] "type T f = T (f f)"
+        , test "how one is used by others counts too" <| right "type T a = T\ntype U = U (T Maybe)"
+        , test "and if nothing says it, it takes nothing" <| wrong [ ( 4011, "Maybe" ) ] "type T a = T\nx : T Maybe\nx = T"
+        ]
+
+
+uses : Test
+uses =
+    describe "types above definitions"
+        [ test "a variable has one kind" <| wrong [ ( 4011, "f a" ) ] "x : f -> f a\nx a = x a"
+        , test "a type that is wrong is told once" <| wrong [ ( 4011, "Maybe" ) ] "x : List Maybe\nx = 1\ny : Int\ny = x"
+        , test "a variable that takes a type stands for one that does" <|
+            right "same : f a -> f a\nsame x = x\ny : Maybe Int\ny = same (Just 1)\nz : Result String Int\nz = same (Ok 1)"
+        , test "but not for one that takes such a type" <|
+            wrong [ ( 4001, "T (Just 1)" ) ] "type T f = T (f Int)\nsame : f a -> f a\nsame x = x\ny = same (T (Just 1))"
+        , test "not even after others" <|
+            wrong [ ( 4001, "T (Just 1)" ) ] "type T a f = T (f Int)\nsame : f a -> f a\nsame x = x\ny = same (T (Just 1))"
+        ]

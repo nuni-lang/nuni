@@ -1,0 +1,99 @@
+module Main exposing (main)
+
+{-| Objects and lists that are always the same, alone and within each other, and what changes them.
+-}
+
+
+type Tree
+    = Leaf
+    | Node Tree Int Tree
+
+
+type Shape
+    = Dot
+    | Circle Float
+    | Named String (List Int)
+    | Large String Int Int Int Int
+
+
+type alias Row =
+    { name : String, age : Int, tags : List String, place : Maybe ( Int, Float ), shape : Shape }
+
+
+rows : List Row
+rows =
+    [ { name = "a", age = 1, tags = [], place = Nothing, shape = Dot }
+    , { name = "b", age = -2, tags = [ "x", "y" ], place = Just ( 3, 0.5 ), shape = Circle 1.0e-3 }
+    , { name = "c\n\"", age = 3, tags = [ "x" ], place = Just ( 0, -1.0e300 ), shape = Named "n" [ 1, 2 ] }
+    , { name = "", age = 9223372036854775807, tags = [ "" ], place = Nothing, shape = Large "l" 1 2 3 4 }
+    ]
+
+
+tree : Tree
+tree =
+    Node (Node Leaf 1 Leaf) 2 Leaf
+
+
+insert : Int -> Tree -> Tree
+insert n t =
+    case t of
+        Leaf ->
+            Node Leaf n Leaf
+
+        Node left m right ->
+            if n < m then
+                Node (insert n left) m right
+
+            else
+                Node left m (insert n right)
+
+
+toList : Tree -> List Int
+toList t =
+    case t of
+        Leaf ->
+            []
+
+        Node left n right ->
+            toList left ++ n :: toList right
+
+
+{-| The list is the same each time, and each caller changes its own.
+-}
+fresh : Int -> List Int
+fresh n =
+    List.push n [ 1, 2, 3 ]
+
+
+steps : List (Int -> Int)
+steps =
+    [ negate, \n -> n * 2, abs ]
+
+
+nested : List (List (List Int))
+nested =
+    [ [], [ [] ], [ [ 1 ], [ 2, 3 ] ] ]
+
+
+main : String
+main =
+    [ Debug.toString rows
+    , Debug.toString (List.map (\row -> { row | tags = List.push "z" row.tags, age = row.age // 2 }) rows)
+    , Debug.toString rows
+    , Debug.toString (toList (List.foldl insert tree [ 5, 0, 3 ]))
+    , Debug.toString (toList tree)
+    , Debug.toString (List.map fresh [ 4, 5 ])
+    , Debug.toString (List.map (\f -> f -3) steps)
+    , Debug.toString (List.map (List.map List.sum) nested)
+    , Debug.toString (List.concat (List.concat nested) ++ [ 7 ])
+    , Debug.toString
+        (case List.reverse nested of
+            first :: rest ->
+                List.length first + List.length rest
+
+            [] ->
+                0
+        )
+    , Debug.toString (List.sort [ 3.5, -0.0, 1.25 ])
+    ]
+        |> String.join "\n"

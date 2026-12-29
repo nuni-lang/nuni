@@ -1,0 +1,112 @@
+module RecordedTest exposing (recorded)
+
+{-| The trees of the files of the specification, and how they are laid out.
+
+`tests/recorded/lex.txt` has a part for each file in the chapter `lex`:
+
+    # number-forms.nuni
+    Definition 0 5
+      Equation 0 5
+        Literal 4 5
+    | x =
+    |     1
+
+First comes its tree, as `Syntax.Outline` writes it, or the places of its mistakes. Then come the lines as they are laid out, if they are not so already. Of the chapters that are about what names and types mean, only the layout is kept.
+
+This is what the compiler in Rust said too, when all files were compared on 2026-12-28. `RECORD=1 nuni test tests/RecordedTest.nuni` writes down what is said now.
+
+-}
+
+import Env
+import Expect
+import File
+import Format
+import Path exposing (Path)
+import Problem
+import Set
+import Syntax.Outline exposing (outline)
+import Syntax.Parse
+import Task exposing (Task)
+import Test exposing (Test, describe)
+
+
+recorded : Test
+recorded =
+    describe "recorded" (List.map chapter [ ( "grammar", True ), ( "layout", True ), ( "lex", True ), ( "names", False ), ( "patterns", False ), ( "types", False ) ])
+
+
+chapter : ( String, Bool ) -> Test
+chapter ( name, withTree ) =
+    Test.task name
+        (do
+            entries <- File.list (Path.from ("../nuni/tests/conformance/" ++ name)) |> Task.mapError File.errorToString
+            parts <- Task.sequence (List.filter isCase entries |> List.sortBy Path.toString |> List.map (part withTree))
+            let
+                kept =
+                    Path.from ("tests/recorded/" ++ name ++ ".txt")
+
+                found =
+                    String.join "\n" (List.filter ((/=) "") parts)
+            if Env.get "RECORD" == Nothing then
+                File.read kept |> Task.mapError File.errorToString |> Task.map (\wanted -> Expect.equal (without found wanted) (without wanted found))
+
+            else
+                File.write kept found |> Task.mapError File.errorToString |> Task.map (\_ -> Expect.pass)
+        )
+
+
+{-| The parts of one text that another does not have.
+-}
+without : String -> String -> List String
+without other text =
+    let
+        others =
+            Set.fromList (String.split "\n# " other)
+    in
+    String.split "\n# " text |> List.filter (\one -> not (Set.member one others))
+
+
+{-| Not the file with thousands of parentheses, whose tree nobody can read.
+-}
+isCase : Path -> Bool
+isCase path =
+    Path.extension path == Just "nuni" && Path.name path /= "nesting-limit.nuni"
+
+
+{-| What is kept of a file. It is empty if there is nothing to say.
+-}
+part : Bool -> Path -> Task String String
+part withTree path =
+    do
+        content <- File.readBytes path |> Task.mapError File.errorToString
+        let
+            file =
+                Syntax.Parse.fromBytes content
+
+            laidOut =
+                (Format.format file).source
+
+            tree =
+                if not withTree then
+                    []
+
+                else if List.isEmpty file.problems then
+                    [ outline file.tree ]
+
+                else
+                    List.map (Problem.short file.source) file.problems
+
+            layout =
+                if List.isEmpty file.problems && laidOut /= file.source then
+                    String.lines laidOut |> List.map (\line -> "| " ++ line)
+
+                else
+                    []
+        Task.succeed
+            (case tree ++ layout of
+                [] ->
+                    ""
+
+                lines ->
+                    String.join "\n" (("# " ++ Path.name path) :: lines) ++ "\n"
+            )

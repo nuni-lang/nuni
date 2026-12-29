@@ -1,0 +1,133 @@
+module Suite.Measured exposing (Last, start, line)
+
+{-| How long did a benchmark take, so that a person can compare it?
+
+The program that measures writes a line for each, with how many nanoseconds a call took in each of its samples, the shortest first:
+
+    ␞{"names":["SortBench","sorting","List.sort"],"calls":512,"samples":[9120.5,…]}
+
+A person sees the one in the middle, for that is not moved by a few that were disturbed. `±` is half the distance between the quarters, and the last column compares with the first of the same group:
+
+    SortBench > sorting
+      List.sort                          9.21 µs  ± 0.8 %
+      by hand                            30.4 µs  ± 1.2 %  3.30x
+
+@docs Last, start, line
+
+-}
+
+import Json.Decode as Decode exposing (Decoder)
+
+
+{-| The group of the benchmark before, and how long the first in it took. In the beginning there is none.
+-}
+type alias Last =
+    Maybe { group : List String, first : Float }
+
+
+{-| -}
+start : Last
+start =
+    Nothing
+
+
+{-| What to print for a line of the program, or `Nothing` if it is not one about a benchmark.
+-}
+line : String -> Last -> Maybe ( Last, String )
+line text last =
+    case String.split "\u{001E}" text of
+        [ _, record ] ->
+            Decode.decodeString measured record |> Result.toMaybe |> Maybe.andThen (row last)
+
+        _ ->
+            Nothing
+
+
+type alias Measured =
+    { names : List String, samples : List Float }
+
+
+measured : Decoder Measured
+measured =
+    Decode.map2 Measured (Decode.field "names" (Decode.list Decode.string)) (Decode.field "samples" (Decode.list Decode.float))
+
+
+row : Last -> Measured -> Maybe ( Last, String )
+row last { names, samples } =
+    let
+        size =
+            List.length samples
+
+        group =
+            List.take (List.length names - 1) names
+
+        text name low middle high =
+            "  " ++ String.padRight 32 ' ' name ++ String.padLeft 10 ' ' (duration middle) ++ "  ±" ++ String.padLeft 4 ' ' (decimals 1 (50 * (high - low) / middle)) ++ " %"
+
+        heading =
+            String.join " > " group ++ "\n"
+    in
+    do
+        name <- List.last names
+        low <- List.get (size // 4) samples
+        middle <- List.get (size // 2) samples
+        high <- List.get (size - 1 - size // 4) samples
+        case last of
+            Just before ->
+                if before.group == group then
+                    Just ( last, text name low middle high ++ "  " ++ decimals 2 (middle / before.first) ++ "x" )
+
+                else
+                    Just ( Just { group = group, first = middle }, "\n" ++ heading ++ text name low middle high )
+
+            Nothing ->
+                Just ( Just { group = group, first = middle }, heading ++ text name low middle high )
+
+
+{-| So many nanoseconds, in three digits.
+-}
+duration : Float -> String
+duration nanoseconds =
+    let
+        ( value, unit ) =
+            if nanoseconds < 1000 then
+                ( nanoseconds, "ns" )
+
+            else if nanoseconds < 1000000 then
+                ( nanoseconds / 1000, "µs" )
+
+            else if nanoseconds < 1000000000 then
+                ( nanoseconds / 1000000, "ms" )
+
+            else
+                ( nanoseconds / 1000000000, "s" )
+
+        digits =
+            if value < 10 then
+                2
+
+            else if value < 100 then
+                1
+
+            else
+                0
+    in
+    decimals digits value ++ " " ++ unit
+
+
+{-| A number that is not negative, with so many digits after the point.
+-}
+decimals : Int -> Float -> String
+decimals digits value =
+    let
+        scale =
+            10 ^ digits
+
+        all =
+            round (value * toFloat scale)
+    in
+    if digits == 0 then
+        String.fromInt all
+
+    else
+        String.fromInt (all // scale) ++ "." ++ String.padLeft digits '0' (String.fromInt (modBy scale all))

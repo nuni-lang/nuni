@@ -1,0 +1,72 @@
+module Command.Verdicts exposing (run)
+
+{-| `nuni verdicts PATH` checks a project, or a file that is a program by itself, and says what becomes of each module, for a program to read:
+
+    accept src/B.nuni
+    reject src/A.nuni
+    2001 3:8-3:15 src/A.nuni
+
+It is for our own tests.
+
+@docs run
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Compile
+import Console
+import Path exposing (Path)
+import Problem exposing (Kind(..), Problem)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import Task exposing (Task)
+
+
+{-| -}
+run : Path -> Task String ()
+run path =
+    do
+        known <- places
+        project <- Command.Project.read known path
+        Console.print (String.join "\n" (verdicts project))
+
+
+{-| Of the packages, only what is not accepted is said.
+-}
+verdicts : Project -> List String
+verdicts project =
+    let
+        verdict ( one, outcome ) =
+            case outcome of
+                Accepted _ ->
+                    if one.home.package == project.root.manifest.name then
+                        lines "accept" one []
+
+                    else
+                        []
+
+                Rejected problems ->
+                    lines (rejected problems) one problems
+
+                Blocked problems ->
+                    lines "blocked" one problems
+    in
+    List.concatMap verdict (Compile.check project).modules
+
+
+{-| Those that import each other are told apart.
+-}
+rejected : List Problem -> String
+rejected problems =
+    if List.any (\{ kind } -> kind == ImportCycle) problems then
+        "cycle"
+
+    else
+        "reject"
+
+
+lines : String -> Module -> List Problem -> List String
+lines outcome { path, file } problems =
+    (outcome ++ " " ++ path) :: List.map (\problem -> Problem.short file.source problem ++ " " ++ path) problems

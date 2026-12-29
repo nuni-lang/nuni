@@ -1,0 +1,97 @@
+module Expecting exposing (equal, that, difference, told, ending, file)
+
+{-| Is what a program did what it had to do?
+
+@docs equal, that, difference, told, ending, file
+
+-}
+
+import Bytes exposing (Bytes)
+import File
+import Path
+import Process exposing (Exit(..))
+import Task exposing (Task)
+
+
+{-| Fails with both if they are not the same, and with the name of what was looked at.
+-}
+equal : Eq a => String -> a -> a -> Task String ()
+equal what expected found =
+    if expected == found then
+        Task.succeed ()
+
+    else
+        Task.fail (what ++ " is\n" ++ String.left 1500 (Debug.toString found) ++ "\ninstead of\n" ++ String.left 1500 (Debug.toString expected))
+
+
+{-| Fails with this if it is not so.
+-}
+that : String -> Bool -> Task String ()
+that problem isSo =
+    if isSo then
+        Task.succeed ()
+
+    else
+        Task.fail problem
+
+
+{-| Where the second, which was found, begins to differ from what was expected.
+-}
+difference : String -> Bytes -> Bytes -> Maybe String
+difference what expected found =
+    let
+        ends =
+            min (Bytes.width expected) (Bytes.width found)
+
+        firstFrom i =
+            if i < ends && Bytes.get i expected == Bytes.get i found then
+                firstFrom (i + 1)
+
+            else
+                i
+
+        at =
+            firstFrom 0
+
+        around bytes =
+            Bytes.slice (max 0 (at - 60)) (at + 200) bytes |> Bytes.toStringLossy |> Debug.toString
+    in
+    if expected == found then
+        Nothing
+
+    else
+        Just (what ++ " is\n" ++ around found ++ "\ninstead of\n" ++ around expected)
+
+
+{-| What a program said on the standard error, without the functions it was in when it stopped. Compilers may differ in those, as a function that was joined with another is not there any more.
+-}
+told : Bytes -> Bytes
+told stderr =
+    case Bytes.indexOf (Bytes.fromString "\n  in ") 0 stderr of
+        Just at ->
+            Bytes.slice 0 (at + 1) stderr
+
+        Nothing ->
+            stderr
+
+
+{-| The last line of a file `.out`: how the program ended, if not well.
+-}
+ending : Exit -> String
+ending exit =
+    case exit of
+        Exited 0 ->
+            ""
+
+        Exited code ->
+            "exit " ++ String.fromInt code ++ "\n"
+
+        Killed signal ->
+            "killed by " ++ String.fromInt signal ++ "\n"
+
+
+{-| What is in this file of `nuni/tests/host`.
+-}
+file : String -> Task String String
+file name =
+    File.read (Path.from ("../nuni/tests/host/" ++ name)) |> Task.mapError File.errorToString

@@ -1,0 +1,80 @@
+module PathsTest exposing (everybody, comesAfter)
+
+{-| `Block.Paths` finds the places that everybody passes who comes to another one.
+-}
+
+import Block exposing (Atom(..), Block, End(..), Step)
+import Block.Paths exposing (meeting, paths, reachable)
+import Dict
+import Expect
+import Set
+import Test exposing (Test, describe, test)
+
+
+{-| A function whose blocks go to these. The numbers are 10, 11 and so on, to tell them from the positions.
+-}
+function : List (List Int) -> List (Block Step)
+function targets =
+    let
+        end next =
+            case next of
+                [] ->
+                    Return (Whole 0)
+
+                [ one ] ->
+                    Jump (one + 10) []
+
+                several ->
+                    Branch (Whole 0) (List.indexedMap (\i one -> ( i, one + 10 )) several) Nothing
+    in
+    List.indexedMap (\i next -> { number = i + 10, parameters = [], steps = [], end = end next }) targets
+
+
+{-| The block where the ways to these two part.
+-}
+meet : List (List Int) -> Int -> Int -> Int
+meet targets one other =
+    (meeting (paths (function targets)) { block = one, step = 0 } { block = other, step = 0 }).block
+
+
+everybody : Test
+everybody =
+    let
+        diamond =
+            [ [ 1, 2 ], [ 3 ], [ 3 ], [ 4, 5 ], [], [] ]
+    in
+    describe "the last place that everybody passes"
+        [ test "two ways that part" <|
+            \_ -> meet diamond 1 2 |> Expect.equal 0
+        , test "one way and where both meet" <|
+            \_ -> meet diamond 1 3 |> Expect.equal 0
+        , test "behind the place where they meet" <|
+            \_ -> meet diamond 4 5 |> Expect.equal 3
+        , test "one block and a later one that all come to from it" <|
+            \_ -> meet diamond 5 3 |> Expect.equal 3
+        , test "the first block of a loop does not come after the last" <|
+            \_ -> meet [ [ 1, 2 ], [ 0 ], [] ] 1 2 |> Expect.equal 0
+        , test "a way that leaves out one of two in a row" <|
+            \_ -> meet [ [ 1, 3 ], [ 2 ], [ 3 ], [ 4 ], [] ] 2 4 |> Expect.equal 0
+        , test "the first of two steps in one block" <|
+            \_ -> meeting (paths (function diamond)) { block = 1, step = 4 } { block = 1, step = 2 } |> Expect.equal { block = 1, step = 2 }
+        ]
+
+
+comesAfter : Test
+comesAfter =
+    describe "what can come after"
+        [ test "all but what is on another way" <|
+            \_ -> after [ [ 1, 2 ], [ 3 ], [ 4 ], [], [] ] 1 |> Expect.equal [ 1, 3 ]
+        , test "not the first block, to which only the next turn goes" <|
+            \_ -> after [ [ 1, 2 ], [ 0 ], [] ] 1 |> Expect.equal [ 1 ]
+        ]
+
+
+after : List (List Int) -> Int -> List Int
+after targets from =
+    let
+        { next } =
+            paths (function targets)
+    in
+    reachable (\block -> Dict.get block next |> Maybe.withDefault []) [ from ] |> Set.toList |> List.sort

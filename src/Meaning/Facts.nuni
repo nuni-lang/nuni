@@ -1,0 +1,131 @@
+module Meaning.Facts exposing (Facts, Occurrence, Symbol(..), Role(..), Missing, ofName, homeOf, localTypes)
+
+{-| What was learned about a module on the way, for those who ask about a place in its text.
+
+    size : List a -> Int
+    size list =
+        List.length list
+
+Here `size` is written twice, once above its definition and once in it. `list` is defined and then named, `List` is a module, and `length` is a value of it. Where each of these is written, and what it is, is known while names get their meaning. Afterwards the annotation is a type and the import is gone, so it is written down at once.
+
+There are facts about a module with mistakes too, as far as it was understood. Somebody who asks is mostly in the middle of writing.
+
+@docs Facts, Occurrence, Symbol, Role, Missing, ofName, homeOf, localTypes
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Meaning exposing (Expression(..), Form(..), Local, Name(..), Scheme, Typed, bound, patternsOf, within)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Type exposing (Type)
+import Source exposing (Span)
+
+
+{-| The occurrences come in no order. `exposed` is what others can name, and in the program, what was not understood is a `Mistake`.
+-}
+type alias Facts =
+    { occurrences : List Occurrence, missing : List Missing, exposed : Exposed, program : Typed }
+
+
+{-| One place where a name is written. Of `List.map` there are two, one for each side of the point.
+-}
+type alias Occurrence =
+    { span : Span, symbol : Symbol, role : Role }
+
+
+{-| What a name stands for. The same thing is the same symbol wherever it is written, and the number of a `Within` belongs to its module.
+
+An alias of a record is a type and a constructor under one name, and here a `Type`. In `{ name }` the word is a `Field` and a value at once, so there are two occurrences at one place.
+
+-}
+type Symbol
+    = Module Home
+    | Type Global
+    | Class Global
+    | Constructor Global
+    | Value Global
+    | Method Global String
+    | Within Local
+    | Field String
+    deriving (Eq)
+
+
+{-| Whether the thing is made here, or only named. The name above a definition, with its type, only names it.
+-}
+type Role
+    = Defines
+    | Names
+    deriving (Eq)
+
+
+{-| What the runtime does has no symbol, as it is defined in no module.
+-}
+ofName : Name -> Maybe Symbol
+ofName name =
+    case name of
+        Here local ->
+            Just (Within local)
+
+        Top global ->
+            Just (Value global)
+
+        OfClass class method ->
+            Just (Method class method)
+
+        Make { union, constructor } ->
+            Just (Constructor { home = union.name.home, name = constructor.name })
+
+        MakeRecord alias_ ->
+            Just (Type alias_.name)
+
+        Kernel _ ->
+            Nothing
+
+
+{-| A name that means nothing, and all that does at its place, by how it is written there. It is a function, as nobody asks for most of them.
+
+What stands before a point counts: for `List.mpa`, these are what `List` exposes, without the `List`.
+
+-}
+type alias Missing =
+    { span : Span, instead : () -> List ( String, Symbol ) }
+
+
+{-| The module in which the symbol is defined. What is within a definition is in the module that speaks of it, and a field is nowhere.
+-}
+homeOf : Symbol -> Maybe Home
+homeOf symbol =
+    case symbol of
+        Module home
+            | Type { home }
+            | Class { home }
+            | Constructor { home }
+            | Value { home }
+            | Method { home } _ ->
+            Just home
+
+        Within _ | Field _ ->
+            Nothing
+
+
+{-| The types of all names within the definitions of a module, by their numbers.
+-}
+localTypes : Typed -> Dict Int (Scheme Type)
+localTypes { groups } =
+    let
+        inPatterns patterns =
+            List.concatMap bound patterns |> List.map (\( { type_ }, { number } ) -> ( number, { variables = [], context = [], type_ = type_ } ))
+
+        inside ((Expression _ form) as whole) =
+            (case form of
+                Let definitions _ ->
+                    List.map (\{ name, about } -> ( name.number, about )) definitions
+
+                _ ->
+                    []
+            )
+                ++ inPatterns (patternsOf whole)
+                ++ List.concatMap inside (within whole)
+    in
+    List.concat groups |> List.concatMap (\{ parameters, body } -> inPatterns parameters ++ inside body) |> Dict.fromList

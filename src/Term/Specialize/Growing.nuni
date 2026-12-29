@@ -1,0 +1,420 @@
+module Term.Specialize.Growing exposing (growing)
+
+{-| Does a program need copies without end?
+
+There is a copy of a definition for each type it is used at. An instance can use itself at a larger type each time:
+
+    instance Size a => Size (List a) where
+        size list =
+            size [ list ]
+
+`size` for a `List Int` needs the one for a `List (List Int)`, and so on. That has to be found before the first copy is made.
+
+So we look at how types go from one variable to another. Here, `size` is used at `List (List a)`, which has the same instance, and that gets `List a` for its `a`. We draw an arrow for it:
+
+    a  ──grows──>  a
+
+If a variable gets just what another is, the arrow does not grow, and if it gets something that has the other one in it, the arrow does. The types of a copy are those of the copies that led to it, along the arrows. If no arrow that grows is part of a circle, there is an end to how large they can be, and so only so many copies. And one that is, is what we
+tell. (Matthew Lutze, Philipp Schuster and Jonathan Immanuel Brachthäuser, _The simple essence of monomorphization_, 2025.)
+
+Which instance a method is of depends on its type. If that is a variable, the use waits, and is looked at again with each type that the variable gets. We begin where the program starts, so what it does not use adds nothing.
+
+A variable gets only so many types, since they are all written somewhere in the program, or parts of those. So this ends.
+
+@docs growing
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Graph
+import Impossible exposing (impossible)
+import Layout exposing (Layout(..))
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type, Types)
+import Problem exposing (Kind(..), problem)
+import Project
+import Runtime
+import Set
+import State exposing (State, change, each, get, succeed)
+import Term.Specialize.Copy exposing (Known, Node, Place, Wrong, chosen, exchanged)
+import Term.Specialize.Runtime exposing (Answer(..), answer)
+import Term.Specialize.Uses exposing (locals, usesIn)
+
+
+{-| `variables` has the numbers that we give to the variables of a definition, as each definition counts its own from the start, and a type here can have some of several. `next` is the next one.
+
+For each variable, `gets` has the types that it is given, by their numbers, and `waiting` the uses that depend on it. An arrow is from the first variable to the second.
+
+-}
+type alias Flow =
+    { types : Types, variables : Dict Global (Dict Int Type), next : Int, gets : Dict Int (Dict Int Type), waiting : Dict Int (Dict UseKey Asked), arrows : Dict ( Int, Int ) Arrow }
+
+
+{-| Whether it grows, and a place where it does.
+-}
+type alias Arrow =
+    { grows : Bool, place : Place }
+
+
+{-| What is still to be looked at.
+-}
+type Job
+    = Walk (Definition Global Node Used (Scheme Type))
+    | Get Int Type Place
+    | Ask Asked
+
+
+{-| A use whose definition depends on one of its types, which has this place among them.
+-}
+type alias Asked =
+    { name : Name, at : List Type, subject : Int, place : Place }
+
+
+{-| Where it is, and the numbers of its types.
+-}
+type alias UseKey =
+    ( Global, ( Int, Int ), List Int )
+
+
+{-| What is wrong with a program that begins with this definition: one place for each circle.
+-}
+growing : Known -> Types -> Global -> List Wrong
+growing known types start =
+    let
+        ( _, { arrows } ) =
+            State.run { types = types, variables = Dict.empty, next = 0, gets = Dict.empty, waiting = Dict.empty, arrows = Dict.empty }
+                (do
+                    jobs <- demand known start [] { home = start.home, span = { from = 0, to = 0 } }
+                    follow known jobs
+                )
+    in
+    Graph.groups Tuple.first Tuple.second (behind arrows)
+        |> List.filterMap (worst arrows)
+        |> List.map (\{ home, span } -> { home = home, problem = problem GrowingType span "This is used at a larger type each time, so there would be no end of types to compile it for" })
+
+
+{-| Each variable, and those that arrows go to from it.
+-}
+behind : Dict ( Int, Int ) Arrow -> List ( Int, List Int )
+behind arrows =
+    let
+        add from more =
+            Dict.update from (Maybe.withDefault [] >> (++) more >> Just)
+    in
+    List.foldl (\( from, to ) -> add from [ to ] >> add to []) Dict.empty (Dict.keys arrows |> List.sort) |> Dict.toList |> List.sortBy Tuple.first
+
+
+{-| The place of an arrow that grows, if the circle has one. If it has several, it is the first, and rather one of the program than one of the library.
+-}
+worst : Dict ( Int, Int ) Arrow -> Graph.Group ( Int, List Int ) -> Maybe Place
+worst arrows circle =
+    let
+        members =
+            List.map Tuple.first (Graph.members circle) |> Set.fromList
+
+        within_ ( from, targets ) =
+            List.filter (\to -> Set.member to members) targets |> List.filterMap (\to -> Dict.get ( from, to ) arrows)
+
+        order { home, span } =
+            ( home.package == Project.core, home.name, span.from )
+    in
+    List.concatMap within_ (Graph.members circle) |> List.filter .grows |> List.map .place |> List.sortBy order |> List.head
+
+
+follow : Known -> List Job -> State Flow ()
+follow known jobs =
+    case jobs of
+        [] ->
+            succeed ()
+
+        first :: others ->
+            do
+                more <-
+                    case first of
+                        Walk definition ->
+                            walked known definition
+
+                        Get variable type_ place ->
+                            giveType variable type_ place
+
+                        Ask asked ->
+                            lookedUp known asked
+                follow known (more ++ others)
+
+
+{-| The variable gets this type, and what waits for it is tried with it.
+
+A use and a type can come in either order. Whichever is the second makes a job for the two, here and in `lookedUp`, so each pair is tried once.
+
+-}
+giveType : Int -> Type -> Place -> State Flow (List Job)
+giveType variable type_ place =
+    let
+        -- One that grows once is one that grows.
+        arrow ( from, grows ) =
+            Dict.update ( from, variable )
+                (\before ->
+                    if before == Nothing || (grows && Maybe.map .grows before == Just False) then
+                        Just { grows = grows, place = place }
+
+                    else
+                        before
+                )
+    in
+    do
+        flow <- get
+        let
+            known =
+                Dict.get variable flow.gets |> Maybe.withDefault Dict.empty
+        change (\now -> { now | arrows = List.foldl arrow now.arrows (variablesIn type_) })
+        if Dict.member (Type.number type_) known then
+            succeed []
+
+        else
+            do
+                change (\now -> { now | gets = Dict.insert variable (Dict.insert (Type.number type_) type_ known) now.gets })
+                each (tryType variable type_) (Dict.get variable flow.waiting |> Maybe.map Dict.values |> Maybe.withDefault [])
+
+
+{-| The same use, where the type that it depends on begins with another type in the place of the variable.
+-}
+tryType : Int -> Type -> Asked -> State Flow Job
+tryType variable type_ asked =
+    case List.get asked.subject asked.at of
+        Just subject ->
+            do
+                changed <- ofTypes (exchanged (Dict.singleton variable type_) subject)
+                succeed (Ask { asked | at = List.set asked.subject changed asked.at })
+
+        Nothing ->
+            impossible "a use that waits has the type that it waits for"
+
+
+{-| The definition of a use, if it is known already which one it is. Else the use waits for the types of a variable, and is tried with those that there are.
+-}
+lookedUp : Known -> Asked -> State Flow (List Job)
+lookedUp known ({ name, at, subject, place } as asked) =
+    let
+        key =
+            ( { home = place.home, name = nameOf name }, ( place.span.from, subject ), List.map Type.number at )
+
+        nameOf one =
+            case one of
+                OfClass class method ->
+                    class.name ++ "." ++ method
+
+                Kernel kernel ->
+                    kernel
+
+                _ ->
+                    ""
+    in
+    case ( List.get subject at |> Maybe.andThen headOf, name ) of
+        ( Just variable, _ ) ->
+            do
+                { gets, waiting } <- get
+                let
+                    here =
+                        Dict.get variable waiting |> Maybe.withDefault Dict.empty
+                if Dict.member key here then
+                    succeed []
+
+                else
+                    do
+                        change (\flow -> { flow | waiting = Dict.insert variable (Dict.insert key asked here) flow.waiting })
+                        each (\type_ -> tryType variable type_ asked) (Dict.get variable gets |> Maybe.map Dict.values |> Maybe.withDefault [])
+
+        ( Nothing, Kernel kernel ) ->
+            case answer known kernel { types = at, held = [], result = Reference } of
+                Calls called ->
+                    asks known called.name called.at place
+
+                _ ->
+                    succeed []
+
+        ( Nothing, _ ) ->
+            case chosen known name at of
+                Just { definition, types } ->
+                    demand known definition.name types place
+
+                Nothing ->
+                    succeed []
+
+
+{-| A use of a name that is not one of a `let`.
+-}
+asks : Known -> Name -> List Type -> Place -> State Flow (List Job)
+asks known name at place =
+    case name of
+        Top global ->
+            demand known global at place
+
+        OfClass _ _ ->
+            succeed [ Ask { name = name, at = at, subject = 0, place = place } ]
+
+        -- What `Term.Specialize.Runtime` looks at.
+        Kernel "Dict.hashWith" ->
+            succeed [ Ask { name = name, at = at, subject = 1, place = place } ]
+
+        Kernel kernel ->
+            if Runtime.find kernel == Nothing then
+                succeed [ Ask { name = name, at = at, subject = 0, place = place } ]
+
+            else
+                succeed []
+
+        _ ->
+            succeed []
+
+
+{-| The variables of this definition get these types. The first time, it is also walked through.
+-}
+demand : Known -> Global -> List Type -> Place -> State Flow (List Job)
+demand { definitions } name at place =
+    case Dict.get name definitions of
+        Just definition ->
+            do
+                { variables } <- get
+                numbers <-
+                    case Dict.get name variables of
+                        Just ours ->
+                            succeed ours
+
+                        Nothing ->
+                            numbered definition
+                let
+                    gets =
+                        assigned numbers definition.about.variables at place
+                succeed
+                    (if Dict.member name variables then
+                        gets
+
+                     else
+                        Walk definition :: gets
+                    )
+
+        Nothing ->
+            succeed []
+
+
+{-| These variables get these types.
+-}
+assigned : Dict Int Type -> List Int -> List Type -> Place -> List Job
+assigned numbers variables at place =
+    List.map2 (\variable type_ -> Dict.get variable numbers |> Maybe.andThen headOf |> Maybe.map (\number -> Get number type_ place)) variables at |> List.filterMap identity
+
+
+{-| New numbers for all variables of a definition, also those of what a `let` in it defines.
+-}
+numbered : Definition Global Node Used (Scheme Type) -> State Flow (Dict Int Type)
+numbered { name, about, body } =
+    let
+        new variable =
+            do
+                { next } <- get
+                change (\flow -> { flow | next = next + 1 })
+                type_ <- ofTypes (Type.make (Type.Variable next))
+                succeed ( variable, type_ )
+    in
+    do
+        all <- each new (about.variables ++ List.concatMap Tuple.second (locals body))
+        let
+            numbers =
+                Dict.fromList all
+        change (\flow -> { flow | variables = Dict.insert name numbers flow.variables })
+        succeed numbers
+
+
+{-| What the uses in a definition lead to.
+-}
+walked : Known -> Definition Global Node Used (Scheme Type) -> State Flow (List Job)
+walked known { name, body } =
+    do
+        { variables } <- get
+        let
+            numbers =
+                Dict.get name variables |> Maybe.withDefault Dict.empty
+
+            ofLet =
+                locals body |> List.map (\( local, own ) -> ( local.number, own )) |> Dict.fromList
+
+            job ( span, used ) =
+                let
+                    place =
+                        { home = name.home, span = span }
+                in
+                do
+                    at <- each (exchanged numbers >> ofTypes) used.at
+                    case used.name of
+                        Here { number } ->
+                            succeed (assigned numbers (Dict.get number ofLet |> Maybe.withDefault []) at place)
+
+                        _ ->
+                            asks known used.name at place
+        each job (usesIn body) |> State.map List.concat
+
+
+{-| The variable that has to be known before it is known which instance a type has: `f` in `f Int`, and `a` in `a`.
+-}
+headOf : Type -> Maybe Int
+headOf type_ =
+    case Type.shape type_ of
+        Type.Variable number ->
+            Just number
+
+        Type.Apply function _ ->
+            headOf function
+
+        -- Which instance a record has depends on all of its fields.
+        Type.Record _ (Just rest) ->
+            headOf rest
+
+        _ ->
+            Nothing
+
+
+{-| The variables of a type, and whether there is more around them. `f` in `f Int` and the rest of a record are as large as the whole. The same part can be in many places, and is looked at once.
+-}
+variablesIn : Type -> List ( Int, Bool )
+variablesIn whole =
+    let
+        walk inner type_ (( seen, found ) as before) =
+            if Type.isClosed type_ || Set.member ( Type.number type_, inner ) seen then
+                before
+
+            else
+                let
+                    now =
+                        ( Set.insert ( Type.number type_, inner ) seen, found )
+                in
+                case Type.shape type_ of
+                    Type.Variable number ->
+                        ( Tuple.first now, ( number, inner ) :: found )
+
+                    Type.Apply function argument ->
+                        walk inner function now |> walk True argument
+
+                    Type.Function from to ->
+                        walk True from now |> walk True to
+
+                    Type.Record fields rest ->
+                        List.foldl (Tuple.second >> walk True) now fields |> (\after -> List.foldl (walk inner) after (List.filterMap identity [ rest ]))
+
+                    _ ->
+                        now
+    in
+    walk False whole ( Set.empty, [] ) |> Tuple.second
+
+
+{-| A step with the table of types.
+-}
+ofTypes : State Types a -> State Flow a
+ofTypes step =
+    do
+        { types } <- get
+        let
+            ( result, after ) =
+                State.run types step
+        change (\flow -> { flow | types = after })
+        succeed result

@@ -1,0 +1,196 @@
+module Main exposing (main)
+
+-- Functions within functions: what they capture, of every kind of value, how often they are called, and those of a `let`, which can be general and need each other.
+
+
+type Item
+    = Item String (Int -> Int)
+
+
+show : (a -> String) -> List a -> String
+show one xs =
+    "[" ++ List.foldr (\x rest -> one x ++ " " ++ rest) "" xs ++ "]"
+
+
+class Describe a where
+    describe : a -> String
+
+
+instance Describe Int where
+    describe n =
+        String.fromInt n
+
+
+instance Describe Bool where
+    describe yes =
+        if yes then
+            "yes"
+
+        else
+            "no"
+
+
+instance Describe a => Describe (List a) where
+    describe xs =
+        show describe xs
+
+
+all : String -> Float -> List Int -> Item -> (Int -> String)
+all text x xs (Item name f) =
+    \n -> text ++ String.fromFloat (x + 1) ++ show String.fromInt (n :: xs) ++ name ++ String.fromInt (f n)
+
+
+deep : Int -> Int -> Int -> Int -> Int
+deep a =
+    \b ->
+        let
+            ab =
+                a * 10 + b
+        in
+        \c -> \d -> ab * 100 + c * 10 + d
+
+
+report : Describe a => a -> String
+report x =
+    let
+        tagged y =
+            "<" ++ describe y ++ ">"
+
+        twice y =
+            tagged y ++ tagged [ y ]
+
+        unused y =
+            describe [ [ y ] ]
+    in
+    twice x ++ tagged True
+
+
+count : Int -> String -> Int
+count limit text =
+    let
+        -- Goes back to its start, and `limit` and `size` stay.
+        go n sum =
+            if n > limit then
+                sum
+
+            else
+                go (n + 1) (sum + size)
+
+        size =
+            if text == "" then
+                0
+
+            else
+                2
+    in
+    go 1 0
+
+
+turns : Int -> String -> String
+turns n mark =
+    let
+        ping left =
+            if left <= 0 then
+                "ping" ++ mark
+
+            else
+                pong (left - 1)
+
+        pong left =
+            if left <= 0 then
+                "pong" ++ mark
+
+            else
+                ping (left - 1)
+    in
+    ping n ++ show (\f -> f 1) [ ping, pong ]
+
+
+rows : List a -> (a -> b) -> List (List b)
+rows xs f =
+    let
+        row : c -> List c
+        row x =
+            [ x, x ]
+
+        both : a -> List b
+        both x =
+            row (f x)
+    in
+    List.map both xs
+
+
+inside : Int -> List Int
+inside n =
+    let
+        outer m =
+            let
+                inner k =
+                    if k == 0 then
+                        n + m
+
+                    else
+                        inner (k - 1) + outer 0
+
+            -- Asks for itself at another number, through the function around it.
+            in
+            if m == 0 then
+                1
+
+            else
+                inner m
+    in
+    List.map outer [ 0, 1, 2 ]
+
+
+main : String
+main =
+    let
+        f =
+            all "t" 0.5 [ 4, 5 ] (Item "item" ((+) 3))
+
+        -- Never called, and yet somebody has to let go of what it holds.
+        idle =
+            all "never" 1 [ 1 ] (Item "called" negate)
+
+        same x =
+            x
+
+        pick =
+            if f 0 == "" then
+                idle
+
+            else
+                f
+
+        makers =
+            { up = \x -> x + 1, name = \x -> x ++ "!" }
+
+        nothing =
+            []
+
+        chain =
+            List.foldl (>>) identity [ (+) 1, (*) 10, \n -> n - 3 ]
+    in
+    [ f 1
+    , f 2
+    , pick 3
+    , String.fromInt (deep 1 2 3 4)
+    , show String.fromInt (List.map (deep 1 2 3) [ 4, 5 ])
+    , report 7
+    , report [ 7 ]
+    , String.fromInt (count 1000 "x")
+    , turns 4 "!"
+    , turns 5 "?"
+    , show (show String.fromInt) (rows [ 1, 2 ] negate)
+    , show (show same) (rows [ "a" ] (always "b"))
+    , show String.fromInt (inside 5)
+    , same "s" ++ String.fromInt (same 1)
+    , String.fromInt (makers.up 1) ++ makers.name "n"
+    , String.fromInt (chain 4)
+    , String.fromInt (List.length (1 :: nothing) + List.length ("" :: nothing))
+    , [ 1, 2, 3, 4 ] |> List.filter (\n -> n /= 2) |> List.map ((*) 2) |> List.sum |> String.fromInt
+    , Maybe.withDefault "none" (Just 3 |> Maybe.andThen (\n -> if n > 2 then Just "big" else Nothing) |> Maybe.map (\s -> s ++ "ger"))
+    , [ ( 1, "x" ), ( 2, "y" ) ] |> show (\( n, s ) -> s ++ String.fromInt n)
+    ]
+        |> List.foldl (\one before -> before ++ one ++ "\n") ""

@@ -1,0 +1,124 @@
+module Meaning.Resolve.Unused exposing (Unused, unused)
+
+{-| Finds what a module imports and does not use, and what its text is without that.
+
+This is no mistake: the program is right, and only says more than it needs. So it is told apart from the problems, and only of a module that has none, as a name that is written wrong is not used either.
+
+@docs Unused, unused
+
+-}
+
+import Problem exposing (Kind(..), Problem, problem)
+import Set exposing (Set)
+import Source exposing (Change, Span)
+import Syntax
+
+
+{-| What is not used of one `import`, and how the text gets rid of it. There is no change if a comment would go with it, as only a person knows whether that is still needed.
+-}
+type alias Unused =
+    { problem : Problem, change : Maybe Change }
+
+
+{-| `used` has the places of what brought the names that the module uses (`Meaning.Resolve.Import`): an entry of a list, or its `(..)`, or the `import` itself for a name with that of the module before it.
+
+The first argument is the text that the imports are from.
+
+-}
+unused : String -> Set Int -> List Syntax.Import -> List Unused
+unused source used imports =
+    let
+        isUsed span =
+            Set.member span.from used
+
+        ofImport written =
+            let
+                ( needed, idle ) =
+                    case written.exposed of
+                        Just (Syntax.Only _ entries) ->
+                            List.partition (Syntax.exposedName >> .span >> isUsed) entries
+
+                        _ ->
+                            ( [], [] )
+
+                needsAll =
+                    case written.exposed of
+                        Just (Syntax.Everything span) ->
+                            isUsed span
+
+                        _ ->
+                            False
+
+                idleNames =
+                    String.join ", " (List.map (\entry -> "`" ++ textOf entry ++ "`") idle)
+
+                -- The names that are left, in the place of all that is behind the name of the module.
+                fewer =
+                    { span = { from = (Maybe.withDefault written.name written.alias).span.to, to = written.span.to }
+                    , text =
+                        if List.isEmpty needed then
+                            ""
+
+                        else
+                            " exposing (" ++ String.join ", " (List.map textOf needed) ++ ")"
+                    }
+            in
+            if not (isUsed written.span || needsAll) && List.isEmpty needed then
+                Just
+                    { problem = problem NotUsed written.span ("Nothing here uses the import of `" ++ written.name.text ++ "`")
+                    , change = unlessComment source { span = withLineEnd source written.span, text = "" }
+                    }
+
+            else
+                List.head idle
+                    |> Maybe.map
+                        (\first ->
+                            { problem = problem NotUsed (Syntax.exposedName first).span ("Nothing here uses " ++ idleNames ++ " of `" ++ written.name.text ++ "`")
+                            , change = unlessComment source fewer
+                            }
+                        )
+    in
+    List.filterMap ofImport imports
+
+
+unlessComment : String -> Change -> Maybe Change
+unlessComment source change =
+    let
+        old =
+            String.slice change.span.from change.span.to source
+    in
+    if String.contains "--" old || String.contains "{-" old then
+        Nothing
+
+    else
+        Just change
+
+
+{-| The same with the end of the line, if nothing else is on it.
+-}
+withLineEnd : String -> Span -> Span
+withLineEnd source { from, to } =
+    if String.slice to (to + 1) source == "\n" then
+        { from = from, to = to + 1 }
+
+    else
+        { from = from, to = to }
+
+
+{-| As it is written in a list.
+-}
+textOf : Syntax.Exposed -> String
+textOf entry =
+    let
+        { text } =
+            Syntax.exposedName entry
+    in
+    case entry of
+        Syntax.ExposedOperator _ ->
+            "(" ++ text ++ ")"
+
+        Syntax.ExposedUnion _ ->
+            text ++ "(..)"
+
+        _ ->
+            text

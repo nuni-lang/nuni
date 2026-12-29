@@ -1,0 +1,58 @@
+module Command.Doc exposing (run)
+
+{-| Shows what modules say of themselves (`Manual`): those of the project that we are in, of the packages it uses and of the library. Where no project is, there is still the library.
+
+@docs run
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Command.Read exposing (near, projectAround)
+import Console
+import Env
+import Global exposing (Home)
+import Manual exposing (Page)
+import Project exposing (Project)
+import Project.Modules
+import Syntax.Parse
+import Task exposing (Task)
+
+
+{-| -}
+run : List String -> Task String ()
+run arguments =
+    case arguments of
+        [] ->
+            do
+                pages <- all
+                Console.print (Manual.contents pages)
+
+        [ name ] ->
+            do
+                pages <- all
+                text <- Manual.look name pages |> Task.fromResult
+                Console.print text
+
+        _ ->
+            Task.fail "One module or one thing at a time, such as `List.map`"
+
+
+all : Task String (List Page)
+all =
+    do
+        known <- places
+        around <- projectAround Env.workingDirectory
+        project <-
+            case around of
+                Just root ->
+                    Command.Project.read known (near root)
+
+                Nothing ->
+                    Task.map Project.empty (Command.Project.library known)
+        Task.succeed (List.filterMap (pageIn project) (Project.Modules.usable project))
+
+
+pageIn : Project -> ( String, Home ) -> Maybe Page
+pageIn project one =
+    Project.Modules.sourceOf project (Tuple.second one) |> Maybe.map (.content >> Syntax.Parse.fromBytes >> Manual.page one)

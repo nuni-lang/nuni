@@ -1,0 +1,87 @@
+module PureTest exposing (pure)
+
+{-| Only the edge of the compiler, `Main` and `Command`, touches anything outside of the program.
+
+All other modules are functions from what they are given to what they give back. In nuni a type does not always say so, as `Env.arguments` or `Random.int 1 6` are ordinary values. So this looks at what is imported: from the library only modules that compute, and nothing from the edge. A new module of the library has to be put into the list by somebody who has thought about it.
+
+-}
+
+import Command.Places exposing (places)
+import Command.Project
+import Expect
+import Path
+import Project.Modules as Modules exposing (Module)
+import Set exposing (Set)
+import Syntax.Token exposing (Token(..))
+import Syntax.Word exposing (words)
+import Task
+import Test exposing (Test)
+
+
+computes : Set String
+computes =
+    Set.fromList [ "Bitwise", "Bytes", "Char", "Dict", "Json.Decode", "Json.Encode", "List", "Maybe", "Path", "Result", "Set", "String", "Tuple", "Toml", "Toml.Value", "Url" ]
+
+
+{-| One stops the program, for what cannot be. The other says what `Debug.toString` does with a text, for the tests.
+-}
+mayDebug : List String
+mayDebug =
+    [ "Impossible", "Term.Evaluate.Primitive" ]
+
+
+isEdge : String -> Bool
+isEdge name =
+    name == "Main" || name == "Command" || String.startsWith "Command." name
+
+
+pure : Test
+pure =
+    Test.task "only Main and Command touch the outside"
+        (do
+            known <- places
+            project <- Command.Project.read known (Path.from ".")
+            let
+                own =
+                    Modules.inOrder project |> List.filter isOwn
+
+                isOwn { home, path } =
+                    home.package == project.root.manifest.name && String.contains "src/" path
+            Task.succeed
+                (if List.length own < 100 then
+                    Expect.fail "These are not all modules"
+
+                 else
+                    List.concatMap wrongIn own |> Expect.equal []
+                )
+        )
+
+
+{-| What a module uses that it must not. What the language itself imports needs no `import`, and of that only `Debug` does more than compute.
+-}
+wrongIn : Module -> List String
+wrongIn { home, file, imports } =
+    let
+        isAllowed one =
+            one.isDefault || one.home.package == home.package && not (isEdge one.home.name) || Set.member one.home.name computes || one.home.name == "Debug" && List.member home.name mayDebug
+
+        isDebug { token } =
+            case token of
+                Upper (Just "Debug") _ | Lower (Just "Debug") _ ->
+                    True
+
+                _ ->
+                    False
+
+        debugs =
+            if List.any isDebug (words file.source) && not (List.member home.name mayDebug) then
+                [ home.name ++ " uses Debug" ]
+
+            else
+                []
+    in
+    if isEdge home.name then
+        []
+
+    else
+        List.map (\one -> home.name ++ " imports " ++ one.home.name) (List.filter (\one -> not (isAllowed one)) imports) ++ debugs

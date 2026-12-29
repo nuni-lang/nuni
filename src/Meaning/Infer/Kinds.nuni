@@ -1,0 +1,495 @@
+module Meaning.Infer.Kinds exposing (check)
+
+{-| Finds the kinds of types (`Meaning.Kind`), and sees that each type stands where one of its kind has to be.
+
+They are found as types are, and by the same means: a type that takes others is a function from types to types, so here a kind is written as such a function, and `Meaning.Unify` does the rest.
+
+@docs check
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Meaning exposing (..)
+import Meaning.Class as Class
+import Meaning.Declared as Declared exposing (Declared)
+import Meaning.Kind exposing (Kind(..))
+import Meaning.Type as Type
+import Meaning.Unify exposing (Match(..), poison, unify)
+import Meaning.Unknown as Unknown exposing (Learned, Learning, Type(..), bind, describe, tell, unknown, within)
+import Problem exposing (Problem)
+import Source exposing (Span)
+import State exposing (State, change, each, get, succeed)
+
+
+{-| What was declared before, with the types, classes and instances of this module, and what is wrong with the types it writes.
+
+A type that is wrong is `Unclear` in the program that comes out, so that nobody speaks of it again. Now that it is known which types are right, what classes and instances say of their methods gets its signature too.
+
+-}
+check : Declared -> Resolved -> { declared : Declared, program : Resolved, problems : List Problem }
+check declared program =
+    let
+        nothing =
+            Declared.none
+
+        ( ( kinds, new ), learned ) =
+            -- The kinds are written as types, but these are not types of the program, so they get a table of their own.
+            State.run (Unknown.start "" { nothing | aliases = Dict.union (byName program.aliases) declared.aliases } []) (declarations declared program)
+    in
+    { declared =
+        { declared
+            | kinds = Dict.union (Dict.fromList kinds) declared.kinds
+            , aliases = Dict.union (byName new.aliases) declared.aliases
+            , classes = Dict.union (byName new.classes) declared.classes
+            , instances = Dict.union (Dict.fromList (List.map (\one -> ( ( one.class, one.type_ ), one )) new.instances)) declared.instances
+        }
+    , program = new
+    , problems = List.reverse learned.problems
+    }
+
+
+byName : List { a | name : Global } -> Dict Global { a | name : Global }
+byName things =
+    List.map (\one -> ( one.name, one )) things |> Dict.fromList
+
+
+{-| All types of a module together, as each can use the others, then its classes, and then the instances and what is written above the definitions.
+-}
+declarations : Declared -> Resolved -> Learning ( List ( Global, Kind ), Resolved )
+declarations declared program =
+    let
+        unions =
+            -- Any order does, but if two places do not fit, it says which of them is told: the later one.
+            Dict.values program.unions |> List.sortBy (\one -> one.span.from)
+
+        -- What a type or a class does with this parameter says nothing of its kind.
+        rest found =
+            do
+                open <- within (List.map Tuple.second found)
+                each (\i -> bind i values) open
+    in
+    do
+        parameters <- each (\one -> each (\_ -> unknown) one.parameters) unions
+        ofAliases <- each (\one -> each (\_ -> unknown) one.parameters) program.aliases
+        ofClasses <- each (\{ name } -> unknown |> State.map (Tuple.pair name)) program.classes
+        let
+            ofTypes =
+                List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) unions parameters
+                    ++ List.map2 (\{ name } taken -> ( name, Unknown.function taken values )) program.aliases ofAliases
+
+            kinds =
+                Dict.union (Dict.fromList (ofTypes ++ ofClasses)) (Dict.map (\_ kind -> asType kind) declared.kinds)
+        newUnions <- each (\( one, taken ) -> union kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one) (List.map2 Tuple.pair unions parameters)
+        newAliases <-
+            each
+                (\( one, taken ) ->
+                    do
+                        type_ <- ofValues kinds (Dict.fromList (List.map2 Tuple.pair one.parameters taken)) one.type_
+                        succeed { one | type_ = type_ }
+                )
+                (List.map2 Tuple.pair program.aliases ofAliases)
+        _ <- rest ofTypes
+        newClasses <- each (class kinds) program.classes
+        _ <- rest ofClasses
+        rightInstances <- each (instance kinds) program.instances
+        let
+            classes =
+                Dict.union (byName newClasses) declared.classes
+
+            ofMethods =
+                Dict.fromList (List.concatMap defaults newClasses ++ List.concatMap (implementations classes) (List.map2 Tuple.pair program.instances rightInstances))
+        newGroups <- each (each (annotated kinds ofMethods)) program.groups
+        found <-
+            each
+                (\( name, type_ ) ->
+                    do
+                        settled <- Unknown.settle type_
+                        succeed ( name, asKind settled )
+                )
+                (ofTypes ++ ofClasses)
+        succeed ( found, { unions = byName newUnions, aliases = newAliases, classes = newClasses, instances = program.instances, groups = newGroups } )
+
+
+union : Dict Global Type -> Dict String Type -> Union -> Learning Union
+union kinds variables found =
+    do
+        constructors <-
+            each
+                (\constructor ->
+                    do
+                        fields <- each (ofValues kinds variables) constructor.fields
+                        succeed { constructor | fields = fields }
+                )
+                found.constructors
+        succeed { found | constructors = constructors }
+
+
+{-| The variable of a class is of the kind that its methods and the classes above it need.
+-}
+class : Dict Global Type -> Class -> Learning Class
+class kinds found =
+    let
+        kind =
+            Dict.get found.name kinds |> Maybe.withDefault values
+    in
+    do
+        _ <- each (constraint kinds (Dict.singleton found.variable kind)) found.above
+        methods <-
+            each
+                (\method ->
+                    do
+                        new <- signature kinds (Dict.singleton found.variable kind) method.signature
+                        succeed { method | signature = new }
+                )
+                found.methods
+        succeed { found | methods = methods }
+
+
+{-| Whether the type of an instance is of the kind that its class is for.
+-}
+instance : Dict Global Type -> Instance -> Learning Bool
+instance kinds found =
+    let
+        names =
+            variablesOf found.head
+    in
+    do
+        before <- mistakes
+        taken <- each (\_ -> unknown) names
+        let
+            variables =
+                Dict.fromList (List.map2 Tuple.pair names taken)
+        kind <- kindOf kinds variables found.head
+        expect found.span (Dict.get found.class kinds |> Maybe.withDefault kind) kind
+        _ <- each (constraint kinds variables) found.context
+        after <- mistakes
+        succeed (after == before)
+
+
+constraint : Dict Global Type -> Dict String Type -> Constraint -> Learning ()
+constraint kinds variables found =
+    case ( Dict.get found.class kinds, Dict.get found.variable variables ) of
+        ( Just needed, Just kind ) ->
+            expect found.span needed kind
+
+        _ ->
+            succeed ()
+
+
+
+-- DEFINITIONS
+
+
+{-| The signatures of what a class says of its own methods.
+-}
+defaults : Class -> List ( Global, Signature )
+defaults found =
+    List.filter .hasDefault found.methods |> List.map (\method -> ( Class.valueOf found.name method.name, Class.signature found method ))
+
+
+{-| The signatures of what an instance says. If its head is wrong, nobody knows what they have to be.
+-}
+implementations : Dict Global Class -> ( Instance, Bool ) -> List ( Global, Signature )
+implementations classes ( found, isRight ) =
+    case Dict.get found.class classes of
+        Just of_ ->
+            List.filterMap (Class.methodOf of_) found.methods
+                |> List.map
+                    (\method ->
+                        ( Class.implementation found method.name
+                        , if isRight then
+                            Class.signatureIn found of_ method
+
+                          else
+                            { variables = [], context = [], type_ = Annotation found.span Unclear }
+                        )
+                    )
+
+        Nothing ->
+            []
+
+
+type alias Annotated =
+    Definition Global Span Name (Maybe Signature)
+
+
+annotated : Dict Global Type -> Dict Global Signature -> Annotated -> Learning Annotated
+annotated kinds ofMethods definition =
+    let
+        written =
+            if definition.about == Nothing then
+                Dict.get definition.name ofMethods
+
+            else
+                definition.about
+    in
+    do
+        learned <- get
+        let
+            ( found, after ) =
+                State.run { learned = learned, variables = Dict.empty } (walkDefinition { note = succeed, use = succeed, about = said kinds } { definition | about = written })
+        change (\_ -> after.learned)
+        succeed found
+
+
+{-| What is known on the way through a definition: the kinds of the variables that annotations have so far. If the same name is there again as a new variable, that is in another branch of the tree, or `Meaning.Resolve` would have said that it is the one from further out.
+-}
+type alias Way =
+    { learned : Learned, variables : Dict String Type }
+
+
+said : Dict Global Type -> Maybe Signature -> State Way (Maybe Signature)
+said kinds about =
+    case about of
+        Nothing ->
+            succeed Nothing
+
+        Just written ->
+            do
+                { learned, variables } <- get
+                let
+                    ( ( found, more ), after ) =
+                        State.run learned (signatureWith kinds variables written)
+                change (\_ -> { learned = after, variables = more })
+                succeed (Just found)
+
+
+{-| A type of values with its context. Some of its variables can have a kind already.
+-}
+signature : Dict Global Type -> Dict String Type -> Signature -> Learning Signature
+signature kinds known written =
+    signatureWith kinds known written |> State.map Tuple.first
+
+
+{-| The same, with the kinds of all these variables.
+-}
+signatureWith : Dict Global Type -> Dict String Type -> Signature -> Learning ( Signature, Dict String Type )
+signatureWith kinds known written =
+    do
+        before <- mistakes
+        taken <- each (\_ -> unknown) written.variables
+        let
+            variables =
+                Dict.union (Dict.fromList (List.map2 Tuple.pair written.variables taken)) known
+
+            (Annotation span _) =
+                written.type_
+        type_ <- ofValues kinds variables written.type_
+        _ <- each (constraint kinds variables) written.context
+        after <- mistakes
+        succeed
+            ( if after == before then
+                { written | type_ = type_ }
+
+              else
+                { written | type_ = Annotation span Unclear, context = [] }
+            , variables
+            )
+
+
+
+-- ONE TYPE
+
+
+{-| How many mistakes were found so far. Who asks before and after something knows if it was right.
+-}
+mistakes : Learning Int
+mistakes =
+    get |> State.map (.problems >> List.length)
+
+
+{-| A type that stands where one of values has to be. If anything in it is wrong, it is `Unclear` afterwards.
+-}
+ofValues : Dict Global Type -> Dict String Type -> Annotation -> Learning Annotation
+ofValues kinds variables ((Annotation span _) as written) =
+    do
+        before <- mistakes
+        kind <- kindOf kinds variables written
+        expect span values kind
+        after <- mistakes
+        succeed
+            (if after == before then
+                written
+
+             else
+                Annotation span Unclear
+            )
+
+
+kindOf : Dict Global Type -> Dict String Type -> Annotation -> Learning Type
+kindOf kinds variables (Annotation span form) =
+    let
+        again =
+            kindOf kinds variables
+
+        mistaken =
+            Shaped Type.Mistaken
+    in
+    case form of
+        Unclear ->
+            succeed mistaken
+
+        Variable name ->
+            succeed (Dict.get name variables |> Maybe.withDefault mistaken)
+
+        Named name ->
+            succeed (Dict.get name kinds |> Maybe.withDefault mistaken)
+
+        --  a : *    b : *
+        -- ────────────────
+        --  a -> b : *
+        Arrow ((Annotation fromSpan _) as from) ((Annotation toSpan _) as to) ->
+            do
+                left <- again from
+                expect fromSpan values left
+                right <- again to
+                expect toSpan values right
+                succeed values
+
+        --  a : *    r : *
+        -- ────────────────────
+        --  { r | x : a } : *
+        RecordType fields rest ->
+            do
+                _ <-
+                    each
+                        (\((Annotation place _) as part) ->
+                            do
+                                kind <- again part
+                                expect place values kind
+                        )
+                        (List.filterMap identity [ rest ] ++ List.map Tuple.second fields)
+                succeed values
+
+        -- An alias takes types as a type does.
+        Short name arguments ->
+            do
+                extending name arguments
+                again (List.foldl (\argument before -> Annotation span (Applied before argument)) (Annotation span (Named name)) arguments)
+
+        --  f : k -> l    a : k
+        -- ─────────────────────    k is * if f is a variable, or a variable with arguments
+        --  f a : l
+        Applied function ((Annotation place _) as argument) ->
+            do
+                taker <- again function
+                given <- again argument
+                needed <-
+                    if startsWithVariable function then
+                        succeed values
+
+                    else
+                        unknown
+                result <- unknown
+                expect span taker (Unknown.function [ needed ] result)
+                expect place needed given
+                succeed result
+
+
+{-| What an alias extends has to be a record, or a variable that can stand for one.
+-}
+extending : Global -> List Annotation -> Learning ()
+extending name arguments =
+    let
+        isRecord aliases type_ =
+            case outside aliases (view type_) of
+                View _ (Annotation _ (RecordType _ _ | Variable _ | Unclear)) ->
+                    True
+
+                _ ->
+                    False
+    in
+    do
+        { declared } <- get
+        case Dict.get name declared.aliases of
+            Just { parameters, extended } ->
+                do
+                    _ <-
+                        each
+                            (\( parameter, (Annotation span _) as argument ) ->
+                                if not (List.member parameter extended) || isRecord declared.aliases argument then
+                                    succeed ()
+
+                                else
+                                    tell Problem.BadExtension span ("`" ++ name.name ++ "` adds fields to this type, so it has to be a record")
+                            )
+                            (List.map2 Tuple.pair parameters arguments)
+                    succeed ()
+
+            Nothing ->
+                succeed ()
+
+
+startsWithVariable : Annotation -> Bool
+startsWithVariable (Annotation _ form) =
+    case form of
+        Variable _ ->
+            True
+
+        Applied function _ ->
+            startsWithVariable function
+
+        _ ->
+            False
+
+
+expect : Span -> Type -> Type -> Learning ()
+expect span needed kind =
+    do
+        match <- unify needed kind
+        case match of
+            Fits ->
+                succeed ()
+
+            Differs ->
+                do
+                    wanted <- describe needed
+                    is <- describe kind
+                    tell Problem.KindMismatch span ("The kind of this type is `" ++ is ++ "`, and `" ++ wanted ++ "` is needed here")
+                    poison needed
+
+            Escapes ->
+                impossible "no variable stands for a kind"
+
+            Endless ->
+                do
+                    tell Problem.KindMismatch span "This type would have to take itself"
+                    poison needed
+
+
+
+-- KINDS AS TYPES
+
+
+{-| `*`
+-}
+values : Type
+values =
+    Unknown.applied star []
+
+
+star : Global
+star =
+    { home = { package = "", name = "" }, name = "*" }
+
+
+asType : Kind -> Type
+asType kind =
+    case kind of
+        Values ->
+            values
+
+        Takes from to ->
+            Unknown.function [ asType from ] (asType to)
+
+
+asKind : Type.Type -> Kind
+asKind type_ =
+    case Type.shape type_ of
+        Type.Function from to ->
+            Takes (asKind from) (asKind to)
+
+        _ ->
+            Values

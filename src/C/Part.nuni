@@ -1,0 +1,304 @@
+module C.Part exposing (parts, isLarge, named)
+
+{-| Which functions of a large program are in one file of C?
+
+Who tries out a program builds it again after each change, and most of it is as before. If it is many files, only those have to be compiled that say something else now. For that, a change here must not show there, and two things take care of it:
+
+  - A function is called by where it comes from and how its values are held, and not by its place in the program:
+
+        before      nu_f12$List$map     nu_f13$Main$twice
+        after       nu_f8261…$List$map  nu_f5517…$Main$twice
+
+    Of `List.map` there can be hundreds of copies that are held alike, one for each function it is given. What such a copy does is a part of its name too, or else a new one would shift all others.
+
+  - The file it is in follows from its name. There are 1, 2, 4, 8 … of them, and only when the program outgrows its files do functions move.
+
+If somebody changes what a function does, mostly its file alone is compiled again. If it is one of several copies, it has another name then, and so may those that call it. That costs time and is not wrong: which name a function has never says what it does.
+
+@docs parts, isLarge, named
+
+-}
+
+import Block exposing (Atom(..), Block, Counted(..), Fixed, Function, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, endWithAtoms, withAtoms)
+import Bitwise
+import Dict exposing (Dict)
+import Layout exposing (Layout(..))
+import Primitive exposing (Primitive(..))
+import State exposing (State, change, each, get, succeed)
+import Term exposing (Name)
+
+
+{-| The functions of each file. None is empty.
+-}
+parts : Program Counted -> List (List (Function Counted))
+parts program =
+    let
+        count =
+            fileCount program
+
+        add one =
+            Dict.update (modBy count one.name.number) (Maybe.withDefault [] >> (::) one >> Just)
+    in
+    List.foldl add Dict.empty (List.reverse program.functions) |> Dict.toList |> List.sortBy Tuple.first |> List.map Tuple.second
+
+
+{-| Whether it is worth to be more than one file.
+-}
+isLarge : Program Counted -> Bool
+isLarge program =
+    fileCount program > 1
+
+
+{-| So many that each has about 4,000 steps, which are about 200 KB of C.
+-}
+fileCount : Program Counted -> Int
+fileCount { functions, values } =
+    let
+        steps =
+            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.map (.steps >> List.length) |> List.sum
+
+        enough count =
+            if count * 4000 >= steps then
+                count
+
+            else
+                enough (2 * count)
+    in
+    enough 1
+
+
+
+-- NAMES THAT STAY
+
+
+{-| The program with a number for each function and value that stays the same while others change. The functions are in the order of these. That of the values means something, and is kept.
+-}
+named : Program Counted -> Program Counted
+named program =
+    let
+        ofFunction { name, result, blocks } =
+            { number = name.number, outside = mix (nameHash name) (String.concat (List.map heldAs (result :: List.map .layout (List.head blocks |> Maybe.map .parameters |> Maybe.withDefault [])))), blocks = blocks }
+
+        all =
+            List.map ofFunction program.functions ++ List.map (\{ name, blocks } -> { number = name.number, outside = nameHash name, blocks = blocks }) program.values
+
+        alike =
+            List.foldl (\{ outside } -> Dict.update outside (Maybe.withDefault 0 >> (+) 1 >> Just)) Dict.empty all
+
+        others =
+            List.filter (\{ outside } -> Dict.get outside alike /= Just 1) all
+
+        outsides =
+            List.map (\{ number, outside } -> ( number, outside )) all |> Dict.fromList
+
+        -- Often two copies differ only in which copy of another function they call. So what is known of those is a part of the next round.
+        apart rounds hashes =
+            if rounds == 0 then
+                hashes
+
+            else
+                let
+                    known =
+                        { functions = hashes, constants = constantHashes hashes program.constants }
+                in
+                apart (rounds - 1) (List.foldl (\{ number, outside, blocks } -> Dict.insert number (List.foldl (inside known) outside blocks)) hashes others)
+
+        -- Each round tells copies apart by one more level of calls. Those that are alike after these get the next free numbers in `numbered`.
+        hashed =
+            apart 4 outsides
+
+        wanted { number, outside } =
+            ( number, Dict.get number hashed |> Maybe.withDefault outside )
+
+        numbers =
+            State.run Dict.empty (each numbered (List.map wanted all)) |> Tuple.first |> Dict.fromList
+
+        new name =
+            { name | number = Dict.get name.number numbers |> Maybe.withDefault name.number }
+    in
+    { program
+        | functions = List.map (\one -> { one | name = new one.name, blocks = List.map (inBlock new) one.blocks }) program.functions |> List.sortBy (.name >> .number)
+        , values = List.map (\one -> { one | name = new one.name, blocks = List.map (inBlock new) one.blocks }) program.values
+        , constants = List.map (\one -> { one | operation = inOperation new one.operation }) program.constants
+        , main = new program.main
+    }
+
+
+{-| This number, or if another has it already, the next one that is free.
+-}
+numbered : ( Int, Int ) -> State (Dict Int ()) ( Int, Int )
+numbered ( old, wanted ) =
+    let
+        free taken number =
+            if Dict.member number taken then
+                free taken (number + 1)
+
+            else
+                number
+    in
+    do
+        taken <- get
+        let number = free taken (Bitwise.and 0x0003FFFFFFFFFFFF wanted)
+        change (Dict.insert number ())
+        succeed ( old, number )
+
+
+{-| Makes a number of another and a text, which hardly any others give (Glenn Fowler, Landon Curt Noll and Kiem-Phong Vo, _FNV-1a_).
+-}
+mix : Int -> String -> Int
+mix before text =
+    String.foldl (\c number -> mixNumber number (Char.toCode c)) before text
+
+
+mixNumber : Int -> Int -> Int
+mixNumber before n =
+    Bitwise.xor before n * 0x00000100000001B3
+
+
+nameHash : Name -> Int
+nameHash { copyOf } =
+    mix 0x4BF29CE484222325 (copyOf.home.package ++ "/" ++ copyOf.home.name ++ "/" ++ copyOf.name)
+
+
+{-| What is known so far of the functions and constants, by their numbers in the program.
+-}
+type alias Hashes =
+    { functions : Dict Int Int, constants : Dict Int Int }
+
+
+{-| Each constant comes after those that it is made of.
+-}
+constantHashes : Dict Int Int -> List Fixed -> Dict Int Int
+constantHashes functions all =
+    List.foldl (\{ number, operation } constants -> Dict.insert number (ofOperation { functions = functions, constants = constants } operation 4) constants) Dict.empty all
+
+
+{-| Adds what is done in a block: which functions it calls and makes values of, what it asks the runtime for, and its numbers and texts. That tells most copies apart, and those that only add where others multiply are not worth more.
+-}
+inside : Hashes -> Block Counted -> Int -> Int
+inside known { steps, end } before =
+    let
+        inStep step number =
+            case step of
+                Do (Set _ operation) ->
+                    ofOperation known operation number
+
+                Reuse _ _ _ made ->
+                    List.foldl (ofAtom known) number made
+
+                _ ->
+                    mixNumber number 1
+    in
+    List.foldl (ofAtom known) (List.foldl inStep before steps) (atomsOfEnd end)
+
+
+ofOperation : Hashes -> Operation -> Int -> Int
+ofOperation known operation before =
+    let
+        kind =
+            case operation of
+                Call name _ | Close name _ | Force name ->
+                    ofName known name
+
+                Make { tag } _ ->
+                    tag
+
+                Primitive (Outside { name } _) _ ->
+                    mix 2 name
+
+                _ ->
+                    2
+    in
+    List.foldl (ofAtom known) (mixNumber before kind) (atomsOf operation)
+
+
+ofAtom : Hashes -> Atom -> Int -> Int
+ofAtom known atom before =
+    case atom of
+        Whole n ->
+            mixNumber before n
+
+        Fraction x ->
+            mix before (String.fromFloat x)
+
+        Text text ->
+            mix before text
+
+        Read name _ ->
+            mixNumber before (ofName known name)
+
+        Constant number _ ->
+            mixNumber before (Dict.get number known.constants |> Maybe.withDefault 0)
+
+        _ ->
+            mixNumber before 3
+
+
+ofName : Hashes -> Name -> Int
+ofName known { number } =
+    Dict.get number known.functions |> Maybe.withDefault 0
+
+
+heldAs : Layout -> String
+heldAs layout =
+    case layout of
+        Integer ->
+            "i"
+
+        Floating ->
+            "f"
+
+        Reference ->
+            "r"
+
+        Slice ->
+            "s"
+
+        Several several ->
+            "(" ++ String.concat (List.map heldAs several) ++ ")"
+
+        OneOf constructors ->
+            "[" ++ String.join "|" (List.map (List.map heldAs >> String.concat) constructors) ++ "]"
+
+
+inBlock : (Name -> Name) -> Block Counted -> Block Counted
+inBlock new block =
+    let
+        inStep step =
+            case step of
+                Do (Set local operation) ->
+                    Do (Set local (inOperation new operation))
+
+                Reuse local memory shape made ->
+                    Reuse local memory shape (List.map (inAtom new) made)
+
+                _ ->
+                    step
+    in
+    { block | steps = List.map inStep block.steps, end = endWithAtoms (inAtom new) block.end }
+
+
+inOperation : (Name -> Name) -> Operation -> Operation
+inOperation new operation =
+    case withAtoms (inAtom new) operation of
+        Call name arguments ->
+            Call (new name) arguments
+
+        Close name captured ->
+            Close (new name) captured
+
+        Force name ->
+            Force (new name)
+
+        other ->
+            other
+
+
+inAtom : (Name -> Name) -> Atom -> Atom
+inAtom new atom =
+    case atom of
+        Read name layout ->
+            Read (new name) layout
+
+        _ ->
+            atom

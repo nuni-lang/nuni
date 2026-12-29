@@ -1,0 +1,161 @@
+module Primitive exposing (Primitive(..), Numbers(..), Compared(..), Relation(..), result, takes)
+
+{-| What is done with values at once, without a call of a function of the program.
+
+A few of these the compiler knows by themselves, such as an addition, which is one instruction of the processor. All others are functions of the runtime (`Runtime`).
+
+@docs Primitive, Numbers, Compared, Relation, result, takes
+
+-}
+
+import Layout exposing (Layout(..), Projection, Shape)
+import Runtime exposing (Function)
+
+
+{-| The arguments are in the order of the operator. `Quotient` is `//`, and stops the program if the second is 0. `Divide` is `/`, which never stops it. `Order` is what `compare` gives.
+
+`Append` puts two texts together, or more at once.
+
+Those for lists have to know how an element is held, but for `HasFirst`. `MakeList` makes one of all its arguments, however many there are, and `Cons` is `::`. `HasFirst` is 1 for a list with an element, and 0 for `[]`. `At` looks up the element at a place, which has to be there, and `Put` has another one there. `Push` adds one at the end.
+
+Three more are for a list that is made from its front (`Term.Build`). `Begin` is one without an element so far, `Extend` puts an element behind the last one, and `Finish` gives the list, going on with another one. Until then it is a `Reference` with one holder.
+
+`SortBy` puts the elements of a list in the order of a number in them, and says how to get to that (`Term.Sort`).
+
+`PlaceIn` is the address of a part of an object, and `Fill` writes a reference at such an address (`Block.Ahead`).
+
+The others are for a list that is written where another one was (`Block.Refill`). `IsAlone` is 1 if nobody else holds the list and it is all in one place, so that this can be done, and `Position` is where it begins there. `HasMore` asks such a list for an element, `TakeFirst` takes the first one out, and `Past` goes on to the next.
+`Write` has an element where one was taken out, by its position, and `Cut` ends the list at a position and goes on with another one.
+
+`Outside` is a function of the runtime, and how its result is held.
+
+-}
+type Primitive
+    = Add Numbers
+    | Subtract Numbers
+    | Multiply Numbers
+    | Power Numbers
+    | Negate Numbers
+    | Quotient
+    | Divide
+    | Compare Compared Relation
+    | Order Compared
+    | Append
+    | MakeList Layout
+    | Cons Layout
+    | HasFirst
+    | At Layout
+    | Put Layout
+    | Push Layout
+    | Begin
+    | Extend Layout
+    | Finish
+    | SortBy Numbers (List Projection)
+    | PlaceIn Shape Int
+    | Fill
+    | IsAlone
+    | Position
+    | HasMore
+    | TakeFirst Layout
+    | Past
+    | Write Layout
+    | Cut
+    | Outside Function Layout
+
+
+{-| Those of the type `Int`, or of `Float`.
+-}
+type Numbers
+    = Ints
+    | Floats
+
+
+{-| What the runtime can compare by itself. Every two `Float`s are in some order: not a number comes after all the others, and is equal to itself.
+-}
+type Compared
+    = Numbers Numbers
+    | Texts
+
+
+{-| -}
+type Relation
+    = Equal
+    | Unequal
+    | Less
+    | AtMost
+    | Greater
+    | AtLeast
+
+
+{-| -}
+result : Primitive -> Layout
+result primitive =
+    let
+        held numbers =
+            case numbers of
+                Ints ->
+                    Integer
+
+                Floats ->
+                    Floating
+    in
+    case primitive of
+        Add numbers | Subtract numbers | Multiply numbers | Power numbers | Negate numbers ->
+            held numbers
+
+        Divide ->
+            Floating
+
+        Append | Begin | Extend _ ->
+            Reference
+
+        At layout | TakeFirst layout | Outside _ layout ->
+            layout
+
+        MakeList _
+            | Cons _
+            | Put _
+            | Push _
+            | Finish
+            | SortBy _ _
+            | Past
+            | Write _
+            | Cut ->
+            Slice
+
+        PlaceIn _ _
+            | Fill
+            | IsAlone
+            | Position
+            | HasMore
+            | Quotient
+            | Compare _ _
+            | Order _
+            | HasFirst ->
+            Integer
+
+
+{-| Whether it takes over the references it gets, or only looks at them. `Append` takes them: if nobody else has the first text, it can grow where it is. So can the list of `Cons`, `Put` and `Push`.
+-}
+takes : Primitive -> Bool
+takes primitive =
+    case primitive of
+        Append
+            | MakeList _
+            | Cons _
+            | Put _
+            | Push _
+            | Extend _
+            | Finish
+            | SortBy _ _
+            | Fill
+            | Past
+            | Write _
+            | Cut ->
+            True
+
+        Outside function _ ->
+            function.takes
+
+        _ ->
+            False

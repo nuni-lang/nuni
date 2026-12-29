@@ -1,0 +1,142 @@
+module Term.Arity exposing (atOnce)
+
+{-| When can a function take the arguments of the function that it gives?
+
+    add a =                             add a b =
+        \b -> a + b                         a + b
+
+Called with both, the first makes an object for `\b -> a + b`, only to call it and let it go. The second makes nothing. Hardly anybody writes `add` like this, but steps that share a state are such functions, and so are parsers:
+
+    fresh : State Int Int                   what it is: Int -> ( Int, Int )
+
+    twice : Int -> State Int Int            twice n = \s -> …
+    twice n =                               twice n s = …
+        State.map ((*) n) fresh
+
+There nearly every call makes a function that runs at once and never again. (Andy Gill, _Cheap deforestation for non-strict functional languages_, 1996, on η-expansion; Joachim Breitner, _Call arity_, 2014.)
+
+It is not always right, and `Term.Arity.Find` finds where it is. Here the program is changed: such a function gets more parameters, and what it gave is applied to them. Each call then has to fit. With all arguments it is a call as before, and with fewer an object that waits for the others.
+
+@docs atOnce
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout)
+import Set exposing (Set)
+import State exposing (each)
+import Term exposing (Function, Program, Term(..), fresh, mapWithin, readLate)
+import Term.Arity.Find exposing (Extension, applicationOf, extensions)
+
+
+{-| `late` are the values that are computed when they are read.
+-}
+type alias Here =
+    { extended : Dict Int Extension, late : Set Int }
+
+
+{-| The program with more parameters where that is right. What the new bodies apply at once is still written as a call of a function that is made there, so `Term.Simplify` comes after this.
+-}
+atOnce : Program -> Program
+atOnce program =
+    let
+        here =
+            { extended = extensions program, late = readLate program.values }
+    in
+    if Dict.isEmpty here.extended then
+        program
+
+    else
+        { program
+            | functions = List.map (function here) program.functions
+            , values = List.map (\one -> { one | body = calls here one.body }) program.values
+        }
+
+
+{-| The function with its new parameters if it gets some, and with calls that fit.
+-}
+function : Here -> Function -> Function
+function here one =
+    case Dict.get one.name.number here.extended of
+        Just { parameters, result } ->
+            let
+                ( locals, { next } ) =
+                    State.run { next = one.size } (each (fresh "") parameters)
+            in
+            { one | size = next, parameters = one.parameters ++ locals, result = result, body = applied result (List.map Get locals) one.body |> calls here }
+
+        Nothing ->
+            { one | body = calls here one.body }
+
+
+{-| What the term gives, applied to these.
+-}
+applied : Layout -> List Term -> Term -> Term
+applied result values term =
+    let
+        again =
+            applied result values
+    in
+    case term of
+        Let local value body ->
+            Let local value (again body)
+
+        Switch asked cases others ->
+            Switch asked (List.map (Tuple.mapSecond again) cases) (Maybe.map again others)
+
+        Join number parameters body rest ->
+            Join number parameters (again body) (again rest)
+
+        Go _ _ ->
+            term
+
+        _ ->
+            Apply term result values
+
+
+{-| The term with calls that fit.
+
+A function that is made first and applied a little later gets its arguments there: `Term.Arity.Find.applicationOf` has the example.
+
+-}
+calls : Here -> Term -> Term
+calls here term =
+    let
+        inside =
+            List.map (calls here)
+
+        everywhere () =
+            mapWithin (calls here) term
+    in
+    case term of
+        Let local ((Call name _ _) as value) body ->
+            case ( Dict.get name.number here.extended, applicationOf here.late local body ) of
+                ( Just _, Just { with } ) ->
+                    calls here (with value)
+
+                _ ->
+                    everywhere ()
+
+        Apply (Call name _ arguments) layout values if Just { parameters, result } <- Dict.get name.number here.extended ->
+            let
+                all =
+                    inside (arguments ++ values)
+
+                wanted =
+                    List.length arguments + List.length parameters
+            in
+            case compare (List.length all) wanted of
+                LT ->
+                    Close name all
+
+                EQ ->
+                    Call name layout all
+
+                GT ->
+                    Apply (Call name result (List.take wanted all)) layout (List.drop wanted all)
+
+        Call name _ arguments if Dict.member name.number here.extended ->
+            Close name (inside arguments)
+
+        _ ->
+            everywhere ()

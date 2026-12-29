@@ -1,0 +1,21 @@
+$ # A program that is built in parts, and one with SQLite, which nuni compiles itself.
+$ nuni new shop > /dev/null; cd shop
+$ for i in $(seq 1 60); do { echo "module Part$i exposing (..)"; echo; for j in $(seq 1 12); do printf '\n\nf%s : List Int -> Dict.Dict Int String\nf%s list =\n    List.foldl (\\n known -> Dict.update (n * %s) (Maybe.map ((++) "%s") >> Maybe.withDefault (String.fromInt n) >> Just) known) Dict.empty list\n' $j $j $i "$i-$j"; done; } | sed '1a\\nimport Dict' > src/Part$i.nuni; done
+$ { echo 'module Main exposing (main)'; echo; for i in $(seq 1 60); do echo "import Part$i"; done; echo 'import Dict'; printf '\n\nmain : String\nmain =\n    String.join " " (List.map (Dict.size >> String.fromInt)\n        ['; for i in $(seq 1 60); do for j in $(seq 1 12); do printf ' Part%s.f%s [ %s, 2 ],' $i $j $j; done; done; echo ' Dict.empty ])'; } > src/Main.nuni
+$ nuni run | cut -c 1-20
+2 1 2 2 2 2 2 2 2 2 
+$ ls .nuni
+Main
+objects
+$ ls .nuni/objects/Main > before; sed -i 's/\[ 12, 2 \]/[ 12, 12, 12 ]/' src/Main.nuni; nuni run | cut -c 1-30
+2 1 2 2 2 2 2 2 2 2 2 1 2 1 2 
+$ # Of all the parts only a few are new.
+$ [ $(ls .nuni/objects/Main | comm -13 before - | wc -l) -lt $(($(wc -l < before) / 2)) ] && echo few
+few
+$ # Old ones go.
+$ touch -d '2 hours ago' .nuni/objects/Main/*; sed -i 's/\[ 12, 12, 12 \]/[ 12 ]/' src/Main.nuni; nuni run > /dev/null; [ $(ls .nuni/objects/Main | wc -l) -le $(wc -l < before) ] && echo tidy
+tidy
+$ nuni doc Sqlite | head -n 3
+module Sqlite
+
+Databases of [SQLite](https://www.sqlite.org), which is part of the program.

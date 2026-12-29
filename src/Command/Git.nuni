@@ -1,0 +1,175 @@
+module Command.Git exposing (versions, versionsIn, head, files, reason)
+
+{-| Asks repositories for the versions of a package and for its files, with the `git` of this computer: its settings say how one gets to a private one.
+
+An address went through `Project.Manifest.isAddress`, so it is none that `git` would run or take for an option.
+
+@docs versions, versionsIn, head, files, reason
+
+-}
+
+import Command.Own
+import Dict
+import File
+import Path exposing (Path)
+import Process exposing (Exit(..))
+import Project.Version as Version exposing (Version)
+import Task exposing (Task)
+
+
+{-| The versions that a repository has tags for, the latest first, each with its commit.
+-}
+versions : String -> Task String (List ( Version, String ))
+versions address =
+    do
+        list <- git [ "ls-remote", "--quiet", "--tags", "--", address ]
+        versionsIn list |> Result.mapError (\message -> address ++ message) |> Task.fromResult
+
+
+{-| The versions in the answer of `git ls-remote --tags`:
+
+    4ef0…    refs/tags/v1.2.0
+    9c1b…    refs/tags/v1.2.0^{}
+
+A tag with a text of its own is an object, and then its commit is on a line with `^{}`. A version can be written as `1.2.0` or `v1.2.0`, and who has both for different commits means nobody knows what.
+
+-}
+versionsIn : String -> Result String (List ( Version, String ))
+versionsIn list =
+    let
+        tag line =
+            case String.split "\trefs/tags/" line of
+                [ commit, name ] ->
+                    Just ( String.replace "^{}" "" name, ( String.endsWith "^{}" name, commit ) )
+
+                _ ->
+                    Nothing
+
+        -- The line with `^{}` is the larger one, and stands for the tag.
+        commits =
+            String.lines list |> List.filterMap tag |> List.sortBy (Tuple.second >> Tuple.first) |> List.map (Tuple.mapSecond Tuple.second) |> Dict.fromList
+
+        version ( name, commit ) =
+            Version.versionFromTag name |> Maybe.map (\found -> ( found, commit ))
+
+        add ( found, commit ) before =
+            before
+                |> Result.andThen
+                    (\known ->
+                        if Maybe.withDefault commit (Dict.get found known) == commit then
+                            Ok (Dict.insert found commit known)
+
+                        else
+                            Err (" has two tags for " ++ Version.versionToString found ++ ", with a `v` and without")
+                    )
+    in
+    List.filterMap version (Dict.toList commits) |> List.foldl add (Ok Dict.empty) |> Result.map (Dict.toList >> List.sortBy Tuple.first >> List.reverse)
+
+
+{-| The commit that a repository is at.
+-}
+head : String -> Task String String
+head address =
+    do
+        list <- git [ "ls-remote", "--quiet", "--", address, "HEAD" ]
+        case String.split "\t" list of
+            commit :: _ :: _ ->
+                Task.succeed commit
+
+            _ ->
+                Task.fail (address ++ " has no commits")
+
+
+{-| Puts the files of a commit into a directory that is empty. The version is the one it has a tag for, if it has one.
+-}
+files : { address : String, commit : String, version : Maybe Version } -> Path -> Task String ()
+files { address, commit, version } directory =
+    let
+        inside arguments =
+            git ("-C" :: Path.toString directory :: arguments)
+
+        shallow what =
+            inside [ "fetch", "--quiet", "--depth=1", "--no-tags", "--", address, what ]
+
+        -- What was fetched can be something else, as a tag can be moved. Then the next way may still find it.
+        withCommit way =
+            do
+                _ <- way
+                inside [ "cat-file", "-e", commit ++ "^{commit}" ] |> Task.mapError (\_ -> address ++ " has no commit " ++ commit)
+
+        -- Not every server gives a commit by its name: then the tag, or all there is.
+        ways =
+            shallow commit
+                ::
+                    (case version of
+                        Just found ->
+                            [ shallow ("refs/tags/" ++ Version.versionToString found), shallow ("refs/tags/v" ++ Version.versionToString found) ]
+
+                        Nothing ->
+                            []
+                    )
+                ++ [ inside [ "fetch", "--quiet", "--no-tags", "--", address, "+refs/heads/*:refs/all/heads/*", "+refs/tags/*:refs/all/tags/*" ] ]
+    in
+    do
+        _ <- inside [ "init", "--quiet", "--template=" ]
+        firstOf (List.map withCommit ways)
+        _ <- inside [ "checkout", "--quiet", "--detach", commit ]
+        Command.Own.remove (Path.join ".git" directory) |> Task.mapError File.errorToString
+
+
+{-| The first that works, or why the last did not.
+-}
+firstOf : List (Task String a) -> Task String ()
+firstOf ways =
+    case ways of
+        [] ->
+            Task.succeed ()
+
+        [ last ] ->
+            Task.map (\_ -> ()) last
+
+        first :: others ->
+            Task.map (\_ -> ()) first |> Task.onError (\_ -> firstOf others)
+
+
+{-| What `git` prints. It runs nothing that is in a repository, and writes files as they are there.
+
+A hook of `git` that starts the compiler has variables that name its own repository, and with those this would work in that one.
+
+-}
+git : List String -> Task String String
+git arguments =
+    let
+        without =
+            List.concatMap (\name -> [ "-u", name ]) [ "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE" ]
+
+        settings =
+            List.concatMap (\setting -> [ "-c", setting ]) [ "core.symlinks=false", "core.autocrlf=false", "core.hooksPath=/dev/null", "advice.detachedHead=false" ]
+    in
+    do
+        { exit, stdout, stderr } <- Process.run "env" (without ++ "LC_ALL=C" :: "git" :: settings ++ arguments) |> Task.mapError Process.errorToString
+        case exit of
+            Exited 0 ->
+                Task.succeed stdout
+
+            Exited 127 ->
+                Task.fail "I cannot run `git`, and packages are fetched with it"
+
+            _ ->
+                Task.fail (reason stderr)
+
+
+{-| Why `git` failed, in what it wrote about it. For a repository that is not there, or not for everybody, a server asks who we are, and `git` says that there is nobody to ask.
+-}
+reason : String -> String
+reason written =
+    let
+        line =
+            String.lines written |> List.find (\one -> String.contains "fatal:" one || String.contains "error:" one) |> Maybe.withDefault (String.trim written) |> String.replace "fatal: " ""
+    in
+    case ( String.contains "could not read Username" line, String.split "'" line ) of
+        ( True, _ :: server :: _ ) ->
+            server ++ " has no such repository, or it is private and `git` does not know your name there"
+
+        _ ->
+            "git: " ++ line

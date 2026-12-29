@@ -1,0 +1,400 @@
+module Syntax.Parse.Expression exposing (definition, annotation, equation)
+
+{-| The rules for expressions, and for definitions, as a `let` has definitions in it. What stands between two operators is in `Syntax.Parse.Term`.
+
+@docs definition, annotation, equation
+
+-}
+
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (succeed)
+import Syntax exposing (..)
+import Syntax.Parse.Pattern exposing (isInPattern, pattern, patternTerm, startsPattern)
+import Syntax.Parse.Term exposing (application)
+import Syntax.Parse.Type exposing (qualified)
+import Syntax.Reader as Reader exposing (Reader, block, fail, isAhead, isAtEnd, join, look, lookAfter, spanned, take, tellAt, unless)
+import Syntax.Rule exposing (broken, isLower, lowerName, mark, several, separated)
+import Syntax.Token as Token exposing (Mark(..), Token(..))
+
+
+
+-- DEFINITIONS
+
+
+{-| Definition = [ Annotation ] Equation
+
+Both have the same name. The equation begins at the column of the annotation, as another item would, and so has to be joined to it.
+
+-}
+definition : Reader Definition
+definition =
+    do
+        second <- lookAfter
+        if second == Just (Mark Colon) then
+            do
+                above <- annotation
+                isThere <- join ((==) (Lower Nothing above.name.text))
+                below <-
+                    if isThere then
+                        equation
+
+                    else
+                        broken NameMismatch
+                            ("The definition of `" ++ above.name.text ++ "` has to come right after its type")
+                            { span = above.name.span, name = above.name, parameters = [], body = Expression above.name.span Broken }
+                succeed { annotation = Just above, equation = below }
+
+        else
+            do
+                only <- equation
+                succeed { annotation = Nothing, equation = only }
+
+
+{-| Annotation = lower ":" Qualified
+-}
+annotation : Reader Annotation
+annotation =
+    do
+        ( span, ( name, about ) ) <-
+            spanned
+                (do
+                    first <- lowerName
+                    mark Colon "expected `:` and a type"
+                    second <- qualified
+                    succeed ( first, second )
+                )
+        isDone <- isAtEnd
+        unless isDone Syntax "I got stuck in this type"
+        succeed { span = span, name = name, type_ = about }
+
+
+{-| Equation = lower { PatternTerm } "=" Expression
+-}
+equation : Reader Equation
+equation =
+    do
+        ( span, new ) <-
+            spanned
+                (do
+                    name <- lowerName
+                    parameters <- several startsPattern patternTerm
+                    mark Equals "expected `=`, or another parameter"
+                    body <- expression
+                    succeed (\place -> { span = place, name = name, parameters = parameters, body = body })
+                )
+        succeed (new span)
+
+
+
+-- EXPRESSIONS
+
+
+{-| Expression = Open | Application { operator Application } [ operator Open ]
+
+`if … else …` and others have no end of their own. The last part of them is an expression too, and takes all operators that follow. So nothing can come after them.
+
+-}
+expression : Reader Expression
+expression =
+    do
+        found <- openEnded
+        case found of
+            Just only ->
+                succeed only
+
+            Nothing ->
+                do
+                    first <- application expression
+                    others <- operators
+                    case List.last others of
+                        Nothing ->
+                            succeed first
+
+                        Just ( _, last ) ->
+                            succeed (Expression (Source.around (expressionSpan first) (expressionSpan last)) (Operators first others))
+
+
+{-| An operator that begins with `.` only has a name, `(.|)`. Here the `.` is that of a field.
+-}
+operators : Reader (List ( Name, Expression ))
+operators =
+    do
+        next <- look
+        case next of
+            -- After a condition, `->-1` is an arrow and a number.
+            Just (Operator ("->" ++ _)) ->
+                succeed []
+
+            Just (Operator text) ->
+                do
+                    unless (not (String.startsWith "." text)) Syntax "expected the name of a field right after this `.`"
+                    ( span, _ ) <- spanned take
+                    found <- openEnded
+                    case found of
+                        Just last ->
+                            succeed [ ( { span = span, text = text }, last ) ]
+
+                        Nothing ->
+                            do
+                                right <- application expression
+                                others <- operators
+                                succeed (( { span = span, text = text }, right ) :: others)
+
+            _ ->
+                succeed []
+
+
+{-| Open = If | Case | Let | Lambda | Do, if there is one.
+-}
+openEnded : Reader (Maybe Expression)
+openEnded =
+    let
+        one : Reader Form -> Reader (Maybe Expression)
+        one form =
+            do
+                ( span, found ) <- spanned form
+                succeed (Just (Expression span found))
+    in
+    do
+        next <- look
+        case next of
+            Just (Mark Token.If) ->
+                one conditional
+
+            Just (Mark Token.Case) ->
+                one choice
+
+            Just (Mark Token.Let) ->
+                one local
+
+            Just (Mark Backslash) ->
+                one lambda
+
+            Just (Mark Token.Do) ->
+                one steps
+
+            _ ->
+                succeed Nothing
+
+
+{-| If = "if" Expression "then" Expression "else" Expression
+-}
+conditional : Reader Form
+conditional =
+    do
+        take
+        asked <- expression
+        mark Then "expected `then`, or an operator"
+        yes <- expression
+        mark Else "expected `else`, which every `if` has"
+        no <- expression
+        succeed (Syntax.If asked yes no)
+
+
+{-| Case = "case" Expression "of" block of Branch
+-}
+choice : Reader Form
+choice =
+    do
+        take
+        value <- expression
+        mark Of "expected `of`, or an operator"
+        branches <- block startsPattern branch
+        unless (not (List.isEmpty branches)) Syntax "expected a branch, such as `_ -> …`"
+        succeed (Syntax.Case value branches)
+
+
+{-| Branch = Pattern [ "if" Condition { "," Condition } ] "->" Expression
+-}
+branch : Reader Branch
+branch =
+    do
+        wanted <- pattern
+        next <- look
+        conditions <-
+            if next == Just (Mark Token.If) then
+                do
+                    take
+                    separated (Mark Comma) condition
+
+            else
+                succeed []
+        arrow <- look
+        following <- Reader.lookBeyond
+        mark Arrow
+            (if arrow == Nothing && List.member following [ Just (Mark Bar), Just (Mark Comma), Just (Mark Token.If) ] then
+                "expected `->`. What goes on with a branch stands further to the right than where the branch begins"
+
+             else if List.isEmpty conditions then
+                "expected `->`"
+
+             else
+                "expected `->`, or `,` and another condition"
+            )
+        body <- expression
+        succeed { wanted = wanted, conditions = conditions, body = body }
+
+
+{-| Condition = Pattern "<-" Expression | Expression
+-}
+condition : Reader Condition
+condition =
+    do
+        isMatch <- isAhead ((==) (Operator "<-")) isInPattern
+        if isMatch then
+            do
+                ( span, ( wanted, value ) ) <- spanned matched
+                succeed (Matches span wanted value)
+
+        else
+            do
+                asked <- expression
+                succeed (Holds asked)
+
+
+{-| A pattern, and after a `<-` what it is held against.
+-}
+matched : Reader ( Pattern, Expression )
+matched =
+    do
+        left <- pattern
+        arrow <- look
+        unless (arrow == Just (Operator "<-")) Syntax "expected `<-` after this pattern"
+        take
+        right <- expression
+        succeed ( left, right )
+
+
+{-| Let = Bindings "in" Expression
+-}
+local : Reader Form
+local =
+    do
+        found <- bindings
+        body <- letBody
+        succeed (Syntax.Let found body)
+
+
+letBody : Reader Expression
+letBody =
+    do
+        mark In "expected `in`, or another definition at the column of the first one"
+        Reader.goOnAfterIn
+        expression
+
+
+{-| Bindings = "let" block of ( Definition | PatternTerm "=" Expression ). The first one has to be to the right of the word `let`.
+-}
+bindings : Reader (List Binding)
+bindings =
+    do
+        at <- Reader.column
+        take
+        start <- Reader.column
+        unless (start == Nothing || start > at) Syntax "The definitions of a `let` are further to the right than the word itself"
+        found <- block startsPattern binding
+        unless (not (List.isEmpty found)) Syntax "expected a definition"
+        succeed found
+
+
+binding : Reader Binding
+binding =
+    do
+        first <- look
+        if Maybe.map isLower first == Just True then
+            do
+                found <- definition
+                succeed (Defined found)
+
+        else
+            do
+                ( span, ( wanted, value ) ) <-
+                    spanned
+                        (do
+                            left <- patternTerm
+                            mark Equals "expected `=` after this pattern"
+                            right <- expression
+                            succeed ( left, right )
+                        )
+                succeed (Taken span wanted value)
+
+
+{-| Lambda = "\\" PatternTerm { PatternTerm } "->" Expression
+-}
+lambda : Reader Form
+lambda =
+    do
+        take
+        parameters <- several startsPattern patternTerm
+        unless (not (List.isEmpty parameters)) Syntax "expected a parameter after `\\`"
+        mark Arrow "expected `->`, or another parameter"
+        body <- expression
+        succeed (Lambda parameters body)
+
+
+{-| Do = "do" lines of Step, and the last one is an expression.
+-}
+steps : Reader Form
+steps =
+    do
+        ( place, _ ) <- spanned take
+        found <- Reader.lines step
+        case List.reverse found of
+            (RunStep last) :: before ->
+                succeed (Syntax.Do (List.reverse before) last)
+
+            last :: _ ->
+                do
+                    tellAt (stepSpan last) Syntax "The last line of a `do` says what it comes to, and so is an expression"
+                    succeed (Syntax.Do found (Expression (stepSpan last) Broken))
+
+            [] ->
+                do
+                    fail Syntax "expected a line of this `do`, further to the right than what the `do` is in"
+                    succeed (Syntax.Do [] (Expression place Broken))
+
+
+{-| Step = Pattern "<-" Expression | Bindings | Expression
+
+A `let` with an `in` is an expression.
+
+-}
+step : Reader Step
+step =
+    do
+        isBinding <- isAhead ((==) (Operator "<-")) isInPattern
+        first <- look
+        if isBinding then
+            do
+                ( span, ( wanted, value ) ) <- spanned matched
+                succeed (BindStep span wanted value)
+
+        else if first == Just (Mark Token.Let) then
+            do
+                ( span, found ) <- spanned bindings
+                next <- look
+                if next == Just (Mark In) then
+                    do
+                        ( rest, body ) <- spanned letBody
+                        succeed (RunStep (Expression (Source.around span rest) (Syntax.Let found body)))
+
+                else
+                    succeed (LetStep span found)
+
+        else
+            do
+                found <- expression
+                next <- look
+                unless (next /= Just (Mark Equals)) Syntax "In a `do`, a definition stands below a `let`, and `name <- …` names what a step finds"
+                succeed (RunStep found)
+
+
+stepSpan : Step -> Span
+stepSpan found =
+    case found of
+        BindStep span _ _ | LetStep span _ ->
+            span
+
+        RunStep inner ->
+            expressionSpan inner

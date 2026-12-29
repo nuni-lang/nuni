@@ -1,0 +1,152 @@
+module Command.Check exposing (run, input, refuse, stop)
+
+{-| Tells what is wrong with a project, or with a file that is a program by itself, and what it imports for nothing. The latter it can remove.
+
+@docs run, input, refuse, stop
+
+-}
+
+import Command.Own
+import Command.Places exposing (places)
+import Command.Program
+import Command.Project
+import Command.Read exposing (fromHere, near, projectAround)
+import Console
+import Env
+import Path exposing (Path)
+import Problem exposing (Problem)
+import Process
+import Project.Modules exposing (Module)
+import Report exposing (Report(..), changes, lines, objects, report)
+import Source exposing (Change)
+import Task exposing (Task)
+
+
+type alias Options =
+    { path : Maybe String, mends : Bool, isJson : Bool }
+
+
+options : List String -> Result String Options
+options arguments =
+    case arguments of
+        [] ->
+            Ok { path = Nothing, mends = False, isJson = False }
+
+        "--fix" :: others ->
+            options others |> Result.map (\asked -> { asked | mends = True })
+
+        "--json" :: others ->
+            options others |> Result.map (\asked -> { asked | isJson = True })
+
+        (("-" ++ _) as option) :: _ ->
+            Err ("I do not know the option `" ++ option ++ "`")
+
+        path :: others ->
+            do
+                asked <- options others
+                if asked.path == Nothing then
+                    Ok { asked | path = Just path }
+
+                else
+                    Err "Only one project or file at a time"
+
+
+{-| The path among these arguments.
+-}
+input : List String -> Result String (Maybe String)
+input =
+    options >> Result.map .path
+
+
+{-| `check [--fix] [--json] [PATH]`. Without a path it is the project that we are in, and with a module of a project it is that project.
+-}
+run : List String -> Task String ()
+run arguments =
+    do
+        asked <- options arguments |> Task.fromResult
+        around <- projectAround Env.workingDirectory
+        path <-
+            case ( asked.path, around ) of
+                ( Just path, _ ) ->
+                    Command.Program.around (fromHere path) |> Task.map near
+
+                ( Nothing, Just directory ) ->
+                    Task.succeed (near directory)
+
+                ( Nothing, Nothing ) ->
+                    Task.fail "There is no project here. Which file?"
+        check asked path
+
+
+check : Options -> Path -> Task String ()
+check ({ mends, isJson } as asked) path =
+    do
+        known <- places
+        project <- Command.Project.read known path
+        let
+            found =
+                report project |> Report.named nameFromHere
+
+            shown =
+                if isJson then
+                    objects found
+
+                else
+                    lines found
+
+            idle =
+                case found of
+                    Idle modules ->
+                        changes modules
+
+                    _ ->
+                        []
+        case found of
+            Wrong _ _ ->
+                if isJson then
+                    -- It is the answer, and no message.
+                    Task.forEach Console.print shown |> Task.map (\_ -> Process.exit 1)
+
+                else
+                    stop shown
+
+            _ ->
+                if mends && not (List.isEmpty idle) then
+                    do
+                        Task.forEach mend idle
+                        if isJson then
+                            Task.succeed ()
+
+                        else
+                            Console.print "Removed what was not used."
+                        -- What is left is at other places now.
+                        check { asked | mends = False } path
+
+                else
+                    Task.forEach Console.print shown
+
+
+mend : ( Module, List Change ) -> Task String ()
+mend ( { path, file }, wanted ) =
+    Command.Own.replace (Path.from path) file.source (Source.change wanted file.source)
+
+
+{-| Tells these mistakes and ends the program, which has failed.
+-}
+refuse : List ( Module, List Problem ) -> Task String a
+refuse wrong =
+    stop (lines (Report.named nameFromHere (Wrong wrong 0)))
+
+
+nameFromHere : String -> String
+nameFromHere =
+    Path.from >> near >> Path.toString
+
+
+{-| Prints this and ends the program, which has failed.
+-}
+stop : List String -> Task String a
+stop lines =
+    do
+        Console.print (String.join "\n" lines)
+        Process.exit 1

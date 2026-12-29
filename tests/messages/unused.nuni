@@ -1,0 +1,17 @@
+module Main exposing (main)
+
+import Dict exposing (Dict, empty)
+import Set
+import Json.Encode as E
+import Maybe exposing (Maybe(..))
+import Char exposing (toUpper)
+import Bytes as B exposing (Bytes)
+
+
+x : Dict Int B.Bytes
+x =
+    Dict.empty
+
+
+main =
+    "a"

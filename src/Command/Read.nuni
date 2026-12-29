@@ -1,0 +1,116 @@
+module Command.Read exposing (file, standardInput, below, exists, projectAround, fromHere, near)
+
+{-| Reads files and directories, for all commands. What is in them is for others to understand.
+
+@docs file, standardInput, below, exists, projectAround, fromHere, near
+
+-}
+
+import Bytes exposing (Bytes)
+import Console
+import Env
+import File exposing (Kind(..))
+import Path exposing (Path)
+import Project.Way exposing (plain, seenFrom)
+import Stream
+import Task exposing (Task)
+
+
+{-| The bytes of a file, or why it cannot be read.
+-}
+file : Path -> Task String Bytes
+file path =
+    File.readBytes path |> Task.mapError File.errorToString
+
+
+{-| All of the standard input.
+-}
+standardInput : Task x Bytes
+standardInput =
+    Stream.collect Console.stdin
+
+
+{-| The file itself, or the files with one of these extensions in this directory and those in it. What is hidden stays out, and so does what a link leads to.
+-}
+below : List String -> Path -> Task String (List Path)
+below extensions path =
+    let
+        inside child =
+            do
+                link <- File.readLink child |> Task.mapError File.errorToString
+                kind <-
+                    if link == Nothing then
+                        File.info child |> Task.mapError File.errorToString |> Task.map .kind
+
+                    else
+                        Task.succeed Other
+                if kind == Directory then
+                    below extensions child
+
+                else if kind == RegularFile && List.any (\extension -> Path.extension child == Just extension) extensions then
+                    Task.succeed [ child ]
+
+                else
+                    Task.succeed []
+    in
+    do
+        about <- File.info path |> Task.mapError File.errorToString
+        if about.kind == Directory then
+            do
+                children <- File.list path |> Task.mapError File.errorToString
+                found <- Task.sequence (List.map inside (List.filter (\child -> not (String.startsWith "." (Path.name child))) children))
+                Task.succeed (List.concat found)
+
+        else
+            Task.succeed [ path ]
+
+
+{-| Whether something can be found under this path.
+-}
+exists : Path -> Task x Bool
+exists path =
+    File.info path |> Task.attempt |> Task.map (\result -> Result.toMaybe result /= Nothing)
+
+
+{-| The project that a directory is in: it has a `nuni.toml`, or one around it does.
+-}
+projectAround : Path -> Task x (Maybe Path)
+projectAround directory =
+    do
+        isHere <- exists (Path.join "nuni.toml" directory)
+        if isHere then
+            Task.succeed (Just directory)
+
+        else if Path.parent directory == directory then
+            Task.succeed Nothing
+
+        else
+            projectAround (Path.parent directory)
+
+
+{-| What somebody means who writes this path, wherever it is looked at from.
+-}
+fromHere : String -> Path
+fromHere =
+    seenFrom Env.workingDirectory
+
+
+{-| The same path as it is seen from here, if it is below us. That is shorter to read, and so it is without a `./` before it.
+-}
+near : Path -> Path
+near written =
+    let
+        path =
+            plain written
+
+        here =
+            Path.toString Env.workingDirectory ++ "/"
+    in
+    if path == Env.workingDirectory then
+        Path.from "."
+
+    else if String.startsWith here (Path.toString path) then
+        Path.from (String.dropLeft (String.length here) (Path.toString path))
+
+    else
+        path

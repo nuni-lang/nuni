@@ -1,0 +1,8 @@
+module Main exposing (main)
+
+-- A text with all that C could misread.
+
+
+main : String
+main =
+    "\t\"\\ ??/ \u{00e9}1 é 7 % \u{0001}2 𝄞"

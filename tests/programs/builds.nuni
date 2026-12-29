@@ -1,0 +1,77 @@
+module Main exposing (main)
+
+-- Functions that put something in front of what their own call gives. They run in a loop (`long` has a list that is too long for anything else).
+
+
+count : Int -> Int -> List Int
+count from to =
+    if from > to then
+        []
+
+    else
+        from :: count (from + 1) to
+
+
+{-| It goes past some, and ends with the rest of the list as it is.
+-}
+insert : Int -> List Int -> List Int
+insert new list =
+    case list of
+        [] ->
+            [ new ]
+
+        first :: rest ->
+            if first < new then
+                first :: insert new rest
+
+            else
+                new :: list
+
+
+{-| Two at a time, and the call is made before they are put in front.
+-}
+twice : List a -> List a
+twice list =
+    case list of
+        [] ->
+            []
+
+        first :: rest ->
+            let
+                others =
+                    twice rest
+            in
+            first :: first :: others
+
+
+{-| Its elements are texts, which somebody has to count.
+-}
+names : Int -> List String -> List String
+names n known =
+    if n == 0 then
+        known
+
+    else if n == 3 then
+        names (n - 1) known
+
+    else
+        ("n" ++ String.fromInt n) :: names (n - 1) known
+
+
+show : List Int -> String
+show list =
+    String.join "," (List.map String.fromInt list)
+
+
+main : String
+main =
+    let
+        some =
+            names 5 [ "a", "b" ]
+    in
+    String.join " "
+        [ show (insert 4 (insert 9 (insert 0 (count 1 6))))
+        , show (twice (count 1 3))
+        , String.join "," (some ++ some)
+        , show (List.filter (\n -> modBy 2 n == 0) (count 1 9))
+        ]

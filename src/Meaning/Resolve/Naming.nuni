@@ -1,0 +1,190 @@
+module Meaning.Resolve.Naming exposing
+    ( Naming, note, miss, definitionOf, start, tell, report, refuse, once, field, fieldsOf, fresh, largeTuple
+    , plural, qualified
+    )
+
+{-| What is known while names are being resolved, and how it is told that one is wrong.
+
+
+# Going through the module
+
+@docs Naming, start, note, miss, definitionOf, tell, report, refuse, once, field, fieldsOf, fresh, largeTuple
+
+
+# Words for messages
+
+@docs plural, qualified
+
+-}
+
+import Dict
+import Meaning exposing (Local)
+import Meaning.Facts exposing (Missing, Occurrence, Role(..), Symbol(..))
+import Problem exposing (Detail(..), Kind(..), Problem, problem, advised)
+import Set exposing (Set)
+import Source exposing (Span)
+import State exposing (State, change, each, get, optional, succeed)
+import Syntax
+
+
+{-| `next` is the number of the next name, and the last problem is the first of its list. `used` has the places of what brought the names that were used (`Meaning.Resolve.Import`). `refused` has the names that an `import` asked for in vain.
+-}
+type alias Naming =
+    { next : Int, problems : List Problem, used : Set Int, refused : Set String, occurrences : List Occurrence, missing : List Missing }
+
+
+{-| -}
+start : Naming
+start =
+    { next = 0, problems = [], used = Set.empty, refused = Set.empty, occurrences = [], missing = [] }
+
+
+{-| Writes down that this thing is defined or named here.
+-}
+note : Role -> Span -> Symbol -> State Naming ()
+note role span symbol =
+    change (\naming -> { naming | occurrences = { span = span, symbol = symbol, role = role } :: naming.occurrences })
+
+
+{-| Where this is made, as far as that was written down by now. It is a list so that a message can do without.
+-}
+definitionOf : Symbol -> State Naming (List Span)
+definitionOf symbol =
+    get |> State.map (.occurrences >> List.filter (\one -> one.role == Defines && one.symbol == symbol) >> List.map .span >> List.take 1)
+
+
+{-| Writes down what can be written in the place of a name that means nothing.
+-}
+miss : Span -> (() -> List ( String, Symbol )) -> State Naming ()
+miss span instead =
+    change (\naming -> { naming | missing = { span = span, instead = instead } :: naming.missing })
+
+
+{-| -}
+tell : Kind -> Span -> String -> State Naming ()
+tell kind span message =
+    report (problem kind span message)
+
+
+{-| The same for a problem of which there is more to say.
+-}
+report : Problem -> State Naming ()
+report one =
+    change (\naming -> { naming | problems = one :: naming.problems })
+
+
+{-| The same for a name that an `import` asks for and does not get. It is told there, and not again wherever the name is used.
+-}
+refuse : String -> Problem -> State Naming ()
+refuse name one =
+    do
+        change (\naming -> { naming | refused = Set.insert name naming.refused })
+        report one
+
+
+{-| Tells of each name that was there before.
+-}
+once : Kind -> String -> List Syntax.Name -> State Naming ()
+once kind what written =
+    let
+        go known rest =
+            case rest of
+                [] ->
+                    succeed ()
+
+                name :: others ->
+                    do
+                        _ <-
+                            optional
+                                (\first -> report { kind = kind, span = name.span, message = "There is another " ++ what ++ " `" ++ name.text ++ "`", more = [ Points "This is the first one:" first ] })
+                                (Dict.get name.text known)
+                        go (Dict.insert name.text (Dict.get name.text known |> Maybe.withDefault name.span) known) others
+    in
+    go Dict.empty written
+
+
+{-| Writes down that a field is named here.
+-}
+field : Syntax.Name -> State Naming ()
+field { span, text } =
+    note Names span (Field text)
+
+
+{-| The fields of a record with what each is, and what a name alone is short for. Each can be there once. A name that stands alone twice is given once, as it would be told twice.
+-}
+fieldsOf : (Syntax.Name -> value) -> List (Syntax.Field value) -> State Naming (List ( String, value ))
+fieldsOf short written =
+    let
+        nameOf one =
+            case one of
+                Syntax.Assigned name _ | Syntax.Shared name ->
+                    name
+
+        isAlone name one =
+            case one of
+                Syntax.Assigned _ _ ->
+                    False
+
+                Syntax.Shared other ->
+                    other.text == name
+
+        ofField i one =
+            case one of
+                Syntax.Assigned name value ->
+                    Just ( name.text, value )
+
+                Syntax.Shared name ->
+                    if List.any (isAlone name.text) (List.take i written) then
+                        Nothing
+
+                    else
+                        Just ( name.text, short name )
+    in
+    do
+        once FieldTwice "field" (List.map nameOf written)
+        _ <- each (nameOf >> field) written
+        succeed (List.filterMap identity (List.indexedMap ofField written))
+
+
+{-| Another name within a definition.
+-}
+fresh : String -> State Naming Local
+fresh name =
+    do
+        { next } <- get
+        change (\naming -> { naming | next = next + 1 })
+        succeed { number = next, name = name }
+
+
+
+-- MESSAGES
+
+
+{-| `2 parts`, and `1 part`.
+-}
+plural : Int -> String -> String
+plural n thing =
+    if n == 1 then
+        "1 " ++ thing
+
+    else
+        String.fromInt n ++ " " ++ thing ++ "s"
+
+
+{-| A name as it was written, with its module.
+-}
+qualified : Maybe String -> String -> String
+qualified home name =
+    case home of
+        Just before ->
+            before ++ "." ++ name
+
+        Nothing ->
+            name
+
+
+{-| For a person, four parts without a name are too many to tell apart.
+-}
+largeTuple : Span -> State Naming ()
+largeTuple span =
+    report (problem LargeTuple span "A tuple has two or three parts" |> advised "A record can have more, and gives each a name.")

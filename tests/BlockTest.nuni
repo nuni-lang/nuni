@@ -1,0 +1,329 @@
+module BlockTest exposing (counting, reading, joining, folding, computedOnce, missingCounts, programs)
+
+{-| What comes out of the later languages, for programs that are there to be read.
+-}
+
+import Block exposing (Counted(..))
+import Blocks exposing (textOf)
+import Block.Check as Check
+import Block.Count as Count
+import Block.Sequence as Sequence
+import Command.Places exposing (Places)
+import Command.Project
+import Compile
+import Expect exposing (Expectation)
+import File
+import Path
+import Problem exposing (Problem)
+import Project exposing (Project)
+import Task
+import Term
+import Term.Evaluate as Evaluate
+import Term.Evaluate.Primitive exposing (Stop(..), Value(..))
+import Small
+import Test exposing (Test, describe, test)
+
+
+stagesOf : Project -> Result (List Problem) Compile.Stages
+stagesOf project =
+    Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check project) |> Result.mapError (List.concatMap Tuple.second)
+
+
+{-| The counting of the first function of a program, block by block, in the letters of `Blocks.textOf`.
+-}
+counts : String -> Result String (List String)
+counts =
+    -- Before it is simplified, as there the function would be copied to where it is called.
+    countsAfter (.term >> Sequence.sequence >> Count.count)
+
+
+{-| The same as it is in the end, where what a function only looks at is lent to it, and memory is used again. One that calls itself is still there.
+-}
+countsLent : String -> Result String (List String)
+countsLent =
+    countsAfter .block
+
+
+countsAfter : (Compile.Stages -> Block.Program Counted) -> String -> Result String (List String)
+countsAfter prepare source =
+    stagesOf (Small.alone source)
+        |> Result.mapError (List.map .message >> String.join ", ")
+        |> Result.map (\stages -> List.head (prepare stages).functions |> Maybe.map (.blocks >> List.map textOf) |> Maybe.withDefault [])
+
+
+counting : Test
+counting =
+    describe "counting"
+        [ test "a value that is used twice has another holder first" <|
+            \_ -> counts "f : String -> String\nf s = s ++ s\nmain = f \"a\"" |> Expect.equal (Ok [ "", "+s ." ])
+        , test "one that is only looked at is let go afterwards" <|
+            \_ -> counts "f : String -> Bool\nf s = s == \"\"\nmain = if f \"a\" then \"\" else \"b\"" |> Expect.equal (Ok [ "", ". -s" ])
+        , test "the rest of a list outlives it" <|
+            \_ -> counts "f : List String -> List String\nf s =\n  case s of\n    _ :: t -> t\n    t -> t\nmain =\n  case f [ \"a\" ] of\n    [] -> \"\"\n    _ -> \"b\"" |> Expect.equal (Ok [ "", ".", ".", ". . +case -case", "", "", "" ])
+        , test "one that nobody uses at once" <|
+            \_ -> counts "f : String -> Int\nf s = 1\nmain = if f \"a\" == 1 then \"\" else \"b\"" |> Expect.equal (Ok [ "", "-s" ])
+        , test "nobody counts for a list that is only gone through" <|
+            \_ -> countsLent "f : Int -> List Int -> Int\nf n list =\n  case list of\n    [] -> n\n    x :: rest -> f (n + x) rest\nmain = if f 0 [ 1 ] == 1 then \"\" else \"b\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
+        , test "a record that changes stays where it is" <|
+            \_ -> countsLent "type R = R Int String R | None\nf : Int -> R -> R\nf n r =\n  if n == 0 then r\n  else\n    case r of\n      R a b more -> f (n - 1) (R (a + n) b more)\n      None -> r\nmain =\n  case f 9 (R 1 \"x\" None) of\n    R _ b _ -> b\n    None -> \"\"" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".")) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
+        , test "what is read after a part was taken does not hold the whole" <|
+            \_ -> countsLent "type alias R = { list : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, f : Int, g : Int }\nf : Int -> R -> R\nf n r =\n  if n == 0 then r\n  else f (n - 1) { r | list = 1 :: r.list, a = r.a + r.b }\nmain = if (f 9 { list = [], a = 0, b = 1, c = 0, d = 0, e = 0, f = 0, g = 0 }).a == 9 then \"\" else \"b\"" |> Result.map (List.concatMap String.words >> List.filter ((/=) ".") >> List.take 4) |> Expect.equal (Ok [ "open", "r", "in", "r" ])
+        , test "what is given back is not lent" <|
+            \_ -> countsLent "f : Int -> String -> String\nf n s = if n == 0 then s else f (n - 1) s\nmain = f 1 \"a\"" |> Result.map (String.concat >> String.filter (\c -> c == '+' || c == '-')) |> Expect.equal (Ok "")
+        ]
+
+
+{-| A list that somebody else holds is copied when it grows. In `tests/programs/held.nuni` the old one is only needed for its size.
+-}
+reading : Test
+reading =
+    let
+        -- The names that are held once more.
+        shares { block } =
+            block.functions
+                |> List.concatMap .blocks
+                |> List.concatMap .steps
+                |> List.filterMap
+                    (\counted ->
+                        case counted of
+                            Share { text } ->
+                                Just text
+
+                            _ ->
+                                Nothing
+                    )
+    in
+    Test.task "the size of a list is asked before the list grows"
+        (do
+            project <- Command.Project.read places (Path.from "tests/programs/held.nuni")
+            Task.succeed (stagesOf project |> Result.mapError (List.map .message) |> Result.map shares |> Expect.equal (Ok []))
+        )
+
+
+{-| How many functions are left of a program whose lists are joined.
+-}
+joining : Test
+joining =
+    let
+        left project =
+            stagesOf project |> Result.map (\{ simple } -> List.length simple.functions) |> Result.mapError (List.map .message)
+    in
+    describe "joining lists"
+        [ test "a chain is one loop" <|
+            \_ -> left (Small.alone "f : Int -> Int\nf n = List.range 1 n |> List.map ((+) 1) |> List.filter ((<) 2) |> List.map ((*) 3) |> List.sum\nmain = String.fromInt (f 9)") |> Expect.equal (Ok 2)
+        , test "also if it is the same function each time" <|
+            \_ -> left (Small.alone "add : Int -> Int -> Int\nadd n x = x + n\nf : Int -> List Int -> Int\nf n list = list |> List.map (add n) |> List.map (add 2) |> List.map (add (n * 2)) |> List.map (add 4) |> List.sum\nmain = String.fromInt (f 9 [ 1 ])") |> Expect.equal (Ok 1)
+        , test "a chain in what is done with each element is one too" <|
+            \_ -> left (Small.alone "step : Int -> Int\nstep n = List.range 1 9 |> List.map ((+) n) |> List.filter ((<) 2) |> List.map ((*) 3) |> List.sum\nmain = List.range 1 9 |> List.map step |> List.sum |> String.fromInt") |> Expect.equal (Ok 3)
+        , Test.task "a function that puts lists of its own together has an end"
+            (do
+                project <- Command.Project.read places (Path.from "tests/programs/walks.nuni")
+                Task.succeed (left project |> Result.map (\count -> count < 20) |> Expect.equal (Ok True))
+            )
+        ]
+
+
+{-| To go through the parts of a term is the same as to go through a list of them.
+-}
+folding : Test
+folding =
+    Test.task "a fold over the parts of a term" <|
+        do
+            project <- Command.Project.read places (Path.from "tests/programs/walks.nuni")
+            let
+                bodies =
+                    stagesOf project |> Result.map (.term >> .functions >> List.map .body) |> Result.withDefault []
+
+                isWrong term =
+                    Term.foldWithin (::) [] term /= List.reverse (Term.within term) || List.any isWrong (Term.within term)
+            Task.succeed (Expect.equal ( False, 0 ) ( List.isEmpty bodies, List.length (List.filter isWrong bodies) ))
+
+
+{-| What a program prints, which is in a file beside it. The interpreter has to find the same, and the count of references has to be right.
+-}
+isRight : String -> Project -> Expectation
+isRight expected project =
+    case stagesOf project of
+        Err problems ->
+            Expect.fail (String.join "\n" (List.map .message problems))
+
+        Ok { term, simple, block } ->
+            Expect.all
+                [ \_ -> printed (Evaluate.evaluate term) |> Expect.equal expected
+                , \_ -> printed (Evaluate.evaluate simple) |> Expect.equal expected
+                , \_ -> Check.check block |> Expect.equal []
+                ]
+                ()
+
+
+printed : Result Stop Value -> String
+printed result =
+    case result of
+        Ok (Characters text) ->
+            text ++ "\n"
+
+        Ok _ ->
+            "This is no text"
+
+        -- It ends before it prints anything, and then the file has why.
+        Err DivisionByZero ->
+            "nuni: trap division-by-zero\nexit 11\n"
+
+        Err Endless ->
+            "nuni: trap stack\nexit 20\n"
+
+        Err (Stopped message) ->
+            message
+
+        Err (Broken message) ->
+            message
+
+
+{-| Where all is, seen from the directory of this project.
+-}
+places : Places
+places =
+    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", texts = Path.from "../nuni", fetched = Path.from "", built = Path.from "" }
+
+
+programs : Test
+programs =
+    describe "the programs in tests/programs"
+        (List.map
+            (\name ->
+                Test.task name
+                    (do
+                        project <- Command.Project.read places (Path.from ("tests/programs/" ++ name ++ ".nuni"))
+                        expected <- File.read (Path.from ("tests/programs/" ++ name ++ ".out")) |> Task.mapError File.errorToString
+                        Task.succeed (isRight expected project)
+                    )
+            )
+            [ "again", "aliases", "builds", "chains", "characters", "choices", "classes", "closures", "constants", "dead", "derived", "edges", "endless", "flat", "floats", "functions", "general", "given", "held", "holes", "kinds", "lists", "many", "matching", "names", "numbers", "owners", "pairs", "partial", "patterns", "records", "recursive", "refills", "roots", "sorts", "steps", "stops", "texts", "tree", "tuples", "unsettled", "walks" ]
+        )
+
+
+{-| A value that is general has a copy for each type that it is used at. A number of a type of the program is a call of its `fromInt`, which can do something that others see, and so the copies share it.
+-}
+computedOnce : Test
+computedOnce =
+    let
+        money =
+            String.join "\n"
+                [ "module Main exposing (main)"
+                , "type Money = Money Int"
+                , "instance Num Money where"
+                , "    fromInt n = Money (n * 100)"
+                , "    add a _ = a"
+                , "    sub a _ = a"
+                , "    mul a _ = a"
+                , "type Row a = Empty | Cons a (Row a)"
+                , "ints : Row Int -> Int"
+                , "ints _ = 1"
+                , "texts : Row String -> Int"
+                , "texts _ = 2"
+                , "cents : Money -> Int"
+                , "cents (Money n) = n"
+                , "second : ( a, b ) -> b"
+                , "second ( _, b ) = b"
+                , "main : String"
+                , "main ="
+                , "    let"
+                , ""
+                ]
+
+        numbersOf lines =
+            stagesOf (Small.alone (money ++ lines ++ "\n"))
+                |> Result.mapError (List.map .message >> String.join ", ")
+                |> Result.map
+                    (\{ term } ->
+                        List.concatMap (.body >> Term.names) term.functions
+                            ++ List.concatMap (.body >> Term.names) term.values
+                            |> List.filter (\name -> String.contains "fromInt" (Debug.toString name.copyOf) && String.contains "Money" (Debug.toString name.copyOf))
+                            |> List.length
+                    )
+    in
+    describe "a number in a general value is made once"
+        [ test "at two types" <|
+            \_ -> numbersOf "        price : ( Money, Row a )\n        price = ( 3, Empty )\n    in\n    String.fromInt (ints (second price) + texts (second price))" |> Expect.equal (Ok 1)
+        , test "with a name for each part" <|
+            \_ -> numbersOf "        ( price, row ) = ( 3, Empty )\n    in\n    String.fromInt (cents price + ints row + texts row)" |> Expect.equal (Ok 1)
+        , test "that nobody uses" <|
+            \_ -> numbersOf "        price : ( Money, Row a )\n        price = ( 3, Empty )\n    in\n    \"\"" |> Expect.equal (Ok 1)
+        ]
+
+
+{-| The check has to find what it is there for: without any one of the counts, something is wrong.
+-}
+missingCounts : Test
+missingCounts =
+    Test.task "a program without one of its counts is refused"
+        (File.read (Path.from "tests/programs/owners.nuni")
+            |> Task.map
+                (\source ->
+                    case stagesOf (Small.alone source) of
+                        Err _ ->
+                            Expect.fail "it has mistakes"
+
+                        Ok { block } ->
+                            List.range 0 (countsIn block - 1)
+                                |> List.filter (\i -> List.isEmpty (Check.check (without i block)))
+                                |> Expect.equal []
+                )
+        )
+
+
+countsIn : Block.Program Counted -> Int
+countsIn { functions } =
+    List.concatMap .blocks functions |> List.concatMap .steps |> List.filter isCount |> List.length
+
+
+isCount : Counted -> Bool
+isCount step =
+    case step of
+        Do _ ->
+            False
+
+        _ ->
+            True
+
+
+{-| The program without the count of this number.
+-}
+without : Int -> Block.Program Counted -> Block.Program Counted
+without wanted ({ functions } as program) =
+    let
+        inSteps left steps =
+            case steps of
+                [] ->
+                    ( left, [] )
+
+                step :: rest ->
+                    if isCount step && left == 0 then
+                        ( -1, rest )
+
+                    else
+                        inSteps
+                            (if isCount step then
+                                left - 1
+
+                             else
+                                left
+                            )
+                            rest
+                            |> Tuple.mapSecond ((::) step)
+
+        inBlock one ( left, done ) =
+            let
+                ( after, steps ) =
+                    inSteps left one.steps
+            in
+            ( after, { one | steps = steps } :: done )
+
+        inFunction one ( left, done ) =
+            let
+                ( after, blocks ) =
+                    List.foldl inBlock ( left, [] ) one.blocks
+            in
+            ( after, { one | blocks = List.reverse blocks } :: done )
+    in
+    { program | functions = List.foldl inFunction ( wanted, [] ) functions |> Tuple.second |> List.reverse }

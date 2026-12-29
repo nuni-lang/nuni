@@ -1,0 +1,472 @@
+module Meaning.Resolve.Type exposing (Known, union, alias_, withoutCycles, partial, annotated, signature, longEnough, context, classNamed)
+
+{-| The types that a module declares, and those it writes above its definitions.
+
+@docs Known, union, alias_, withoutCycles, partial, annotated, signature, longEnough, context, classNamed
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Graph exposing (Group(..))
+import Impossible exposing (impossible)
+import Meaning exposing (..)
+import Meaning.Exposed exposing (KnownClass, KnownType)
+import Meaning.Known exposing (tuple)
+import Meaning.Facts as Facts
+import Meaning.Resolve.Import exposing (Imported, Meant(..), choices, ambiguous, find, unknown)
+import Meaning.Resolve.Naming exposing (Naming, largeTuple, miss, note, once, plural, qualified, tell)
+import Problem exposing (Kind(..))
+import Source exposing (Span)
+import State exposing (State, each, eachNamed, optional, succeed)
+import Syntax
+
+
+{-| The types and the classes of the module itself, and those it imports. `aliases` are those of the whole program, as far as they are known.
+-}
+type alias Known =
+    { own : Dict String KnownType, classes : Dict String KnownClass, imported : Imported, aliases : Dict Global Alias }
+
+
+{-| A type that the module declares.
+
+An object of the runtime has a byte for the number of its constructor. If none has parts, a value is no object but a number, and there can be as many as somebody likes.
+
+-}
+union : Known -> Global -> Syntax.Union -> State Naming Union
+union known global { name, parameters, constructors, deriving } =
+    let
+        own =
+            List.map .text parameters
+
+        constructor written =
+            do
+                fields <- each (annotation known (Just own)) written.fields
+                succeed { name = written.name.text, fields = fields }
+    in
+    do
+        if List.length constructors > 256 && List.any (not << List.isEmpty << .fields) constructors then
+            tell TooLarge name.span ("`" ++ name.text ++ "` has " ++ String.fromInt (List.length constructors) ++ " constructors, and there can be 256 at most if one of them has parts. Those without parts can be a type of their own, which can have any number, and be a part of one constructor here")
+
+        else
+            succeed ()
+        once NameClash "parameter" parameters
+        found <- each constructor constructors
+        derived <- each (derivedClass known) (Maybe.map .classes deriving |> Maybe.withDefault [])
+        once SecondInstance "instance of" (Maybe.map .classes deriving |> Maybe.withDefault [] |> List.map (\{ span, text } -> { span = span, text = text }))
+        succeed { name = global, span = name.span, parameters = own, constructors = found, derived = List.concat derived }
+
+
+{-| An alias that the module declares. Its parameters are exactly the variables of what it stands for: one that it does not speak of would be something to write and to forget.
+-}
+alias_ : Known -> Global -> Syntax.Alias -> State Naming Alias
+alias_ known global { name, parameters, type_ } =
+    let
+        own =
+            List.map .text parameters
+    in
+    do
+        once NameClash "parameter" parameters
+        found <- annotation known (Just own) type_
+        _ <-
+            each
+                (\parameter ->
+                    if List.member parameter.text (variablesOf found) || isUnclear found then
+                        succeed ()
+
+                    else
+                        tell UnusedVariable parameter.span ("`" ++ name.text ++ "` says nothing of `" ++ parameter.text ++ "`")
+                )
+                parameters
+        succeed { name = global, span = name.span, parameters = own, extended = [], type_ = found, only = Nothing }
+
+
+isUnclear : Annotation -> Bool
+isUnclear (Annotation _ form) =
+    form == Unclear
+
+
+{-| The aliases, each after those it speaks of. One that would stand for a type with itself in it stands for nothing, and that is told. A type with constructors can have itself in it, so what is within one does not count.
+-}
+withoutCycles : Known -> List Alias -> State Naming (List Alias)
+withoutCycles known aliases =
+    let
+        clear found =
+            case found of
+                Single one ->
+                    succeed [ one ]
+
+                Cycle several ->
+                    do
+                        _ <- each (\one -> tell EndlessAlias one.span ("`" ++ one.name.name ++ "` would stand for a type that has `" ++ one.name.name ++ "` in it")) (List.sortBy (\one -> one.span.from) several |> List.take 1)
+                        succeed (List.map (\one -> { one | type_ = Annotation one.span Unclear }) several)
+    in
+    each clear (Graph.groups .name (.type_ >> shortIn) aliases) |> State.map (List.concat >> completed known.aliases)
+
+
+{-| Notes in each alias which of its parameters stand for a record. A parameter can be one because another alias, which comes before this one, takes it as one. Which one is all of the type is found here too.
+-}
+completed : Dict Global Alias -> List Alias -> List Alias
+completed before aliases =
+    let
+        add one ( known, done ) =
+            let
+                stands =
+                    extendedIn known one.type_
+
+                new =
+                    { one | extended = List.filter (\parameter -> List.member parameter stands) one.parameters, only = isOnly known one.type_ }
+            in
+            ( Dict.insert one.name new known, new :: done )
+    in
+    List.foldl add ( before, [] ) aliases |> Tuple.second |> List.reverse
+
+
+{-| The variable that a type is, perhaps by the name of an alias.
+-}
+isOnly : Dict Global Alias -> Annotation -> Maybe String
+isOnly aliases type_ =
+    case outside aliases (view type_) of
+        View _ (Annotation _ (Variable name)) ->
+            Just name
+
+        _ ->
+            Nothing
+
+
+{-| The variables that a type extends.
+-}
+extendedIn : Dict Global Alias -> Annotation -> List String
+extendedIn aliases (Annotation _ form) =
+    let
+        again =
+            extendedIn aliases
+    in
+    case form of
+        RecordType fields rest ->
+            List.filterMap identity [ Maybe.andThen (isOnly aliases) rest ] ++ List.concatMap (Tuple.second >> again) fields
+
+        Short alias_name arguments ->
+            let
+                taken =
+                    case Dict.get alias_name aliases of
+                        Just { parameters, extended } ->
+                            List.map2 Tuple.pair parameters arguments
+                                |> List.filter (\( parameter, _ ) -> List.member parameter extended)
+                                |> List.filterMap (Tuple.second >> isOnly aliases)
+
+                        Nothing ->
+                            []
+            in
+            taken ++ List.concatMap again arguments
+
+        Applied function argument ->
+            again function ++ again argument
+
+        Arrow from to ->
+            again from ++ again to
+
+        _ ->
+            []
+
+
+{-| The aliases that a type speaks of.
+-}
+shortIn : Annotation -> List Global
+shortIn (Annotation _ form) =
+    case form of
+        Short name arguments ->
+            name :: List.concatMap shortIn arguments
+
+        Applied function argument ->
+            shortIn function ++ shortIn argument
+
+        Arrow from to ->
+            shortIn from ++ shortIn to
+
+        RecordType fields _ ->
+            List.concatMap (Tuple.second >> shortIn) fields
+
+        _ ->
+            []
+
+
+{-| One class of a `deriving`.
+-}
+derivedClass : Known -> Syntax.ClassName -> State Naming (List Derived)
+derivedClass known written =
+    do
+        found <- classNamed known written
+        succeed (Maybe.map (\class -> [ { class = class.global, span = written.span } ]) found |> Maybe.withDefault [])
+
+
+{-| A type as it is written. If `variables` is given, there are no others: a type cannot have a variable in it that is not one of its parameters.
+-}
+annotation : Known -> Maybe (List String) -> Syntax.Type -> State Naming Annotation
+annotation known variables =
+    inPlace known variables Complete
+
+
+{-| A type that can take others still, as in `instance Chain Maybe`.
+-}
+partial : Known -> Syntax.Type -> State Naming Annotation
+partial known =
+    inPlace known Nothing Partial
+
+
+{-| `Partial` is a place where a type can be that takes others still, such as the `Maybe` in `Holder Maybe`. Whether it has to be one is a question for `Meaning.Kind`.
+-}
+type Place
+    = Complete
+    | Partial
+    deriving (Eq)
+
+
+inPlace : Known -> Maybe (List String) -> Place -> Syntax.Type -> State Naming Annotation
+inPlace known variables place (Syntax.Type span form) =
+    let
+        typeOf =
+            .global >> Facts.Type >> Just
+
+        again =
+            inPlace known variables Complete
+
+        make found =
+            succeed (Annotation span found)
+
+        mistaken kind at message =
+            do
+                tell kind at message
+                make Unclear
+
+        together parts =
+            do
+                found <- each again parts
+                case tuple (List.length parts) of
+                    Just constructed ->
+                        appliedTo found (Annotation span (Named constructed.union.name))
+
+                    Nothing ->
+                        do
+                            largeTuple span
+                            make Unclear
+
+        appliedTo arguments head =
+            let
+                apply argument before =
+                    Annotation { from = span.from, to = (spanOf argument).to } (Applied before argument)
+            in
+            succeed (List.foldl apply head arguments)
+    in
+    case form of
+        Syntax.TypeVariable name arguments ->
+            do
+                if Maybe.map (List.member name) variables == Just False then
+                    tell UnknownVariable span ("The type has no parameter `" ++ name ++ "`")
+
+                else
+                    succeed ()
+                found <- each again arguments
+                appliedTo found (Annotation (wordAt span name) (Variable name))
+
+        Syntax.Arrows parts ->
+            do
+                found <- each again parts
+                case List.reverse found of
+                    result :: before ->
+                        succeed (List.foldl (\from to -> Annotation { from = (spanOf from).from, to = (spanOf to).to } (Arrow from to)) result before)
+
+                    [] ->
+                        impossible "an arrow has two sides"
+
+        Syntax.ParenthesesType inner ->
+            inPlace known variables place inner
+
+        Syntax.Named home name arguments ->
+            do
+                found <- each (inPlace known variables Partial) arguments
+                means <- find typeOf known.own known.imported.types { span = wordAt span (qualified home name), home = home, text = name }
+                case means of
+                    Means { isAlias, global, parameters } ->
+                        if isAlias && parameters == List.length arguments then
+                            make (Short global found)
+
+                        else if parameters == List.length arguments || place == Partial && not isAlias && parameters > List.length arguments then
+                            appliedTo found (Annotation (wordAt span (qualified home name)) (Named global))
+
+                        else
+                            mistaken NumberOfArguments span ("`" ++ name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
+
+                    Unknown ->
+                        do
+                            miss (wordAt span (qualified home name)) (\_ -> choices typeOf known.own known.imported.types home)
+                            unknown UnknownType (wordAt span (qualified home name)) "a type" (Dict.keys known.own) known.imported.types home name
+                            make Unclear
+
+                    Ambiguous homes ->
+                        mistaken AmbiguousName (wordAt span (qualified home name)) (ambiguous home name homes)
+
+        Syntax.BrokenType ->
+            make Unclear
+
+        Syntax.UnitType ->
+            together []
+
+        Syntax.TupleType parts ->
+            together parts
+
+        Syntax.RecordType extended fields ->
+            do
+                once FieldTwice "field" (List.map Tuple.first fields)
+                _ <- each (\( name, _ ) -> note Facts.Names name.span (Facts.Field name.text)) fields
+                rest <- optional (\variable -> again (Syntax.Type variable.span (Syntax.TypeVariable variable.text []))) extended
+                found <- eachNamed again (List.map (Tuple.mapFirst .text) fields)
+                make (RecordType found rest)
+
+
+spanOf : Annotation -> Span
+spanOf (Annotation span _) =
+    span
+
+
+{-| The place of a word that something begins with.
+-}
+wordAt : Span -> String -> Span
+wordAt { from } word =
+    { from = from, to = from + String.length word }
+
+
+{-| The type above a definition, if there is one, and it has as many parameters as the definition. These variables are those of annotations around it.
+-}
+annotated : Known -> List String -> Syntax.Definition -> State Naming (Maybe Signature)
+annotated known around written =
+    case written.annotation of
+        Nothing ->
+            succeed Nothing
+
+        Just { type_ } ->
+            do
+                found <- signature known type_
+                isLongEnough <- longEnough known written.equation found
+                succeed
+                    (if isLongEnough then
+                        Just { found | variables = List.filter (\name -> not (List.member name around)) found.variables }
+
+                     else
+                        Nothing
+                    )
+
+
+{-| A type with its context, as it is written. The context can only speak of variables that the type has.
+-}
+signature : Known -> Syntax.Qualified -> State Naming Signature
+signature known written =
+    do
+        type_ <- annotation known Nothing written.type_
+        found <- context known (variablesOf type_) written.context
+        succeed { variables = variablesOf type_, context = found, type_ = type_ }
+
+
+{-| Tells if a definition has more parameters than its type.
+-}
+longEnough : Known -> Syntax.Equation -> Signature -> State Naming Bool
+longEnough { aliases } { name, parameters } { type_ } =
+    if allows aliases (List.length parameters) (view type_) then
+        succeed True
+
+    else
+        do
+            tell BadAnnotation name.span ("The type of `" ++ name.text ++ "` has fewer parameters than the " ++ String.fromInt (List.length parameters) ++ " it is defined with")
+            succeed False
+
+
+{-| `(Eq a, Describe b) =>`, which can only speak of these variables. A constraint that is wrong is told and left out.
+-}
+context : Known -> List String -> Maybe Syntax.Context -> State Naming (List Constraint)
+context known variables written =
+    let
+        constraint { span, class, type_ } =
+            do
+                found <- classNamed known class
+                case ( variableIn type_, found ) of
+                    ( Just name, Just { global } ) ->
+                        if List.member name variables then
+                            succeed [ { class = global, variable = name, span = span } ]
+
+                        else
+                            do
+                                tell ConstraintOnType (Syntax.typeSpan type_) ("There is no `" ++ name ++ "` in what follows")
+                                succeed []
+
+                    ( Nothing, _ ) ->
+                        do
+                            tell ConstraintOnType (Syntax.typeSpan type_) "A context says something of variables, and this is none"
+                            succeed []
+
+                    ( Just _, Nothing ) ->
+                        succeed []
+    in
+    case written of
+        Nothing ->
+            succeed []
+
+        Just { constraints } ->
+            each constraint constraints |> State.map List.concat
+
+
+variableIn : Syntax.Type -> Maybe String
+variableIn (Syntax.Type _ form) =
+    case form of
+        Syntax.TypeVariable name [] ->
+            Just name
+
+        Syntax.ParenthesesType inner ->
+            variableIn inner
+
+        _ ->
+            Nothing
+
+
+{-| The class of this name, if there is one, or else that is told.
+-}
+classNamed : Known -> Syntax.ClassName -> State Naming (Maybe KnownClass)
+classNamed known ({ span, home, text } as written) =
+    let
+        classOf =
+            .global >> Facts.Class >> Just
+    in
+    do
+        means <- find classOf known.classes known.imported.classes written
+        case means of
+            Means class ->
+                succeed (Just class)
+
+            Unknown ->
+                do
+                    miss span (\_ -> choices classOf known.classes known.imported.classes home)
+                    unknown UnknownClass span "a class" (Dict.keys known.classes) known.imported.classes home text
+                    succeed Nothing
+
+            Ambiguous homes ->
+                do
+                    tell AmbiguousName span (ambiguous home text homes)
+                    succeed Nothing
+
+
+{-| Whether a definition with so many parameters can have this type. Who does not know a part of it does not know what it would take.
+-}
+allows : Dict Global Alias -> Int -> View -> Bool
+allows aliases count type_ =
+    let
+        (View variables (Annotation _ form)) =
+            outside aliases type_
+    in
+    case form of
+        Arrow _ to ->
+            count == 0 || allows aliases (count - 1) (View variables to)
+
+        Unclear ->
+            True
+
+        _ ->
+            count == 0

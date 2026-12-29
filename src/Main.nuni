@@ -1,0 +1,153 @@
+module Main exposing (main)
+
+{-| The program. `Help` says what each command does, and the module in `Command` with its name does it.
+
+Some are only for ourselves:
+
+    nuni translate PATH OUT     writes a program in C and does not compile it
+    nuni verdicts PATH          what becomes of each module
+    nuni syntax FILE            the tree of a file
+    nuni become …               starts a program of a project, for `nuni test`
+
+-}
+
+import Command.Build
+import Command.Check
+import Command.Doc
+import Command.Environment
+import Command.Explain
+import Command.Format
+import Command.New
+import Command.Packages
+import Command.Places exposing (Places, places)
+import Command.Read
+import Command.Server
+import Command.Suite
+import Command.Verdicts
+import Command.Watch
+import Console
+import Env
+import Help
+import Path exposing (Path)
+import Problem
+import Project.Version as Version
+import Syntax.Outline
+import Syntax.Parse
+import Task exposing (Task)
+
+
+main : Task String ()
+main =
+    case Command.Watch.watched Env.arguments of
+        Just arguments ->
+            Command.Watch.run arguments
+
+        Nothing ->
+            command Env.arguments
+
+
+command : List String -> Task String ()
+command given =
+    case given of
+        "check" :: arguments ->
+            Command.Check.run arguments
+
+        "build" :: arguments ->
+            Command.Build.build arguments
+
+        "run" :: arguments ->
+            Command.Build.run arguments
+
+        "become" :: root :: program :: arguments ->
+            Command.Environment.become (Just (Path.from root)) program arguments
+
+        "new" :: arguments ->
+            Command.New.run arguments
+
+        "test" :: arguments ->
+            Command.Suite.test arguments
+
+        "bench" :: arguments ->
+            Command.Suite.bench arguments
+
+        [ "translate", path, out ] ->
+            Command.Build.translate path out
+
+        "add" :: arguments ->
+            inProject Command.Packages.add arguments
+
+        "remove" :: arguments ->
+            inProject Command.Packages.remove arguments
+
+        "update" :: arguments ->
+            inProject Command.Packages.update arguments
+
+        "tree" :: arguments ->
+            inProject Command.Packages.tree arguments
+
+        "doc" :: arguments ->
+            Command.Doc.run arguments
+
+        "explain" :: arguments ->
+            Command.Explain.explain arguments
+
+        [ "licenses" ] ->
+            Command.Explain.licenses
+
+        "format" :: arguments ->
+            Command.Format.run arguments
+
+        [ "lsp" ] ->
+            Command.Server.run
+
+        [ "verdicts", path ] ->
+            Command.Verdicts.run (Path.from path)
+
+        [ "syntax", file ] ->
+            do
+                { source, tree, problems } <- Command.Read.file (Path.from file) |> Task.map Syntax.Parse.fromBytes
+                if List.isEmpty problems then
+                    Console.print (Syntax.Outline.outline tree)
+
+                else
+                    Command.Check.stop (List.map (Problem.short source) problems)
+
+        [ "help" ] ->
+            Console.write Help.everything
+
+        [ "help", name ] ->
+            Help.about name |> Task.fromResult |> Task.andThen Console.write
+
+        [ "--help" ] ->
+            Console.write Help.overview
+
+        [ "--version" ] ->
+            Console.print ("nuni " ++ Version.releaseToString Version.ours)
+
+        [] ->
+            Task.fail (String.trimRight Help.overview)
+
+        name :: _ ->
+            Task.fail
+                (case Help.about name of
+                    Ok page ->
+                        "This is how to write it:\n\n" ++ String.trimRight page
+
+                    Err message ->
+                        message
+                )
+
+
+{-| A command that changes or shows what the project depends on that we are in.
+-}
+inProject : (Places -> Path -> List String -> Task String String) -> List String -> Task String ()
+inProject does arguments =
+    do
+        known <- places
+        found <- Command.Read.projectAround Env.workingDirectory
+        case found of
+            Just directory ->
+                does known directory arguments |> Task.andThen Console.write
+
+            Nothing ->
+                Task.fail "There is no project here. `nuni new DIRECTORY` makes one"

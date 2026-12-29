@@ -1,0 +1,113 @@
+module State exposing (State(..), run, succeed, get, change, map, each, eachNamed, optional)
+
+{-| Steps that share something which changes.
+
+Most translations have to remember a little while they walk through a tree: the next free number, what is known of a type so far, the mistakes found. Handing that from
+one call to the next is the same few lines every time, and says nothing about the translation. So a step is a function from what is known before to a result and what is known after,
+and `do` puts one after the other:
+
+    fresh : State Int Int
+    fresh =
+        do
+            number <- get
+            change ((+) 1)
+            succeed number
+
+Nothing is changed in place here, and nothing is hidden: `run` starts with what is known at first, and gives back what is known at the end. (Philip Wadler, _The essence of functional
+programming_, 1992.)
+
+Each translation has what it remembers as its own type. There is no state of the whole compiler.
+
+@docs State, run, succeed, get, change, map, each, eachNamed, optional
+
+-}
+
+
+{-| -}
+type State s a
+    = State (s -> ( a, s ))
+
+
+instance Chain (State s) where
+    andThen next (State step) =
+        State
+            (\before ->
+                let
+                    ( a, after ) =
+                        step before
+
+                    (State rest) =
+                        next a
+                in
+                rest after
+            )
+
+
+{-| -}
+run : s -> State s a -> ( a, s )
+run start (State step) =
+    step start
+
+
+{-| A step that only has a result.
+-}
+succeed : a -> State s a
+succeed a =
+    State (\s -> ( a, s ))
+
+
+{-| -}
+get : State s s
+get =
+    State (\s -> ( s, s ))
+
+
+{-| -}
+change : (s -> s) -> State s ()
+change f =
+    State (\s -> ( (), f s ))
+
+
+{-| -}
+map : (a -> b) -> State s a -> State s b
+map f step =
+    do
+        a <- step
+        succeed (f a)
+
+
+{-| A step for each element, from the first to the last, and all results.
+-}
+each : (a -> State s b) -> List a -> State s (List b)
+each step list =
+    State (\start -> List.foldl (follow step) ( [], start ) list |> Tuple.mapFirst List.reverse)
+
+
+{-| The same for things that have a name, which stay beside theirs.
+-}
+eachNamed : (a -> State s b) -> List ( name, a ) -> State s (List ( name, b ))
+eachNamed step =
+    each (\( name, a ) -> map (Tuple.pair name) (step a))
+
+
+{-| The same for what may not be there.
+-}
+optional : (a -> State s b) -> Maybe a -> State s (Maybe b)
+optional step maybe =
+    case maybe of
+        Just a ->
+            map Just (step a)
+
+        Nothing ->
+            succeed Nothing
+
+
+{-| Collected backwards: the results so far are then never copied, whatever else holds them.
+-}
+follow : (a -> State s b) -> a -> ( List b, s ) -> ( List b, s )
+follow step a ( done, before ) =
+    let
+        ( b, after ) =
+            run before (step a)
+    in
+    ( b :: done, after )

@@ -1,0 +1,198 @@
+module Block.Constant exposing (constant)
+
+{-| Has objects and lists that are always the same made before the program starts.
+
+    primes =
+        [ 2, 3, 5, 7 ]
+
+Nothing has to be computed for this list, so it needs no code: it can be written into the program as the four numbers that it is, as a text is. That saves the time to make it, each time if it is within a function. And a table with thousands of rows, which programs have, is thousands of numbers to the compiler of C, and not as many instructions to think about.
+
+What is made of constants alone is one itself, so a list of records of texts is too. All other steps stay where they are:
+
+    before                              after
+        a = make Pair "x" 1                 b = push more [ ("x", 1) ]
+        list = list a
+        b = push more list
+
+Nobody counts who holds a constant, as it is there as long as the program. Who changes it gets a copy, as with everything that others hold too.
+
+This comes first of all that is done on blocks. The others then see no more than a value that is there.
+
+@docs constant
+
+-}
+
+import Block exposing (Atom(..), Block, Fixed, Operation(..), Program, Step(..), atomsOf, atomsOfEnd, endWithAtoms, withAtoms)
+import Dict exposing (Dict)
+import Layout exposing (isFlat)
+import Primitive exposing (Primitive(..))
+import Set
+import State exposing (State, change, each, get, succeed)
+
+
+{-| The constants so far, the last one first, and `known`, the names in this function that stand for one.
+-}
+type alias Found =
+    { constants : List Fixed, next : Int, known : Dict Int Known }
+
+
+{-| What a name stands for, and whether that is an object. The others are as easy to make as to look up: a pair, `[]`, or a constructor without parts.
+-}
+type alias Known =
+    { value : Atom, isObject : Bool }
+
+
+{-| -}
+constant : Program Step -> Program Step
+constant program =
+    let
+        inBody one =
+            State.map (\blocks -> { one | blocks = blocks }) (inBlocks one.blocks)
+
+        ( ( functions, values ), { constants } ) =
+            State.run { constants = [], next = 0, known = Dict.empty }
+                (do
+                    ours <- each inBody program.functions
+                    others <- each inBody program.values
+                    succeed ( ours, others )
+                )
+    in
+    { program | functions = functions, values = values, constants = List.reverse constants }
+
+
+inBlocks : List (Block Step) -> State Found (List (Block Step))
+inBlocks blocks =
+    do
+        change (\found -> { found | known = Dict.empty })
+        changed <- each inBlock blocks
+        { known } <- get
+        succeed
+            (if Dict.isEmpty known then
+                blocks
+
+             else
+                withoutUnused known changed
+            )
+
+
+{-| The block with constants in the place of the names of objects. The steps that make them are still there.
+-}
+inBlock : Block Step -> State Found (Block Step)
+inBlock block =
+    do
+        steps <- each inStep block.steps
+        { known } <- get
+        succeed { block | steps = steps, end = endWithAtoms (exchanged .isObject known) block.end }
+
+
+inStep : Step -> State Found Step
+inStep (Set local operation) =
+    do
+        { known, next } <- get
+        let
+            inner =
+                withAtoms (exchanged (\_ -> True) known) operation
+        if isConstant inner then
+            do
+                change
+                    (\found ->
+                        { constants = { number = next, layout = local.layout, operation = inner } :: found.constants
+                        , next = next + 1
+                        , known = Dict.insert local.number { value = Constant next local.layout, isObject = isObject inner } found.known
+                        }
+                    )
+                succeed (Set local operation)
+
+        else
+            succeed (Set local (withAtoms (exchanged .isObject known) operation))
+
+
+{-| Whether nothing has to be computed to make this.
+-}
+isConstant : Operation -> Bool
+isConstant operation =
+    let
+        isThere atom =
+            case atom of
+                Held _ ->
+                    False
+
+                -- This is there when the program runs, but not before.
+                Read _ _ ->
+                    False
+
+                _ ->
+                    True
+    in
+    case operation of
+        Make _ parts ->
+            List.all isThere parts
+
+        Close _ [] ->
+            True
+
+        Primitive (MakeList _) elements ->
+            List.all isThere elements
+
+        _ ->
+            False
+
+
+{-| Whether an object of its own is needed for it.
+-}
+isObject : Operation -> Bool
+isObject operation =
+    case operation of
+        Make shape parts ->
+            not (List.isEmpty parts || isFlat shape)
+
+        Primitive _ elements ->
+            not (List.isEmpty elements)
+
+        _ ->
+            False
+
+
+{-| The constant for this name, if it is one that is meant.
+-}
+exchanged : (Known -> Bool) -> Dict Int Known -> Atom -> Atom
+exchanged isMeant known atom =
+    case atom of
+        Held { number } if Just found <- Dict.get number known, isMeant found ->
+            found.value
+
+        _ ->
+            atom
+
+
+{-| The blocks without the steps that made what is a constant now, if nothing asks for the name any more.
+
+We begin with the last block, and in each with its end. So whoever comes to a step has seen all that could need it.
+
+-}
+withoutUnused : Dict Int Known -> List (Block Step) -> List (Block Step)
+withoutUnused known blocks =
+    let
+        use atom used =
+            case atom of
+                Held { number } ->
+                    Set.insert number used
+
+                _ ->
+                    used
+
+        step ((Set local operation) as one) ( used, kept ) =
+            if Dict.member local.number known && not (Set.member local.number used) then
+                ( used, kept )
+
+            else
+                ( List.foldl use used (atomsOf operation), one :: kept )
+
+        block one ( used, done ) =
+            let
+                ( more, steps ) =
+                    List.foldr step ( List.foldl use used (atomsOfEnd one.end), [] ) one.steps
+            in
+            ( more, { one | steps = steps } :: done )
+    in
+    List.foldr block ( Set.empty, [] ) blocks |> Tuple.second

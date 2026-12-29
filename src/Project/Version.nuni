@@ -1,0 +1,147 @@
+module Project.Version exposing
+    ( Version, versionFromString, versionFromTag, versionToString, isLike
+    , Release, releaseFromString, releaseToString, ours
+    )
+
+{-| Versions, which have an order: the later one is the larger one.
+
+
+# Of a package
+
+@docs Version, versionFromString, versionFromTag, versionToString, isLike
+
+
+# Of nuni
+
+@docs Release, releaseFromString, releaseToString, ours
+
+-}
+
+
+{-| `1.4.0`: the first number says that something broke, the second that something is new, and the third that something is better.
+-}
+type Version
+    = Version Int Int Int
+    deriving (Eq, Ord)
+
+
+{-| Each version is written in one way only, so `1.04.0` is none.
+-}
+versionFromString : String -> Maybe Version
+versionFromString text =
+    case String.split "." text |> List.map number of
+        [ Just major, Just minor, Just patch ] ->
+            Just (Version major minor patch)
+
+        _ ->
+            Nothing
+
+
+{-| The version that a tag names: `v1.2.0`, or without the `v`.
+-}
+versionFromTag : String -> Maybe Version
+versionFromTag tag =
+    case tag of
+        "v" ++ version ->
+            versionFromString version
+
+        _ ->
+            versionFromString tag
+
+
+number : String -> Maybe Int
+number text =
+    case String.toInt text of
+        Just n ->
+            if n >= 0 && String.fromInt n == text then
+                Just n
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| As it is written in `nuni.toml`.
+-}
+versionToString : Version -> String
+versionToString (Version major minor patch) =
+    String.join "." (List.map String.fromInt [ major, minor, patch ])
+
+
+{-| Whether what works with one of them works with the later one. The first number that is not 0 has to be the same, and those before it: 1.2.0 is like 1.3.0, and 0.1.0 is not like 0.2.0.
+-}
+isLike : Version -> Version -> Bool
+isLike one other =
+    let
+        promise version =
+            case version of
+                Version 0 0 _ ->
+                    version
+
+                Version 0 minor _ ->
+                    Version 0 minor 0
+
+                Version major _ _ ->
+                    Version major 0 0
+    in
+    promise one == promise other
+
+
+{-| `0.1.0`, or one that comes before it: `0.1.0-alpha.3`.
+-}
+type Release
+    = Release Version Stage
+    deriving (Eq, Ord)
+
+
+{-| In their order: alpha is before beta as the letters are, and both before the finished one.
+-}
+type Stage
+    = Before String Int
+    | Finished
+    deriving (Eq, Ord)
+
+
+{-| One way for each here as well.
+-}
+releaseFromString : String -> Maybe Release
+releaseFromString text =
+    let
+        stage written =
+            case String.split "." written of
+                [ name, count ] if name /= "" && String.all (\c -> c >= 'a' && c <= 'z') name ->
+                    Maybe.map (Before name) (number count)
+
+                _ ->
+                    Nothing
+    in
+    case String.split "-" text of
+        [ version ] ->
+            Maybe.map (\found -> Release found Finished) (versionFromString version)
+
+        [ version, before ] ->
+            Maybe.map2 Release (versionFromString version) (stage before)
+
+        _ ->
+            Nothing
+
+
+{-| The one that this compiler is.
+-}
+ours : Release
+ours =
+    Release (Version 0 1 0) (Before "alpha" 3)
+
+
+{-| As `nuni --version` says it.
+-}
+releaseToString : Release -> String
+releaseToString (Release version stage) =
+    case stage of
+        Finished ->
+            versionToString version
+
+        Before name count ->
+            versionToString version ++ "-" ++ name ++ "." ++ String.fromInt count

@@ -1,0 +1,190 @@
+module Layout exposing (Layout(..), isCounted, references, mostHeld, width, Shape, isFlat, Projection(..), given, Arrangement, arranged, placed)
+
+{-| How a value is held. That is all that is left of a type once the program is computed, as a processor needs to know no more.
+
+@docs Layout, isCounted, references, mostHeld, width
+
+
+# What is made of values
+
+@docs Shape, isFlat, Projection, given
+
+
+# Words
+
+@docs Arrangement, arranged, placed
+
+-}
+
+
+{-| `Integer` has 64 bits. A type whose constructors have no parts is one too: the number says which of them it is.
+
+A `Floating` is a `Float`, which has as many bits and other instructions of the processor.
+
+A `Reference` is what the runtime counts the holders of. It is the address of an object, or stands for a constructor without parts of a type where others have some, and then there is nothing to count.
+
+A `Slice` is a list: a reference to a block of elements, and the place there where the list begins. So the rest of a list is the same block and another place, and nothing is made for it. It is one value all the same, with one name.
+
+`Several` is a record, a tuple or a value of a type with one constructor, if it is small: its parts side by side, without an object that somebody would have to make. A point is two numbers then, in two registers of the processor, and a list of points has them one after the other.
+
+`OneOf` is the same for a type with several constructors, each with its parts. A value has the number of its constructor, and room for the parts of any of them. `Maybe Int` is two numbers, and nothing is made for `Just 3`:
+
+    Just 3      [ 1, 3 ]
+    Nothing     [ 0, _ ]
+
+-}
+type Layout
+    = Integer
+    | Floating
+    | Reference
+    | Slice
+    | Several (List Layout)
+    | OneOf (List (List Layout))
+    deriving (Ord)
+
+
+{-| Whether somebody has to count who holds it.
+-}
+isCounted : Layout -> Bool
+isCounted layout =
+    references layout > 0
+
+
+{-| How many references are in a value. They are the first of its words.
+-}
+references : Layout -> Int
+references layout =
+    (words layout).counted
+
+
+{-| The most references that an object can have, as the runtime counts them in a byte. Numbers in it do not count.
+-}
+mostHeld : Int
+mostHeld =
+    255
+
+
+{-| How many words a value has.
+-}
+width : Layout -> Int
+width layout =
+    let
+        { counted, others } =
+            words layout
+    in
+    counted + others
+
+
+{-| How many words a value has: first those that are references, and then the others.
+-}
+words : Layout -> { counted : Int, others : Int }
+words layout =
+    case layout of
+        Integer | Floating ->
+            { counted = 0, others = 1 }
+
+        Reference ->
+            { counted = 1, others = 0 }
+
+        Slice ->
+            { counted = 1, others = 1 }
+
+        Several parts ->
+            side parts
+
+        OneOf constructors ->
+            let
+                largest of_ =
+                    List.map (side >> of_) constructors |> List.foldl max 0
+            in
+            { counted = largest .counted, others = 1 + largest .others }
+
+
+side : List Layout -> { counted : Int, others : Int }
+side parts =
+    { counted = List.map references parts |> List.sum, others = List.map (words >> .others) parts |> List.sum }
+
+
+{-| A constructor: its place in its type, how each part is held, in the order they are declared, and how the whole value is. `False` has no shape, as it is an `Integer`.
+-}
+type alias Shape =
+    { tag : Int, parts : List Layout, held : Layout }
+
+
+{-| Whether the parts are in the value itself, and no object is made for them.
+-}
+isFlat : Shape -> Bool
+isFlat { held } =
+    held /= Reference
+
+
+{-| What can be looked up in a value: a part of an object, or the first element of a list, which is held like this, and what comes after it.
+-}
+type Projection
+    = Field Shape Int
+    | Head Layout
+    | Tail
+
+
+{-| How the part is held.
+-}
+given : Projection -> Layout
+given projection =
+    case projection of
+        Field { parts } i ->
+            List.get i parts |> Maybe.withDefault Integer
+
+        Head element ->
+            element
+
+        Tail ->
+            Slice
+
+
+{-| Where the words of values are that stand together, which are the parts of an object or one element of a list. The runtime only looks at the first `counted` of all, so the references come first:
+
+    arranged [ Integer, Slice, Reference ]     places [ [ 2 ], [ 0, 3 ], [ 1 ] ], 2 of 4 are counted
+
+-}
+type alias Arrangement =
+    { places : List (List Int), counted : Int, width : Int }
+
+
+{-| -}
+arranged : List Layout -> Arrangement
+arranged layouts =
+    let
+        { counted, others } =
+            side layouts
+    in
+    { places = placesFrom { reference = 0, other = counted } layouts, counted = counted, width = counted + others }
+
+
+{-| Where the words of the parts are in a value of this shape, or in its object. In a value that is `OneOf`, the references have the first places as always, then comes the number of the constructor, and then the others.
+-}
+placed : Shape -> Arrangement
+placed { parts, held } =
+    case held of
+        OneOf _ ->
+            { places = placesFrom { reference = 0, other = references held + 1 } parts, counted = references held, width = width held }
+
+        _ ->
+            arranged parts
+
+
+{-| The places of these values, if the next free ones are these.
+-}
+placesFrom : { reference : Int, other : Int } -> List Layout -> List (List Int)
+placesFrom first layouts =
+    let
+        from start size =
+            List.range start (start + size - 1)
+
+        place layout ( places, next ) =
+            let
+                { counted, others } =
+                    words layout
+            in
+            ( (from next.reference counted ++ from next.other others) :: places, { reference = next.reference + counted, other = next.other + others } )
+    in
+    List.foldl place ( [], first ) layouts |> Tuple.first |> List.reverse

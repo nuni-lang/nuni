@@ -1,0 +1,396 @@
+module Compile exposing (check, Report, Checked, mistakes, unused, again, checkAfter, Earlier, nothingYet, compile, stages, Stages, onBlocks)
+
+{-| The whole compiler on one page.
+
+`Project.Check` takes the modules of a project one after the other. Each is checked with what is known of those it imports, and from all of them together comes one program.
+
+A text becomes a program in C by going from one language to the next. Each has a module that says what it is, and each arrow is a module that says how it is done:
+
+    text
+      | Syntax.Word         cuts it into words
+      | Syntax.Parse        makes a tree of them
+    Syntax
+      | Meaning.Resolve     finds out what each name means
+      | Meaning.Infer.Kinds sees which types take others
+      | Meaning.Derive      writes the instances that nobody writes
+      | Meaning.Infer       finds the type of everything
+      | Meaning.Cover       sees that no `case` forgets a value
+      | Meaning.Main        looks at `main`
+    Meaning                 of each module, and then of all together
+      | Term.Specialize     makes a copy for each type
+      | Term.Decide         makes questions of patterns
+    Term
+      | Term.Optimize       says the same so that less has to be done
+      | Block.Sequence      puts it into an order
+    Block                   of plain steps
+      | Block.Constant      takes out what is always the same
+      | Block.Ahead         makes an object before one of its parts is there
+      | Block.Refill        writes a new list over the one that it walks
+      | Block.Early         reads what is needed of an object before it changes
+      | Block.Lend          finds out what a function only looks at
+      | Block.Count         says who holds what
+    Block                   of counted steps
+      | Block.Reuse         makes the next object in the memory of the last
+      | C                   writes it down
+
+`Term.Evaluate` and `Block.Check` are beside this way: they are how the tests know that it is right.
+
+# Checking
+
+@docs check, Report, Checked, mistakes, unused
+
+
+# Checking again
+
+@docs again, checkAfter, Earlier, nothingYet
+
+
+# Translating
+
+@docs compile, stages, Stages, onBlocks
+
+-}
+
+import Block
+import Block.Constant
+import Block.Count
+import Block.Lend
+import Block.Ahead
+import Block.Early
+import Block.Refill
+import Block.Reuse
+import Block.Sequence
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Meaning exposing (Typed)
+import Meaning.Cover
+import Meaning.Declared exposing (Declared, none, settled, without)
+import Meaning.Derive
+import Meaning.Infer.Given exposing (synonyms)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Facts exposing (Facts, Occurrence, Symbol(..))
+import Meaning.Infer
+import Meaning.Infer.Kinds
+import Meaning.Kind exposing (taking)
+import Meaning.Main
+import Meaning.Resolve
+import Meaning.Resolve.Unused exposing (Unused)
+import Problem exposing (Kind(..), Problem, problem)
+import Project exposing (Project)
+import Project.Check exposing (Learned, Outcome(..), beginning)
+import Project.Modules exposing (Import, Module)
+import Set
+import State exposing (State(..))
+import Term
+import Term.Optimize exposing (optimize)
+import Term.Specialize
+
+
+
+-- CHECKING
+
+
+{-| What became of each module, all that they declare, and what was learned about each, also about those with mistakes.
+-}
+type alias Report =
+    { modules : List ( Module, Outcome Checked ), declared : Declared, facts : Dict Home Facts }
+
+
+{-| A module without mistakes: what others can name of it, what it does, and what it imports for nothing.
+-}
+type alias Checked =
+    { exposed : Exposed, program : Typed, unused : List Unused }
+
+
+{-| -}
+check : Project -> Report
+check project =
+    checkAfter nothingYet project |> Tuple.first
+
+
+{-| What an earlier check of the project, or of one much like it, knew at the first module that was new to it.
+-}
+type alias Earlier =
+    Project.Check.Earlier Known Checked
+
+
+{-| -}
+nothingYet : Earlier
+nothingYet =
+    beginning { declared = { none | kinds = Dict.singleton Global.list (taking 1) }, facts = Dict.empty }
+
+
+{-| The same report, for less work if only one module changes from one time to the next.
+-}
+checkAfter : Earlier -> Project -> ( Report, Earlier )
+checkAfter earlier project =
+    let
+        { modules, state, next } =
+            Project.Check.check one earlier project
+    in
+    ( { modules = modules, declared = state.declared, facts = state.facts }, next )
+
+
+{-| What is known of the modules that were looked at so far.
+-}
+type alias Known =
+    { declared : Declared, facts : Dict Home Facts }
+
+
+{-| What the report would be if a module of the project had this text, without another look at the others. There is none if the module, or one that it imports now, was not in the project when that was checked.
+
+Somebody who writes a module asks that at each key, and what becomes of those that need it can wait. What the module declared before is forgotten first, so that it is checked as if for the first time.
+
+-}
+again : Project -> Home -> String -> Report -> Maybe Report
+again project home text { modules, declared, facts } =
+    let
+        accepted =
+            List.filterMap
+                (\( other, outcome ) ->
+                    case outcome of
+                        Accepted _ ->
+                            Just other.home
+
+                        _ ->
+                            Nothing
+                )
+                modules
+                |> Set.fromList
+
+        exposedBy use =
+            Dict.get use.home facts |> Maybe.map (\known -> ( use, { exposed = known.exposed, program = known.program, unused = [] } ))
+    in
+    do
+        module_ <- Project.Modules.again project home text
+        let imports = List.filterMap exposedBy module_.imports
+        if Dict.member home facts && List.length imports == List.length module_.imports then
+            let
+                ( learned, known ) =
+                    State.run { declared = without home declared, facts = facts } (one module_ imports)
+
+                outcome =
+                    Project.Check.outcomeOf accepted module_ learned
+
+                replaced (( other, _ ) as there) =
+                    if other.home == home then
+                        ( module_, outcome )
+
+                    else
+                        there
+            in
+            Just { modules = List.map replaced modules, declared = known.declared, facts = known.facts }
+
+        else
+            Nothing
+
+
+{-| One module.
+
+Each part goes on where the one before it found a mistake, so that all are told at once. But an unknown type can seem to have values that are forgotten, so the types have to be right before we ask what is covered.
+
+-}
+one : Module -> List ( Import, Checked ) -> State Known (Learned Checked)
+one { home, file, isFetched } imports =
+    State
+        (\before ->
+            let
+                resolved =
+                    Meaning.Resolve.resolve home before.declared (List.map (Tuple.mapSecond .exposed) imports) file.tree
+
+                kinds =
+                    Meaning.Infer.Kinds.check before.declared resolved.program
+
+                derived =
+                    Meaning.Derive.derive home resolved.next (synonyms kinds.program.aliases kinds.declared) kinds.program
+
+                { program, declared, problems } =
+                    Meaning.Infer.infer file.source derived.declared derived.program
+
+                wrong =
+                    firstOf
+                        [ \_ -> List.sortBy (\problem -> problem.span.from) (debugIn isFetched resolved.occurrences ++ resolved.problems ++ kinds.problems ++ derived.problems ++ problems)
+                        , \_ -> Meaning.Cover.check program
+                        , \_ -> Meaning.Main.check home program
+                        ]
+            in
+            ( { problems = wrong, found = { exposed = resolved.exposed, program = program, unused = Meaning.Resolve.Unused.unused file.source resolved.used file.tree.imports } }
+            , { declared = if List.isEmpty resolved.problems then declared else settled home { before = before.declared, after = declared }, facts = Dict.insert home { occurrences = resolved.occurrences, missing = resolved.missing, exposed = resolved.exposed, program = program } before.facts }
+            )
+        )
+
+
+{-| Each use of `Debug` in a package that was fetched. It is for a program while somebody writes it, and prints what nobody asked for.
+-}
+debugIn : Bool -> List Occurrence -> List Problem
+debugIn isFetched occurrences =
+    let
+        wrong { span, symbol } =
+            case symbol of
+                Value { home } if home == { package = Project.core, name = "Debug" } ->
+                    Just (problem DebugInPackage span "A package cannot use `Debug`, which is for a program while it is being written")
+
+                _ ->
+                    Nothing
+    in
+    if isFetched then
+        List.filterMap wrong occurrences
+
+    else
+        []
+
+
+{-| The first of these that finds something.
+-}
+firstOf : List (() -> List Problem) -> List Problem
+firstOf looks =
+    case looks of
+        [] ->
+            []
+
+        look :: others ->
+            case look () of
+                [] ->
+                    firstOf others
+
+                problems ->
+                    problems
+
+
+{-| What is wrong, with the module where it is. A module that was not checked because of another has nothing wrong.
+-}
+mistakes : Report -> List ( Module, List Problem )
+mistakes { modules } =
+    List.filterMap
+        (\( module_, outcome ) ->
+            case outcome of
+                Rejected problems ->
+                    Just ( module_, problems )
+
+                Accepted _ | Blocked _ ->
+                    Nothing
+        )
+        modules
+
+
+{-| What the modules of the project itself import and do not use. What packages do is not the business of who uses them.
+-}
+unused : Project -> Report -> List ( Module, List Unused )
+unused { root } { modules } =
+    List.filterMap
+        (\( module_, outcome ) ->
+            case outcome of
+                Accepted found if module_.home.package == root.manifest.name && not (List.isEmpty found.unused) ->
+                    Just ( module_, found.unused )
+
+                _ ->
+                    Nothing
+        )
+        modules
+
+
+
+-- TRANSLATING
+
+
+{-| The program that starts with this definition, or what is wrong with it. `C` writes it down, as one file or as several.
+-}
+compile : Global -> Report -> Result (List ( Module, List Problem )) (Block.Program Block.Counted)
+compile start report =
+    Result.map .block (stages start report)
+
+
+{-| A program without mistakes in each of the later languages. `simple` is `term` after `Term.Optimize`.
+-}
+type alias Stages =
+    { term : Term.Program, simple : Term.Program, block : Block.Program Block.Counted }
+
+
+{-| The project has to have the module that `start` is of.
+-}
+stages : Global -> Report -> Result (List ( Module, List Problem )) Stages
+stages start report =
+    let
+        checked =
+            List.filterMap
+                (\( module_, outcome ) ->
+                    case outcome of
+                        Accepted { program } ->
+                            Just ( module_, program )
+
+                        _ ->
+                            Nothing
+                )
+                report.modules
+
+        programs =
+            List.map Tuple.second checked
+
+        begins =
+            Meaning.Main.starting start programs
+
+        ours =
+            Meaning.Derive.forProgram (List.concatMap (.unions >> Dict.values) programs) report.declared
+
+        added { program } =
+            { program | groups = program.groups ++ List.map List.singleton (Maybe.map .added begins |> Maybe.withDefault []) }
+
+        -- What nobody has written.
+        completed =
+            Meaning.Infer.infer "" ours.declared (added ours)
+
+        -- From here on it does not matter which module something is from.
+        whole =
+            { unions = List.foldl (\( _, { unions } ) -> Dict.union unions) Dict.empty checked
+            , aliases = []
+            , classes = List.concatMap (Tuple.second >> .classes) checked
+            , instances = List.concatMap (Tuple.second >> .instances) checked
+            , groups = completed.program.groups ++ List.concatMap (Tuple.second >> .groups) checked
+            }
+
+        -- The module can have been left out because of another.
+        noStart =
+            at start.home (problem BadMain { from = 0, to = 0 } ("The program has no `" ++ start.name ++ "` that is a `Task String ()` or a `String`"))
+
+        at home problem =
+            List.filter (\( module_, _ ) -> module_.home == home) report.modules |> List.map (\( module_, _ ) -> ( module_, [ problem ] ))
+    in
+    case ( mistakes report, begins ) of
+        ( [], Just begin ) ->
+            case Term.Specialize.specialize completed.declared begin.start whole of
+                Ok term ->
+                    let
+                        simple =
+                            optimize term
+                    in
+                    Ok { term = term, simple = simple, block = inBlocks simple }
+
+                Err all ->
+                    Err (List.concatMap (\wrong -> at wrong.home wrong.problem) all)
+
+        ( [], Nothing ) ->
+            Err noStart
+
+        ( wrong, _ ) ->
+            Err wrong
+
+
+{-| A program in blocks, where memory is used again.
+-}
+inBlocks : Term.Program -> Block.Program Block.Counted
+inBlocks program =
+    List.foldl (\( _, pass ) -> pass) (Block.Sequence.sequence program) onBlocks
+        |> Block.Count.count
+        |> Block.Reuse.reuse
+
+
+{-| What is done to a program in blocks before its references are counted, in this order, each by the name of its module. After any of them they could be counted: the tests do that, and let `Block.Check` look at it.
+-}
+onBlocks : List ( String, Block.Program Block.Step -> Block.Program Block.Step )
+onBlocks =
+    [ ( "Constant", Block.Constant.constant )
+    , ( "Ahead", Block.Ahead.ahead )
+    , ( "Refill", Block.Refill.refill )
+    , ( "Early", Block.Early.early )
+    , ( "Lend", Block.Lend.lend )
+    ]

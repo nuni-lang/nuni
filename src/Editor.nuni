@@ -1,0 +1,216 @@
+module Editor exposing (Place, occurrenceAt, definition, uses, hover, outline, Entry)
+
+{-| What somebody can learn about a program at a place in its text.
+
+    main =
+        List.map greet names
+                 ^
+
+Here this is where `greet` is defined, where else it is named, and its type with what is written about it. Everything is known already when a program has been checked (`Compile.Report`), and here it is only looked up. So there are answers about programs with mistakes too.
+
+@docs Place, occurrenceAt, definition, uses, hover, outline, Entry
+
+-}
+
+import Compile exposing (Report)
+import Dict
+import Editor.Describe exposing (Description, moduleOf)
+import Editor.Written exposing (typeToString)
+import Global exposing (Home)
+import Meaning exposing (Expression(..), Pattern(..), Typed)
+import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
+import Meaning.Type as Type exposing (Type)
+import Source exposing (Span)
+import Syntax
+
+
+{-| Something that stands in a module.
+-}
+type alias Place =
+    { home : Home, span : Span }
+
+
+{-| The name at a place, or the one that ends there, as the cursor is often behind a word. In `{ name }` it is the value, as the field is defined nowhere.
+-}
+occurrenceAt : Report -> Home -> Int -> Maybe Occurrence
+occurrenceAt { facts } home place =
+    let
+        all =
+            Dict.get home facts |> Maybe.map .occurrences |> Maybe.withDefault []
+
+        within { span } =
+            span.from <= place && place < span.to
+
+        isField { symbol } =
+            case symbol of
+                Field _ ->
+                    True
+
+                _ ->
+                    False
+
+        looks =
+            [ \one -> within one && not (isField one), \one -> one.span.to == place && not (isField one), within ]
+    in
+    List.foldl
+        (\look found ->
+            if found == Nothing then
+                List.find look all
+
+            else
+                found
+        )
+        Nothing
+        looks
+
+
+{-| Where the name at this place is defined. In `Circle n | Square n` it is so twice, and the first is given.
+-}
+definition : Report -> Home -> Int -> Maybe Place
+definition report home place =
+    let
+        in_ there symbol =
+            Dict.get there report.facts
+                |> Maybe.map (.occurrences >> List.filter (\one -> one.role == Defines && one.symbol == symbol) >> List.sortBy (\one -> one.span.from))
+                |> Maybe.andThen List.head
+                |> Maybe.map (\{ span } -> { home = there, span = span })
+
+        defines { symbol } =
+            let
+                there =
+                    homeOf symbol |> Maybe.withDefault home
+            in
+            case ( symbol, in_ there symbol ) of
+                -- A file can be a module without saying so.
+                ( Module _, Nothing ) ->
+                    Just { home = there, span = { from = 0, to = 0 } }
+
+                ( _, found ) ->
+                    found
+    in
+    occurrenceAt report home place |> Maybe.andThen defines
+
+
+{-| All places that name the same thing as this one, those that define it too, in the order of the modules and of their text.
+-}
+uses : Report -> Home -> Int -> List { place : Place, role : Role }
+uses report home place =
+    let
+        named symbol there =
+            Dict.get there report.facts
+                |> Maybe.map .occurrences
+                |> Maybe.withDefault []
+                |> List.filter (\one -> one.symbol == symbol)
+                |> List.sortBy (\one -> one.span.from)
+                |> List.map (\{ span, role } -> { place = { home = there, span = span }, role = role })
+    in
+    case occurrenceAt report home place of
+        Just { symbol } ->
+            if homeOf symbol == Nothing then
+                -- The numbers of what is within a definition are those of its module.
+                named symbol home
+
+            else
+                List.concatMap (\( module_, _ ) -> named symbol module_.home) report.modules
+
+        Nothing ->
+            []
+
+
+{-| What there is to say about the thing at this place: the name there, or else the smallest expression or pattern around it, of which only the type is known. Of the name of a field in a pattern it is the type of the field.
+-}
+hover : Report -> Home -> Int -> Maybe { span : Span, about : Description }
+hover report home place =
+    let
+        occurrence =
+            occurrenceAt report home place
+
+        around =
+            Dict.get home report.facts |> Maybe.andThen (\{ program } -> typeAt program place)
+
+        code text =
+            { code = text, documentation = "" }
+
+        ofType { span, type_ } =
+            case ( Maybe.map .symbol occurrence, Type.shape type_ ) of
+                ( Just (Field name), Type.Record fields _ ) if Just ( _, field ) <- List.find (Tuple.first >> (==) name) fields ->
+                    { span = Maybe.map .span occurrence |> Maybe.withDefault span, about = code (name ++ " : " ++ typeToString report home field) }
+
+                _ ->
+                    { span = span, about = code (typeToString report home type_) }
+    in
+    case occurrence |> Maybe.andThen (\{ span, symbol } -> Editor.Describe.symbol report home symbol |> Maybe.map (\about -> { span = span, about = about })) of
+        Just found ->
+            Just found
+
+        Nothing ->
+            Maybe.map ofType around
+
+
+{-| The smallest expression or pattern around a place, and its type.
+-}
+typeAt : Typed -> Int -> Maybe { span : Span, type_ : Type }
+typeAt { groups } place =
+    let
+        isAround { span } =
+            span.from <= place && place < span.to
+
+        inExpression ((Expression note _) as whole) =
+            note :: List.concatMap inPattern (Meaning.patternsOf whole) ++ List.concatMap inExpression (Meaning.within whole)
+
+        inPattern ((Pattern note _) as whole) =
+            note :: List.concatMap inPattern (Meaning.partsOf whole)
+    in
+    List.concat groups
+        |> List.concatMap (\{ parameters, body } -> List.concatMap inPattern parameters ++ inExpression body)
+        |> List.filter isAround
+        |> List.sortBy (\{ span } -> span.to - span.from)
+        |> List.head
+
+
+
+-- THE MODULE AS A WHOLE
+
+
+{-| Something that a module defines: all of its text, the name in it, and what belongs to it, as the constructors of a type do.
+-}
+type alias Entry =
+    { name : String, symbol : Symbol, all : Span, span : Span, parts : List Part }
+
+
+type alias Part =
+    { name : String, symbol : Symbol, all : Span, span : Span }
+
+
+{-| What a module defines, in the order of its text.
+-}
+outline : Report -> Home -> List Entry
+outline report home =
+    let
+        global { text } =
+            { home = home, name = text }
+
+        part kind all name =
+            { name = name.text, symbol = kind (global name), all = all, span = name.span }
+
+        entry kind all name parts =
+            [ { name = name.text, symbol = kind (global name), all = all, span = name.span, parts = parts } ]
+
+        entries { span, form } =
+            case form of
+                Syntax.Define { equation } ->
+                    entry Value span equation.name []
+
+                Syntax.DeclareUnion { name, constructors } ->
+                    entry Type span name (List.map (\one -> part Constructor one.span one.name) constructors)
+
+                Syntax.DeclareAlias { name } ->
+                    entry Type span name []
+
+                Syntax.DeclareClass { name, methods } ->
+                    entry Class span name (List.map (\{ annotation } -> { name = annotation.name.text, symbol = Method (global name) annotation.name.text, all = annotation.span, span = annotation.name.span }) methods)
+
+                _ ->
+                    []
+    in
+    moduleOf report home |> Maybe.map (.file >> .tree >> .declarations >> List.concatMap entries) |> Maybe.withDefault []

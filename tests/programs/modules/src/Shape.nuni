@@ -1,0 +1,34 @@
+module Shape exposing (Maybe(..), Shape(..), name, size)
+
+
+type Shape
+    = Dot
+    | Square Int
+
+
+type Maybe a
+    = Just a
+    | None
+
+
+name : Maybe Shape -> String
+name found =
+    case found of
+        Just Dot ->
+            "dot"
+
+        Just (Square n) ->
+            "square " ++ String.fromInt n
+
+        None ->
+            "none"
+
+
+size : Shape -> Int
+size shape =
+    case shape of
+        Dot ->
+            1
+
+        Square _ ->
+            4

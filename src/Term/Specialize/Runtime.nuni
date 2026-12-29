@@ -1,0 +1,468 @@
+module Term.Specialize.Runtime exposing (Answer(..), answer, arity)
+
+{-| What the names mean that only the library uses: `Nuni.Kernel.Basics.add` is an addition.
+
+Most of them are functions of the runtime, and `Runtime` has those. Here are the others, which do something else for each type. `Basics.lt` compares two whole numbers or two texts by itself, and for any other type it has to ask what the instance of `Ord` says. The library has one name for all of them, and which it is gets decided once all types are known.
+
+@docs Answer, answer, arity
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Layout exposing (Layout(..))
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import Primitive exposing (Compared(..), Numbers(..), Primitive(..), Relation(..))
+import Runtime
+import Set
+import Term exposing (Term)
+import Term.Specialize.Copy exposing (Known, withInstances)
+
+
+{-| What a name of the runtime is for some type: something that is `Made` of its arguments, or a call of a definition of the program.
+-}
+type Answer
+    = Made (List Term -> Term)
+    | Calls Called
+    | NoAnswer
+
+
+{-| The definition with this name at these types. `given` says what it gets, and `after` what becomes of its result, which is held like this.
+-}
+type alias Called =
+    { name : Name, at : List Type, given : List Term -> List Term, held : Layout, after : Term -> Term }
+
+
+{-| How many arguments a name of the runtime takes.
+-}
+arity : String -> Int
+arity name =
+    case Runtime.find name of
+        Just { count } ->
+            count
+
+        Nothing ->
+            if List.member name [ "Basics.negate", "Basics.tag", "Dict.hash", "Dict.isHashed", "Debug.toString", "Debug.inside" ] then
+                1
+
+            else if name == "List.put" then
+                3
+
+            else
+                2
+
+
+{-| `types` are those of the arguments, `held` is how these are held, and `result` how the result is.
+-}
+answer : Known -> String -> { types : List Type, held : List Layout, result : Layout } -> Answer
+answer program name { types, held, result } =
+    let
+        subject =
+            List.head types
+
+        type_ =
+            Maybe.andThen Type.applied subject |> Maybe.map Tuple.first
+    in
+    case ( Runtime.find name, name ) of
+        ( Just function, _ ) ->
+            does (Outside function result)
+
+        -- An element can have any type, and all that matters is how it is held.
+        ( _, "List.at" ) ->
+            does (At result)
+
+        ( _, "List.push" ) ->
+            ofElement 1 Push held
+
+        ( _, "List.put" ) ->
+            ofElement 2 Put held
+
+        ( _, "List.cons" ) ->
+            ofElement 0 Cons held
+
+        ( _, "Basics.tag" ) ->
+            Made (List.head >> Maybe.withDefault (Term.Whole 0))
+
+        ( _, "Basics.append" ) ->
+            if type_ == Just Global.list then
+                calls (Global.inLibrary "List" "append") subject Slice
+
+            else
+                does Append
+
+        ( _, "Dict.mix" ) ->
+            does mix
+
+        -- Whoever asks has the key at hand, and nothing has to be computed for it.
+        ( _, "Dict.isHashed" ) ->
+            Made (\_ -> Term.Whole (truth (Maybe.map (isHashed program) subject)))
+
+        ( _, "Dict.hash" ) ->
+            hash program subject type_
+
+        ( _, "Dict.hashWith" ) ->
+            hashWith (List.get 1 types)
+
+        ( _, "Debug.toString" ) ->
+            show False subject type_
+
+        ( _, "Debug.inside" ) ->
+            show True subject type_
+
+        _ ->
+            byType name subject type_
+
+
+does : Primitive -> Answer
+does primitive =
+    Made (Term.Primitive primitive)
+
+
+{-| Where the element is among the arguments, and what is done with one that is held like that.
+-}
+ofElement : Int -> (Layout -> Primitive) -> List Layout -> Answer
+ofElement place primitive held =
+    List.get place held |> Maybe.map (primitive >> does) |> Maybe.withDefault NoAnswer
+
+
+{-| A function of the runtime that is only for values of one type.
+-}
+own : String -> String -> Int -> Layout -> Primitive
+own name c count =
+    Outside { name = name, c = c, count = count, takes = False, isWord = False, part = Runtime.Always }
+
+
+truth : Maybe Bool -> Int
+truth holds =
+    if holds == Just True then
+        1
+
+    else
+        0
+
+
+{-| A definition for the values of a type, at what the type of this value is applied to.
+-}
+calls : Global -> Maybe Type -> Layout -> Answer
+calls name subject held =
+    Calls { name = Top name, at = argumentsOf subject, given = identity, held = held, after = identity }
+
+
+argumentsOf : Maybe Type -> List Type
+argumentsOf subject =
+    Maybe.andThen withInstances subject |> Maybe.map Tuple.second |> Maybe.withDefault []
+
+
+{-| The name of a type, or of all records with these fields.
+-}
+nameOf : Type -> Maybe Global
+nameOf type_ =
+    withInstances type_ |> Maybe.map Tuple.first
+
+
+
+-- ARITHMETIC AND ORDER
+
+
+{-| What a name does depends on the type of its first argument, and for some types on their instance of `Eq` or `Ord`: `a /= b` if `eq a b` is 0, which is `False`, and `a < b` if `compare a b` is 0, which is `LT`.
+-}
+byType : String -> Maybe Type -> Maybe Global -> Answer
+byType name subject type_ =
+    let
+        has known =
+            Maybe.andThen (\global -> Dict.get global known) type_
+
+        asks class method is number =
+            Calls { name = OfClass class method, at = List.filterMap identity [ subject ], given = identity, held = Integer, after = \result -> Term.Primitive (Compare (Numbers Ints) is) [ result, Term.Whole number ] }
+
+        relation is otherwise =
+            has compared |> Maybe.map (\values -> does (Compare values is)) |> Maybe.withDefault otherwise
+
+        byNumbers primitive =
+            case has compared of
+                Just (Numbers numbers) ->
+                    does (primitive numbers)
+
+                _ ->
+                    NoAnswer
+    in
+    case name of
+        "Basics.add" ->
+            byNumbers Add
+
+        "Basics.sub" ->
+            byNumbers Subtract
+
+        "Basics.mul" ->
+            byNumbers Multiply
+
+        "Basics.negate" ->
+            byNumbers Negate
+
+        "Basics.idiv" ->
+            does Quotient
+
+        "Basics.fdiv" ->
+            does Divide
+
+        "Basics.pow" ->
+            byNumbers Power
+
+        "Basics.compare" ->
+            has compared |> Maybe.map (Order >> does) |> Maybe.withDefault NoAnswer
+
+        "Basics.eq" ->
+            relation Equal NoAnswer
+
+        "Basics.neq" ->
+            relation Unequal (asks Global.eq "eq" Equal 0)
+
+        "Basics.lt" ->
+            relation Less (asks Global.ord "compare" Equal 0)
+
+        "Basics.le" ->
+            relation AtMost (asks Global.ord "compare" Unequal 2)
+
+        "Basics.gt" ->
+            relation Greater (asks Global.ord "compare" Equal 2)
+
+        "Basics.ge" ->
+            relation AtLeast (asks Global.ord "compare" Unequal 0)
+
+        _ ->
+            NoAnswer
+
+
+{-| The types with values that the runtime compares by itself.
+-}
+compared : Dict Global Compared
+compared =
+    Dict.fromList
+        [ ( Global.int, Numbers Ints )
+        , ( Global.char, Numbers Ints )
+        , ( Global.float, Numbers Floats )
+        , ( Global.string, Texts )
+        ]
+
+
+
+-- KEYS OF A DICTIONARY
+
+
+{-| Whether the keys of this type can be found by a number that is made of their parts.
+
+That needs keys to be equal if they look the same, and only then. So nobody may have written an instance of `Eq` or `Ord` for a type in it, by which others could be equal too. Two functions are never known to be equal.
+
+-}
+isHashed : Known -> Type -> Bool
+isHashed { unions, aliases, instances, byParts } key =
+    let
+        isOwn name =
+            List.any (\class -> Dict.member ( class, name ) instances && not (Set.member ( class, name ) byParts)) [ Global.eq, Global.ord ] && not (Dict.member name compared)
+
+        partsOf name =
+            case ( Dict.get name unions, Dict.get name aliases ) of
+                ( Just { constructors }, _ ) ->
+                    List.concatMap .fields constructors |> List.concatMap namesIn
+
+                ( _, Just { type_ } ) ->
+                    namesIn type_
+
+                _ ->
+                    []
+
+        -- The types that a type leads to. `Nothing` is a function.
+        go waiting seen =
+            case waiting of
+                [] ->
+                    True
+
+                Nothing :: _ ->
+                    False
+
+                (Just name) :: rest ->
+                    if Set.member name seen then
+                        go rest seen
+
+                    else if isOwn name then
+                        False
+
+                    else
+                        go (partsOf name ++ rest) (Set.insert name seen)
+    in
+    go (typesIn key) Set.empty
+
+
+{-| The names of the types that a type is made of, and `Nothing` for each function.
+-}
+typesIn : Type -> List (Maybe Global)
+typesIn type_ =
+    case ( Type.shape type_, Type.applied type_ ) of
+        ( Type.Function _ _, _ ) ->
+            [ Nothing ]
+
+        ( Type.Record fields _, _ ) ->
+            List.concatMap (Tuple.second >> typesIn) fields
+
+        ( _, Just ( name, arguments ) ) ->
+            Just name :: List.concatMap typesIn arguments
+
+        _ ->
+            []
+
+
+{-| The same for what a constructor is declared with. What a parameter is has been seen where the type is used.
+-}
+namesIn : Annotation -> List (Maybe Global)
+namesIn (Annotation _ form) =
+    case form of
+        Named name ->
+            [ Just name ]
+
+        Applied function argument ->
+            namesIn function ++ namesIn argument
+
+        Arrow _ _ ->
+            [ Nothing ]
+
+        RecordType fields _ ->
+            List.concatMap (Tuple.second >> namesIn) fields
+
+        -- What it stands for is looked up as the parts of a type are.
+        Short name arguments ->
+            Just name :: List.concatMap namesIn arguments
+
+        Variable _ ->
+            []
+
+        Unclear ->
+            []
+
+
+{-| The number of a key, or 0 if it can have none.
+-}
+hash : Known -> Maybe Type -> Maybe Global -> Answer
+hash program subject type_ =
+    let
+        by c =
+            does (own "Dict.hash" c 1 Integer)
+    in
+    case ( Maybe.andThen (\global -> Dict.get global compared) type_, Maybe.map (isHashed program) subject ) of
+        ( Just (Numbers Ints), _ ) ->
+            by "nuni_int_hash"
+
+        ( Just (Numbers Floats), _ ) ->
+            by "nuni_float_hash"
+
+        ( Just Texts, _ ) ->
+            by "nuni_str_hash"
+
+        ( Nothing, Just True ) ->
+            hashed (\given -> Term.Whole 0 :: given) subject
+
+        _ ->
+            Made (\_ -> Term.Whole 0)
+
+
+{-| The number of what came before and this part of a key.
+-}
+hashWith : Maybe Type -> Answer
+hashWith part =
+    let
+        mixed c given =
+            case given of
+                [ before, value ] ->
+                    Term.Primitive mix [ before, Term.Primitive (own "Dict.hash" c 1 Integer) [ value ] ]
+
+                _ ->
+                    Term.Primitive mix given
+    in
+    case Maybe.andThen nameOf part |> Maybe.andThen (\global -> Dict.get global compared) of
+        Just (Numbers Ints) ->
+            does mix
+
+        Just (Numbers Floats) ->
+            Made (mixed "nuni_float_hash")
+
+        Just Texts ->
+            Made (mixed "nuni_str_hash")
+
+        Nothing ->
+            hashed identity part
+
+
+mix : Primitive
+mix =
+    own "Dict.mix" "nuni_hash_mix" 2 Integer
+
+
+{-| What `Meaning.Derive.Hash` made for this type.
+-}
+hashed : (List Term -> List Term) -> Maybe Type -> Answer
+hashed given subject =
+    case Maybe.andThen nameOf subject of
+        Just name ->
+            Calls { name = Top (Global.hash name), at = argumentsOf subject, given = given, held = Integer, after = identity }
+
+        Nothing ->
+            NoAnswer
+
+
+
+-- TEXTS FOR `DEBUG`
+
+
+{-| How a value is shown, by itself or `inside` of another one.
+-}
+show : Bool -> Maybe Type -> Maybe Global -> Answer
+show inside subject type_ =
+    let
+        by name c =
+            does (own name c 1 Reference)
+
+        -- These are written as a call, `Dict.fromList [ … ]`.
+        collection name =
+            Calls
+                { name = Top (Global.inLibrary "Debug" name)
+                , at = argumentsOf subject
+                , given = identity
+                , held = Reference
+                , after =
+                    \text ->
+                        if inside then
+                            Term.Primitive Append [ Term.Primitive Append [ Term.Text "(", text ], Term.Text ")" ]
+
+                        else
+                            text
+                }
+    in
+    case Maybe.andThen nameOf subject of
+        Nothing ->
+            by "Debug.toString" "nuni_debug_fn"
+
+        Just name ->
+            if name == Global.int then
+                by "Debug.toString" "nuni_from_int"
+
+            else if name == Global.float then
+                by "Debug.toString" "nuni_from_float"
+
+            else if name == Global.string then
+                by "Debug.toString" "nuni_debug_string"
+
+            else if name == Global.char then
+                -- It is held like a number, so only the name says what it is.
+                by "Debug.fromChar" "nuni_debug_char"
+
+            else if name == Global.list then
+                calls (Global.inLibrary "Debug" "showList") subject Reference
+
+            else if name == Global.dict then
+                collection "showDict"
+
+            else if name == Global.set then
+                collection "showSet"
+
+            else
+                Calls { name = Top (Global.show name), at = argumentsOf subject, given = \given -> Term.Whole (truth (Just inside)) :: given, held = Reference, after = identity }

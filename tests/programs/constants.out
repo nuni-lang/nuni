@@ -1,0 +1,11 @@
+[{ age = 1, name = "a", place = Nothing, shape = Dot, tags = [] },{ age = -2, name = "b", place = Just (3,0.5), shape = Circle 0.001, tags = ["x","y"] },{ age = 3, name = "c\n\"", place = Just (0,-1e+300), shape = Named "n" [1,2], tags = ["x"] },{ age = 9223372036854775807, name = "", place = Nothing, shape = Large "l" 1 2 3 4, tags = [""] }]
+[{ age = 0, name = "a", place = Nothing, shape = Dot, tags = ["z"] },{ age = -1, name = "b", place = Just (3,0.5), shape = Circle 0.001, tags = ["x","y","z"] },{ age = 1, name = "c\n\"", place = Just (0,-1e+300), shape = Named "n" [1,2], tags = ["x","z"] },{ age = 4611686018427387903, name = "", place = Nothing, shape = Large "l" 1 2 3 4, tags = ["","z"] }]
+[{ age = 1, name = "a", place = Nothing, shape = Dot, tags = [] },{ age = -2, name = "b", place = Just (3,0.5), shape = Circle 0.001, tags = ["x","y"] },{ age = 3, name = "c\n\"", place = Just (0,-1e+300), shape = Named "n" [1,2], tags = ["x"] },{ age = 9223372036854775807, name = "", place = Nothing, shape = Large "l" 1 2 3 4, tags = [""] }]
+[0,1,2,3,5]
+[1,2]
+[[1,2,3,4],[1,2,3,5]]
+[3,-6,3]
+[[],[0],[1,5]]
+[1,2,3,7]
+4
+[0,1.25,3.5]

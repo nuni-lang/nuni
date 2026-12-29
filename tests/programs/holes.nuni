@@ -1,0 +1,76 @@
+module Main exposing (main)
+
+-- Elements of a list that are read, changed and put back. While that happens there is something else in their place, and nobody may see it.
+
+{-| The row has one holder while it is changed.
+-}
+
+
+mark : Int -> Int -> List (List Int) -> List (List Int)
+mark i j rows =
+    case List.get i rows of
+        Just row ->
+            List.set i (List.set j 7 row) rows
+
+        Nothing ->
+            rows
+
+
+{-| Only one branch puts something back, and the other needs the list as it was.
+-}
+trim : Int -> List String -> List String
+trim i names =
+    case List.get i names of
+        Just name ->
+            if String.length name > 2 then
+                List.set i (String.left 2 name) names
+
+            else
+                names
+
+        Nothing ->
+            []
+
+
+{-| The old list is still needed after the new one is made.
+-}
+both : Int -> List String -> ( List String, List String )
+both i names =
+    case List.get i names of
+        Just name ->
+            ( List.set i (name ++ "!") names, names )
+
+        Nothing ->
+            ( names, names )
+
+
+{-| It is put back in another place, and what is there first has to stay.
+-}
+move : Int -> Int -> List String -> List String
+move from to names =
+    case List.get from names of
+        Just name ->
+            List.set to (name ++ "'") names
+
+        Nothing ->
+            names
+
+
+main : String
+main =
+    let
+        rows =
+            [ [ 1, 2 ], [ 3, 4 ] ]
+
+        names =
+            [ "one", "me", "three" ]
+
+        ( after, before ) =
+            both 0 names
+    in
+    [ mark 1 0 (mark 0 1 rows) ++ rows |> List.map (List.map String.fromInt >> String.concat) |> String.join " "
+    , trim 0 names ++ trim 1 names ++ trim 2 names |> String.join " "
+    , after ++ before |> String.join " "
+    , move 0 2 names |> String.join " "
+    ]
+        |> String.join "; "

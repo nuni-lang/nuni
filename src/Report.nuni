@@ -1,0 +1,197 @@
+module Report exposing (Report(..), report, named, changes, told, lines, objects, count)
+
+{-| What is wrong with a project, and how is that told?
+
+A person reads it in words:
+
+    src/Main.nuni:5:1
+
+    `Set` is imported and not used.
+    …
+    2 mistakes.
+
+A program reads an object of JSON on each line:
+
+    {"kind":"mistake","code":3001,"title":"UNKNOWN NAME","file":"src/Main.nuni","start":{"line":5,"column":1},"end":…,"text":"…"}
+
+`Command.Check` prints one or the other, and says with how it ends that something is wrong.
+
+@docs Report, report, named, changes, told, lines, objects, count
+
+-}
+
+import Compile
+import Json.Encode as Encode
+import Meaning.Resolve.Unused exposing (Unused)
+import Problem exposing (Problem)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Project.Modules exposing (Module)
+import Source exposing (Change, position)
+
+
+{-| All is well, or some modules import what they do not use, or there are mistakes, for which so many other modules could not be checked.
+-}
+type Report
+    = Right
+    | Idle (List ( Module, List Unused ))
+    | Wrong (List ( Module, List Problem )) Int
+
+
+{-| -}
+report : Project -> Report
+report project =
+    let
+        checked =
+            Compile.check project
+    in
+    case ( Compile.mistakes checked, Compile.unused project checked ) of
+        ( [], [] ) ->
+            Right
+
+        ( [], idle ) ->
+            Idle idle
+
+        ( wrong, _ ) ->
+            Wrong wrong (notChecked checked)
+
+
+{-| The same, with other names for the files: the short ones that a person would use.
+-}
+named : (String -> String) -> Report -> Report
+named rename found =
+    case found of
+        Right ->
+            Right
+
+        Idle idle ->
+            Idle (List.map (Tuple.mapFirst (renamed rename)) idle)
+
+        Wrong wrong blocked ->
+            Wrong (List.map (Tuple.mapFirst (renamed rename)) wrong) blocked
+
+
+renamed : (String -> String) -> Module -> Module
+renamed rename one =
+    { one | path = rename one.path }
+
+
+{-| How each module gets rid of what it does not use, if it can.
+-}
+changes : List ( Module, List Unused ) -> List ( Module, List Change )
+changes =
+    List.map (Tuple.mapSecond (List.filterMap .change)) >> List.filter (not << List.isEmpty << Tuple.second)
+
+
+notChecked : Compile.Report -> Int
+notChecked { modules } =
+    let
+        isBlocked ( _, outcome ) =
+            case outcome of
+                Blocked _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    List.length (List.filter isBlocked modules)
+
+
+
+-- FOR A PERSON
+
+
+{-| -}
+lines : Report -> List String
+lines found =
+    case found of
+        Right ->
+            [ "No mistakes." ]
+
+        Idle idle ->
+            told (problemsOf idle)
+                ++
+                    [ if List.isEmpty (changes idle) then
+                        "No mistakes."
+
+                      else
+                        "No mistakes. `check --fix` removes what is not used."
+                    ]
+
+        Wrong wrong blocked ->
+            told wrong
+                -- Who mends what was told may find more, and should not be surprised.
+                ++
+                    (if blocked == 0 then
+                        []
+
+                     else
+                        [ count blocked "module" ++ " not checked, for want of one of these." ]
+                    )
+                ++ [ count (List.length (List.concatMap Tuple.second wrong)) "mistake" ++ "." ]
+
+
+problemsOf : List ( Module, List Unused ) -> List ( Module, List Problem )
+problemsOf =
+    List.map (Tuple.mapSecond (List.map .problem))
+
+
+{-| What is wrong with these modules.
+-}
+told : List ( Module, List Problem ) -> List String
+told =
+    List.concatMap (\( { path, file }, problems ) -> List.map (Problem.toString { path = path, source = file.source }) problems)
+
+
+{-| `1 mistake`, `2 mistakes`.
+-}
+count : Int -> String -> String
+count n thing =
+    if n == 1 then
+        "1 " ++ thing
+
+    else
+        String.fromInt n ++ " " ++ thing ++ "s"
+
+
+
+-- FOR A PROGRAM
+
+
+{-| One for each problem, so none if all is well. What is not used is no mistake.
+-}
+objects : Report -> List String
+objects found =
+    case found of
+        Right ->
+            []
+
+        Idle idle ->
+            List.concatMap (objectsIn "unused") (problemsOf idle)
+
+        Wrong wrong _ ->
+            List.concatMap (objectsIn "mistake") wrong
+
+
+objectsIn : String -> ( Module, List Problem ) -> List String
+objectsIn kind ( { path, file }, problems ) =
+    let
+        place at =
+            let
+                { line, column } =
+                    position file.source at
+            in
+            Encode.object [ ( "line", Encode.int line ), ( "column", Encode.int column ) ]
+
+        object problem =
+            Encode.object
+                [ ( "kind", Encode.string kind )
+                , ( "code", Encode.int (Problem.code problem.kind) )
+                , ( "title", Encode.string (Problem.title problem.kind) )
+                , ( "file", Encode.string path )
+                , ( "start", place problem.span.from )
+                , ( "end", place problem.span.to )
+                , ( "text", Encode.string (Problem.explained problem) )
+                ]
+    in
+    List.map (object >> Encode.encode 0) problems

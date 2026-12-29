@@ -1,0 +1,30 @@
+module SimilarTest exposing (tests)
+
+import Expect
+import Similar exposing (didYouMean, similar)
+import Test exposing (Test, describe, test)
+
+
+tests : Test
+tests =
+    let
+        known =
+            [ "name", "age", "names", "username", "lenght", "toString" ]
+
+        finds name among expected =
+            test name <|
+                \_ -> similar name among |> Expect.equal expected
+    in
+    describe "names that may have been meant"
+        [ finds "nme" known [ "name" ]
+        , finds "nmae" known [ "name" ]
+        , finds "length" known [ "lenght" ]
+        , finds "tostring" known [ "toString" ]
+        , finds "usrnam" known [ "username" ]
+        , finds "colour" known []
+        , finds "x" [ "y", "z" ] []
+        , finds "sr" [ "string" ] []
+        , finds "args" [ "arguments", "all", "get" ] [ "arguments" ]
+        , test "in words" <|
+            \_ -> List.map didYouMean [ [], [ "a" ], [ "a", "b", "c" ] ] |> Expect.equal [ Nothing, Just "Did you mean `a`?", Just "Did you mean `a`, `b` or `c`?" ]
+        ]

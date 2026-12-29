@@ -1,0 +1,142 @@
+module Main exposing (main)
+
+
+class Describe a where
+    describe : a -> String
+
+    twice : a -> String
+    twice x =
+        describe x ++ describe x
+
+
+type Color
+    = Red
+    | Green
+
+
+type Row a
+    = End
+    | Row a (Row a)
+
+
+type Pair a b
+    = Pair a b
+
+
+instance Describe Color where
+    describe color =
+        case color of
+            Red ->
+                "red"
+
+            Green ->
+                "green"
+
+    twice color =
+        "two of " ++ describe color
+
+
+instance Describe Int where
+    describe n =
+        String.fromInt n
+
+
+instance Describe a => Describe (Row a) where
+    describe row =
+        case row of
+            End ->
+                "."
+
+            Row a rest ->
+                describe a ++ "," ++ describe rest
+
+
+instance (Describe a, Describe b) => Describe (Pair a b) where
+    describe (Pair a b) =
+        "(" ++ describe a ++ " " ++ describe b ++ ")"
+
+
+class Describe a => Named a where
+    name : a -> String
+
+    named : a -> b -> Pair String b
+    named a b =
+        Pair (name a ++ ":" ++ describe a) b
+
+
+instance Named Color where
+    name _ =
+        "color"
+
+
+class Container f where
+    cmap : Holder a b -> f a -> f b
+
+    wrap : a -> f a
+
+
+type Holder a b
+    = Always b
+
+
+instance Container Row where
+    cmap holder row =
+        case row of
+            End ->
+                End
+
+            Row _ rest ->
+                case holder of
+                    Always b ->
+                        Row b (cmap holder rest)
+
+    wrap a =
+        Row a End
+
+
+instance Container (Result e) where
+    cmap holder result =
+        case holder of
+            Always b ->
+                case result of
+                    Ok _ ->
+                        Ok b
+
+                    Err e ->
+                        Err e
+
+    wrap a =
+        Ok a
+
+
+both a b =
+    describe a ++ "&" ++ twice b
+
+
+filled : Container f => f Int -> f Color
+filled x =
+    cmap (Always Green) x
+
+
+ok : Result String Int
+ok =
+    wrap 3
+
+
+main =
+    both (Row 1 (Row 2 End)) Red
+        ++ twice (Pair Green 7)
+        ++ describe (filled (Row 5 End))
+        ++
+            (case filled ok of
+                Ok c ->
+                    describe c
+
+                Err e ->
+                    e
+            )
+        ++
+            (case named Green 9 of
+                Pair text n ->
+                    text ++ describe n
+            )

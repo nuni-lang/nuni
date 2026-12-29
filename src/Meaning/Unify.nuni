@@ -1,0 +1,422 @@
+module Meaning.Unify exposing (Match(..), unify, poison)
+
+{-| Makes two types one.
+
+`Unknown 3 -> Int` and `String -> Unknown 4` are the same type if `Unknown 3` is `String` and `Unknown 4` is `Int`. `unify` finds what has to be so, and writes it down (J. Alan Robinson, _A machine-oriented logic based on the resolution principle_,
+1965). It learns no more than it has to, so whatever else is found later still fits if it can.
+
+@docs Match, unify, poison
+
+-}
+
+import Dict
+import Global
+import Impossible exposing (impossible)
+import Meaning.Kind as Kind exposing (Kind(..))
+import Meaning.Type as Type exposing (Shape(..))
+import Meaning.Row as Row
+import Meaning.Unknown as Unknown exposing (Learning, Sort(..), Type(..), asRest, Part, behind, bind, known, last, levelOf, lower, opened, partOf, restrict, row, sortOf, unknown, leaves, levelOfVariable)
+import Set
+import State exposing (change, each, get, succeed)
+
+
+{-| `Endless` is for a type that would be a part of itself. `a = a -> b` would need a type without end. `Escapes` is for a variable that would be known outside of the definition whose annotation has it: in `f y = let g : a -> a; g x = y in …`, the type of `y` cannot be `a`.
+-}
+type Match
+    = Fits
+    | Differs
+    | Endless
+    | Escapes
+
+
+{-| Learns what has to be so for the two to be the same type.
+-}
+unify : Type -> Type -> Learning Match
+unify left right =
+    do
+        change (\learned -> { learned | agreed = Set.empty })
+        agree left right
+
+
+{-| The same, for the parts of two types that are compared. Two that are both known stay two, even if they fit: `{ r | x : Int }` is the same type as `r` if that has such an `x`, and would be its own rest if they were made one. So the pairs that fit are remembered instead.
+-}
+agree : Type -> Type -> Learning Match
+agree left right =
+    do
+        one <- last left
+        other <- last right
+        a <- known one
+        b <- known other
+        case ( a, b ) of
+            ( Unknown i, Unknown j ) ->
+                if i == j then
+                    succeed Fits
+
+                -- The younger one becomes the older one. A list has an unknown for each number in it, and the other way round each would lead to the next.
+                else if i > j then
+                    learn i b
+
+                else
+                    learn j a
+
+            ( Unknown i, _ ) ->
+                learn i other
+
+            ( _, Unknown i ) ->
+                learn i one
+
+            _ ->
+                case ( partOf one, partOf other ) of
+                    ( Just part, Just same ) ->
+                        if part == same then
+                            succeed Fits
+
+                        else
+                            remembered ( part, same ) (agreeOutside a b)
+
+                    _ ->
+                        agreeOutside a b
+
+
+{-| Compares these two only if they did not fit already.
+-}
+remembered : ( Part, Part ) -> Learning Match -> Learning Match
+remembered pair compare_ =
+    do
+        isDone <- State.map (\{ agreed } -> Set.member pair agreed) get
+        if isDone then
+            succeed Fits
+
+        else
+            do
+                match <- compare_
+                if match == Fits then
+                    change (\learned -> { learned | agreed = Set.insert pair learned.agreed })
+
+                else
+                    succeed ()
+                succeed match
+
+
+{-| Two types of which the outside is known.
+-}
+agreeOutside : Type -> Type -> Learning Match
+agreeOutside left right =
+    case ( left, right ) of
+        ( Settled x, Settled y ) ->
+            if Type.isClosed x && Type.isClosed y then
+                succeed (fitsIf (Type.number x == Type.number y))
+
+            else
+                unifyShapes (opened x) (opened y)
+
+        ( Settled x, Shaped y ) ->
+            unifyShapes (opened x) y
+
+        ( Shaped x, Settled y ) ->
+            unifyShapes x (opened y)
+
+        ( Shaped x, Shaped y ) ->
+            unifyShapes x y
+
+        _ ->
+            impossible "an unknown has been learned"
+
+
+{-| Two shapes fit if they are of one kind and their parts fit. What has no parts has to be the same.
+-}
+unifyShapes : Shape Type -> Shape Type -> Learning Match
+unifyShapes left right =
+    case ( left, right ) of
+        ( Mistaken, _ ) | ( _, Mistaken ) ->
+            succeed Fits
+
+        ( Apply function argument, Apply other given ) ->
+            do
+                a <- known function
+                b <- known other
+                isRight <- canBeApplied a b
+                if isRight then
+                    both ( function, other ) ( argument, given )
+
+                else
+                    succeed Differs
+
+        ( Function from to, Function start end ) ->
+            both ( from, start ) ( to, end )
+
+        ( Record fields rest, Record others end ) ->
+            do
+                left_ <- row fields rest
+                right_ <- row others end
+                unifyRows left_ right_
+
+        ( Constructor name, Constructor other ) ->
+            succeed (fitsIf (name == other))
+
+        ( Variable i, Variable j ) ->
+            succeed (fitsIf (i == j))
+
+        ( Unasked, Unasked ) ->
+            succeed Fits
+
+        _ ->
+            succeed Differs
+
+
+{-| Two records are the same if the fields that both have are, and if what only one has is in the rest of the other:
+
+    { r | x : Int }     { s | y : String }
+
+These are the same if `r` is `{ t | y : String }` and `s` is `{ t | x : Int }`, for some `t` that nobody knows yet. All fields of both are looked at even after one was different, as each says something about what others are.
+
+-}
+unifyRows : Unknown.Row -> Unknown.Row -> Learning Match
+unifyRows left right =
+    let
+        { shared, onlyLeft, onlyRight } =
+            Row.compared left.fields right.fields
+
+        -- The rest of one side is what only the other has, and something more.
+        isRest rest fields more =
+            if List.isEmpty fields then
+                agree rest more
+
+            else
+                agree rest (Shaped (Record fields (Just more)))
+    in
+    do
+        matches <- each (\( one, other ) -> agree one other) shared
+        rests <-
+            case ( left.rest, right.rest ) of
+                ( Nothing, Nothing ) ->
+                    succeed (fitsIf (List.isEmpty onlyLeft && List.isEmpty onlyRight))
+
+                ( Just rest, Nothing ) if List.isEmpty onlyLeft ->
+                    agree rest (Shaped (Record onlyRight Nothing))
+
+                ( Nothing, Just rest ) if List.isEmpty onlyRight ->
+                    agree rest (Shaped (Record onlyLeft Nothing))
+
+                ( Just _, Nothing ) | ( Nothing, Just _ ) ->
+                    succeed Differs
+
+                ( Just rest, Just end ) ->
+                    do
+                        isSame <- isOneRest rest end
+                        if isSame then
+                            succeed (fitsIf (List.isEmpty onlyLeft && List.isEmpty onlyRight))
+
+                        else if List.isEmpty onlyLeft then
+                            isRest rest onlyRight end
+
+                        else if List.isEmpty onlyRight then
+                            isRest end onlyLeft rest
+
+                        else
+                            do
+                                more <- unknown
+                                asRest more
+                                first <- isRest rest onlyRight more
+                                second <- isRest end onlyLeft more
+                                succeed (worst [ first, second ])
+        succeed (worst (matches ++ [ rests ]))
+
+
+{-| Two rests that are one already cannot make up for different fields.
+-}
+isOneRest : Type -> Type -> Learning Bool
+isOneRest left right =
+    do
+        a <- known left
+        b <- known right
+        succeed
+            (case ( a, b ) of
+                ( Unknown i, Unknown j ) | ( Shaped (Variable i), Shaped (Variable j) ) ->
+                    i == j
+
+                _ ->
+                    False
+            )
+
+
+worst : List Match -> Match
+worst matches =
+    List.find ((/=) Fits) matches |> Maybe.withDefault Fits
+
+
+{-| A variable takes types of values only. So in `f a`, no `f` can be `Holder` if that takes a type like `Maybe`, and `f a` is never `Holder Maybe` (`Meaning.Kind`). It is the same for each argument of `f a b`.
+-}
+canBeApplied : Type -> Type -> Learning Bool
+canBeApplied left right =
+    do
+        isLeftOpen <- startsOpen left
+        isRightOpen <- startsOpen right
+        case ( isLeftOpen, isRightOpen ) of
+            ( True, False ) ->
+                takesValues 0 right
+
+            ( False, True ) ->
+                takesValues 0 left
+
+            _ ->
+                succeed True
+
+
+{-| Whether nobody knows yet what the arguments of this type are for: it is an unknown, or one with other arguments.
+-}
+startsOpen : Type -> Learning Bool
+startsOpen type_ =
+    do
+        outside <- known type_
+        case outside of
+            Unknown _ ->
+                succeed True
+
+            Shaped (Apply function _) ->
+                startsOpen function
+
+            _ ->
+                succeed False
+
+
+{-| Whether the next argument of this type is a type of values, if it has this many more already.
+-}
+takesValues : Int -> Type -> Learning Bool
+takesValues count type_ =
+    let
+        ofShape shape =
+            case shape of
+                Apply function _ ->
+                    do
+                        next <- known function
+                        takesValues (count + 1) next
+
+                Constructor name ->
+                    do
+                        { declared } <- get
+                        -- Nobody can write a tuple as something applied to its parts, so no variable stands for that.
+                        if Global.isTuple name then
+                            succeed False
+
+                        else
+                            case Dict.get name declared.kinds |> Maybe.map (Kind.after count) of
+                                Just (Takes (Takes _ _) _) ->
+                                    succeed False
+
+                                _ ->
+                                    succeed True
+
+                _ ->
+                    succeed True
+    in
+    case type_ of
+        Shaped shape ->
+            ofShape shape
+
+        Settled found ->
+            ofShape (opened found)
+
+        Unknown _ ->
+            succeed True
+
+
+{-| The second two are only looked at if the first two fit, so that one mistake is told once.
+-}
+both : ( Type, Type ) -> ( Type, Type ) -> Learning Match
+both ( first, other ) ( second, another ) =
+    do
+        match <- agree first other
+        if match == Fits then
+            agree second another
+
+        else
+            succeed match
+
+
+fitsIf : Bool -> Match
+fitsIf isSame =
+    if isSame then
+        Fits
+
+    else
+        Differs
+
+
+{-| An open unknown is this type from now on, unless it is a part of it. If the type is known by an unknown, that is what it becomes, so that `poison` finds all who share it.
+
+Whoever knows the unknown then knows what is open in the type as well. So that is known as far out as the unknown is, and no definition further in may make it general (`Meaning.Scheme`).
+
+-}
+learn : Int -> Type -> Learning Match
+learn i type_ =
+    do
+        level <- levelOf i
+        { unknowns, variables } <- leaves [ type_ ]
+        levels <- each levelOfVariable variables
+        sort <- sortOf i
+        isRight <- canBe sort type_
+        if List.member i unknowns then
+            succeed Endless
+
+        else if not isRight then
+            succeed Differs
+
+        else if List.any (\deep -> deep > level) levels then
+            succeed Escapes
+
+        else
+            do
+                _ <- each (lower level) unknowns
+                bind i type_
+                succeed Fits
+
+
+{-| Whether this can be a type of the sort, which it is known to be from now on. Of a variable, the context above the definition says that it is a type of numbers, and who looks for instances tells if it does not.
+-}
+canBe : Sort -> Type -> Learning Bool
+canBe sort type_ =
+    do
+        outside <- known type_
+        { declared } <- get
+        let
+            ofShape shape =
+                case ( sort, shape ) of
+                    ( OfAll, _ ) ->
+                        succeed True
+
+                    ( OfNumbers, Apply function _ ) ->
+                        canBe sort function
+
+                    ( OfNumbers, Constructor name ) ->
+                        succeed (Dict.member ( Global.num, name ) declared.instances)
+
+                    ( OfRecords, Record _ _ ) | ( _, Variable _ | Mistaken | Unasked ) ->
+                        succeed True
+
+                    _ ->
+                        succeed False
+        case outside of
+            Unknown i ->
+                restrict sort i
+
+            Shaped shape ->
+                ofShape shape
+
+            Settled found ->
+                ofShape (opened found)
+
+
+{-| After a mistake, what was expected is wrong as well: whoever else has the same unknown would only tell a consequence. That holds for each unknown on the way to what is known. In `same True ""`, where `same : a -> a -> a`, the second parameter is `a`, and with it the result.
+-}
+poison : Type -> Learning ()
+poison type_ =
+    case type_ of
+        Unknown i ->
+            do
+                next <- behind i
+                bind i (Shaped Mistaken)
+                Maybe.map poison next |> Maybe.withDefault (succeed ())
+
+        _ ->
+            succeed ()

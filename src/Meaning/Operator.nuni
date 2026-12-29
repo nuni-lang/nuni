@@ -1,0 +1,120 @@
+module Meaning.Operator exposing (Operator, Effect(..), functionOf, tree, Tree(..), clash)
+
+{-| Which operands belong to which operator.
+
+`a + b * c == d` is written in a row, and means `(a + (b * c)) == d`. Each operator has a precedence: the higher one takes its operands first. Of two with the same one, it depends on the side they lean to:
+
+    a - b - c       (a - b) - c         left
+    a ++ b ++ c     a ++ (b ++ c)       right
+    a == b == c     nobody knows        neither
+
+@docs Operator, Effect, functionOf, tree, Tree, clash
+
+-}
+
+import Global
+import Meaning exposing (Name(..))
+import Syntax exposing (Side(..))
+import Syntax.Operator exposing (Strength)
+
+
+{-| -}
+type alias Operator =
+    { strength : Strength, effect : Effect }
+
+
+{-| Most operators are calls of a function. `&&` and `||` are none: they leave out the right operand if the left one decides.
+-}
+type Effect
+    = Function Name
+    | And
+    | Or
+
+
+{-| An operator as a function, which gets both operands computed.
+-}
+functionOf : Effect -> Name
+functionOf effect =
+    case effect of
+        Function name ->
+            name
+
+        And ->
+            Top Global.and
+
+        Or ->
+            Top Global.or
+
+
+{-| -}
+type Tree operator operand
+    = Leaf operand
+    | Branch operator (Tree operator operand) (Tree operator operand)
+
+
+{-| The tree of a row in which no two operators clash.
+
+This is _precedence climbing_ (Keith Clarke, _The top-down parsing of expressions_, 1986): after an operator, all that binds tighter is its right operand, and the rest goes on with the two as the left one.
+
+-}
+tree : (operator -> Strength) -> operand -> List ( operator, operand ) -> Tree operator operand
+tree about first others =
+    let
+        -- The operand that starts with `left`, as far as the operators have at least this precedence, and what is left after it.
+        climb least left rest =
+            case rest of
+                ( operator, operand ) :: more ->
+                    let
+                        { precedence, side } =
+                            about operator
+                    in
+                    if precedence < least then
+                        ( left, rest )
+
+                    else
+                        let
+                            ( right, after ) =
+                                climb
+                                    (if side == ToTheRight then
+                                        precedence
+
+                                     else
+                                        precedence + 1
+                                    )
+                                    (Leaf operand)
+                                    more
+                        in
+                        climb least (Branch operator left right) after
+
+                [] ->
+                    ( left, [] )
+    in
+    climb 0 (Leaf first) others |> Tuple.first
+
+
+{-| Two operators of a row that both want the operand between them, with no rule for who gets it, if there are any.
+-}
+clash : (operator -> Strength) -> List operator -> Maybe ( operator, operator )
+clash about row =
+    case row of
+        [] ->
+            Nothing
+
+        first :: rest ->
+            let
+                here =
+                    about first
+
+                rival =
+                    List.find (\other -> (about other).precedence <= here.precedence) rest
+            in
+            case rival of
+                Just other ->
+                    if (about other).precedence == here.precedence && (here.side == ToNeither || (about other).side /= here.side) then
+                        Just ( first, other )
+
+                    else
+                        clash about rest
+
+                Nothing ->
+                    clash about rest

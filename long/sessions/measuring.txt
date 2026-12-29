@@ -1,0 +1,118 @@
+$ # What a project has besides its sources: benchmarks, variables, and libraries in C.
+$ nuni new shop > new.txt; cd shop; mkdir benchmarks; ls
+README.md
+benchmarks
+nuni.toml
+src
+tests
+$ cat > benchmarks/SumBenchmark.nuni <<'END'
+> module SumBenchmark exposing (sums)
+> 
+> import Benchmark exposing (Benchmark, benchmark, describe)
+> 
+> 
+> sums : Benchmark
+> sums =
+>     describe "sums"
+>         [ benchmark "of ten" (\_ -> List.sum (List.range 1 10))
+>         , benchmark "of a thousand" (\_ -> List.sum (List.range 1 1000))
+>         ]
+> END
+$ nuni bench
+SumBenchmark > sums
+…
+…
+$ nuni bench --filter ten
+SumBenchmark > sums
+…
+$ nuni bench --filter nobody
+No benchmark has `nobody` in its name.
+exit 1
+$ nuni bench benchmarks/None.nuni
+There is no benchmark in benchmarks/None.nuni.
+exit 1
+$ # Its variables are in `.env`, and those that are set already stay.
+$ cat > src/Main.nuni <<'END'
+> module Main exposing (main)
+> 
+> import Compress
+> import Console
+> import Env
+> import Path
+> import Bytes
+> import Size
+> import Sqlite
+> import Task exposing (Task)
+> 
+> 
+> main : Task String ()
+> main =
+>     do
+>         Console.print (Debug.toString (Env.get "PORT", Env.get "NAME"))
+>         let
+>             text =
+>                 Bytes.fromString (String.repeat 1000 "la")
+> 
+>             isBack format =
+>                 Compress.compress format text |> Compress.decompress format (Size.bytes 5000) |> (==) (Ok text)
+>         Console.print (Debug.toString (List.map isBack [ Compress.gzip, Compress.zstd ]))
+>         found <-
+>             Sqlite.withMemory Sqlite.errorToString
+>                 (\database ->
+>                     do
+>                         Sqlite.migrate [ "create table things ( name text )" ] database |> Task.mapError Sqlite.errorToString
+>                         _ <- Sqlite.execute "insert into things values (:one), (:other)" { one = "lamp", other = "chair" } database |> Task.mapError Sqlite.errorToString
+>                         Sqlite.query "select name from things order by name" {} database |> Task.mapError Sqlite.errorToString
+>                 )
+>         Console.print (names found)
+> 
+> 
+> names : List { name : String } -> String
+> names found =
+>     List.map .name found |> String.join ", "
+> END
+$ printf 'PORT=80\nNAME="the shop"\n' > .env
+$ nuni run
+(Just "80",Just "the shop")
+[True,True]
+chair, lamp
+$ PORT=81 nuni run --release
+(Just "81",Just "the shop")
+[True,True]
+chair, lamp
+$ nuni build -o ../sold; ../sold
+Built ../sold.
+(Nothing,Nothing)
+[True,True]
+chair, lamp
+$ printf 'PORT\n' > .env; nuni run
+./.env:1: expected NAME=value
+exit 1
+$ rm -r .env tests
+$ # `--watch` does it again when something changes, until somebody stops it.
+$ printf 'module Main exposing (main)\n\nmain : String\nmain =\n    "one"\n' > src/Main.nuni
+$ until_there() { for i in $(seq 300); do grep -q "$1" "$2" && return; sleep 0.1; done; echo "never: $1"; }
+$ nuni check --watch > ../seen.txt 2>&1 & watching=$!; until_there "No mistakes" ../seen.txt
+$ sed -i 's/"one"/on/' src/Main.nuni; until_there "on" ../seen.txt; until_there "1 mistake" ../seen.txt
+$ kill $watching; wait $watching; cat ../seen.txt
+No mistakes.
+
+-- check --
+
+-- UNKNOWN NAME ---------------------------------------------- src/Main.nuni:5:5
+
+I cannot find a value `on`:
+
+5|     on
+       ^^
+
+1 mistake.
+$ nuni run --watch > ../seen.txt 2>&1 & watching=$!; until_there "UNKNOWN" ../seen.txt
+$ sed -i 's/    on/    "two"/' src/Main.nuni; until_there "^two" ../seen.txt
+$ kill $watching; wait $watching; tail -n 1 ../seen.txt
+two
+$ nuni new --watch
+`--watch` is for `check`, `build`, `run`, `test` and `bench`
+exit 1
+$ # Only for our own tests: what the program is in C.
+$ nuni translate src/Main.nuni ../main.c; test -s ../main.c

@@ -1,0 +1,225 @@
+module Meaning.Scheme exposing (Scheme, one, generalize, instantiate, with)
+
+{-| Which parts of the type of a definition can be another type at each use?
+
+The answer is a _scheme_: a type, and the variables in it that stand for every type. `\x -> x` has the scheme `a -> a` for every `a`. Each use of it gets a new unknown in the place of `a`, so one can learn that it is `Int`, and another that it is `String`.
+
+
+# Which unknowns are general
+
+After a definition has been looked at, some of its unknowns are nobody else's business. `\x -> x` has the type `Unknown 0 -> Unknown 0`, and as nothing outside knows of `Unknown 0`, the function works for every type. In
+
+    f x =
+        let
+            y = x
+        in
+        …
+
+`y` has an unknown type too, but it is that of `x`, and what is learned of `x` later has to hold for `y`.
+
+One could look through all that is in scope to find out which is which. It is cheaper to give each unknown a _level_: how many definitions deep it was made (Didier Rémy, _Extension of ML type inference with a sorted equational theory on types_, 1992).
+If an unknown from further out becomes a type that has others in it, those are known as far out as it is, and get its level. So at the end of a definition, what is general is exactly what still has a deeper level than what is around it.
+
+@docs Scheme, one, generalize, instantiate, with
+
+-}
+
+import Dict exposing (Dict)
+import Meaning exposing (Predicate)
+import Meaning.Type as Type exposing (Shape(..))
+import Meaning.Unknown exposing (Learned, Learning, Type(..), asRest, bind, known, levelOf, lower, opened, unknown, variables, within)
+import State exposing (State, change, each, get, succeed)
+
+
+{-| A type that holds for all types in the place of these variables.
+-}
+type alias Scheme =
+    Meaning.Scheme Type
+
+
+{-| A scheme that has one type only.
+-}
+one : Type -> Scheme
+one type_ =
+    { variables = [], context = [], type_ = type_ }
+
+
+{-| Makes variables of what is general in these types. The definitions of one group get the same variables, as each may have types of the others in its body.
+
+If it may not be general, the unknowns are those of the definition around it from now on.
+
+-}
+generalize : Bool -> List Type -> Learning (List Int)
+generalize mayBeGeneral types =
+    do
+        { level } <- get
+        unknowns <- within types
+        if mayBeGeneral then
+            do
+                levels <- each levelOf unknowns
+                let
+                    general =
+                        List.map2 Tuple.pair unknowns levels
+                            |> List.filter (\( _, deep ) -> deep > level)
+                            |> List.map Tuple.first
+                made <- variables (List.map (\_ -> "") general)
+                _ <- each (\( i, n ) -> bind i (Shaped (Variable n))) (List.map2 Tuple.pair general made)
+                succeed made
+
+        else
+            do
+                _ <- each (lower level) unknowns
+                succeed []
+
+
+{-| The type of a scheme with a new unknown for each variable, these unknowns in the order of the variables, and what the context says of them.
+-}
+instantiate : Scheme -> Learning { type_ : Type, at : List Type, context : List (Predicate Type) }
+instantiate scheme =
+    if List.isEmpty scheme.variables then
+        succeed { type_ = scheme.type_, at = [], context = scheme.context }
+
+    else
+        do
+            at <- each (\_ -> unknown) scheme.variables
+            let
+                images =
+                    Dict.fromList (List.map2 Tuple.pair scheme.variables at)
+            copying
+                (do
+                    type_ <- replace images scheme.type_
+                    context <- each (\predicate -> replace images predicate.type_ |> State.map (\about -> { predicate | type_ = about })) scheme.context
+                    succeed { type_ = type_, at = at, context = context }
+                )
+
+
+{-| A type with these in the place of its variables.
+-}
+with : Dict Int Type -> Type -> Learning Type
+with images type_ =
+    copying (replace images type_)
+
+
+copying : State Copying a -> Learning a
+copying steps =
+    do
+        before <- get
+        let
+            ( a, { learned } ) =
+                State.run { learned = before, copies = Dict.empty } steps
+        change (\_ -> learned)
+        succeed a
+
+
+{-| A step that learns something, among those that copy.
+-}
+learning : Learning a -> State Copying a
+learning step =
+    do
+        { learned } <- get
+        let
+            ( a, after ) =
+                State.run learned step
+        change (\before -> { before | learned = after })
+        succeed a
+
+
+{-| A type with these in the place of its variables.
+
+A type can have the same part in many places, as `P a a` in `P (P a a) (P a a)`, and thirty such steps would be a billion copies. So each part is copied once, and is an unknown that is this copy. Whoever walks through the type then remembers by its number that they have been there.
+
+-}
+replace : Dict Int Type -> Type -> State Copying Type
+replace images type_ =
+    let
+        inside shape =
+            case shape of
+                Variable n ->
+                    succeed (Dict.get n images |> Maybe.withDefault (Shaped shape))
+
+                _ ->
+                    do
+                        new <- Type.eachPart (replace images) shape
+                        case new of
+                            -- What a variable is as the rest of a record, its unknown is too.
+                            Record _ (Just rest) ->
+                                learning (asRest rest)
+
+                            _ ->
+                                succeed ()
+                        succeed (Shaped new)
+    in
+    case type_ of
+        Shaped shape ->
+            inside shape
+
+        Settled found ->
+            if Type.isClosed found then
+                succeed type_
+
+            else
+                once (OfType (Type.number found)) (\_ -> inside (opened found))
+
+        Unknown i ->
+            do
+                { learned } <- get
+                let
+                    ( outside, _ ) =
+                        State.run learned (known type_)
+                case outside of
+                    Unknown _ ->
+                        succeed outside
+
+                    _ ->
+                        once (OfUnknown i) (\_ -> replace images outside)
+
+
+{-| What was copied so far, by the number of the type or of the unknown.
+-}
+type alias Copying =
+    { learned : Learned, copies : Dict Part Type }
+
+
+type Part
+    = OfType Int
+    | OfUnknown Int
+    deriving (Eq, Ord)
+
+
+once : Part -> (() -> State Copying Type) -> State Copying Type
+once part make =
+    do
+        { copies } <- get
+        case Dict.get part copies of
+            Just copy ->
+                succeed copy
+
+            Nothing ->
+                do
+                    made <- make ()
+                    { learned } <- get
+                    let
+                        ( copy, after ) =
+                            State.run learned (is made)
+                    change (\before -> { learned = after, copies = Dict.insert part copy before.copies })
+                    succeed copy
+
+
+{-| An unknown that is this type already.
+-}
+is : Type -> Learning Type
+is type_ =
+    case type_ of
+        Unknown _ ->
+            succeed type_
+
+        _ ->
+            do
+                new <- unknown
+                case new of
+                    Unknown i ->
+                        bind i type_
+
+                    _ ->
+                        succeed ()
+                succeed new

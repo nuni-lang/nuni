@@ -1,0 +1,165 @@
+module Main exposing (main)
+
+{-| Small records, tuples and types with one constructor have no object. They are held side by side, in lists, in other records, in functions as values and in what is shared.
+-}
+
+import Dict
+
+
+type alias Point =
+    { x : Float, y : Float }
+
+
+type alias Person =
+    { name : String, place : Point, friends : List String }
+
+
+type Boxed a
+    = Boxed a
+
+
+type Rose
+    = Rose Int (List Rose)
+
+
+type Loop
+    = Loop (Maybe Loop) String
+
+
+{-| What it holds is only known where it is used, and it can be itself.
+-}
+type Fix f
+    = Fix (f (Fix f))
+
+
+type Pair a b
+    = Pair a b
+    deriving (Eq, Ord)
+
+
+{-| Nine words, so it is an object, and it has flat ones in it.
+-}
+type alias Wide =
+    { a : String, b : Point, c : ( Int, String ), d : List Int, e : Int, f : Int }
+
+
+move : Float -> Point -> Point
+move by point =
+    { point | x = point.x + by }
+
+
+show : Point -> String
+show { x, y } =
+    String.fromFloat x ++ "/" ++ String.fromFloat y
+
+
+greet : Person -> String
+greet { name, place, friends } =
+    name ++ "@" ++ show place ++ ":" ++ String.join "," friends
+
+
+{-| The function is not known where it is called, so what it gets and gives is a single word.
+-}
+twice : (a -> a) -> a -> a
+twice f x =
+    f (f x)
+
+
+choose : Int -> List (Person -> Person) -> Person -> Person
+choose n functions =
+    List.get n functions |> Maybe.withDefault identity
+
+
+older : Person -> Person
+older person =
+    { person | name = person.name ++ "!", friends = person.name :: person.friends }
+
+
+sum : Rose -> Int
+sum (Rose n roses) =
+    n + List.sum (List.map sum roses)
+
+
+deep : Loop -> String
+deep (Loop inner text) =
+    case inner of
+        Just next ->
+            text ++ deep next
+
+        Nothing ->
+            text
+
+
+unboxed : Fix Boxed -> Int
+unboxed (Fix (Boxed _)) =
+    1
+
+
+layers : Fix Maybe -> Int
+layers (Fix inner) =
+    case inner of
+        Just next ->
+            1 + layers next
+
+        Nothing ->
+            0
+
+
+wide : Int -> Wide
+wide n =
+    { a = String.fromInt n, b = { x = 1.5, y = toFloat n }, c = ( n, "c" ++ String.fromInt n ), d = [ n, n ], e = n, f = -n }
+
+
+far : Wide -> String
+far { a, b, c, d } =
+    a ++ show b ++ Tuple.second c ++ String.fromInt (List.length d)
+
+
+origin : Person
+origin =
+    { name = "origin", place = { x = 0, y = 0 }, friends = [] }
+
+
+swap : ( a, b ) -> ( b, a )
+swap ( a, b ) =
+    ( b, a )
+
+
+main : String
+main =
+    let
+        ann =
+            { name = "Ann" ++ String.fromInt 1, place = { x = 1, y = 2 }, friends = [ "Bob" ] }
+
+        people =
+            List.map (\n -> { ann | name = "P" ++ String.fromInt n, place = move (toFloat n) ann.place }) (List.range 1 4)
+
+        table =
+            Dict.fromList (List.map (\person -> ( ( person.name, person.place.x ), person )) people)
+
+        changed =
+            { ann | place = { x = 9, y = 9 } }
+    in
+    String.join "\n"
+        [ greet ann
+        , greet (twice older ann)
+        , greet (choose 1 [ identity, older ] ann)
+        , greet (choose 0 [ identity, older ] ann)
+        , greet changed
+        , String.join " " (List.map greet people)
+        , String.join " " (List.sortBy (\person -> -person.place.x) people |> List.map .name)
+        , Dict.get ( "P2", 3 ) table |> Maybe.map greet |> Maybe.withDefault "none"
+        , String.fromInt (sum (Rose 1 [ Rose 2 [], Rose 3 [ Rose 4 [] ] ]))
+        , deep (Loop (Just (Loop Nothing "b")) "a")
+        , String.join " " (List.map (wide >> far) [ 1, 2 ])
+        , (\(Boxed (Boxed text)) -> text) (Boxed (Boxed "boxed"))
+        , swap (swap ( "one", [ 1, 2 ] )) |> Tuple.first
+        , Debug.toString (List.maximum [ Pair 1 "a", Pair 2 "b", Pair 1 "c" ])
+        , Debug.toString (Pair ( 1, "x" ) { x = 1, y = 2 } == Pair ( 1, "x" ) { x = 1, y = 2 })
+        , Debug.toString people
+        , Debug.toString (List.unzip (List.map (\person -> ( person.place, person.name )) people))
+        , String.fromInt (layers (Fix (Just (Fix (Just (Fix Nothing))))))
+        , String.fromInt (List.length (List.map unboxed []))
+        , greet origin
+        , greet (older origin)
+        ]

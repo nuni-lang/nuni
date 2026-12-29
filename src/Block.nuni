@@ -1,0 +1,240 @@
+module Block exposing (Program, Function, Value, Fixed, Block, Step(..), Counted(..), End(..), Operation(..), Atom(..), atomsOf, atomsOfEnd, withAtoms, endWithAtoms, targetsOf, layoutOf, freshNumber, freshName)
+
+{-| The last language: in which order it is done, and who holds which value.
+
+A function is a few blocks. Each has steps, one after the other, and an end that says where to go on. A step does one thing to values that are there already, so nothing is left of an expression within another one:
+
+    orZero m =                          orZero ( m ):
+        switch tag m                        0:  t = tag m
+            1 -> part 0 m                       branch t: 1 -> 1, 0 -> 2
+            0 -> 0                          1:  n = part 0 m
+                                                return n
+                                            2:  return 0
+
+This is _A-normal form_ (Cormac Flanagan and others, _The essence of compiling with continuations_, 1993), with blocks that take parameters where others would write φ.
+
+There are two versions. The steps of the first are plain, and nobody cares about memory. In the second, which comes from `Block.Count`, each step is `Counted`: it is one of the plain ones, or it says that a value has one holder more or one fewer. No
+later part can take the one for the other.
+
+@docs Program, Function, Value, Fixed, Block, Step, Counted, End, Operation, Atom, atomsOf, atomsOfEnd, withAtoms, endWithAtoms, targetsOf, layoutOf, freshNumber, freshName
+
+-}
+
+import Layout exposing (Layout(..), Projection, Shape)
+import Primitive exposing (Primitive)
+import Set exposing (Set)
+import Term exposing (Local, Name, Start)
+
+
+{-| -}
+type alias Program step =
+    { functions : List (Function step), values : List (Value step), constants : List Fixed, main : Name }
+
+
+{-| The first block is where it starts, and has the parameters of the function. `lent` are the places of those that the function only looks at (`Block.Lend`): who calls it goes on holding them. Every other one is only reached from blocks before it. Only a jump can go back to the start, and that is a loop.
+
+A block sees what was named on every way to it.
+
+-}
+type alias Function step =
+    { name : Name, lent : Set Int, result : Layout, blocks : List (Block step) }
+
+
+{-| How a value of the whole program is computed.
+-}
+type alias Value step =
+    { name : Name, start : Start, layout : Layout, blocks : List (Block step) }
+
+
+{-| An object or a list that is there before the program starts, or a value that is a part of one (`Block.Constant`). The operation has no names, only other constants, which are before it.
+-}
+type alias Fixed =
+    { number : Int, layout : Layout, operation : Operation }
+
+
+{-| -}
+type alias Block step =
+    { number : Int, parameters : List Local, steps : List step, end : End }
+
+
+{-| A name for the result of an operation.
+-}
+type Step
+    = Set Local Operation
+
+
+{-| A step, and what is done for those who hold values. `Block.Count` finds where to `Share` and to `Release`, and `Block.Reuse` puts the others in the place of some of these.
+
+`Open` is for an object that we are done with, of which these parts go on. It does what a `Share` of each part and a `Release` of the object do, and then the name of the object stands for its memory, or for none if somebody else holds the object still. `Reuse` makes the object with the first name in the memory that the second one stands for, or in new memory, and `Free` gives it back.
+
+`Pass` goes past the first element of a list in the same way. There is no memory to be had, as the others are in it too.
+
+-}
+type Counted
+    = Do Step
+    | Share Local
+    | Release Local
+    | Open Local Shape (List ( Int, Local ))
+    | Pass { list : Local, first : Maybe Local, isPlain : Bool, rest : Local }
+    | Reuse Local Local Shape (List Atom)
+    | Free Local
+
+
+{-| `Branch` goes to the block of this number, or to the one for all others if there is none. A block it goes to has no parameters, and is reached from there only.
+-}
+type End
+    = Return Atom
+    | Jump Int (List Atom)
+    | Branch Atom (List ( Int, Int )) (Maybe Int)
+
+
+{-| Who holds what: `Copy`, `Call`, `Close`, `Apply`, `Make` and `Jump` take over the references they get, but for what a function is lent, and the result belongs to who asked. `Tag` and `Part` only look, so who wants to keep a part needs a `Share` of it. Some primitives take and others look (`Primitive.takes`).
+-}
+type Operation
+    = Copy Atom
+    | Call Name (List Atom)
+    | Close Name (List Atom)
+    | Force Name
+    | Apply Atom (List Atom)
+    | Primitive Primitive (List Atom)
+    | Make Shape (List Atom)
+    | Tag Atom
+    | Part Projection Atom
+
+
+{-| What needs no computing. All but `Held` last as long as the program, and nobody counts who holds them.
+-}
+type Atom
+    = Held Local
+    | Whole Int
+    | Fraction Float
+    | Text String
+    | Read Name Layout
+    | Constant Int Layout
+
+
+{-| What an operation is done with.
+-}
+atomsOf : Operation -> List Atom
+atomsOf operation =
+    case operation of
+        Copy value | Tag value | Part _ value ->
+            [ value ]
+
+        Call _ parts | Close _ parts | Primitive _ parts | Make _ parts ->
+            parts
+
+        Force _ ->
+            []
+
+        Apply function arguments ->
+            function :: arguments
+
+
+{-| -}
+atomsOfEnd : End -> List Atom
+atomsOfEnd end =
+    case end of
+        Return value | Branch value _ _ ->
+            [ value ]
+
+        Jump _ arguments ->
+            arguments
+
+
+{-| The same operation with something else in the place of each of these.
+-}
+withAtoms : (Atom -> Atom) -> Operation -> Operation
+withAtoms change operation =
+    case operation of
+        Copy value ->
+            Copy (change value)
+
+        Call name arguments ->
+            Call name (List.map change arguments)
+
+        Close name captured ->
+            Close name (List.map change captured)
+
+        Force _ ->
+            operation
+
+        Apply function arguments ->
+            Apply (change function) (List.map change arguments)
+
+        Primitive primitive arguments ->
+            Primitive primitive (List.map change arguments)
+
+        Make shape parts ->
+            Make shape (List.map change parts)
+
+        Tag value ->
+            Tag (change value)
+
+        Part projection value ->
+            Part projection (change value)
+
+
+{-| -}
+endWithAtoms : (Atom -> Atom) -> End -> End
+endWithAtoms change end =
+    case end of
+        Return value ->
+            Return (change value)
+
+        Jump target arguments ->
+            Jump target (List.map change arguments)
+
+        Branch value cases others ->
+            Branch (change value) cases others
+
+
+{-| The blocks that can come next.
+-}
+targetsOf : End -> List Int
+targetsOf end =
+    case end of
+        Return _ ->
+            []
+
+        Jump target _ ->
+            [ target ]
+
+        Branch _ cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ]
+
+
+{-| How an atom is held.
+-}
+layoutOf : Atom -> Layout
+layoutOf atom =
+    case atom of
+        Held { layout } | Read _ layout | Constant _ layout ->
+            layout
+
+        Whole _ ->
+            Integer
+
+        Fraction _ ->
+            Floating
+
+        Text _ ->
+            Reference
+
+
+{-| A number that no name and no block of the function has, and neither has one after it.
+-}
+freshNumber : Function Step -> Int
+freshNumber { blocks } =
+    let
+        numbersIn { number, parameters, steps } =
+            number :: List.map .number parameters ++ List.map (\(Set local _) -> local.number) steps
+    in
+    1 + List.foldl max 0 (List.concatMap numbersIn blocks)
+
+
+{-| The same for the names of the functions and values.
+-}
+freshName : Program step -> Int
+freshName { functions, values } =
+    1 + List.foldl max 0 (List.map (.name >> .number) functions ++ List.map (.name >> .number) values)

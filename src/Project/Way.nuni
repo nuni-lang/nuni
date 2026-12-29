@@ -1,0 +1,90 @@
+module Project.Way exposing (plain, seenFrom, between)
+
+{-| Which directory does somebody mean, and how does one get there from another?
+
+    seenFrom "/home/me/shop" "../money"             /home/me/money
+    between "/home/me/shop" "/home/me/money"        ../money
+
+Only the paths are looked at, and no disk.
+
+@docs plain, seenFrom, between
+
+-}
+
+import Path exposing (Path)
+
+
+{-| A path without a `..` or a `.` where one can do without: `a/b/../c` is `a/c`. Only the text is looked at, and where a link leads to is not known here.
+-}
+plain : Path -> Path
+plain path =
+    let
+        text =
+            Path.toString path
+
+        isWhole =
+            String.startsWith "/" text
+
+        add part before =
+            case ( part, before ) of
+                ( "" | ".", _ ) ->
+                    before
+
+                -- Above `/` there is nothing.
+                ( "..", [] ) if isWhole ->
+                    []
+
+                ( "..", last :: others ) if last /= ".." ->
+                    others
+
+                _ ->
+                    part :: before
+
+        parts =
+            String.split "/" text |> List.foldl add [] |> List.reverse |> String.join "/"
+    in
+    if isWhole then
+        Path.from ("/" ++ parts)
+
+    else if parts == "" then
+        Path.from "."
+
+    else
+        Path.from parts
+
+
+{-| What a path means that is written in this directory.
+-}
+seenFrom : Path -> String -> Path
+seenFrom directory path =
+    plain
+        (if String.startsWith "/" path then
+            Path.from path
+
+         else
+            Path.join path directory
+        )
+
+
+{-| How to write the second path in the first directory. Both are whole ones, from `/` on.
+-}
+between : Path -> Path -> String
+between from to =
+    let
+        go here there =
+            case ( here, there ) of
+                ( a :: hereAfter, b :: thereAfter ) if a == b ->
+                    go hereAfter thereAfter
+
+                _ ->
+                    List.map (\_ -> "..") here ++ there
+
+        parts path =
+            Path.toString path |> String.split "/" |> List.filter ((/=) "")
+    in
+    case go (parts from) (parts to) of
+        [] ->
+            "."
+
+        way ->
+            String.join "/" way

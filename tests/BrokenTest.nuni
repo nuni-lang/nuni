@@ -1,0 +1,92 @@
+module BrokenTest exposing (broken)
+
+{-| Programs in the middle of being written: every word of one is taken out in turn, and the text ends behind each. An editor asks about all of them, so there has to be an answer, and each step has to live with what the one before it could not understand.
+-}
+
+import Compile exposing (Report)
+import Editor.Complete exposing (complete)
+import Expect
+import Project exposing (Project)
+import Small
+import Syntax.Parse
+import Test exposing (Test, describe, test)
+
+
+{-| It has a bit of everything.
+-}
+program : String
+program =
+    """module B exposing (..)
+import A as Lib exposing (greet, Thing(..))
+{-| About a class. -}
+class Eq a => Shape a where
+    area : a -> Int
+    twice : a -> Int
+    twice x = area x + area x
+type Square = Square Int | Empty { side : Int } deriving (Ord)
+type alias Pair a = { first : a, second : Maybe a }
+instance Shape Square where
+    area s = case s of
+        Square n -> n * n
+        Empty { side } -> -side
+total : Shape a => List a -> Int
+total list = case list of
+    [] -> 0
+    [ x ] -> area x
+    first :: ((_ :: _) as rest) -> area first + total rest
+pair : Pair Int
+pair = { first = 1, second = Just 2 }
+later = { pair | first = total [ Square 3 ] }
+both = do
+    x <- pair.second
+    let
+        y : Int
+        y = x + 1
+        ( z, _ ) = ( y, "a" )
+    if y == 2 || z > 3 then Just (Lib.greet "a") else Nothing
+size = \\n -> .first n |> (+) 1
+"""
+
+
+{-| The project in which this is the text of `B`.
+-}
+with : String -> Project
+with text =
+    Small.project [ ( "A", "module A exposing (Thing(..), greet)\ngreet : String -> String\ngreet x = x\ntype Thing = Wrap String | Other" ), ( "B", text ) ]
+
+
+{-| Checks the module with this text, and asks for what can be written at a place in it. The others are as they were.
+-}
+survives : Report -> ( String, Int ) -> Bool
+survives before ( text, place ) =
+    let
+        home =
+            { package = "p", name = "B" }
+    in
+    case Compile.again (with program) home text before of
+        Just report ->
+            complete (with text) report home text place /= Nothing
+
+        Nothing ->
+            False
+
+
+broken : Test
+broken =
+    let
+        before =
+            Compile.check (with program)
+
+        spans =
+            (Syntax.Parse.parse program).words |> List.map .span
+    in
+    describe "broken programs"
+        [ test "the program itself is right" <|
+            \_ -> Compile.mistakes before |> List.concatMap Tuple.second |> List.map .message |> Expect.equal []
+        , test "without one of the words" <|
+            \_ -> List.map (\{ from, to } -> ( String.left from program ++ String.dropLeft to program, from )) spans |> List.all (survives before) |> Expect.equal True
+        , test "up to one of the words" <|
+            \_ -> List.map (\{ to } -> ( String.left to program, to )) spans |> List.all (survives before) |> Expect.equal True
+        , test "with a word twice" <|
+            \_ -> List.map (\{ from, to } -> ( String.left to program ++ " " ++ String.dropLeft from program, to )) spans |> List.all (survives before) |> Expect.equal True
+        ]

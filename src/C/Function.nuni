@@ -1,0 +1,210 @@
+module C.Function exposing (Function, parametersOf, function, head)
+
+{-| Functions as C has them: blocks with a label, and a `goto` from one to the next.
+
+@docs Function, parametersOf, function, head
+
+-}
+
+import Block exposing (Block, Counted(..), End(..), Step(..))
+import C.Value exposing (Data, assign, atom, global, integer, referencesOf, typeOf, variable, wordAt)
+import Dict exposing (Dict)
+import Layout exposing (Layout, Shape, isFlat, placed, references)
+import Set exposing (Set)
+import Term exposing (Local, Name)
+
+
+{-| Its parameters are those of the first block.
+-}
+type alias Function =
+    { name : Name, lent : Set Int, result : Layout, blocks : List (Block Counted) }
+
+
+{-| The captures, and then the parameters.
+-}
+parametersOf : Function -> List Local
+parametersOf { blocks } =
+    List.head blocks |> Maybe.map .parameters |> Maybe.withDefault []
+
+
+{-| How it is declared. Before that stands whether other files can use it.
+-}
+head : Char -> Function -> String
+head kind one =
+    let
+        parameters =
+            parametersOf one |> List.map (\local -> typeOf local.layout ++ " " ++ variable local)
+    in
+    typeOf one.result
+        ++ " "
+        ++ global kind one.name
+        ++ "("
+        ++
+            (if List.isEmpty parameters then
+                "void"
+
+             else
+                String.join ", " parameters
+            )
+        ++ ")"
+
+
+{-| All variables are at the top, as a `goto` may not jump over one.
+-}
+function : String -> Data -> Char -> Function -> List String
+function own data kind one =
+    let
+        made step =
+            case step of
+                Do (Set local _) | Reuse local _ _ _ ->
+                    Just local
+
+                _ ->
+                    Nothing
+
+        locals =
+            List.concatMap .parameters (List.drop 1 one.blocks) ++ List.concatMap (.steps >> List.filterMap made) one.blocks
+
+        targets =
+            List.map (\{ number, parameters } -> ( number, parameters )) one.blocks |> Dict.fromList
+    in
+    List.concat
+        [ [ own ++ head kind one ++ " {" ]
+        , List.map (\local -> "    " ++ typeOf local.layout ++ " " ++ variable local ++ ";") locals
+        , List.concatMap (block data targets) one.blocks
+        , [ "}" ]
+        ]
+
+
+block : Data -> Dict Int (List Local) -> Block Counted -> List String
+block data targets { number, steps, end } =
+    (label number ++ ":;") :: List.map (\line -> "    " ++ line) (List.concatMap (counted data) steps ++ [ ending data targets end ])
+
+
+counted : Data -> Counted -> List String
+counted data step =
+    case step of
+        Share local ->
+            [ shared local ]
+
+        Release local ->
+            referencesOf local.layout (variable local) |> List.map (\one -> "nuni_drop(" ++ one ++ ");")
+
+        Do (Set local operation) ->
+            assign data local operation
+
+        Open whole shape parts ->
+            [ open (variable whole) shape parts ]
+
+        Pass { list, first, isPlain, rest } ->
+            [ pass (variable list) first isPlain rest ]
+
+        Reuse local memory shape parts ->
+            C.Value.object data (variable local) (Just (variable memory)) shape parts
+
+        Free memory ->
+            [ "nuni_free_token(" ++ variable memory ++ ");" ]
+
+
+{-| If we were the only one, the parts that do not go on lose their holder, and the others keep the one that they have.
+-}
+open : String -> Shape -> List ( Int, Local ) -> String
+open whole shape parts =
+    let
+        { places } =
+            placed shape
+
+        ends i layout words =
+            if List.any (\( taken, _ ) -> taken == i) parts then
+                []
+
+            else
+                List.take (references layout) words |> List.map (\place -> "nuni_drop(" ++ wordAt shape whole place ++ "); ")
+
+        ended =
+            List.concat (List.map3 ends (List.range 0 (List.length places - 1)) shape.parts places)
+    in
+    if isFlat shape then
+        String.concat ended
+
+    else
+        "if (nuni_unique(" ++ whole ++ ")) { " ++ String.concat ended ++ "} else { " ++ String.concat (List.map (\( _, local ) -> shared local ++ " ") parts) ++ "nuni_unshare(" ++ whole ++ "); " ++ whole ++ " = 0; }"
+
+
+{-| A block of a list knows which of its elements are used, and is freed after the last one. The runtime has the element itself dropped if we do not take it.
+-}
+pass : String -> Maybe Local -> Bool -> Local -> String
+pass list first isPlain rest =
+    let
+        ended =
+            if isPlain || first /= Nothing then
+                ""
+
+            else
+                "nuni_list_trim(NUNI_BLOCK(" ++ list ++ ".block), " ++ list ++ ".at + 1); "
+
+        kept =
+            Maybe.map (\local -> shared local ++ " ") first |> Maybe.withDefault ""
+    in
+    "if (nuni_unique(" ++ list ++ ".block)) { " ++ ended ++ "nuni_list_pass(" ++ list ++ ".block, " ++ list ++ ".at); } else { " ++ kept ++ "if (" ++ variable rest ++ ".block != " ++ list ++ ".block) { " ++ shared rest ++ " nuni_unshare(" ++ list ++ ".block); } }"
+
+
+shared : Local -> String
+shared local =
+    referencesOf local.layout (variable local) |> List.map (\one -> "nuni_dup(" ++ one ++ ");") |> String.join " "
+
+
+{-| If there is more than one parameter, all new values are read before one is written: `f b a` may be the next round of `f a b`.
+-}
+ending : Data -> Dict Int (List Local) -> End -> String
+ending data targets end =
+    case end of
+        Return result ->
+            "return " ++ atom data result ++ ";"
+
+        Jump target arguments ->
+            let
+                pairs =
+                    List.map2 Tuple.pair (Dict.get target targets |> Maybe.withDefault []) arguments
+
+                go =
+                    "goto " ++ label target ++ ";"
+            in
+            case pairs of
+                [ ( parameter, given ) ] ->
+                    variable parameter ++ " = " ++ atom data given ++ "; " ++ go
+
+                _ ->
+                    let
+                        read ( parameter, given ) =
+                            typeOf parameter.layout ++ " n" ++ String.fromInt parameter.number ++ " = " ++ atom data given ++ "; "
+
+                        write ( parameter, _ ) =
+                            variable parameter ++ " = n" ++ String.fromInt parameter.number ++ "; "
+                    in
+                    "{ " ++ String.concat (List.map read pairs ++ List.map write pairs) ++ go ++ " }"
+
+        Branch asked cases others ->
+            let
+                branch ( n, target ) =
+                    "case " ++ integer n ++ ": goto " ++ label target ++ "; "
+            in
+            "switch ("
+                ++ atom data asked
+                ++ ") { "
+                ++ String.concat (List.map branch cases)
+                ++ "default: "
+                ++
+                    (case others of
+                        Just target ->
+                            "goto " ++ label target ++ ";"
+
+                        Nothing ->
+                            "nuni_internal(\"a switch without its value\");"
+                    )
+                ++ " }"
+
+
+label : Int -> String
+label number =
+    "b" ++ String.fromInt number

@@ -1,0 +1,55 @@
+module Source exposing (Span, Position, position, around, Change, change)
+
+{-| Where something stands in a file, and how the file changes there.
+
+@docs Span, Position, position, around, Change, change
+
+-}
+
+
+{-| From one place to another, which is not part of it. Places count characters from 0.
+-}
+type alias Span =
+    { from : Int, to : Int }
+
+
+{-| What a person calls a place. Both numbers begin with 1.
+-}
+type alias Position =
+    { line : Int, column : Int }
+
+
+{-| The position of a place in this text.
+-}
+position : String -> Int -> Position
+position source place =
+    let
+        lines =
+            String.left place source |> String.split "\n"
+    in
+    { line = List.length lines
+    , column = List.last lines |> Maybe.withDefault "" |> String.length |> (+) 1
+    }
+
+
+{-| What reaches from the first of two to the end of the second.
+-}
+around : Span -> Span -> Span
+around first second =
+    { from = first.from, to = second.to }
+
+
+{-| Another text for what stands at this place.
+-}
+type alias Change =
+    { span : Span, text : String }
+
+
+{-| The text after all these changes. Their places are those in the text before, and no two of them overlap.
+-}
+change : List Change -> String -> String
+change changes source =
+    -- From the last to the first, so that the places of the others stay right.
+    List.sortBy (\one -> one.span.from) changes
+        |> List.reverse
+        |> List.foldl (\{ span, text } before -> String.left span.from before ++ text ++ String.dropLeft span.to before) source

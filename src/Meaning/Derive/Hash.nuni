@@ -1,0 +1,50 @@
+module Meaning.Derive.Hash exposing (hash)
+
+{-| The number by which a dictionary finds a key.
+
+    hash before value =
+        case value of
+            Dot -> mix before 0
+            Line x y -> hashWith (hashWith (mix before 1) x) y
+
+`before` is the number of what came before this value, if it is itself a part of one. Two values that are equal have the same number, and any others hardly ever do.
+
+`Dict.hashWith` does this for each part. What that is depends on the type, which is not known here if it is a parameter (`Term.Specialize.Runtime`).
+
+@docs hash
+
+-}
+
+import Meaning exposing (..)
+import Meaning.Derive.Shape exposing (Shape)
+import Meaning.Derive.Tree exposing (Tree, call, fresh, local, named, number)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+
+
+{-| -}
+hash : Shape -> State Int ( List (Pattern Span), Tree )
+hash { span, variants } =
+    let
+        start before tag =
+            if List.length variants == 1 then
+                before
+
+            else
+                call span (Kernel "Dict.mix") [ before, number span tag ]
+
+        add part before =
+            call span (Kernel "Dict.hashWith") [ before, local span part ]
+    in
+    do
+        before <- fresh "before"
+        value <- fresh "value"
+        branches <-
+            each
+                (\variant ->
+                    do
+                        parts <- each (\_ -> fresh "part") variant.types
+                        succeed (always (Pattern span (variant.apart (List.map (named span) parts))) (List.foldl add (start (local span before) variant.tag) parts))
+                )
+                variants
+        succeed ( [ named span before, named span value ], Expression span (Choose (local span value) branches) )

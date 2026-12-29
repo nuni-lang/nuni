@@ -1,0 +1,244 @@
+module Meaning.Resolve.Class exposing (class, instance, withoutCycles)
+
+{-| The classes that a module declares, and the instances of them (chapter 5 of the specification, "Classes and instances").
+
+@docs class, instance, withoutCycles
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Graph exposing (Group(..))
+import Meaning exposing (..)
+import Meaning.Class exposing (implementation, methodOf)
+import Meaning.Facts as Facts
+import Meaning.Resolve.Expression as Expression
+import Meaning.Resolve.Import exposing (Meant(..), find)
+import Meaning.Resolve.Naming exposing (Naming, note, once, plural, qualified, report, tell)
+import Meaning.Resolve.Scope exposing (Scope)
+import Meaning.Resolve.Type exposing (Known, classNamed, context, longEnough, partial, signature)
+import Problem exposing (Kind(..), advised, problem)
+import Source exposing (Span)
+import State exposing (State, each, succeed)
+import Syntax
+
+
+
+-- CLASSES
+
+
+{-| A class with the types of its methods.
+-}
+class : Known -> Global -> Syntax.Class -> State Naming Class
+class known global written =
+    let
+        method { annotation, default } =
+            do
+                found <- signature known annotation.type_
+                let
+                    speaksOfIt =
+                        List.member written.parameter.text found.variables
+                if speaksOfIt then
+                    succeed ()
+
+                else
+                    tell ClassVariable annotation.name.span ("The type of a method has to speak of `" ++ written.parameter.text ++ "`, or nobody could know which instance is meant")
+                _ <-
+                    each
+                        (\constraint ->
+                            if constraint.variable == written.parameter.text then
+                                tell ClassVariable constraint.span ("What has to be so for `" ++ constraint.variable ++ "` is for the class to say, and not for a method")
+
+                            else
+                                succeed ()
+                        )
+                        found.context
+                _ <-
+                    case default of
+                        Just equation ->
+                            longEnough known equation found
+
+                        Nothing ->
+                            succeed True
+                succeed
+                    { name = annotation.name.text
+                    , span = annotation.name.span
+                    , signature = { found | variables = List.filter ((/=) written.parameter.text) found.variables }
+                    , hasDefault = default /= Nothing
+                    }
+    in
+    do
+        above <- context known [ written.parameter.text ] written.context
+        methods <- each method written.methods
+        succeed { name = global, span = written.name.span, variable = written.parameter.text, above = above, methods = methods }
+
+
+{-| No class is above itself. Where one is, that is told, and afterwards nothing is above it, so that whoever goes from class to class arrives.
+-}
+withoutCycles : List Class -> State Naming (List Class)
+withoutCycles classes =
+    let
+        inCycles =
+            Graph.groups .name (.above >> List.map .class) classes
+                |> List.filterMap
+                    (\group ->
+                        case group of
+                            Cycle members ->
+                                Just members
+
+                            Single _ ->
+                                Nothing
+                    )
+
+        first members =
+            List.sortBy (\one -> one.span.from) members |> List.take 1
+
+        names =
+            List.concat inCycles |> List.map .name
+    in
+    do
+        _ <- each (\one -> tell ClassCycle one.span ("`" ++ one.name.name ++ "` would have to be there before itself")) (List.concatMap first inCycles)
+        succeed
+            (List.map
+                (\one ->
+                    if List.member one.name names then
+                        { one | above = [] }
+
+                    else
+                        one
+                )
+                classes
+            )
+
+
+
+-- INSTANCES
+
+
+{-| An instance and what it says of its methods. There is none if its class or its type is wrong.
+
+`classes` has what each class is, and `there` the instances that exist already.
+
+-}
+instance :
+    Known
+    -> Scope
+    -> { home : Home, classes : Dict Global Class, there : Dict ( Global, Global ) () }
+    -> Syntax.Instance
+    -> State Naming (Maybe { instance : Instance, definitions : List (Definition Global Span Name (Maybe Signature)) })
+instance known scope { home, classes, there } written =
+    do
+        named <- classNamed known written.head.class
+        typed <- headOf known written.head.type_
+        case ( named |> Maybe.andThen (\found -> Dict.get found.global classes), typed ) of
+            ( Just found, Just { global, type_ } ) ->
+                do
+                    given <- context known (variablesOf type_) written.context
+                    if home /= found.name.home && home /= global.home then
+                        report (problem ForeignInstance written.head.span "An instance is in the module of its class or in that of its type" |> advised (if found.name.home == global.home then "Both are in `" ++ global.home.name ++ "`." else "These are `" ++ found.name.home.name ++ "` and `" ++ global.home.name ++ "`."))
+
+                    else if Dict.member ( found.name, global ) there then
+                        tell SecondInstance written.head.span ("There is an instance of `" ++ found.name.name ++ "` for `" ++ global.name ++ "` already")
+
+                    else
+                        succeed ()
+                    methods <- methodsOf found written
+                    let
+                        made =
+                            { home = home, class = found.name, type_ = global, head = type_, span = written.head.span, context = given, methods = List.map (.name >> .text) methods }
+                    definitions <- each (\equation -> Expression.definition { scope | variables = variablesOf type_ } (implementation made equation.name.text) Nothing equation) methods
+                    succeed (Just { instance = made, definitions = definitions })
+
+            _ ->
+                succeed Nothing
+
+
+{-| What an instance says of the methods of its class. All are there that the class says nothing of.
+-}
+methodsOf : Class -> Syntax.Instance -> State Naming (List Syntax.Equation)
+methodsOf found { head, methods } =
+    let
+        ( right, wrong ) =
+            List.partition (\{ name } -> methodOf found name.text /= Nothing) methods
+
+        isMissing { name, hasDefault } =
+            not hasDefault && not (List.any (\equation -> equation.name.text == name) methods)
+    in
+    do
+        _ <- each (\{ name } -> tell NoMethod name.span ("`" ++ found.name.name ++ "` has no method `" ++ name.text ++ "`")) wrong
+        once MethodTwice "method" (List.map .name right)
+        _ <- each (\{ name } -> note Facts.Names name.span (Facts.Method found.name name.text)) right
+        case List.filter isMissing found.methods of
+            [] ->
+                succeed ()
+
+            missing ->
+                tell MissingMethod head.span ("This instance does not say what " ++ String.join " and " (List.map (\method -> "`" ++ method.name ++ "`") missing) ++ (if List.length missing == 1 then " is" else " are"))
+        succeed right
+
+
+{-| The type of an instance: one that is declared somewhere, with a variable for each parameter it has here.
+-}
+headOf : Known -> Syntax.Type -> State Naming (Maybe { global : Global, type_ : Annotation })
+headOf known ((Syntax.Type span form) as written) =
+    let
+        wrong kind message =
+            do
+                tell kind span message
+                succeed Nothing
+    in
+    case form of
+        Syntax.ParenthesesType inner ->
+            headOf known inner
+
+        Syntax.Named home name arguments ->
+            do
+                -- `partial` finds it once more, and that is what writes it down.
+                means <- find (\_ -> Nothing) known.own known.imported.types { span = span, home = home, text = name }
+                case ( means, distinctVariables arguments ) of
+                    ( Means { isAlias, global, parameters }, areDistinct ) ->
+                        if isAlias then
+                            wrong BadInstance "An instance is for a type, and this is an alias of one, so the type itself can have it"
+
+                        else if not areDistinct then
+                            wrong BadInstance "An instance is for a type with a different variable for each of its parameters"
+
+                        else if List.length arguments > parameters then
+                            wrong NumberOfArguments ("`" ++ qualified home name ++ "` has " ++ plural parameters "parameter" ++ ", and here are " ++ String.fromInt (List.length arguments))
+
+                        else
+                            do
+                                found <- partial known written
+                                succeed (Just { global = global, type_ = found })
+
+                    _ ->
+                        do
+                            -- This tells that there is no such type.
+                            _ <- partial known written
+                            succeed Nothing
+
+        Syntax.BrokenType ->
+            succeed Nothing
+
+        _ ->
+            wrong BadInstance "An instance is for one type that is declared, and this is none"
+
+
+distinctVariables : List Syntax.Type -> Bool
+distinctVariables types =
+    let
+        nameOf (Syntax.Type _ form) =
+            case form of
+                Syntax.TypeVariable name [] ->
+                    Just name
+
+                Syntax.ParenthesesType inner ->
+                    nameOf inner
+
+                _ ->
+                    Nothing
+
+        names =
+            List.filterMap nameOf types
+    in
+    List.length names == List.length types && List.length (List.unique names) == List.length names

@@ -1,0 +1,439 @@
+module Term.Specialize.Layout exposing (layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named, endless)
+
+{-| How the values in a copy are held.
+
+There all types are known, so a type says how its values are held (`Layout`), and what uses the type anywhere finds the same.
+
+    type Color = Red | Green                 an Integer
+    Maybe Int                                OneOf, with nothing or an Integer
+    type Tree = Leaf | Node Tree Int Tree    a Reference
+    { x : Float, y : Float }                 Several, two of Floating
+    type Meters = Meters Float               Floating, as the part that it is
+    ( Color, { x : Float, y : Float } )      Several, and the second is Several itself
+
+A type whose values hold others of it is a `Reference`, and so is one that is too wide: to hand around many words costs more than to hand around one address.
+
+@docs layout, layoutOf, elementOf, shapeOf, Record, recordOf, placeIn, isBare, whole, fieldIn, isInteger, named
+
+
+# What cannot be flat
+
+@docs endless
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Graph exposing (Group(..))
+import Impossible exposing (impossible)
+import Layout exposing (Layout(..), Projection(..), Shape, width)
+import Meaning exposing (..)
+import Meaning.Type as Type exposing (Type)
+import Set exposing (Set)
+import State exposing (State, change, each, eachNamed, get, optional, succeed)
+import Term exposing (Term(..), fresh)
+import Term.Specialize.Copy exposing (Inside, Making, Node, concrete, made)
+
+
+{-| The most words that `Several` have.
+-}
+widest : Int
+widest =
+    8
+
+
+{-| The most words of a value that is `OneOf`. Each has room for what it does not use, so there are fewer.
+-}
+widestChoice : Int
+widestChoice =
+    4
+
+
+{-| How a value of this type is held.
+-}
+layout : Inside -> Type -> State Making Layout
+layout inside type_ =
+    do
+        found <- concrete inside type_
+        ofKnown inside found
+
+
+{-| The same for a type without variables. What was found is kept, as most types are asked for again and again.
+-}
+ofKnown : Inside -> Type -> State Making Layout
+ofKnown inside type_ =
+    do
+        { layouts } <- get
+        case Dict.get (Type.number type_) layouts of
+            Just found ->
+                succeed found
+
+            Nothing ->
+                do
+                    found <- find inside type_
+                    change (\making -> { making | layouts = Dict.insert (Type.number type_) found making.layouts })
+                    succeed found
+
+
+find : Inside -> Type -> State Making Layout
+find inside type_ =
+    case ( Type.applied type_, Type.shape type_ ) of
+        ( Just ( name, arguments ), _ ) ->
+            if name == Global.list then
+                succeed Slice
+
+            else if name == Global.float then
+                succeed Floating
+
+            else if List.member name [ Global.int, Global.char ] then
+                succeed Integer
+
+            else
+                case Dict.get name inside.program.unions of
+                    Just union ->
+                        ofUnion inside union arguments
+
+                    Nothing ->
+                        succeed Reference
+
+        ( _, Type.Record [] Nothing ) ->
+            succeed Integer
+
+        ( _, Type.Record fields Nothing ) ->
+            State.map sideBySide (each (Tuple.second >> ofKnown inside) fields)
+
+        _ ->
+            succeed Reference
+
+
+ofUnion : Inside -> Union -> List Type -> State Making Layout
+ofUnion inside union arguments =
+    let
+        parameters =
+            Dict.fromList (List.map2 Tuple.pair union.parameters arguments)
+
+        partsOf { fields } =
+            do
+                types <- each (written inside parameters) fields
+                each (ofKnown inside) types
+    in
+    if isInteger union then
+        succeed Integer
+
+    else if List.isEmpty union.constructors || Set.member union.name inside.program.endless then
+        succeed Reference
+
+    else
+        do
+            constructors <- each partsOf union.constructors
+            succeed
+                (case constructors of
+                    [ parts ] ->
+                        sideBySide parts
+
+                    _ ->
+                        if width (OneOf constructors) <= widestChoice then
+                            OneOf constructors
+
+                        else
+                            Reference
+                )
+
+
+sideBySide : List Layout -> Layout
+sideBySide parts =
+    case parts of
+        [ part ] ->
+            part
+
+        _ ->
+            if width (Several parts) <= widest then
+                Several parts
+
+            else
+                Reference
+
+
+{-| Whether a value of this shape is held as its only part is, so that the one is the other. It has to be the only constructor of its type. `among` is how many there are.
+
+    type State s a = State (s -> ( a, s ))
+
+Such a type is for people and for the checker, and costs nothing when the program runs.
+
+-}
+isBare : Int -> Shape -> Bool
+isBare among { parts, held } =
+    among == 1 && parts == [ held ]
+
+
+{-| A value of these parts.
+-}
+whole : Int -> Shape -> List Term -> Term
+whole among shape parts =
+    case parts of
+        [ part ] if isBare among shape ->
+            part
+
+        _ ->
+            Make shape parts
+
+
+{-| One of the fields of a record.
+-}
+fieldIn : Shape -> Int -> Term -> Term
+fieldIn shape i record =
+    if isBare 1 shape then
+        record
+
+    else
+        Part (Field shape i) record
+
+
+{-| What a constructor is declared with, as a type. `types` are those of the parameters.
+-}
+written : Inside -> Dict String Type -> Annotation -> State Making Type
+written inside types (Annotation _ form) =
+    let
+        again =
+            written inside types
+    in
+    case form of
+        Variable name ->
+            case Dict.get name types of
+                Just type_ ->
+                    succeed type_
+
+                Nothing ->
+                    impossible "`Meaning.Resolve` has seen that it is a parameter"
+
+        Named name ->
+            made (Type.Constructor name)
+
+        Applied function argument ->
+            do
+                taker <- again function
+                given <- again argument
+                made (Type.Apply taker given)
+
+        Arrow from to ->
+            do
+                parameter <- again from
+                result <- again to
+                made (Type.Function parameter result)
+
+        RecordType fields rest ->
+            do
+                found <- eachNamed again fields
+                extended <- optional again rest
+                made (Type.Record (List.sortBy Tuple.first found) extended)
+
+        Short name arguments ->
+            case Dict.get name inside.program.synonyms of
+                Just type_ ->
+                    do
+                        given <- each again arguments
+                        concrete { inside | types = Dict.fromList (List.indexedMap Tuple.pair given) } type_
+
+                Nothing ->
+                    impossible "`Meaning.Resolve` has found the alias"
+
+        Unclear ->
+            impossible "a program with a mistake is not translated"
+
+
+{-| The types that are held as objects whatever their size is, as their values hold others of the same type.
+
+If there are several constructors, that is a tree, as `type Json = Number Float | Items (List Json) | …`. It is made once and then looked at from many places, and an address is the shortest way to say which part of it is meant.
+
+With one constructor it only matters if the values are side by side without anything between them, as then they have no end: `type Endless = Endless Endless`. Nobody can make a value of that one, but a program may speak of it. `type Rose = Rose Int (List Rose)` is none, as a list is always two words.
+
+An alias can use another one twice, and that a third one twice. So each is looked at once, as if it were a type too.
+
+-}
+endless : Dict Global Union -> Dict Global Alias -> Set Global
+endless unions aliases =
+    let
+        hasSeveral { constructors } =
+            List.length constructors > 1
+
+        all =
+            List.filter (\one -> one.name /= Global.list) (Dict.values unions)
+
+        trees =
+            cycles heldAnywhere aliases all |> Set.intersect (List.filter hasSeveral all |> List.map .name |> Set.fromList)
+
+        others =
+            List.filter (\one -> not (Set.member one.name trees)) all
+    in
+    Set.union trees (cycles heldBeside aliases others)
+
+
+{-| Those of these types that lead back to themselves. `heldIn` has the names that a type holds, of those that are known.
+-}
+cycles : (Set Global -> Annotation -> List Global) -> Dict Global Alias -> List Union -> Set Global
+cycles heldIn aliases unions =
+    let
+        nodes =
+            List.map (\one -> ( one.name, List.concatMap .fields one.constructors )) unions ++ List.map (\one -> ( one.name, [ one.type_ ] )) (Dict.values aliases)
+
+        known =
+            List.map Tuple.first nodes |> Set.fromList
+
+        cycle group =
+            case group of
+                Single _ ->
+                    []
+
+                Cycle several ->
+                    List.map Tuple.first several
+    in
+    Graph.groups Tuple.first (Tuple.second >> List.concatMap (heldIn known)) nodes
+        |> List.concatMap cycle
+        |> Set.fromList
+
+
+{-| All names, but for those in the type of a function.
+-}
+heldAnywhere : Set Global -> Annotation -> List Global
+heldAnywhere =
+    heldIf (\_ _ -> True)
+
+
+{-| Those whose values can be side by side with the others. What a type holds of its arguments depends on the type. If it is one of these, or can be any type as in `type Fix f = Fix (f (Fix f))`, we take it that it holds them all.
+-}
+heldBeside : Set Global -> Annotation -> List Global
+heldBeside =
+    let
+        isOpen (Annotation _ form) =
+            case form of
+                Variable _ ->
+                    True
+
+                Applied function _ ->
+                    isOpen function
+
+                _ ->
+                    False
+    in
+    heldIf (\function found -> isOpen function || not (List.isEmpty found))
+
+
+{-| `holdsArgument` says whether what a type is applied to is held, by the type and the names that were found in it.
+-}
+heldIf : (Annotation -> List Global -> Bool) -> Set Global -> Annotation -> List Global
+heldIf holdsArgument known (Annotation _ form) =
+    let
+        again =
+            heldIf holdsArgument known
+    in
+    case form of
+        Named name if Set.member name known ->
+            [ name ]
+
+        Applied function argument ->
+            let
+                found =
+                    again function
+            in
+            if holdsArgument function found then
+                found ++ again argument
+
+            else
+                found
+
+        RecordType fields rest ->
+            List.concatMap (Tuple.second >> again) fields ++ (Maybe.map again rest |> Maybe.withDefault [])
+
+        Short name arguments ->
+            name :: List.concatMap again arguments
+
+        _ ->
+            []
+
+
+{-| How the elements of a list of this type are held.
+-}
+elementOf : Inside -> Type -> State Making Layout
+elementOf inside type_ =
+    do
+        found <- concrete inside type_
+        case Type.applied found of
+            Just ( _, [ element ] ) ->
+                ofKnown inside element
+
+            _ ->
+                impossible "`Meaning.Infer` has seen that it is a list"
+
+
+{-| The shape of a constructor of this type, by its place there and how its parts are held.
+-}
+shapeOf : Inside -> Type -> Int -> List Layout -> State Making Shape
+shapeOf inside type_ tag parts =
+    do
+        held <- layout inside type_
+        succeed { tag = tag, parts = parts, held = held }
+
+
+{-| A record: its fields are the parts, in the order of their names. `{}` has none, and there it is the number 0.
+-}
+type alias Record =
+    { names : List String, shape : Shape, places : Dict String { index : Int, layout : Layout } }
+
+
+{-| -}
+recordOf : Inside -> Type -> State Making Record
+recordOf inside type_ =
+    do
+        found <- concrete inside type_
+        let
+            fields =
+                case Type.shape found of
+                    Type.Record known _ ->
+                        known
+
+                    _ ->
+                        impossible "`Meaning.Infer` has seen that it is a record"
+
+            names =
+                List.map Tuple.first fields
+        layouts <- each (Tuple.second >> ofKnown inside) fields
+        shape <- shapeOf inside found 0 layouts
+        succeed
+            { names = names
+            , shape = shape
+            , places = List.map2 Tuple.pair names (List.indexedMap (\i part -> { index = i, layout = part }) layouts) |> Dict.fromList
+            }
+
+
+{-| Where a field is in its record, and how it is held.
+-}
+placeIn : Record -> String -> { index : Int, layout : Layout }
+placeIn { places } name =
+    case Dict.get name places of
+        Just place ->
+            place
+
+        Nothing ->
+            impossible "`Meaning.Infer` has seen that the record has this field"
+
+
+{-| -}
+layoutOf : Inside -> Expression Node Used about -> State Making Layout
+layoutOf inside (Expression { type_ } _) =
+    layout inside type_
+
+
+{-| Whether no constructor of the type has parts, so that its number says all. A type without constructors is one of the runtime.
+-}
+isInteger : Union -> Bool
+isInteger { constructors } =
+    not (List.isEmpty constructors) && List.all (.fields >> List.isEmpty) constructors
+
+
+{-| A new name for a value of this type.
+-}
+named : Inside -> String -> Type -> State Making Term.Local
+named inside text type_ =
+    do
+        is <- layout inside type_
+        fresh text is

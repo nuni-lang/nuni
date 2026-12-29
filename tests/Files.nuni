@@ -1,0 +1,50 @@
+module Files exposing (within, write, read, names)
+
+{-| Real files, for tests of what reads and writes them.
+
+@docs within, write, read, names
+
+-}
+
+import Env
+import File
+import Path exposing (Path)
+import Process
+import Random
+import Task exposing (Task)
+
+
+{-| Does this with an empty directory, which is gone afterwards.
+-}
+within : String -> (Path -> Task String a) -> Task String a
+within name use =
+    let
+        directory =
+            Path.from (Maybe.withDefault "/tmp" (Env.get "TMPDIR") ++ "/nuni-" ++ name ++ "-" ++ String.fromInt (Random.int 0 1000000000))
+    in
+    Task.finally (Process.run "rm" [ "-r", Path.toString directory ] |> Task.attempt |> Task.map (\_ -> ()))
+        (do
+            File.makeDirectory directory |> Task.mapError File.errorToString
+            use directory
+        )
+
+
+{-| -}
+write : Path -> String -> Task String ()
+write path text =
+    do
+        File.makeDirectory (Path.parent path) |> Task.mapError File.errorToString
+        File.write path text |> Task.mapError File.errorToString
+
+
+{-| -}
+read : Path -> Task String String
+read path =
+    File.read path |> Task.mapError File.errorToString
+
+
+{-| What is in a directory.
+-}
+names : Path -> Task String (List String)
+names path =
+    File.list path |> Task.mapError File.errorToString |> Task.map (List.map Path.name)

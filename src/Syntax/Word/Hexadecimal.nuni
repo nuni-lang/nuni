@@ -1,0 +1,26 @@
+module Syntax.Word.Hexadecimal exposing (value)
+
+{-| Numbers to the base 16, as in `0xff` and `\u{1F600}`.
+
+@docs value
+
+-}
+
+
+{-| The number that these digits say. They are the bits of an `Int`, so sixteen times `F` is -1.
+
+    value "1F" == 31
+
+-}
+value : String -> Int
+value digits =
+    String.foldl (\c before -> 16 * before + digit c) 0 digits
+
+
+digit : Char -> Int
+digit c =
+    if Char.isDigit c then
+        Char.toCode c - Char.toCode '0'
+
+    else
+        Char.toCode (Char.toLower c) - Char.toCode 'a' + 10

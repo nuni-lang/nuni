@@ -1,0 +1,377 @@
+module Syntax exposing
+    ( Module, Header, Import, Exposing(..), Exposed(..), Name
+    , Declaration, DeclarationForm(..), Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side(..)
+    , Expression(..), Form(..), Branch, Condition(..), Binding(..), Step(..), Field(..), Pattern(..), PatternForm(..)
+    , Qualified, Context, Constraint, ClassName, Type(..), TypeForm(..)
+    , expressionSpan, patternSpan, typeSpan, exposedName
+    )
+
+{-| The first language: what is written in a file.
+
+It is a tree of the file, before anybody asked what a name means. `a + b * c` is still a row of operands, and `foo` may be anything or nothing.
+
+A node has its span. What means nothing is not in the tree: commas, comments, or that somebody began a new line. All that is in the words between the spans (`Syntax.Word`), and whoever needs it, as the formatter does, goes through both at once. Only parentheses are in the tree, as they
+say what belongs together.
+
+Where the text makes no sense the tree says so and goes on: `Broken` stands for what should be there. So one mistake does not hide the next, and an editor has a tree while somebody types.
+
+
+# A file
+
+@docs Module, Header, Import, Exposing, Exposed, Name
+
+
+# Declarations
+
+@docs Declaration, DeclarationForm, Definition, Annotation, Equation, Union, Deriving, Constructor, Alias, Class, Method, Instance, Infix, Side
+
+
+# Expressions and patterns
+
+@docs Expression, Form, Branch, Condition, Binding, Step, Field, Pattern, PatternForm
+
+
+# Types
+
+@docs Qualified, Context, Constraint, ClassName, Type, TypeForm
+
+
+# Spans
+
+@docs expressionSpan, patternSpan, typeSpan, exposedName
+
+-}
+
+import Source exposing (Span)
+
+
+
+-- A FILE
+
+
+{-| `infixes` are only for the library: there an operator gets its function.
+-}
+type alias Module =
+    { header : Maybe Header, imports : List Import, infixes : List Infix, declarations : List Declaration }
+
+
+{-| `module Json.Decode exposing (…)`, and the comment that describes the module.
+-}
+type alias Header =
+    { span : Span, name : Name, exposed : Exposing, documentation : Maybe Span }
+
+
+{-| `import Json.Decode as Decode exposing (Decoder, int)`
+-}
+type alias Import =
+    { span : Span, name : Name, alias : Maybe Name, exposed : Maybe Exposing }
+
+
+{-| `(..)` or the names. The word `exposing` is not in the span.
+-}
+type Exposing
+    = Everything Span
+    | Only Span (List Exposed)
+
+
+{-| `ExposedUnion` is a type with its constructors: `Maybe(..)`.
+-}
+type Exposed
+    = ExposedValue Name
+    | ExposedOperator Name
+    | ExposedType Name
+    | ExposedUnion Name
+
+
+{-| A name where it is made, or an operator where it is used. The name of a module is one text, `Json.Decode`.
+-}
+type alias Name =
+    { span : Span, text : String }
+
+
+
+-- DECLARATIONS
+
+
+{-| `documentation` is the comment `{-| … -}` that stands before it.
+-}
+type alias Declaration =
+    { span : Span, documentation : Maybe Span, form : DeclarationForm }
+
+
+{-| `BrokenDeclaration` stands where a mistake was told, as `Broken` and others do further down. So the rest of the file is still a tree, and is checked.
+-}
+type DeclarationForm
+    = Define Definition
+    | DeclareUnion Union
+    | DeclareAlias Alias
+    | DeclareClass Class
+    | DeclareInstance Instance
+    | BrokenDeclaration
+
+
+{-| What it is, and above that its type, if that is written. They have the same name.
+-}
+type alias Definition =
+    { annotation : Maybe Annotation, equation : Equation }
+
+
+{-| `name : type`
+-}
+type alias Annotation =
+    { span : Span, name : Name, type_ : Qualified }
+
+
+{-| `name parameters = body`
+-}
+type alias Equation =
+    { span : Span, name : Name, parameters : List Pattern, body : Expression }
+
+
+{-| `type Name parameters = Constructor … | …`
+-}
+type alias Union =
+    { name : Name, parameters : List Name, constructors : List Constructor, deriving : Maybe Deriving }
+
+
+{-| `deriving (Eq, Ord)`
+-}
+type alias Deriving =
+    { span : Span, classes : List ClassName }
+
+
+{-| One of the `A Int | B` of a union. The span begins at its name, and not at the `|`.
+-}
+type alias Constructor =
+    { span : Span, name : Name, fields : List Type }
+
+
+{-| `type alias Name parameters = type`
+-}
+type alias Alias =
+    { name : Name, parameters : List Name, type_ : Type }
+
+
+{-| `class context => Name parameter where …`
+-}
+type alias Class =
+    { context : Maybe Context, name : Name, parameter : Name, methods : List Method }
+
+
+{-| The type of a method, and what it is where an instance does not say it.
+-}
+type alias Method =
+    { annotation : Annotation, default : Maybe Equation }
+
+
+{-| `instance context => Class type where …`
+-}
+type alias Instance =
+    { context : Maybe Context, head : Constraint, methods : List Equation }
+
+
+{-| `infix left 6 (+) = add`
+-}
+type alias Infix =
+    { span : Span, side : Side, precedence : Int, operator : Name, function : Name }
+
+
+{-| Whether `a - b - c` is `(a - b) - c`, or `a - (b - c)`, or neither may be written.
+-}
+type Side
+    = ToTheLeft
+    | ToTheRight
+    | ToNeither
+
+
+
+-- EXPRESSIONS
+
+
+{-| Where it is, and what it is. The two are apart, as nearly everybody asks for only one of them.
+-}
+type Expression
+    = Expression Span Form
+
+
+{-| A name has the module it is said to be from, as in `String.fromInt`. `OperatorName` is `(+)`, `Accessor` is `.x`, and `Access` is `point.x`.
+
+`Operators` has the first operand, and then each operator with the operand after it. Which of them belong together is a question of what the operators mean. A `Tuple` has two parts or more.
+
+`Smallest` is 9223372036854775808, and only stands in a `Negate`. An `Int` can be that number with a `-`, and not without.
+
+What a `do` comes to is its last line, which is an expression, and so it stands apart from the others.
+
+-}
+type Form
+    = Whole Int
+    | Smallest
+    | Fraction Float
+    | Text String
+    | Character Char
+    | Variable (Maybe String) String
+    | OperatorName Name
+    | Accessor Name
+    | Access Expression Name
+    | Call Expression (List Expression)
+    | Negate Expression
+    | Operators Expression (List ( Name, Expression ))
+    | If Expression Expression Expression
+    | Case Expression (List Branch)
+    | Let (List Binding) Expression
+    | Do (List Step) Expression
+    | Lambda (List Pattern) Expression
+    | Unit
+    | Parentheses Expression
+    | Tuple (List Expression)
+    | ListOf (List Expression)
+    | Record (List (Field Expression))
+    | Update Name (List (Field Expression))
+    | Broken
+
+
+{-| What a `let` has: `x = 1`, or `( a, b ) = pair`.
+-}
+type Binding
+    = Defined Definition
+    | Taken Span Pattern Expression
+
+
+{-| A branch of a `case`: a pattern, what else has to be so, and what comes out.
+-}
+type alias Branch =
+    { wanted : Pattern, conditions : List Condition, body : Expression }
+
+
+{-| What stands after the `if` of a branch. `Matches` is `Just n <- e`, and has the span of all of it.
+-}
+type Condition
+    = Holds Expression
+    | Matches Span Pattern Expression
+
+
+{-| A line of a `do` before the last one: `x <- e`, `let …`, or an expression by itself.
+-}
+type Step
+    = BindStep Span Pattern Expression
+    | LetStep Span (List Binding)
+    | RunStep Expression
+
+
+{-| A field of a record with its value, or in a pattern with the pattern for its value. `Shared` is `{ name }`, which is short for `{ name = name }`.
+-}
+type Field value
+    = Assigned Name value
+    | Shared Name
+
+
+{-| As with expressions, where it is and what it is.
+-}
+type Pattern
+    = Pattern Span PatternForm
+
+
+{-| `Conses` is `a :: b :: rest` with all its parts, two or more, and a `TuplePattern` has that many too. The number of a `NegativePattern` is less than 0, and written with a `-` as a word of its own.
+
+`Beginning` is `"text" ++ rest`, where the rest is a name or `_`. `Either` is `A | B | C` with all its patterns, two or more.
+
+-}
+type PatternForm
+    = Anything
+    | Bind String
+    | As Pattern Name
+    | Construct (Maybe String) String (List Pattern)
+    | WholePattern Int
+    | NegativePattern Int
+    | TextPattern String
+    | CharacterPattern Char
+    | UnitPattern
+    | ParenthesesPattern Pattern
+    | TuplePattern (List Pattern)
+    | ListPattern (List Pattern)
+    | Conses (List Pattern)
+    | Beginning String Pattern
+    | Either (List Pattern)
+    | RecordPattern (List (Field Pattern))
+    | BrokenPattern
+
+
+
+-- TYPES
+
+
+{-| `(Eq a, Ord b) => type`, or only the type.
+-}
+type alias Qualified =
+    { context : Maybe Context, type_ : Type }
+
+
+{-| What has to be so for the types in what follows. There is one constraint at least.
+-}
+type alias Context =
+    { span : Span, constraints : List Constraint }
+
+
+{-| `Eq a`: the type has an instance of the class.
+-}
+type alias Constraint =
+    { span : Span, class : ClassName, type_ : Type }
+
+
+{-| A class as it is named where it is used, with its module if that is said.
+-}
+type alias ClassName =
+    { span : Span, home : Maybe String, text : String }
+
+
+{-| As with expressions, where it is and what it is.
+-}
+type Type
+    = Type Span TypeForm
+
+
+{-| A variable can have arguments too: `f a`. `Arrows` is `a -> b -> c` with all its parts, two or more. A record may say that it is another one with more fields: `{ r | x : Int }`.
+-}
+type TypeForm
+    = TypeVariable String (List Type)
+    | Named (Maybe String) String (List Type)
+    | Arrows (List Type)
+    | UnitType
+    | ParenthesesType Type
+    | TupleType (List Type)
+    | RecordType (Maybe Name) (List ( Name, Type ))
+    | BrokenType
+
+
+
+-- SPANS
+
+
+{-| From its first word to the end of its last one. Parentheses around it are an expression of their own.
+-}
+expressionSpan : Expression -> Span
+expressionSpan (Expression span _) =
+    span
+
+
+{-| The same for a pattern.
+-}
+patternSpan : Pattern -> Span
+patternSpan (Pattern span _) =
+    span
+
+
+{-| The same for a type.
+-}
+typeSpan : Type -> Span
+typeSpan (Type span _) =
+    span
+
+
+{-| The name in an entry of a list of names.
+-}
+exposedName : Exposed -> Name
+exposedName entry =
+    case entry of
+        ExposedValue name | ExposedOperator name | ExposedType name | ExposedUnion name ->
+            name

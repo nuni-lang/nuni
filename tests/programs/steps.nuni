@@ -1,0 +1,169 @@
+module Main exposing (main)
+
+{-| Functions that give functions, called with the arguments of both, or kept and called later.
+-}
+
+
+type Step s a
+    = Step (s -> ( a, s ))
+
+
+instance Chain (Step s) where
+    andThen next (Step step) =
+        Step
+            (\before ->
+                let
+                    ( a, after ) =
+                        step before
+
+                    (Step rest) =
+                        next a
+                in
+                rest after
+            )
+
+
+run : s -> Step s a -> ( a, s )
+run start (Step step) =
+    step start
+
+
+succeed : a -> Step s a
+succeed a =
+    Step (\s -> ( a, s ))
+
+
+fresh : Step Int Int
+fresh =
+    Step (\s -> ( s, s + 1 ))
+
+
+walk : Int -> Step Int Int
+walk n =
+    if n == 0 then
+        fresh
+
+    else
+        do
+            a <- walk (n - 1)
+            b <- walk (n - 1)
+            succeed (modBy 10007 (a + 2 * b))
+
+
+each : (a -> Step s b) -> List a -> Step s (List b)
+each step list =
+    case list of
+        [] ->
+            succeed []
+
+        first :: rest ->
+            do
+                one <- step first
+                others <- each step rest
+                succeed (one :: others)
+
+
+{-| It does much before it gives a function. That it is done once is tested in `long`.
+-}
+finder : List Int -> Int -> Bool
+finder list =
+    let
+        table =
+            List.sum list
+    in
+    \n -> table == n
+
+
+{-| Always called with both.
+-}
+apart : List Int -> Int -> ( Int, List Int )
+apart list =
+    let
+        sum =
+            List.sum list
+    in
+    \n -> ( sum + n, List.push n list )
+
+
+choose : Int -> Int -> Int -> Int
+choose n =
+    if n > 2 then
+        \a b -> a * b + n
+
+    else if n > 1 then
+        max
+
+    else
+        \a -> if a > 1 then (\b -> b - a) else (+) n
+
+
+{-| They give what the other one gives.
+-}
+even : Int -> String -> String
+even n =
+    if n == 0 then
+        String.append "even "
+
+    else
+        odd (n - 1)
+
+
+odd : Int -> String -> String
+odd n =
+    if n == 0 then
+        String.append "odd "
+
+    else
+        even (n - 1)
+
+
+type Wrap a
+    = Wrap a
+
+
+type alias Only a =
+    { only : a }
+
+
+type Deep
+    = Deep (Wrap (Only (List Int)))
+
+
+unwrap : Deep -> List Int
+unwrap (Deep (Wrap { only })) =
+    only
+
+
+more : Only (List Int) -> Only (List Int)
+more r =
+    { r | only = List.push (List.length r.only) r.only }
+
+
+main : String
+main =
+    let
+        find =
+            finder [ 1, 2, 3 ]
+
+        kept =
+            List.map choose [ 1, 2, 3, 4 ]
+
+        ( sum, longer ) =
+            apart [ 4, 5 ] 6
+
+        named =
+            even 7
+    in
+    [ run 5 (walk 4) |> Debug.toString
+    , run 1 (each (\n -> if modBy 2 n == 0 then fresh else succeed (n * 10)) (List.range 1 7)) |> Debug.toString
+    , List.map find [ 5, 6, 7 ] |> Debug.toString
+    , List.map (\f -> [ f 1 5, f 2 7 ]) kept |> Debug.toString
+    , ( sum, longer ) |> Debug.toString
+    , List.map named [ "a", "b" ] |> String.concat
+    , odd 3 "c"
+    , unwrap (Deep (Wrap (more { only = [ 7 ] }))) |> Debug.toString
+    , [ Wrap (Just 1), Wrap Nothing ] |> Debug.toString
+    , List.sort [ { only = 3 }, { only = 1 } ] |> Debug.toString
+    , (Wrap { only = "x" } == Wrap { only = "y" }) |> Debug.toString
+    ]
+        |> String.join "\n"

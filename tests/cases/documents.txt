@@ -1,0 +1,801 @@
+# do.md: a name without `let`
+f a = do
+  b = a
+  Just b
+=> 1001 2:5-2:6 In a `do`, a definition stands below a `let`, and `name <- …` names what a step finds
+
+# do.md: with it
+f a = do
+  let b = a
+  Just b
+
+# do.md: `let` as the last line
+f a = do
+  b <- a
+  let c = b
+=> 1001 3:3-3:12 The last line of a `do` says what it comes to, and so is an expression
+
+# do.md: `<-` as the last line
+f a = do
+  b <- a
+=> 1001 2:3-2:9 The last line of a `do` says what it comes to, and so is an expression
+
+# do.md: `do` is the name of a field
+f r = r.do + 1
+g = f { do = 1 }
+
+# do.md: but not that of a value
+do = 1
+=> 1001 1:1-1:3 Expected a declaration, such as `name = …`
+
+# do.md: a comma and brackets at the column of the lines
+f a =
+  [ do
+      b <- a
+      Just b
+      , Nothing
+      ]
+
+# do.md: `then` and `else` at the column of the lines
+f a b =
+  if (do
+       c <- a
+       Just c
+     ) == b
+    then 1
+    else 2
+
+# do.md: `else` after the lines of a `do`
+f a =
+  if a then do
+    b <- Just 1
+    Just b
+  else Nothing
+
+# do.md: `of` at the column of the lines
+f a =
+  case do
+       b <- a
+       Just b
+       of
+    Just _ -> 1
+    Nothing -> 2
+
+# do.md: a pattern that always fits
+f a = do
+  ( b, { c } ) <- a
+  _ <- Just b
+  Just ( b, c )
+
+# do.md: a `Result` with another error
+f : Result String Int -> Result Int Int -> Result String Int
+f a b = do
+  c <- a
+  d <- b
+  Ok (c + d)
+=> 4001 4:8-4:9 This step does not fit the `do` that it is in: It is: Result Int Int But here it must be: Result String _ Hint: All steps of a `do` fail with one type. `Result.mapError` changes that of a step.
+
+# do.md: the last line is a value and not a step
+f : Maybe Int -> Maybe Int
+f a = do
+  b <- a
+  b + 1
+=> 4001 4:3-4:8 This does not match the annotation of `f`: It is: Int But the annotation says: Maybe Int Hint: `Just` makes a `Maybe` of a value.
+
+# do.md: a function has no steps
+f a = do
+  b <- a
+  (\c -> b)
+g = f (\c -> 1) 2
+=> 4001 3:4-3:11 The last line of this `do` does not fit those before it: It is: _ -> _ But here it must be: _ _ Hint: This is a function that still waits for 1 argument.
+=> 4001 4:8-4:15 The 1st argument of `f` has the wrong type: It is: _ -> _ But `f` needs: _ _ Hint: This is a function that still waits for 1 argument.
+
+# do.md: `andThen` can be a name of one's own
+andThen a = a
+f = andThen 1
+
+# do.md: a name of a line is not known above it
+f a = do
+  b <- Just c
+  c <- a
+  Just (b + c)
+=> 3001 2:13-2:14 I cannot find a value `c`
+
+# do.md: a name twice
+f a = do
+  b <- a
+  b <- a
+  Just b
+=> 3002 3:3-3:4 There is a `b` here already
+
+# do.md: a `do` with one line
+f = do
+  Just 1
+
+# do.md: and with none
+f = do
+g = 1
+=> 1001 2:1-2:2 Expected a line of this `do`, further to the right than what the `do` is in
+
+# classes.md: the names of old annotations are names like any other
+f : number -> number
+f n = n + n
+=> 4008 2:9-2:10 This works only if there is an instance of `Num` for `number`, and the type annotation does not say so
+
+# classes.md: and need a context
+f : Num number => number -> number
+f n = n + n
+
+# classes.md: a definition that takes a value apart can be of several, too
+f x =
+  let ( a, b ) = ( \c -> c, 1 )
+  in ( a x, a "a", x + 1 )
+
+# classes.md: and a name is of several
+f x =
+  let a = \c -> c
+  in ( a x, a "a", x + 1 )
+
+# classes.md: `Eq` can be derived although it is there
+type T = A
+  deriving (Eq)
+
+# classes.md: an order of a type of ours by hand
+type T = A | B
+instance Ord T where
+  compare a b = EQ
+f = A < B
+
+# classes.md: a vector with `+`
+type V = V Int Int
+instance Num V where
+  add (V a b) (V c d) = V (a + c) (b + d)
+  sub (V a b) (V c d) = V (a - c) (b - d)
+  mul (V a b) (V c d) = V (a * c) (b * d)
+  fromInt a = V a a
+f = V 1 2 + 3
+
+# classes.md: a dict with keys that have no order
+import Dict
+type T = A | B
+f = Dict.fromList [ ( A, 1 ) ]
+=> 4007 3:5-3:18 This needs an instance of `Ord` for `T`, and there is none
+
+# classes.md: writing a function
+import Json
+f = Json.encode (\a -> a)
+=> 4007 2:5-2:16 This needs an instance of `Encode` for `_ -> _`, and there is none
+
+# classes.md: writing a record with a function deep in it
+import Json
+f = Json.encode [ { a = Just (\a -> a) } ]
+=> 4007 2:5-2:16 This needs an instance of `Encode` for `_ -> _`, and there is none
+
+# classes.md: reading without saying what
+import Json
+f = Json.decode "1" |> Result.map (\_ -> 1)
+=> 4009 2:5-2:16 Nothing says which instance of `Decode` is meant here: Hint: A type annotation can.
+
+# classes.md: and with it
+import Json
+f : Result Json.Error (List { a : Maybe Int, b : ( String, Bool ) })
+f = Json.decode "1"
+
+# classes.md: a type that cannot be read is written
+import Json
+type T = A Int
+  deriving (Encode)
+f = Json.encode (A 1)
+
+# classes.md: and is not read
+import Json
+type T = A Int
+  deriving (Encode)
+f : Result Json.Error T
+f = Json.decode "1"
+=> 4007 5:5-5:16 This needs an instance of `Decode` for `T`, and there is none
+
+# classes.md: a class with two parameters
+class C a b where
+  c : a -> b
+=> 1001 1:11-1:12 I got stuck here: this does not continue the declaration
+
+# classes.md: a class of types with a parameter
+class C f where
+  first : f a -> Maybe a
+instance C List where
+  first list = List.head list
+instance C Maybe where
+  first a = a
+f = ( first [ 1 ], first (Just "a") )
+
+# classes.md: `^` on texts
+f = "a" ^ "b"
+=> 4007 1:9-1:10 This needs an instance of `Power` for `String`, and there is none
+
+# classes.md: `++` on two lists of other types
+f = [ 1.5 ] ++ [ "a" ]
+=> 4001 1:18-1:21 This element of the list has the wrong type: It is: String But here it must be: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# classes.md: an instance of a class that is above itself
+class B a => A a where
+  a : a -> Int
+class A a => B a where
+  b : a -> Int
+=> 3047 1:14-1:15 `A` would have to be there before itself
+
+# classes.md: `Ord` of a `Dict`
+import Dict
+f = Dict.empty < Dict.fromList [ ( 1, 1 ) ]
+=> 4007 2:16-2:17 This needs an instance of `Ord` for `Dict Int Int`, and there is none
+
+# classes.md: a float as a key of a `Dict`
+import Dict
+f = Dict.fromList [ ( 1.5, 1 ) ]
+
+# classes.md: a function as a key of a `Dict`
+import Dict
+f = Dict.fromList [ ( \a -> a, 1 ) ]
+=> 4007 2:5-2:18 This needs an instance of `Ord` for `_ -> _`, and there is none
+
+# errors.md: 1001
+total =
+    List.sum [ 1, 2, 3
+=> 1001 2:23-2:23 Expected `]`, or `,` and another element
+
+# errors.md: 1001, and made right
+total =
+    List.sum [ 1, 2, 3 ]
+
+# errors.md: 1003
+size : String -> Int
+length text =
+    String.length text
+=> 1003 2:1-2:7 The definition of `size` has to come right after its type
+
+# errors.md: 1003, and made right
+size : String -> Int
+size text =
+    String.length text
+
+# errors.md: 1004
+one =
+    1
+{- the rest
+=> 1004 3:1-4:1 This comment has no end: `-}` is missing
+
+# errors.md: 1004, and made right
+one =
+    1
+{- the rest -}
+
+# errors.md: 1005
+greeting =
+    "Hello
+=> 1005 2:5-2:11 This text has no end: `"` is missing
+
+# errors.md: 1005, and made right
+greeting =
+    "Hello"
+
+# errors.md: 1006
+price =
+    3 # 4
+=> 1006 2:7-2:8 `#` means nothing here
+
+# errors.md: 1006, and made right
+price =
+    3 * 4
+
+# errors.md: 1011
+twice _n =
+    2
+=> 1011 1:7-1:9 A name cannot begin with `_`
+
+# errors.md: 1011, and made right
+twice _ =
+    2
+
+# errors.md: 1012
+half =
+    0.
+=> 1012 2:6-2:7 After the `.` of a number I need a digit
+
+# errors.md: 1012, and made right
+half =
+    0.5
+
+# errors.md: 1013
+path =
+    "C:\data"
+=> 1013 2:8-2:10 After `\` I know `n`, `r`, `t`, `"`, `'`, `\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits
+
+# errors.md: 1013, and made right
+path =
+    "C:\\data"
+
+# errors.md: 1014
+name =
+    'Ada'
+=> 1014 2:5-2:10 Between single quotes there is exactly one character, and a text has double quotes
+
+# errors.md: 1014, and made right
+name =
+    "Ada"
+
+# errors.md: 2001
+import Jsn.Decode
+
+one =
+    Json.Decode.string
+=> 2001 1:8-1:18 I cannot find a module `Jsn.Decode`: Hint: Did you mean `Json.Decode`?
+
+# errors.md: 2001, and made right
+import Json.Decode
+
+one =
+    Json.Decode.string
+
+# errors.md: 3001
+size =
+    lenght "nuni"
+=> 3001 2:5-2:11 I cannot find a value `lenght`: Hint: Did you mean `List.length` or `String.length`?
+
+# errors.md: 3001, and made right
+size =
+    String.length "nuni"
+
+# errors.md: 3002
+name =
+    "Ada"
+
+greet name =
+    "Hello, " ++ name
+=> 3002 4:7-4:11 There is a `name` here already
+
+# errors.md: 3002, and made right
+name =
+    "Ada"
+
+greet someone =
+    "Hello, " ++ someone
+
+# errors.md: 3004
+count =
+    count + 1
+=> 3004 1:1-1:6 `count` needs itself before it can be computed
+
+# errors.md: 3004, and made right
+count n =
+    if n == 0 then
+        0
+
+    else
+        count (n - 1)
+
+# errors.md: 3005
+one =
+    1
+
+one =
+    2
+=> 3005 4:1-4:4 There is another value `one`
+
+# errors.md: 3005, and made right
+one =
+    1
+
+two =
+    2
+
+# errors.md: 3006
+module Main exposing (one, two)
+
+one =
+    1
+=> 3006 1:28-1:31 This module exposes `two`, and does not define it
+
+# errors.md: 3006, and made right
+module Main exposing (one)
+
+one =
+    1
+
+# errors.md: 3010
+import String exposing (size)
+
+one =
+    size "a"
+=> 3010 1:25-1:29 The module `String` does not expose `size`
+
+# errors.md: 3010, and made right
+import String exposing (length)
+
+one =
+    length "a"
+
+# errors.md: 3013
+import Dict exposing (map)
+import Set exposing (map)
+
+twice numbers =
+    map (\n -> n * 2) numbers
+=> 3013 5:5-5:8 `map` can be that of `Dict` or of `Set`
+
+# errors.md: 3013, and made right
+import Set exposing (map)
+
+twice numbers =
+    map (\n -> n * 2) numbers
+
+# errors.md: 3016
+names : List
+names =
+    []
+=> 3016 1:9-1:13 `List` has 1 parameter, and here are 0
+
+# errors.md: 3016, and made right
+names : List String
+names =
+    []
+
+# errors.md: 3018
+type alias Named =
+    { name : String, value : a }
+=> 3017 2:30-2:31 The type has no parameter `a`
+
+# errors.md: 3018, and made right
+type alias Named a =
+    { name : String, value : a }
+
+# errors.md: 3020
+type alias Comment =
+    { text : String, answers : List Comment }
+=> 3020 1:12-1:19 `Comment` would stand for a type that has `Comment` in it
+
+# errors.md: 3020, and made right
+type alias Comment =
+    { text : String, answers : Answers }
+
+type Answers
+    = Answers (List Comment)
+
+# errors.md: 3021
+point =
+    { x = 1, x = 2 }
+=> 3021 2:14-2:15 There is another field `x`
+
+# errors.md: 3021, and made right
+point =
+    { x = 1, y = 2 }
+
+# errors.md: 3022
+user =
+    ( "Ada", 36, "London", True )
+=> 3022 2:5-2:34 A tuple has two or three parts: Hint: A record can have more, and gives each a name.
+
+# errors.md: 3022, and made right
+user =
+    { name = "Ada", age = 36, city = "London", active = True }
+
+# errors.md: 3027
+rest =
+    7 % 2
+=> 3027 2:7-2:8 I cannot find an operator `%`
+
+# errors.md: 3027, and made right
+rest =
+    modBy 2 7
+
+# errors.md: 3029
+type alias Point =
+    { x : Int, y : Int }
+
+left (Point x y) =
+    x
+=> 3029 4:7-4:16 `Point` makes a record: Hint: A pattern for one is `{ x, y }`, with the fields that are needed.
+
+# errors.md: 3029, and made right
+type alias Point =
+    { x : Int, y : Int }
+
+left { x } =
+    x
+
+# errors.md: 3030
+add : Int -> Int
+add a b =
+    a + b
+=> 3030 2:1-2:4 The type of `add` has fewer parameters than the 2 it is defined with
+
+# errors.md: 3030, and made right
+add : Int -> Int -> Int
+add a b =
+    a + b
+
+# errors.md: 3031
+same a b c =
+    a == b == c
+=> 3031 2:5-2:16 I do not know which `==` comes first here: Hint: Parentheses say it.
+
+# errors.md: 3031, and made right
+same a b c =
+    a == b && b == c
+
+# errors.md: 3038
+largest : Ord (List a) => List a -> List a -> List a
+largest a b =
+    max a b
+=> 3038 1:15-1:23 A context says something of variables, and this is none
+=> 4008 3:5-3:8 This works only if there is an instance of `Ord` for `a`, and the type annotation does not say so
+
+# errors.md: 3038, and made right
+largest : Ord a => List a -> List a -> List a
+largest a b =
+    max a b
+
+# errors.md: 3039
+class Shape a where
+    area : a -> Float
+    unit : Float
+=> 3039 3:5-3:9 The type of a method has to speak of `a`, or nobody could know which instance is meant
+
+# errors.md: 3039, and made right
+class Shape a where
+    area : a -> Float
+
+unit : Float
+unit =
+    1
+
+# errors.md: 3042
+class Shape a where
+    area : a -> Float
+    name : a -> String
+
+type Square
+    = Square Float
+
+instance Shape Square where
+    area (Square side) =
+        side * side
+=> 3042 8:10-8:22 This instance does not say what `name` is
+
+# errors.md: 3042, and made right
+class Shape a where
+    area : a -> Float
+    name : a -> String
+
+type Square
+    = Square Float
+
+instance Shape Square where
+    area (Square side) =
+        side * side
+
+    name _ =
+        "square"
+
+# errors.md: 3048
+module Main exposing (total)
+
+import Dict exposing (Dict)
+
+total : Int
+total =
+    List.sum [ 1, 2, 3 ]
+=> 3048 3:1-3:28 Nothing here uses the import of `Dict`
+
+# errors.md: 3048, and made right
+module Main exposing (total)
+
+total : Int
+total =
+    List.sum [ 1, 2, 3 ]
+
+# errors.md: 4001
+message =
+    "There are " ++ 3 ++ " files"
+=> 4001 2:26-2:34 The right side of `++` has the wrong type: It is: String But with this left side it must be: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# errors.md: 4001, and made right
+message =
+    "There are " ++ String.fromInt 3 ++ " files"
+
+# errors.md: 4002
+push x list =
+    if list == x then
+        list
+
+    else
+        x :: list
+=> 4002 6:14-6:18 The type of this would be a part of itself, and so have no end
+
+# errors.md: 4002, and made right
+push x list =
+    if List.member x list then
+        list
+
+    else
+        x :: list
+
+# errors.md: 4007
+type Level
+    = Low
+    | High
+
+worst : List Level -> Maybe Level
+worst levels =
+    List.maximum levels
+=> 4007 7:5-7:17 This needs an instance of `Ord` for `Level`, and there is none
+
+# errors.md: 4007, and made right
+type Level
+    = Low
+    | High
+    deriving (Ord)
+
+worst : List Level -> Maybe Level
+worst levels =
+    List.maximum levels
+
+# errors.md: 4008
+larger : a -> a -> a
+larger x y =
+    if x > y then
+        x
+
+    else
+        y
+=> 4008 3:10-3:11 This works only if there is an instance of `Ord` for `a`, and the type annotation does not say so
+
+# errors.md: 4008, and made right
+larger : Ord a => a -> a -> a
+larger x y =
+    if x > y then
+        x
+
+    else
+        y
+
+# errors.md: 4009
+class Named a where
+    name : a -> String
+
+instance Named Int where
+    name _ =
+        "whole number"
+
+instance Named a => Named (List a) where
+    name _ =
+        "list"
+
+empty =
+    name []
+=> 4009 13:5-13:9 Nothing says which instance of `Named` is meant here: Hint: A type annotation can.
+
+# errors.md: 4009, and made right
+class Named a where
+    name : a -> String
+
+instance Named Int where
+    name _ =
+        "whole number"
+
+instance Named a => Named (List a) where
+    name _ =
+        "list"
+
+none : List Int
+none =
+    []
+
+empty =
+    name none
+
+# errors.md: 4011
+class Named a where
+    name : a -> String
+
+instance Named Maybe where
+    name _ =
+        "maybe"
+=> 4011 4:10-4:21 The kind of this type is `* -> *`, and `*` is needed here
+
+# errors.md: 4011, and made right
+class Named a where
+    name : a -> String
+
+instance Named (Maybe a) where
+    name _ =
+        "maybe"
+
+# errors.md: 4012
+class Named a where
+    name : a -> String
+
+type Job
+    = Cook
+    deriving (Named)
+=> 4012 6:15-6:20 `Named` cannot be derived: Hint: An `instance` can say what it is for this type.
+
+# errors.md: 4012, and made right
+class Named a where
+    name : a -> String
+
+type Job
+    = Cook
+
+instance Named Job where
+    name Cook =
+        "cook"
+
+# errors.md: 4013
+total : List Int -> List Float -> String
+total counts prices =
+    let
+        add : Num a => List a -> a
+        add =
+            List.foldl (+) 0
+    in
+    String.fromInt (add counts) ++ ": " ++ String.fromFloat (add prices)
+=> 4009 4:24-4:35 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+
+# errors.md: 4013, and made right
+total : List Int -> List Float -> String
+total counts prices =
+    let
+        add : Num a => List a -> a
+        add list =
+            List.foldl (+) 0 list
+    in
+    String.fromInt (add counts) ++ ": " ++ String.fromFloat (add prices)
+
+# errors.md: 5001
+describe n =
+    case n of
+        _ ->
+            "some"
+
+        0 ->
+            "none"
+=> 5001 6:9-6:10 This branch is never reached, as those before it handle all that it matches
+
+# errors.md: 5001, and made right
+describe n =
+    case n of
+        0 ->
+            "none"
+
+        _ ->
+            "some"
+
+# errors.md: 5002
+first list =
+    case list of
+        x :: _ ->
+            x
+=> 5002 2:5-4:14 This `case` has no branch for `[]`
+
+# errors.md: 5002, and made right
+first list =
+    case list of
+        x :: _ ->
+            Just x
+
+        [] ->
+            Nothing
+
+# errors.md: 5003
+value (Just x) =
+    x
+=> 5003 1:8-1:14 This parameter does not match `Nothing`
+
+# errors.md: 5003, and made right
+value found =
+    case found of
+        Just x ->
+            x
+
+        Nothing ->
+            0

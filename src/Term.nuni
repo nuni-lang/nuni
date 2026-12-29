@@ -1,0 +1,400 @@
+module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, freshName, names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, moved, shifted, size, layoutOf)
+
+{-| The third language: what is computed.
+
+All types are known here. A function that is used at two types is two functions, and `==` on texts is another than `==` on numbers. A pattern has become questions with a number as the answer: which constructor is
+it, and what is its second part? What is left of a type is its `Layout`.
+
+    orZero m =                          orZero m =
+        case m of                           switch tag m
+            Just n -> n                         1 -> part 0 m
+            Nothing -> 0                        0 -> 0
+
+It is still a language of expressions, in which a term stands for its value. Nothing says in which order things happen, but for the order of evaluation that nuni promises: arguments from left to
+right, and `Let` before its body.
+
+
+# Programs
+
+@docs Program, Function, Value, Start, Name
+
+
+# Terms
+
+@docs Term, Local
+
+
+# Making names
+
+@docs Numbering, fresh, freshNumber, freshName, moved, shifted
+
+
+# Looking through a term
+
+@docs names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, size, layoutOf
+
+-}
+
+import Global exposing (Global)
+import Layout exposing (Layout(..), Projection, Shape)
+import Primitive exposing (Primitive)
+import Set exposing (Set)
+import State exposing (State, change, each, eachNamed, get, optional, succeed)
+
+
+{-| The values are in the order in which they have to be computed, and `main` is one of them.
+-}
+type alias Program =
+    { functions : List Function, values : List Value, main : Name }
+
+
+{-| `size` is how many numbers it has for its names and joins: they begin with 0. `captures` are what a function needs of the place where it is written, and get their values before the parameters do.
+-}
+type alias Function =
+    { name : Name, size : Int, captures : List Local, parameters : List Local, result : Layout, body : Term }
+
+
+{-| A definition without parameters, which is computed once, before the program starts.
+-}
+type alias Value =
+    { name : Name, size : Int, start : Start, layout : Layout, body : Term }
+
+
+{-| When a value is computed: after those that come before it, or when something reads it. The second is for one that needs itself through a function, which may have it as a value without calling it:
+
+    parser =
+        oneOf [ number, lazy (\_ -> parser) ]
+
+-}
+type Start
+    = InOrder
+    | OnRead
+
+
+{-| A definition as it is used at some types. The number is another for each, and what it is a copy of is for people.
+-}
+type alias Name =
+    { number : Int, copyOf : Global }
+
+
+{-| A name within a function, with a number of its own there.
+-}
+type alias Local =
+    { number : Int, text : String, layout : Layout }
+
+
+{-| `Join` and `Go` are for branches that are reached from several places. In
+
+    Join here [ x ] body rest
+
+`rest` may say `Go here [ value ]`, and then the result of the whole is that of `body` with this value for `x`. It is a function that is only called last, and so costs no more than a jump. (Luke Maurer
+and others, _Compiling without continuations_, 2017.)
+
+`Switch` goes on with the term of this number, or with the one for all others if there is none. Where that is missing too, the numbers are all there can be.
+
+A function as a value is a `Close`: it holds what the function captures, and perhaps some of its arguments, and `Apply` gives it arguments. If those are too few, that is a function again that waits for the others, and if they are too many, the result is one that takes the rest. `Call` is for a function that is known, with a value for each capture and each parameter.
+
+`Read` is for a value of the whole program. `Make` is for a constructor with parts: one that is an `Integer` is a `Whole`. `Part` is only for a value that has this part.
+
+-}
+type Term
+    = Whole Int
+    | Fraction Float
+    | Text String
+    | Get Local
+    | Read Name Layout
+    | Call Name Layout (List Term)
+    | Close Name (List Term)
+    | Apply Term Layout (List Term)
+    | Primitive Primitive (List Term)
+    | Make Shape (List Term)
+    | Tag Term
+    | Part Projection Term
+    | Let Local Term Term
+    | Switch Term (List ( Int, Term )) (Maybe Term)
+    | Join Int (List Local) Term Term
+    | Go Int (List Term)
+
+
+{-| The functions and the values of the program that a term needs.
+-}
+names : Term -> List Name
+names term =
+    let
+        add one found =
+            foldWithin add
+                (case one of
+                    Call name _ _ | Close name _ | Read name _ ->
+                        name :: found
+
+                    _ ->
+                        found
+                )
+                one
+    in
+    add term [] |> List.reverse
+
+
+{-| The values that are only computed when something reads them. That can take long, or never end.
+-}
+readLate : List Value -> Set Int
+readLate values =
+    List.filter (\one -> one.start == OnRead) values |> List.map (.name >> .number) |> Set.fromList
+
+
+{-| The terms that a term is made of.
+-}
+within : Term -> List Term
+within term =
+    case term of
+        Call _ _ parts | Close _ parts | Primitive _ parts | Make _ parts | Go _ parts ->
+            parts
+
+        Apply function _ arguments ->
+            function :: arguments
+
+        Tag value | Part _ value ->
+            [ value ]
+
+        Let _ value body ->
+            [ value, body ]
+
+        Switch value cases others ->
+            value :: List.map Tuple.second cases ++ List.filterMap identity [ others ]
+
+        Join _ _ body rest ->
+            [ body, rest ]
+
+        _ ->
+            []
+
+
+{-| Goes through the terms that a term is made of, from left to right. It is `List.foldl step start (within term)` without a list, for what looks at each term of the program.
+-}
+foldWithin : (Term -> a -> a) -> a -> Term -> a
+foldWithin step start term =
+    case term of
+        Let _ value body ->
+            step value start |> step body
+
+        Part _ value | Tag value ->
+            step value start
+
+        Join _ _ body rest ->
+            step body start |> step rest
+
+        Switch value cases others ->
+            let
+                after =
+                    List.foldl (\( _, one ) -> step one) (step value start) cases
+            in
+            case others of
+                Just last ->
+                    step last after
+
+                Nothing ->
+                    after
+
+        Apply function _ arguments ->
+            List.foldl step (step function start) arguments
+
+        _ ->
+            List.foldl step start (within term)
+
+
+{-| The same term with something else in the place of each term it is made of, from left to right.
+-}
+rebuild : (Term -> State s Term) -> Term -> State s Term
+rebuild step term =
+    case term of
+        Call name layout arguments ->
+            State.map (Call name layout) (each step arguments)
+
+        Close name captured ->
+            State.map (Close name) (each step captured)
+
+        Apply function layout arguments ->
+            do
+                called <- step function
+                State.map (Apply called layout) (each step arguments)
+
+        Primitive primitive arguments ->
+            State.map (Primitive primitive) (each step arguments)
+
+        Make shape parts ->
+            State.map (Make shape) (each step parts)
+
+        Tag value ->
+            State.map Tag (step value)
+
+        Part projection value ->
+            State.map (Part projection) (step value)
+
+        Let local value body ->
+            do
+                first <- step value
+                State.map (Let local first) (step body)
+
+        Switch value cases others ->
+            do
+                asked <- step value
+                found <- eachNamed step cases
+                State.map (Switch asked found) (optional step others)
+
+        Join number parameters body rest ->
+            do
+                first <- step body
+                State.map (Join number parameters first) (step rest)
+
+        Go number arguments ->
+            State.map (Go number) (each step arguments)
+
+        _ ->
+            succeed term
+
+
+{-| The same where a step needs nothing but the term itself.
+-}
+mapWithin : (Term -> Term) -> Term -> Term
+mapWithin step term =
+    State.run () (rebuild (step >> succeed) term) |> Tuple.first
+
+
+{-| The terms of which one is the result of this term. A `Go` is none, as the result is that of its join.
+-}
+ends : Term -> List Term
+ends term =
+    case term of
+        Let _ _ body ->
+            ends body
+
+        Switch _ cases others ->
+            List.concatMap (Tuple.second >> ends) cases ++ (Maybe.map ends others |> Maybe.withDefault [])
+
+        Join _ _ body rest ->
+            ends body ++ ends rest
+
+        Go _ _ ->
+            []
+
+        _ ->
+            [ term ]
+
+
+{-| Whether the term asks for the value with this name.
+-}
+mentions : Local -> Term -> Bool
+mentions local term =
+    case term of
+        Get { number } ->
+            number == local.number
+
+        _ ->
+            foldWithin (\one isFound -> isFound || mentions local one) False term
+
+
+{-| Of how many terms it is made, with itself.
+-}
+size : Term -> Int
+size term =
+    foldWithin (\one sum -> size one + sum) 1 term
+
+
+{-| Steps that need new names. What else they share is their business.
+-}
+type alias Numbering shared a =
+    State { shared | next : Int } a
+
+
+{-| A number that nothing in this function has yet.
+-}
+freshNumber : Numbering shared Int
+freshNumber =
+    do
+        { next } <- get
+        change (\shared -> { shared | next = next + 1 })
+        succeed next
+
+
+{-| A new name.
+-}
+fresh : String -> Layout -> Numbering shared Local
+fresh text layout =
+    do
+        number <- freshNumber
+        succeed { number = number, text = text, layout = layout }
+
+
+{-| A number that no function and no value of the program has yet.
+-}
+freshName : Program -> Int
+freshName { functions, values } =
+    1 + List.foldl max 0 (List.map (.name >> .number) functions ++ List.map (.name >> .number) values)
+
+
+{-| -}
+moved : Int -> Local -> Local
+moved by local =
+    { local | number = local.number + by }
+
+
+{-| The same term with other numbers for all of its names and joins, so that it can stand in a function that has used the numbers below.
+-}
+shifted : Int -> Term -> Term
+shifted by term =
+    let
+        again =
+            shifted by
+    in
+    case term of
+        Get local ->
+            Get (moved by local)
+
+        Let local value body ->
+            Let (moved by local) (again value) (again body)
+
+        Join number parameters body rest ->
+            Join (number + by) (List.map (moved by) parameters) (again body) (again rest)
+
+        Go number arguments ->
+            Go (number + by) (List.map again arguments)
+
+        _ ->
+            mapWithin again term
+
+
+{-| How the result of a term is held.
+-}
+layoutOf : Term -> Layout
+layoutOf term =
+    case term of
+        Whole _ | Tag _ ->
+            Integer
+
+        Fraction _ ->
+            Floating
+
+        Text _ | Close _ _ ->
+            Reference
+
+        Get { layout } | Read _ layout | Call _ layout _ | Apply _ layout _ ->
+            layout
+
+        Primitive primitive _ ->
+            Primitive.result primitive
+
+        Make shape _ ->
+            shape.held
+
+        Part projection _ ->
+            Layout.given projection
+
+        Let _ _ body | Join _ _ body _ ->
+            layoutOf body
+
+        -- All cases have the same, but one that goes to a `Join` does not say it. That one is asked before.
+        Switch _ cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.head |> Maybe.map layoutOf |> Maybe.withDefault Integer
+
+        Go _ _ ->
+            Integer

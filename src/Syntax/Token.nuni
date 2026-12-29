@@ -1,0 +1,160 @@
+module Syntax.Token exposing (Mark(..), Token(..), reserved, signs, spelling, startsWith, unreadable)
+
+{-| What a word of the language can be.
+
+@docs Token, Mark, reserved, signs, spelling, startsWith, unreadable
+
+-}
+
+import Problem exposing (Kind, Problem, problem)
+import Source exposing (Span)
+
+
+{-| A name has the modules in front of it: `Lower (Just "Json.Decode") "string"`.
+
+`Smallest` is 9223372036854775808. An `Int` can be that with a `-` in front of it, and not without.
+
+`Documentation` is a comment that describes what comes after it, such as this one. It belongs to the declaration after it, so it is a word of the grammar.
+
+`Return` is a carriage return by itself. The language takes no notice of it, so what stands before and after it touches.
+
+`Unreadable` is no word of nuni, and says why.
+
+-}
+type Token
+    = Lower (Maybe String) String
+    | Upper (Maybe String) String
+    | Number Int
+    | Smallest
+    | Fraction Float
+    | Quoted String
+    | Character Char
+    | Mark Mark
+    | Operator String
+    | Blank
+    | Return
+    | Comment
+    | Documentation
+    | Unreadable Problem
+
+
+{-| A word that is wrong. The span is that of the mistake, and counts from the start of the word.
+-}
+unreadable : Kind -> Span -> String -> Token
+unreadable kind span message =
+    Unreadable (problem kind span message)
+
+
+{-| The names that are none, as an expression is built of them. A field may have such a name all the same.
+-}
+reserved : String -> Maybe Mark
+reserved name =
+    case name of
+        "if" ->
+            Just If
+
+        "then" ->
+            Just Then
+
+        "else" ->
+            Just Else
+
+        "case" ->
+            Just Case
+
+        "of" ->
+            Just Of
+
+        "let" ->
+            Just Let
+
+        "in" ->
+            Just In
+
+        "do" ->
+            Just Do
+
+        _ ->
+            Nothing
+
+
+{-| What a row of signs is, such as `=` or `|>`.
+-}
+signs : String -> Token
+signs text =
+    case text of
+        "=" ->
+            Mark Equals
+
+        "|" ->
+            Mark Bar
+
+        "->" ->
+            Mark Arrow
+
+        "=>" ->
+            Mark DoubleArrow
+
+        ":" ->
+            Mark Colon
+
+        "." ->
+            Mark Dot
+
+        _ ->
+            Operator text
+
+
+{-| The words and signs that hold the others together. None of them can be a name or an operator.
+-}
+type Mark
+    = If
+    | Then
+    | Else
+    | Case
+    | Of
+    | Let
+    | In
+    | Do
+    | Equals
+    | Bar
+    | Arrow
+    | DoubleArrow
+    | Colon
+    | Dot
+    | Comma
+    | Backslash
+    | Underscore
+    | Open
+    | Close
+    | OpenList
+    | CloseList
+    | OpenRecord
+    | CloseRecord
+
+
+{-| How a mark is written, of those that an operator can touch, as in `x=-1`.
+-}
+spelling : Mark -> Maybe String
+spelling mark =
+    case mark of
+        Equals ->
+            Just "="
+
+        Arrow ->
+            Just "->"
+
+        _ ->
+            Nothing
+
+
+{-| Whether a word is this mark or begins with it, as `=-` does in `x=-1`.
+-}
+startsWith : Mark -> Token -> Bool
+startsWith mark token =
+    case ( token, spelling mark ) of
+        ( Operator text, Just sign ) ->
+            String.startsWith sign text
+
+        _ ->
+            token == Mark mark

@@ -1,0 +1,270 @@
+module Format exposing (format, isSameProgram)
+
+{-| Lays a file out as all files of nuni are: a file that was read goes in, and one that was read comes out. What becomes of it is for others to decide.
+
+Only what is between the words changes. Whether something stands on one line or on several was decided by whoever wrote it: if a line ends anywhere in a list, each of its elements gets one. So there is no longest line, and nothing to configure.
+
+    x=[ 1,          x =
+     2 ]                [ 1
+                        , 2
+                        ]
+
+It has three steps:
+
+1. `Format.Written` finds where the lines end now.
+2. The tree gives the gap before each word, in the order of the words. This is the formatter in the proper sense. Here are the rules for the start of a file, and `Format.Declaration`, `Format.Type`, `Format.Pattern` and `Format.Expression` have the others.
+3. `Format.Write` puts the words and the comments in between.
+
+The second step is a function for each rule of the grammar, such as `[ start ] ++ expression … ++ …`, and gives a gap for each word that the rule takes.
+
+A text or a comment of several lines keeps them as they are. So its last line may end far to the left, where the next word would begin another item:
+
+    do
+        send """to
+     you""" now
+
+Only the third step sees that. Then the file is laid out once more, as if a line ended there.
+
+@docs format, isSameProgram
+
+-}
+
+import Format.Declaration exposing (declaration)
+import Format.Gap exposing (..)
+import Format.Group exposing (following, next, optional)
+import Format.Write exposing (write)
+import Format.Written as Written
+import Source exposing (Span)
+import Syntax exposing (..)
+import Syntax.Parse exposing (File, parse)
+import Syntax.Outline exposing (isAlike)
+import Syntax.Token as Token exposing (Token(..))
+
+
+{-| The same program, laid out. To do it again changes nothing.
+
+Nearly every word gets another place, and the tree says where each one is. So the new text is read, which gives a tree that fits it. A file with a mistake in its syntax stays as it is, as its tree does not have all of its words.
+
+-}
+format : File -> File
+format given =
+    if List.isEmpty given.problems then
+        let
+            new =
+                textOf given
+        in
+        if new == given.source then
+            given
+
+        else
+            parse new
+
+    else
+        given
+
+
+textOf : File -> String
+textOf { words, tree } =
+    let
+        from written =
+            let
+                { text, ends } =
+                    write words (file (top written) tree)
+            in
+            if List.all (\end -> Written.isEnd end written) ends then
+                text
+
+            else
+                from (Written.withEnds ends written)
+    in
+    from (Written.read words)
+
+
+{-| Whether two files differ only in what is between their words. That is so for a file and its `format`, unless the formatter is wrong. Whoever writes over the program of somebody else asks this first.
+-}
+isSameProgram : File -> File -> Bool
+isSameProgram one other =
+    let
+        spelling { words } =
+            List.filter (\{ token } -> token /= Blank && token /= Return) words |> List.map .text |> String.concat
+    in
+    List.isEmpty other.problems == List.isEmpty one.problems && isAlike one.tree other.tree && spelling one == spelling other
+
+
+
+-- A FILE
+
+
+{-| Two blank lines are between what is declared, and none between imports.
+-}
+file : Place -> Module -> List Piece
+file place { header, imports, infixes, declarations } =
+    let
+        -- The distance of what comes first after the header, or in the file.
+        first n =
+            if header == Nothing then
+                Lines n
+
+            else
+                AfterHeader n
+
+        group before between part parts =
+            List.indexedMap
+                (\index ->
+                    part place
+                        (aligned
+                            (if index == 0 then
+                                before
+
+                             else
+                                between
+                            )
+                            0
+                        )
+                )
+                parts
+                |> List.concat
+    in
+    List.concat
+        [ Maybe.map (header_ place) header |> Maybe.withDefault []
+        , group (first 2) (Lines 1) import_ imports
+        , group (Lines 3) (Lines 1) infix infixes
+        , group
+            (if List.isEmpty imports && List.isEmpty infixes then
+                first 3
+
+             else
+                Lines 3
+            )
+            (Lines 3)
+            declaration
+            declarations
+        ]
+
+
+header_ : Place -> Header -> List Piece
+header_ outside { span, name, exposed, documentation } =
+    let
+        start =
+            aligned (Lines 2) 0
+
+        place =
+            item start outside
+    in
+    List.concat
+        [ [ Next start ]
+        , following place 0 span.from (( name.span, next ) :: exposing_ place name.span.to exposed)
+        , optional (\_ -> [ Next start ]) documentation
+        ]
+
+
+import_ : Place -> Gap -> Import -> List Piece
+import_ outside start { span, name, alias, exposed } =
+    let
+        place =
+            item start outside
+
+        renamed other =
+            [ ( other.span, \gap -> [ Next gap, Next (beside place 0) ] ) ]
+    in
+    Next start :: following place 0 span.from (( name.span, next ) :: optional renamed alias ++ optional (exposing_ place (Maybe.map .span alias |> Maybe.withDefault name.span |> .to)) exposed)
+
+
+{-| The word `exposing` stays beside what ends at `above`. The names begin a line if they did, or if they have several.
+-}
+exposing_ : Place -> Int -> Exposing -> List ( Span, Gap -> List Piece )
+exposing_ place above exposed =
+    let
+        keyword =
+            ( { from = above, to = above }, next )
+    in
+    case exposed of
+        Everything span ->
+            [ keyword, ( span, touchingWords place 3 ) ]
+
+        Only span parts ->
+            [ keyword, ( span, \gap -> names place gap span parts ) ]
+
+
+{-| Names that shared a line still do, as they may be a group:
+
+    ( Dict
+    , get, insert
+    )
+
+-}
+names : Place -> Gap -> Span -> List Exposed -> List Piece
+names place start span exposed =
+    let
+        indent =
+            start.indent
+
+        ( padding, close ) =
+            if hasLines place span then
+                ( beside place indent, closing place indent )
+
+            else
+                ( touching place indent, touching place indent )
+
+        name : Gap -> Exposed -> List Piece
+        name gap one =
+            touchingWords place
+                (case one of
+                    ExposedOperator _ ->
+                        3
+
+                    ExposedUnion _ ->
+                        4
+
+                    _ ->
+                        1
+                )
+                gap
+
+        others from rest =
+            case rest of
+                one :: more ->
+                    let
+                        here =
+                            (exposedName one).span
+
+                        comma =
+                            if hasLines place { from = from, to = here.from } then
+                                closing place indent
+
+                            else
+                                touching place indent
+                    in
+                    Next comma :: name (beside place indent) one ++ others here.to more
+
+                [] ->
+                    []
+    in
+    case exposed of
+        first :: rest ->
+            List.concat [ [ Next start ], name padding first, others (exposedName first).span.to rest, [ Next close ] ]
+
+        [] ->
+            []
+
+
+{-| So many words with nothing between them.
+-}
+touchingWords : Place -> Int -> Gap -> List Piece
+touchingWords place n start =
+    Next start :: List.repeat (n - 1) (Next (touching place start.indent))
+
+
+infix : Place -> Gap -> Infix -> List Piece
+infix outside start _ =
+    let
+        place =
+            item start outside
+
+        space =
+            beside place 0
+
+        nothing =
+            touching place 0
+    in
+    [ Next start, Next space, Next space, Next space, Next nothing, Next nothing, Sign Token.Equals space, Next space ]

@@ -1,0 +1,343 @@
+# char-empty.nuni
+1014 8:5-8:7
+
+# char-forms.nuni
+Header 265 290
+  ModuleName 272 276
+  Everything 286 290
+Definition 293 304
+  Equation 293 304
+    Literal 301 304
+Definition 307 326
+  Equation 307 326
+    Literal 315 326
+Definition 329 340
+  Equation 329 340
+    Literal 337 340
+
+# char-two.nuni
+1014 8:5-8:9
+
+# comment-after-dotdot.nuni
+Header 120 177
+  ModuleName 127 131
+  Everything 141 177
+Definition 180 189
+  Equation 180 189
+    Literal 188 189
+| -- nuni-test: lex.comment.nested
+| -- expect: accept
+| -- expect-type: x : t0
+| -- expect-resolved: x = ;
+| -- regress: c63b718
+| module Main exposing
+|     (.. -- a comment right after ..
+|     )
+| 
+| 
+| x =
+|     1
+
+# comment-nested.nuni
+Header 100 125
+  ModuleName 107 111
+  Everything 121 125
+Definition 177 186
+  Equation 177 186
+    Literal 185 186
+
+# comment-unclosed.nuni
+1004 9:1-10:1
+
+# cr-before-declaration.nuni
+Header 106 131
+  ModuleName 113 117
+  Everything 127 131
+Definition 135 144
+  Equation 135 144
+    Literal 143 144
+| -- nuni-test: lex.whitespace.cr-column
+| -- expect: accept
+| -- expect-type: x : t0
+| -- expect-resolved: x = ;
+| module Main exposing (..)
+| 
+| 
+| x =
+|     1
+
+# doc-comment-before-declaration.nuni
+Header 97 122
+  ModuleName 104 108
+  Everything 118 122
+  Documentation 125 143
+Definition 144 153
+  Equation 144 153
+    Literal 152 153
+| -- nuni-test: lex.comment.doc
+| -- expect: accept
+| -- expect-type: x : t0
+| -- expect-resolved: x = ;
+| module Main exposing (..)
+| 
+| {-| The answer.
+| -}
+| 
+| 
+| x =
+|     1
+
+# doc-comment-in-expression.nuni
+1001 7:5-7:14
+
+# doc-comment-module-and-declaration.nuni
+Header 117 142
+  ModuleName 124 128
+  Everything 138 142
+  Documentation 144 162
+Definition 184 193
+  Documentation 165 183
+  Equation 184 193
+    Literal 192 193
+
+# invalid-character.nuni
+1006 8:5-8:6
+
+# name-as-after-constructor.nuni
+1001 8:17-8:19
+
+# name-contextual-keywords.nuni
+Header 223 248
+  ModuleName 230 234
+  Everything 244 248
+Definition 251 264
+  Equation 251 264
+    Literal 263 264
+Definition 267 280
+  Equation 267 280
+    Literal 279 280
+Definition 283 297
+  Equation 283 297
+    Literal 296 297
+
+# name-dangling-dot.nuni
+1011 7:8-7:9
+
+# name-field-reserved.nuni
+Header 47 72
+  ModuleName 54 58
+  Everything 68 72
+Definition 75 86
+  Equation 75 86
+    Accessor 83 86
+
+# name-lower-start-unicode.nuni
+Header 100 125
+  ModuleName 107 111
+  Everything 121 125
+Definition 128 139
+  Equation 128 139
+    Literal 138 139
+
+# name-modifier-letter-cannot-start.nuni
+1006 6:1-6:2
+
+# name-modifier-letter-continues.nuni
+Header 98 123
+  ModuleName 105 109
+  Everything 119 123
+Definition 126 136
+  Equation 126 136
+    Literal 135 136
+
+# name-nonascii-digit-ends-name.nuni
+1006 6:2-6:3
+
+# name-port.nuni
+Header 159 184
+  ModuleName 166 170
+  Everything 180 184
+Definition 187 213
+  Annotation 187 197
+    Named 194 197
+  Equation 198 213
+    Literal 209 213
+Definition 216 258
+  Equation 216 258
+    Bind 218 223
+    Access 230 258
+      Record 230 253
+        Field 232 251
+          Operators 239 251
+            Variable 239 244
+            Operator 245 246
+            Variable 247 251
+
+# name-qualified-keyword.nuni
+Header 84 109
+  ModuleName 91 95
+  Everything 105 109
+Definition 112 126
+  Equation 112 126
+    Variable 120 126
+
+# name-reserved-do.nuni
+1001 6:1-6:3
+
+# name-reserved-if-in-pattern.nuni
+1001 6:8-6:9
+
+# name-type-in-let.nuni
+Header 50 75
+  ModuleName 57 61
+  Everything 71 75
+Definition 78 101
+  Annotation 78 88
+    Named 85 88
+  Equation 89 101
+    Literal 100 101
+Definition 104 201
+  Annotation 104 122
+    Arrows 112 122
+      Named 112 115
+      Named 119 122
+  Equation 123 201
+    Bind 129 134
+    Let 141 201
+      Definition 153 175
+        Equation 153 175
+          Literal 174 175
+      Operators 187 201
+        Variable 187 193
+        Operator 194 195
+        Variable 196 201
+
+# name-type-without-annotation.nuni
+1001 6:6-6:7
+
+# name-underscore-start.nuni
+1011 7:3-7:5
+
+# name-where-type-variable.nuni
+1001 6:5-6:10
+
+# nul-in-comments.nuni
+Header 105 130
+  ModuleName 112 116
+  Everything 126 130
+Definition 168 177
+  Equation 168 177
+    Literal 176 177
+
+# number-class.nuni
+Header 242 267
+  ModuleName 249 253
+  Everything 263 267
+Definition 270 279
+  Equation 270 279
+    Literal 278 279
+Definition 282 293
+  Equation 282 293
+    Literal 290 293
+Definition 296 316
+  Annotation 296 303
+    Named 300 303
+  Equation 304 316
+    Literal 312 316
+
+# number-dot-without-digit.nuni
+1012 7:6-7:7
+
+# number-exponent-without-digits.nuni
+1012 7:6-7:7
+
+# number-float-too-large.nuni
+1012 7:5-7:10
+
+# number-forms.nuni
+Header 235 260
+  ModuleName 242 246
+  Everything 256 260
+Definition 263 275
+  Equation 263 275
+    Literal 271 275
+Definition 278 290
+  Equation 278 290
+    Literal 286 290
+Definition 293 307
+  Equation 293 307
+    Literal 301 307
+
+# number-hex-largest.nuni
+Header 98 123
+  ModuleName 105 109
+  Everything 119 123
+Definition 126 152
+  Equation 126 152
+    Literal 134 152
+
+# number-hex-overflow.nuni
+1012 7:5-7:24
+
+# number-hex-without-digits.nuni
+1012 7:5-7:7
+
+# number-into-name.nuni
+1012 7:5-7:7
+
+# number-leading-zero.nuni
+1012 7:5-7:7
+
+# number-too-large.nuni
+1012 7:50-7:69
+
+# number-zero-exponent.nuni
+1012 7:5-7:8
+
+# string-escapes.nuni
+Header 207 232
+  ModuleName 214 218
+  Everything 228 232
+Definition 235 276
+  Equation 235 276
+    Literal 243 276
+Definition 279 309
+  Equation 279 309
+    Literal 287 309
+
+# string-half-character.nuni
+1013 7:6-7:8
+
+# string-short-unicode-escape.nuni
+1013 7:6-7:8
+
+# string-unicode-escape-too-large.nuni
+1013 7:6-7:8
+
+# string-unknown-escape.nuni
+1013 8:6-8:8
+
+# string-unterminated.nuni
+1005 7:5-7:9
+
+# tab-in-block-comment.nuni
+1002 6:5-6:6
+
+# tab-in-line-comment.nuni
+Header 110 135
+  ModuleName 117 121
+  Everything 131 135
+Definition 148 157
+  Equation 148 157
+    Literal 156 157
+
+# tab-in-string.nuni
+Header 131 156
+  ModuleName 138 142
+  Everything 152 156
+Definition 159 174
+  Equation 159 174
+    Literal 167 174
+
+# tab-in-whitespace.nuni
+1002 7:1-7:2

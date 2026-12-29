@@ -1,0 +1,13 @@
+module Main exposing (main)
+
+
+f : Int -> Int
+f n = if n == 0 then 0 else v
+
+
+v : Int
+v = f 1
+
+
+main : String
+main = String.fromInt v

@@ -1,0 +1,388 @@
+module Term.Arity.Find exposing (Extension, extensions, Application, applicationOf)
+
+{-| Which functions can take the arguments of the function that they give?
+
+`Term.Arity` says what that is good for. What a function does before it gives the other one, it would then do each time the other one is called:
+
+    finder words =
+        let
+            table = Set.fromList words
+        in
+        \word -> Set.member word table
+
+    List.filter (finder words) names
+
+With both arguments at once this would make a table for each name. So one of these has to hold:
+
+  - _It is cheap_: before it gives the other one, it only decides something, looks something up, or makes a few objects. Then that costs no more than to call a function that nobody knows. And the function it gives holds all that it was given itself. Otherwise something large could be held for longer than now.
+  - _Every use gives it all arguments at once_. Then there is no function that could be called twice.
+
+The first is found from nothing up. So a function that calls itself before it gives the other one is not among them, as that can take long. The second is found from all down: two functions that give what the other one gives are right together.
+
+@docs Extension, extensions
+
+
+# Where a function is applied
+
+@docs Application, applicationOf
+
+-}
+
+import Dict exposing (Dict)
+import Layout exposing (Layout(..), isFlat)
+import Primitive exposing (Compared(..), Primitive(..))
+import Set exposing (Set)
+import Term exposing (Function, Local, Program, Term(..), ends, mentions, readLate, within)
+import Term.Simplify.Unused exposing (isQuiet)
+
+
+{-| The parameters that a function gets behind its own, which are those of the function that it gives, and how the result is held then.
+-}
+type alias Extension =
+    { parameters : List Layout, result : Layout }
+
+
+{-| What is known while we look. `late` are the values that are computed when they are read.
+-}
+type alias Here =
+    { possible : Dict Int Extension, late : Set Int }
+
+
+{-| Those of all functions that can have one, by their numbers.
+-}
+extensions : Program -> Dict Int Extension
+extensions program =
+    let
+        possible =
+            possibleOf program.functions
+
+        here =
+            { possible = possible, late = readLate program.values }
+
+        candidates =
+            List.filter (\one -> Dict.member one.name.number possible) program.functions
+
+        cheap =
+            cheapOf here candidates
+
+        -- How a cheap one is used does not matter. So it stays among the candidates, and what gives its result can count on it.
+        uses =
+            List.foldl (\one -> usesIn here Nothing one.body) [] program.values
+                |> (\found -> List.foldl (\one -> usesIn here (Just one.name.number) one.body) found program.functions)
+                |> List.filter (\(Use number _) -> Dict.member number possible && not (Set.member number cheap))
+
+        eligible =
+            alwaysGiven possible uses (Set.fromList (Dict.keys possible))
+    in
+    Dict.filter (\number _ -> Set.member number eligible) possible
+
+
+{-| How many arguments the function that this one gives takes.
+-}
+further : Dict Int Extension -> Int -> Int
+further possible number =
+    Dict.get number possible |> Maybe.map (.parameters >> List.length) |> Maybe.withDefault 0
+
+
+
+-- WHAT A FUNCTION GIVES
+
+
+{-| For each function that gives a function we know something of: what that takes. All ends give the same type, so any of them can tell, and we take the one with the fewest parameters.
+
+An end that is a call of another function gives what that one does. This is asked again until nothing is new.
+
+-}
+possibleOf : List Function -> Dict Int Extension
+possibleOf functions =
+    let
+        byNumber =
+            List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList
+
+        giving =
+            List.filter (\one -> one.result == Reference) functions |> List.map (\one -> ( one.name.number, ends one.body ))
+
+        extensionAt known end =
+            case end of
+                Close { number } held ->
+                    Dict.get number byNumber
+                        |> Maybe.map (\one -> { parameters = List.drop (List.length held) (List.map .layout (one.captures ++ one.parameters)), result = one.result })
+
+                Call { number } _ _ ->
+                    Dict.get number known
+
+                _ ->
+                    Nothing
+
+        least known found =
+            List.filterMap (extensionAt known) found |> List.sortBy (.parameters >> List.length) |> List.head
+
+        turn known =
+            let
+                next =
+                    List.filterMap (\( number, found ) -> least known found |> Maybe.map (Tuple.pair number)) giving |> Dict.fromList
+            in
+            if next == known then
+                known
+
+            else
+                turn next
+    in
+    turn Dict.empty |> Dict.filter (\_ { parameters } -> not (List.isEmpty parameters))
+
+
+
+-- WHAT IS CHEAP
+
+
+{-| How many objects a cheap function may make again at each call. It is a judgement and no measurement: a step that is made of others mostly holds two or three things.
+-}
+objects : Int
+objects =
+    3
+
+
+cheapOf : Here -> List Function -> Set Int
+cheapOf here candidates =
+    let
+        turn known =
+            let
+                next =
+                    List.filter (isCheap here known) candidates |> List.map (.name >> .number) |> Set.fromList
+            in
+            if next == known then
+                known
+
+            else
+                turn next
+    in
+    turn Set.empty
+
+
+{-| `known` are functions that are cheap.
+-}
+isCheap : Here -> Set Int -> Function -> Bool
+isCheap here known { name, captures, parameters, body } =
+    let
+        results =
+            ends body
+
+        -- A function that nobody knows may do much with its first argument, and give one that takes the second. That cannot wait until the second is there, unless it only takes one. It can be a parameter, a part of an object, or a value of the program.
+        canWait end =
+            case end of
+                Close _ _ | Call _ _ _ ->
+                    True
+
+                _ ->
+                    further here.possible name.number == 1
+
+        isHeld local =
+            List.member local.layout [ Integer, Floating ] || List.all (holds local) results
+
+        -- As itself, and not only what was read of it: a function that holds the size of a list does not hold the list.
+        holds local end =
+            end == Get local || List.member (Get local) (within end)
+
+        -- The function that it gives is one of the objects, and that one is not made any more.
+        isLittle =
+            objectsIn here known body |> Maybe.map (\count -> count - 1 <= objects) |> Maybe.withDefault False
+    in
+    List.all canWait results && List.all isHeld (captures ++ parameters) && isLittle
+
+
+{-| How many objects a term makes, if it does nothing else that takes time.
+-}
+objectsIn : Here -> Set Int -> Term -> Maybe Int
+objectsIn here known term =
+    let
+        inside extra =
+            List.map (objectsIn here known) (within term) |> Maybe.sequence |> Maybe.map (List.sum >> (+) extra)
+
+        insideIf isGood extra =
+            if isGood then
+                inside extra
+
+            else
+                Nothing
+    in
+    case term of
+        Primitive primitive _ ->
+            insideIf (isQuick primitive) 0
+
+        -- This is a function too, as it would only have some of its arguments.
+        Call { number } _ _ ->
+            insideIf (Set.member number known) 1
+
+        Read { number } _ ->
+            insideIf (not (Set.member number here.late)) 0
+
+        Close _ [] ->
+            Just 0
+
+        Close _ _ ->
+            inside 1
+
+        Make shape _ ->
+            inside
+                (if isFlat shape then
+                    0
+
+                 else
+                    1
+                )
+
+        Apply _ _ _ ->
+            Nothing
+
+        _ ->
+            inside 0
+
+
+{-| A few instructions of the processor.
+-}
+isQuick : Primitive -> Bool
+isQuick primitive =
+    case primitive of
+        Add _ | Subtract _ | Multiply _ | Negate _ | Divide | Compare (Numbers _) _ | HasFirst ->
+            True
+
+        _ ->
+            False
+
+
+
+-- WHAT IS ALWAYS GIVEN
+
+
+{-| A use of the function with this number.
+-}
+type Use
+    = Use Int Given
+
+
+{-| With how many arguments more than it takes, or as the result of a function, which passes on what it is given itself.
+-}
+type Given
+    = Exactly Int
+    | AsResultOf Int
+
+
+{-| All uses in a term, before those that were found already. `whose` is the function that this is the result of. `Term.Simplify` gave a name to all that is applied, so `applicationOf` finds each place where that happens.
+-}
+usesIn : Here -> Maybe Int -> Term -> List Use -> List Use
+usesIn here whose term found =
+    let
+        inAll terms before =
+            List.foldl (usesIn here Nothing) before terms
+
+        add number how terms =
+            Use number how :: inAll terms found
+    in
+    case term of
+        Let local (Call { number } _ arguments) body if Just { values } <- applicationOf here.late local body ->
+            add number (Exactly (List.length values)) arguments |> usesIn here whose body
+
+        Let _ value body ->
+            usesIn here Nothing value found |> usesIn here whose body
+
+        Switch asked cases others ->
+            List.map Tuple.second cases ++ List.filterMap identity [ others ] |> List.foldl (usesIn here whose) (usesIn here Nothing asked found)
+
+        Join _ _ body rest ->
+            usesIn here whose body found |> usesIn here whose rest
+
+        Call { number } _ arguments ->
+            add number (Maybe.map AsResultOf whose |> Maybe.withDefault (Exactly 0)) arguments
+
+        Close { number } held ->
+            add number (Exactly 0) held
+
+        _ ->
+            inAll (within term) found
+
+
+{-| Those of the functions that get all arguments wherever they are used.
+-}
+alwaysGiven : Dict Int Extension -> List Use -> Set Int -> Set Int
+alwaysGiven possible uses candidates =
+    let
+        isMissing (Use number how) =
+            case how of
+                Exactly count ->
+                    count < further possible number
+
+                AsResultOf other ->
+                    not (Set.member other candidates) || further possible other < further possible number
+
+        next =
+            List.filter isMissing uses |> List.map (\(Use number _) -> number) |> List.foldl Set.remove candidates
+    in
+    if Set.size next == Set.size candidates then
+        candidates
+
+    else
+        alwaysGiven possible uses next
+
+
+
+-- WHERE A FUNCTION IS APPLIED
+
+
+{-| What a function is applied to, and the whole term once more, with any function in the place of that one.
+-}
+type alias Application =
+    { values : List Term, with : Term -> Term }
+
+
+{-| The place where this name is applied, if that is the first thing that happens in the term, and the only one with the name:
+
+    let                         values     [ x, y ]
+        a = m + 1               with f     let
+        b = this x y                           a = m + 1
+    in                                         b = f x y
+    a + b                                  in
+                                           a + b
+
+What comes before it has to be quiet, as `m + 1` is. For then nobody can tell whether the function was made before that or after it. `late` are the values that are computed when they are read.
+
+-}
+applicationOf : Set Int -> Local -> Term -> Maybe Application
+applicationOf late local term =
+    let
+        canPass one =
+            isStill late one && not (mentions local one)
+
+        applied one =
+            case one of
+                Apply called layout values if called == Get local && List.all canPass values ->
+                    Just { values = values, with = \function -> Apply function layout values }
+
+                _ ->
+                    Nothing
+    in
+    case term of
+        Let other value body ->
+            case applied value of
+                Just { values, with } ->
+                    if mentions local body then
+                        Nothing
+
+                    else
+                        Just { values = values, with = \function -> Let other (with function) body }
+
+                Nothing ->
+                    if canPass value then
+                        applicationOf late local body |> Maybe.map (\{ values, with } -> { values = values, with = \function -> Let other value (with function) })
+
+                    else
+                        Nothing
+
+        _ ->
+            applied term
+
+
+{-| Whether nobody can tell when it is computed.
+-}
+isStill : Set Int -> Term -> Bool
+isStill late =
+    isQuiet { functions = Set.empty, onRead = late }

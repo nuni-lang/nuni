@@ -1,0 +1,290 @@
+# case-aligned.nuni
+Header 198 223
+  ModuleName 205 209
+  Everything 219 223
+Definition 226 379
+  Equation 226 379
+    Bind 228 229
+    Case 236 379
+      Variable 241 242
+      LiteralPattern 254 255
+      Literal 271 277
+      Bind 287 288
+      If 304 379
+        Operators 307 312
+          Variable 307 308
+          Operator 309 310
+          Literal 311 312
+        Literal 334 339
+        Literal 374 379
+
+# case-ended-by-aligned-paren.nuni
+Header 143 168
+  ModuleName 150 154
+  Everything 164 168
+Definition 171 292
+  Equation 171 292
+    Bind 173 174
+    Call 181 292
+      Variable 181 189
+      Parentheses 198 290
+        Lambda 199 268
+          Bind 200 201
+          Case 205 268
+            Variable 210 211
+            LiteralPattern 235 236
+            Literal 240 241
+            Anything 262 263
+            Literal 267 268
+      Variable 291 292
+| -- nuni-test: layout.case
+| -- expect: accept
+| -- expect-type: f : nuni/core:Basics.Int -> t0
+| -- expect-resolved: f = nuni/core:Basics.identity ;
+| module Main exposing (..)
+| 
+| 
+| f x =
+|     identity
+|         (\v ->
+|             case v of
+|                 0 -> 1
+| 
+|                 _ -> 2
+|         ) x
+
+# case-misaligned.nuni
+1001 11:10-11:11
+
+# column-long-continues.nuni
+Header 95 120
+  ModuleName 102 106
+  Everything 116 120
+Definition 123 139
+  Equation 123 139
+    Bind 125 126
+    Bind 127 128
+    UnitPattern 129 131
+    Variable 138 139
+Definition 142 65686
+  Equation 142 65686
+    Call 150 65686
+      Variable 150 151
+      Literal 152 65681
+      Variable 65682 65683
+      Unit 65684 65686
+Definition 65689 65698
+  Equation 65689 65698
+    Literal 65697 65698
+
+# continuation-at-column-1.nuni
+1001 8:1-8:2
+
+# do-closing-at-the-lines.nuni
+Header 42 67
+  ModuleName 49 53
+  Everything 63 67
+Definition 70 402
+  Equation 70 402
+    List 78 402
+      Do 80 270
+        BindStep 91 114
+          Bind 91 92
+          Call 108 114
+            Variable 108 112
+            Literal 113 114
+        BindStep 123 155
+          Bind 123 124
+          Call 128 155
+            Variable 128 132
+            Parentheses 143 155
+              Variable 144 145
+        LetStep 164 219
+          Definition 180 219
+            Equation 180 219
+              List 184 219
+                Variable 186 187
+                Variable 203 204
+        Call 228 270
+          Variable 228 232
+          List 245 270
+            Variable 247 248
+            Variable 259 260
+      Do 283 394
+        Operators 292 394
+          Call 292 334
+            Variable 292 296
+            Record 305 334
+              Field 307 312
+                Literal 311 312
+              Field 321 326
+                Literal 325 326
+          Operator 343 345
+          Call 346 358
+            Variable 346 355
+            Accessor 356 358
+          Operator 367 369
+          Call 370 394
+            Variable 370 379
+            Variable 380 394
+| -- nuni-test: layout.do
+| -- expect: accept
+| module Main exposing (..)
+| 
+| 
+| x =
+|     [ do
+|         a <-
+|             Just 1
+|         b <-
+|             Just
+|                 (
+|                     a
+|                 )
+|         let
+|             c =
+|                 [ a
+|                 , b
+|                 ]
+|         Just
+|             [ a
+|             , b
+|             ]
+|     , do
+|         Just
+|             { a = 1
+|             , b = 2
+|             }
+|             |> Maybe.map .a
+|             |> Maybe.map List.singleton
+|     ]
+
+# do-empty.nuni
+1001 10:1-10:2
+
+# do-if-at-the-lines.nuni
+Header 42 67
+  ModuleName 49 53
+  Everything 63 67
+Definition 70 218
+  Equation 70 218
+    Do 78 218
+      BindStep 89 100
+        Bind 89 90
+        Call 94 100
+          Variable 94 98
+          Literal 99 100
+      If 109 218
+        Operators 112 118
+          Variable 112 113
+          Operator 114 116
+          Literal 117 118
+        Call 136 142
+          Variable 136 140
+          Literal 141 142
+        If 156 218
+          Operators 159 165
+            Variable 159 160
+            Operator 161 163
+            Literal 164 165
+          Call 179 185
+            Variable 179 183
+            Literal 184 185
+          Variable 211 218
+| -- nuni-test: layout.do
+| -- expect: accept
+| module Main exposing (..)
+| 
+| 
+| x =
+|     do
+|         a <- Just 1
+|         if a == 1 then
+|             Just 2
+| 
+|         else if a == 2 then
+|             Just 3
+| 
+|         else
+|             Nothing
+
+# do-misaligned.nuni
+Header 48 73
+  ModuleName 55 59
+  Everything 69 73
+Definition 76 149
+  Equation 76 149
+    Do 84 149
+      BindStep 95 128
+        Bind 95 96
+        Operators 100 128
+          Call 100 118
+            Variable 100 104
+            Literal 105 106
+            Variable 117 118
+          Operator 119 121
+          Call 122 128
+            Variable 122 126
+            Literal 127 128
+      Call 137 149
+        Variable 137 141
+        Parentheses 142 149
+          Operators 143 148
+            Variable 143 144
+            Operator 145 146
+            Variable 147 148
+| -- nuni-test: layout.do
+| -- expect: reject names
+| module Main exposing (..)
+| 
+| 
+| x =
+|     do
+|         a <-
+|             Just 1
+|                 b
+|                 <- Just 2
+|         Just (a + b)
+
+# let-aligned.nuni
+Header 196 221
+  ModuleName 203 207
+  Everything 217 221
+Definition 224 377
+  Equation 224 377
+    Let 232 377
+      Definition 244 261
+        Equation 244 261
+          Literal 260 261
+      Taken 271 302
+        TuplePattern 271 279
+          Bind 273 274
+          Bind 276 277
+        Tuple 294 302
+          Literal 296 297
+          Literal 299 300
+      Definition 312 354
+        Annotation 312 326
+          Arrows 316 326
+            Named 316 319
+            Named 323 326
+        Equation 335 354
+          Bind 337 338
+          Variable 353 354
+      Operators 366 377
+        Call 366 369
+          Variable 366 367
+          Variable 368 369
+        Operator 370 371
+        Variable 372 373
+        Operator 374 375
+        Variable 376 377
+
+# let-annotation-name-mismatch.nuni
+1003 9:9-9:10
+
+# let-definition-left-of-let.nuni
+1001 8:5-8:6
+
+# let-misaligned.nuni
+1001 11:13-11:14

@@ -1,0 +1,98 @@
+module ReuseTest exposing (again, freed)
+
+{-| `Block.Reuse` makes a new object in the memory of one that nobody needs any more, and frees what it does not use.
+-}
+
+import Block exposing (Counted(..), Program)
+import Block.Check exposing (check)
+import Block.Count exposing (count)
+import Block.Lend exposing (lend)
+import Block.Reuse exposing (reuse)
+import Block.Sequence exposing (sequence)
+import Blocks exposing (functionsOf)
+import Expect exposing (Expectation)
+import Passes exposing (optimized)
+import Test exposing (Test, describe, test)
+
+
+{-| How often `f` makes an object in old memory, and how often it frees some.
+-}
+type alias Memory =
+    { again : Int, freed : Int }
+
+
+memoryOf : Program Counted -> List Memory
+memoryOf program =
+    let
+        times isMeant one =
+            List.concatMap .steps one.blocks |> List.filter isMeant |> List.length
+
+        isReuse step =
+            case step of
+                Reuse _ _ _ _ ->
+                    True
+
+                _ ->
+                    False
+
+        isFree step =
+            case step of
+                Free _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    functionsOf "f" program |> List.map (\one -> { again = times isReuse one, freed = times isFree one })
+
+
+{-| `f` changes a value of a type whose constructors have objects of two and of three words.
+-}
+uses : Memory -> String -> Expectation
+uses expected body =
+    let
+        source =
+            "type T = Two Int T | Three Int Int T | Text String T | E\nf : Int -> T -> T\nf n t =\n  if n == 0 then t else\n" ++ body ++ "\ngrow : Int -> T -> T\ngrow n t = if n == 0 then t else grow (n - 1) (Two n t)\nsize t =\n  case t of\n    Two a more -> a + size more\n    Three a b more -> a * b + size more\n    Text s more -> (if s == \"a\" then 1 else 2) + size more\n    E -> 0\ntwice t = String.fromInt (size t) ++ String.fromInt (size t * 2)\nmain = twice (f 5 (Two 1 (Three 2 3 (Text \"a\" E))))\n"
+    in
+    case optimized source of
+        Err message ->
+            Expect.fail message
+
+        Ok program ->
+            let
+                blocks =
+                    sequence program |> lend |> count |> reuse
+            in
+            Expect.all [ \_ -> check blocks |> Expect.equal [], \_ -> memoryOf blocks |> Expect.equal [ expected ] ] ()
+
+
+again : Test
+again =
+    describe "in old memory"
+        [ test "the same constructor" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (Two (a + n) more)\n    _ -> t" |> uses { again = 1, freed = 0 }
+        , test "another one that is as large" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (Text (String.fromInt a) more)\n    _ -> t" |> uses { again = 1, freed = 0 }
+        , test "in each of two branches" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (if a > n then Two a more else Two n (Two 2 more))\n    _ -> t" |> uses { again = 2, freed = 0 }
+        , test "one of two that are made" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (Two (a + n) (Two 1 more))\n    _ -> t" |> uses { again = 1, freed = 0 }
+        , test "after the ways have met again" <|
+            \_ -> "  case t of\n    Two a more ->\n      let b = if a > 3 then List.length (List.range 1 a) else a * 2\n      in f (n - 1) (Two (a + b) more)\n    _ -> t" |> uses { again = 1, freed = 0 }
+        ]
+
+
+freed : Test
+freed =
+    describe "in new memory, and the old one is freed"
+        [ test "an object of another size" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (Three a n more)\n    _ -> t" |> uses { again = 0, freed = 1 }
+        , test "if only one of the branches makes one" <|
+            \_ -> "  case t of\n    Two a more -> if a > n then f (n - 1) (Two n more) else f (n - 1) more\n    _ -> t" |> uses { again = 1, freed = 1 }
+        , test "after the ways have met again, if not all of them have memory" <|
+            \_ -> "  let b =\n        case t of\n          Two a more -> a * 2 + size more\n          _ -> size (grow n t)\n  in f (n - 1) (Two b E)" |> uses { again = 0, freed = 1 }
+        , test "if the whole is given away before a part of it is used" <|
+            \_ -> "  case t of\n    Two a more ->\n      let k = size (grow 2 t)\n      in f (n - 1 + k * 0) more\n    _ -> t" |> uses { again = 0, freed = 0 }
+        , test "if the object is still needed" <|
+            \_ -> "  case t of\n    Two a more -> f (n - 1) (Two a t)\n    _ -> t" |> uses { again = 0, freed = 0 }
+        ]

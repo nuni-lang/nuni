@@ -1,0 +1,50 @@
+module Main exposing (main)
+
+-- Single characters: written, compared, and asked for in patterns.
+
+
+kind : Char -> String
+kind c =
+    case c of
+        'a' ->
+            "first "
+
+        '\'' ->
+            "quote "
+
+        '🙈' ->
+            "monkey "
+
+        _ ->
+            if c >= '0' && c <= '9' then
+                "digit "
+
+            else
+                "other "
+
+
+pair : ( Char, Maybe Char ) -> String
+pair both =
+    case both of
+        ( 'x', Just 'y' ) ->
+            "xy "
+
+        ( _, Just 'y' ) ->
+            "?y "
+
+        _ ->
+            "? "
+
+
+main : String
+main =
+    kind 'a'
+        ++ kind '\u{0027}'
+        ++ kind '\u{1F648}'
+        ++ kind '7'
+        ++ kind 'é'
+        ++ pair ( 'x', Just 'y' )
+        ++ pair ( 'z', Just 'y' )
+        ++ pair ( 'x', Nothing )
+        ++ (if compare 'a' 'b' == LT && max 'a' 'b' == 'b' && { c = 'a' } /= { c = 'b' } then "yes " else "no ")
+        ++ Debug.toString ( 'a', "b", '\n' )

@@ -1,0 +1,110 @@
+module Command.Cc exposing (Mode(..), modeFrom, run, fewAtOnce, forLarge, identity)
+
+{-| Runs the compiler of C: the one that `NUNI_CC` names, or `cc`.
+
+@docs Mode, modeFrom, run, fewAtOnce, forLarge, identity
+
+-}
+
+import Env
+import Process
+import Stream
+import Task exposing (Task)
+
+
+{-| How a program is made: soon, or as fast as it can be. `Checked` is for tests. Such a program stops when an object is used after it is freed, or never freed.
+-}
+type Mode
+    = Development
+    | Release
+    | Checked
+
+
+{-| What a person writes for it.
+-}
+modeFrom : String -> Maybe Mode
+modeFrom text =
+    case text of
+        "--release" ->
+            Just Release
+
+        "--checked" ->
+            Just Checked
+
+        _ ->
+            Nothing
+
+
+{-| Fails with what the compiler of C says.
+-}
+run : Mode -> List String -> Task String ()
+run mode arguments =
+    do
+        { exit, stderr } <- Process.run program (flags mode ++ arguments) |> Task.mapError Process.errorToString
+        case ( exit, String.trim stderr ) of
+            ( Process.Exited 0, _ ) ->
+                Task.succeed ()
+
+            -- Such as by the system, when there is no memory left.
+            ( Process.Killed signal, _ ) ->
+                Task.fail ("`" ++ program ++ "` was ended by the signal " ++ String.fromInt signal ++ " while it compiled the C of this program")
+
+            ( _, "" ) ->
+                Task.fail ("`" ++ program ++ "` failed, and does not say why")
+
+            _ ->
+                Task.fail stderr
+
+
+{-| Runs this for each, four of them at the same time and never more, as a compiler of C needs much memory.
+-}
+fewAtOnce : (a -> Task String ()) -> List a -> Task String ()
+fewAtOnce compile files =
+    Stream.fromList files |> Stream.mapTask 4 compile |> Stream.forEach Task.succeed
+
+
+program : String
+program =
+    Env.get "NUNI_CC" |> Maybe.withDefault "cc"
+
+
+{-| Objects are read as numbers and as headers alike, so the compiler of C may not reason from types. The rest is as in the repository `nuni`, where each flag has its reason (`toolchain.rs`).
+-}
+flags : Mode -> List String
+flags mode =
+    (case mode of
+        -- A call at the end of a function has to take the place of its caller, or a long loop needs a long stack.
+        Development ->
+            [ "-O1", "-foptimize-sibling-calls" ]
+
+        Release ->
+            [ "-O2", "-falign-loops=32", "--param=max-inline-insns-single=200", "--param=inline-min-speedup=15" ]
+
+        Checked ->
+            [ "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DNUNI_CHECK" ]
+    )
+        ++ [ "-std=c11", "-pthread", "-fstack-clash-protection", "-fno-strict-aliasing", "-ffp-contract=off", "-fno-ipa-vrp", "-Wno-free-nonheap-object" ]
+
+
+{-| For a large program that is one file. Its functions are then compiled by four processes after they were seen together. Without that, a program as large as this compiler takes more than eight minutes, and with it less than two.
+-}
+forLarge : List String
+forLarge =
+    [ "-flto=4" ]
+
+
+{-| For which processor it compiles, and all else that decides what comes out: another version or another flag may give another object.
+-}
+identity : Mode -> Task String { processor : String, text : String }
+identity mode =
+    let
+        said argument =
+            Process.run program [ argument ] |> Task.mapError Process.errorToString |> Task.map .stdout
+    in
+    do
+        machine <- said "-dumpmachine"
+        version <- said "--version"
+        Task.succeed
+            { processor = String.split "-" machine |> List.head |> Maybe.withDefault ""
+            , text = String.join "\n" (program :: version :: machine :: flags mode)
+            }

@@ -1,0 +1,63 @@
+module Syntax.Operator exposing (Strength, strength)
+
+{-| How tightly each operator binds: in `a + b * c`, the `*` gets `b`.
+
+The library says this with `infix left 7 (*) = mul`. It is the same table here, so that a file can be understood by itself: the formatter breaks a long row where it holds together least, and does not read the library for that.
+
+@docs Strength, strength
+
+-}
+
+import Syntax exposing (Side(..))
+
+
+{-| The higher precedence takes its operands first. Of two with the same one, it depends on the side they lean to.
+-}
+type alias Strength =
+    { precedence : Int, side : Side }
+
+
+{-| There is none for what is no operator of the library.
+-}
+strength : String -> Maybe Strength
+strength operator =
+    let
+        binds side precedence =
+            Just { precedence = precedence, side = side }
+    in
+    case operator of
+        "<|" ->
+            binds ToTheRight 0
+
+        "|>" ->
+            binds ToTheLeft 0
+
+        "||" ->
+            binds ToTheRight 2
+
+        "&&" ->
+            binds ToTheRight 3
+
+        "==" | "/=" | "<" | ">" | "<=" | ">=" ->
+            binds ToNeither 4
+
+        "++" | "::" ->
+            binds ToTheRight 5
+
+        "+" | "-" ->
+            binds ToTheLeft 6
+
+        "*" | "/" | "//" ->
+            binds ToTheLeft 7
+
+        "^" ->
+            binds ToTheRight 8
+
+        "<<" ->
+            binds ToTheLeft 9
+
+        ">>" ->
+            binds ToTheRight 9
+
+        _ ->
+            Nothing

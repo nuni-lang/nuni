@@ -1,0 +1,237 @@
+module Meaning.Infer.Advice exposing (advice)
+
+{-| What usually solves it if a type is not the one that is needed. If two large types differ only in a part, it says in which.
+
+@docs advice
+
+-}
+
+import Global
+import Meaning.Type as Type exposing (Shape(..), Type, applied, shape)
+import Similar exposing (didYouMean, similar)
+
+
+{-| Where two types differ first, from the outside to the inside and from left to right.
+-}
+type Difference
+    = Lacks (List String) { of_ : List String }
+    | HasTooMany (List String) { of_ : List String }
+    | InPart { field : Maybe String, is : Type, wanted : Type }
+
+
+{-| For something that is of the first type, where the second is needed. `show` writes a type.
+-}
+advice : (Type -> String) -> Type -> Type -> Maybe String
+advice show is wanted =
+    case difference Nothing is wanted of
+        Nothing ->
+            Nothing
+
+        Just (Lacks names { of_ }) ->
+            Just (listed "The field" "is" "The fields" "are" names ++ " missing." ++ slip names of_)
+
+        Just (HasTooMany names { of_ }) ->
+            Just ("There should be no " ++ listed "field" "" "fields" "" names ++ "." ++ slip names of_)
+
+        Just (InPart part) ->
+            if part.is == is then
+                remedy is wanted
+
+            else
+                let
+                    place =
+                        case part.field of
+                            Just name ->
+                                "In the field `" ++ name ++ "`, "
+
+                            Nothing ->
+                                ""
+                in
+                String.join " " (List.filterMap identity [ Just (place ++ "`" ++ show part.is ++ "` should be `" ++ show part.wanted ++ "`."), remedy part.is part.wanted ])
+                    |> Just
+
+
+{-| `The fields `a` and `b` are`, with the words for one and for several.
+-}
+listed : String -> String -> String -> String -> List String -> String
+listed one is several are names =
+    let
+        quoted =
+            List.map (\name -> "`" ++ name ++ "`") names
+
+        around before inside after =
+            String.trim (before ++ " " ++ inside ++ " " ++ after)
+    in
+    case List.reverse quoted of
+        [ name ] ->
+            around one name is
+
+        last :: others ->
+            around several (String.join ", " (List.reverse others) ++ " and " ++ last) are
+
+        [] ->
+            several
+
+
+{-| One field that is not there may be written in another way.
+-}
+slip : List String -> List String -> String
+slip names among =
+    case names of
+        [ name ] ->
+            similar name among |> didYouMean |> Maybe.map ((++) " ") |> Maybe.withDefault ""
+
+        _ ->
+            ""
+
+
+{-| A type that nobody knows yet can become the other one, so it is no difference.
+-}
+difference : Maybe String -> Type -> Type -> Maybe Difference
+difference field is wanted =
+    let
+        here =
+            Just (InPart { field = field, is = is, wanted = wanted })
+    in
+    if is == wanted then
+        Nothing
+
+    else
+        case ( shape is, shape wanted ) of
+            ( Unasked | Mistaken, _ ) | ( _, Unasked | Mistaken ) ->
+                Nothing
+
+            ( Function from to, Function takes gives ) ->
+                first [ \_ -> difference field from takes, \_ -> difference field to gives ]
+
+            ( Record fields rest, Record needed further ) ->
+                let
+                    names =
+                        List.map Tuple.first fields
+
+                    neededNames =
+                        List.map Tuple.first needed
+
+                    missing =
+                        List.filter (\name -> not (List.member name names)) neededNames
+
+                    extra =
+                        List.filter (\name -> not (List.member name neededNames)) names
+
+                    both =
+                        List.filterMap (\( name, type_ ) -> Type.field name wanted |> Maybe.map (\other -> ( name, type_, other ))) fields
+                in
+                if not (List.isEmpty missing) && rest == Nothing then
+                    Just (Lacks missing { of_ = names })
+
+                else if not (List.isEmpty extra) && further == Nothing then
+                    Just (HasTooMany extra { of_ = neededNames })
+
+                else
+                    first (List.map (\( name, type_, other ) _ -> difference (Just name) type_ other) both)
+
+            _ ->
+                case ( applied is, applied wanted ) of
+                    ( Just ( name, arguments ), Just ( other, needed ) ) if name == other ->
+                        first (List.map2 (\one another _ -> difference field one another) arguments needed)
+
+                    _ ->
+                        here
+
+
+{-| The first of these that is there. What comes after it is not looked for.
+-}
+first : List (() -> Maybe a) -> Maybe a
+first steps =
+    case steps of
+        [] ->
+            Nothing
+
+        step :: others ->
+            case step () of
+                Just found ->
+                    Just found
+
+                Nothing ->
+                    first others
+
+
+{-| What makes the one type of the other.
+-}
+remedy : Type -> Type -> Maybe String
+remedy is wanted =
+    let
+        isOf name type_ =
+            Maybe.map Tuple.first (applied type_) == Just name
+
+        isNumber type_ =
+            isOf Global.int type_ || isOf Global.float type_
+
+        -- `Maybe Int` holds an `Int`, and so do `Result String Int` and `List Int`.
+        holds inner type_ =
+            case applied type_ of
+                Just ( _, arguments ) ->
+                    List.last arguments |> Maybe.map (\last -> difference Nothing last inner == Nothing) |> Maybe.withDefault False
+
+                Nothing ->
+                    False
+
+        turns =
+            [ ( isOf Global.int is && isOf Global.float wanted, "`toFloat` turns an `Int` into a `Float`." )
+            , ( isOf Global.float is && isOf Global.int wanted, "`round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`." )
+            , ( isOf Global.int is && isOf Global.string wanted, "`String.fromInt` turns an `Int` into a `String`." )
+            , ( isOf Global.float is && isOf Global.string wanted, "`String.fromFloat` turns a `Float` into a `String`." )
+            , ( isOf Global.string is && isNumber wanted, "`String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none." )
+            , ( isOf Global.char is && isOf Global.string wanted, "`String.fromChar` turns a `Char` into a `String`. A text is in double quotes." )
+            , ( isOf Global.result is && isOf Global.task wanted, "`Task.fromResult` makes a `Task` of a `Result`." )
+            , ( isOf Global.maybe is && isOf Global.task wanted, "`Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that." )
+            , ( isOf Global.maybe is && holds wanted is, "There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place." )
+            , ( isOf Global.maybe wanted && holds is wanted, "`Just` makes a `Maybe` of a value." )
+            , ( isOf Global.result is && holds wanted is, "There may be an `Err`. A `case` says what happens then, or `Result.withDefault` puts a value in its place." )
+            , ( isOf Global.result wanted && holds is wanted, "`Ok` makes a `Result` of a value." )
+            , ( isOf Global.task is && not (isOf Global.task wanted), "A `Task` has its value only when it has run. `Task.map` and `Task.andThen`, or a `do`, go on with it." )
+            , ( isOf Global.task wanted && holds is wanted, "`Task.succeed` makes a `Task` of a value." )
+            , ( isOf Global.list wanted && holds is wanted, "Brackets make a list of one value: `[ x ]`." )
+            ]
+    in
+    case List.find Tuple.first turns of
+        Just ( _, text ) ->
+            Just text
+
+        Nothing ->
+            case ( shape is, shape wanted ) of
+                ( Function _ _, Function _ _ ) ->
+                    Nothing
+
+                ( Function _ to, _ ) ->
+                    Just ("This is a function that still waits for " ++ arguments_ (1 + parametersOf to) ++ ".")
+
+                ( Variable _, _ ) | ( _, Variable _ ) ->
+                    Just anyType
+
+                _ ->
+                    Nothing
+
+
+anyType : String
+anyType =
+    "A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here."
+
+
+parametersOf : Type -> Int
+parametersOf type_ =
+    case shape type_ of
+        Function _ to ->
+            1 + parametersOf to
+
+        _ ->
+            0
+
+
+arguments_ : Int -> String
+arguments_ count =
+    if count == 1 then
+        "1 argument"
+
+    else
+        String.fromInt count ++ " arguments"

@@ -1,0 +1,488 @@
+module Small.Library exposing (textOf)
+
+{-| A library in a few lines, for tests of one thing that should not read all of the real one.
+
+Each line of it is as in the library itself, or does the same in fewer words of the language. What a test needs may be added. The programs in `tests/programs` have the real library.
+
+@docs textOf
+
+-}
+
+
+{-| The text of a module. One that is not here has nothing in it.
+-}
+textOf : String -> String
+textOf name =
+    case name of
+        "Basics" ->
+            basics
+
+        "Maybe" ->
+            """module Maybe exposing (Maybe(..), withDefault, map, andThen)
+
+import Basics exposing (Chain, Ord)
+
+type Maybe a = Nothing | Just a deriving (Ord)
+
+instance Chain Maybe where
+    andThen = andThen
+
+withDefault : a -> Maybe a -> a
+withDefault default maybe =
+    case maybe of
+        Just value -> value
+        Nothing -> default
+
+map : (a -> b) -> Maybe a -> Maybe b
+map f maybe =
+    case maybe of
+        Just value -> Just (f value)
+        Nothing -> Nothing
+
+andThen : (a -> Maybe b) -> Maybe a -> Maybe b
+andThen callback maybeValue =
+    case maybeValue of
+        Just value -> callback value
+        Nothing -> Nothing
+"""
+
+        "Result" ->
+            """module Result exposing (Result(..), withDefault, map, andThen, mapError)
+
+import Basics exposing (Chain)
+
+type Result error value = Ok value | Err error
+
+instance Chain (Result x) where
+    andThen = andThen
+
+map : (a -> value) -> Result x a -> Result x value
+map func ra =
+    case ra of
+        Ok a -> Ok (func a)
+        Err e -> Err e
+
+andThen : (a -> Result x b) -> Result x a -> Result x b
+andThen callback result =
+    case result of
+        Ok value -> callback value
+        Err msg -> Err msg
+
+mapError : (x -> y) -> Result x a -> Result y a
+mapError f result =
+    case result of
+        Ok v -> Ok v
+        Err e -> Err (f e)
+
+withDefault : a -> Result x a -> a
+withDefault def result =
+    case result of
+        Ok a -> a
+        Err _ -> def
+"""
+
+        "String" ->
+            """module String exposing (String, fromInt, fromFloat, append)
+
+import Basics exposing (..)
+import Nuni.Kernel.Basics
+import Nuni.Kernel.String
+
+type String = String
+
+instance Eq String where
+    eq = Nuni.Kernel.Basics.eq
+
+instance Ord String where
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
+
+instance Append String where
+    append = Nuni.Kernel.Basics.append
+
+fromInt : Int -> String
+fromInt = Nuni.Kernel.String.fromInt
+
+fromFloat : Float -> String
+fromFloat = Nuni.Kernel.String.fromFloat
+
+append : String -> String -> String
+append a b = a ++ b
+"""
+
+        "Char" ->
+            """module Char exposing (Char)
+
+import Basics exposing (..)
+import Nuni.Kernel.Basics
+
+type Char = Char
+
+instance Eq Char where
+    eq = Nuni.Kernel.Basics.eq
+
+instance Ord Char where
+    compare a b =
+        if Nuni.Kernel.Basics.lt a b then LT
+        else if Nuni.Kernel.Basics.eq a b then EQ
+        else GT
+"""
+
+        "List" ->
+            """module List exposing
+    ( (::), map, map2, filter, filterMap, foldl, foldr, any, all, member
+    , length, reverse, sum, concat, concatMap, range, isEmpty, head, sortWith, get, set, update, push
+    )
+
+import Basics exposing (..)
+import Maybe exposing (Maybe(..))
+import Nuni.Kernel.List
+
+infix right 5 (::) = cons
+
+cons : a -> List a -> List a
+cons = Nuni.Kernel.List.cons
+
+instance Eq a => Eq (List a) where
+    eq a b =
+        case a of
+            [] ->
+                case b of
+                    [] -> True
+                    _ -> False
+            x :: xs ->
+                case b of
+                    [] -> False
+                    y :: ys -> if x == y then xs == ys else False
+
+instance Ord a => Ord (List a) where
+    compare a b =
+        case a of
+            [] ->
+                case b of
+                    [] -> EQ
+                    _ -> LT
+            x :: xs ->
+                case b of
+                    [] -> GT
+                    y :: ys ->
+                        case compare x y of
+                            EQ -> compare xs ys
+                            other -> other
+
+instance Append (List a) where
+    append a b = foldl cons b (reverse a)
+
+map : (a -> b) -> List a -> List b
+map f xs =
+    case xs of
+        [] -> []
+        x :: rest -> cons (f x) (map f rest)
+
+map2 : (a -> b -> result) -> List a -> List b -> List result
+map2 f listA listB =
+    case ( listA, listB ) of
+        ( a :: restA, b :: restB ) -> cons (f a b) (map2 f restA restB)
+        _ -> []
+
+filter : (a -> Bool) -> List a -> List a
+filter isGood list =
+    case list of
+        [] -> []
+        x :: xs -> if isGood x then cons x (filter isGood xs) else filter isGood xs
+
+filterMap : (a -> Maybe b) -> List a -> List b
+filterMap f xs =
+    case xs of
+        [] -> []
+        x :: rest ->
+            case f x of
+                Just y -> cons y (filterMap f rest)
+                Nothing -> filterMap f rest
+
+foldl : (a -> b -> b) -> b -> List a -> b
+foldl func acc list =
+    case list of
+        [] -> acc
+        x :: xs -> foldl func (func x acc) xs
+
+foldr : (a -> b -> b) -> b -> List a -> b
+foldr fn acc ls = foldl fn acc (reverse ls)
+
+any : (a -> Bool) -> List a -> Bool
+any isOkay list =
+    case list of
+        [] -> False
+        x :: xs -> if isOkay x then True else any isOkay xs
+
+all : (a -> Bool) -> List a -> Bool
+all isOkay list = not (any (not << isOkay) list)
+
+member : Eq a => a -> List a -> Bool
+member x xs = any (\\a -> a == x) xs
+
+length : List a -> Int
+length xs = foldl (\\_ i -> i + 1) 0 xs
+
+reverse : List a -> List a
+reverse list = foldl cons [] list
+
+sum : Num a => List a -> a
+sum numbers = foldl (+) 0 numbers
+
+concat : List (List a) -> List a
+concat lists = concatMap identity lists
+
+concatMap : (a -> List b) -> List a -> List b
+concatMap f list = foldr (\\x rest -> f x ++ rest) [] list
+
+range : Int -> Int -> List Int
+range lo hi = countDown lo hi []
+
+countDown : Int -> Int -> List Int -> List Int
+countDown lo hi done = if lo > hi then done else countDown lo (hi - 1) (cons hi done)
+
+sortWith : (a -> a -> Order) -> List a -> List a
+sortWith cmp xs = foldr (insert cmp) [] xs
+
+insert : (a -> a -> Order) -> a -> List a -> List a
+insert cmp x list =
+    case list of
+        [] -> [ x ]
+        y :: rest ->
+            case cmp x y of
+                GT -> cons y (insert cmp x rest)
+                _ -> cons x list
+
+get : Int -> List a -> Maybe a
+get i xs = if i < 0 || i >= length xs then Nothing else Just (at xs i)
+
+set : Int -> a -> List a -> List a
+set i value xs = if i < 0 || i >= length xs then xs else put xs i value
+
+update : Int -> (a -> a) -> List a -> List a
+update i change xs = if i < 0 || i >= length xs then xs else put xs i (change (at xs i))
+
+at : List a -> Int -> a
+at = Nuni.Kernel.List.at
+
+put : List a -> Int -> a -> List a
+put = Nuni.Kernel.List.put
+
+push : a -> List a -> List a
+push a list = pushTo list a
+
+pushTo : List a -> a -> List a
+pushTo = Nuni.Kernel.List.push
+
+isEmpty : List a -> Bool
+isEmpty xs =
+    case xs of
+        [] -> True
+        _ -> False
+
+head : List a -> Maybe a
+head list =
+    case list of
+        x :: _ -> Just x
+        [] -> Nothing
+"""
+
+        "Debug" ->
+            """module Debug exposing (toString, log, todo)
+
+import Basics exposing (..)
+import String exposing (String)
+import List exposing (foldr)
+import Nuni.Kernel.Debug
+
+toString : a -> String
+toString = Nuni.Kernel.Debug.toString
+
+showList : List a -> String
+showList xs = "[" ++ foldr (\\x rest -> toString x ++ (if rest == "" then "" else ",") ++ rest) "" xs ++ "]"
+
+log : String -> a -> a
+log label value = always value (write label (toString value))
+
+write : String -> String -> Bool
+write = Nuni.Kernel.Debug.log
+
+todo : String -> a
+todo = Nuni.Kernel.Debug.todo
+"""
+
+        _ ->
+            "module " ++ name ++ " exposing (..)\n\n\nnothingYet = \"\"\n"
+
+
+basics : String
+basics =
+    """module Basics exposing
+    ( Int, Float, toFloat, (+), (-), (*), (/), (//)
+    , (==), (/=), (<), (>), (<=), (>=), max, min, Order(..)
+    , Eq, Ord(..), Num, Append, Chain
+    , Bool(..), not, (&&), (||), xor
+    , (++), negate, abs, clamp, modBy, remainderBy
+    , identity, always, (<|), (|>), (<<), (>>)
+    )
+
+import Nuni.Kernel.Basics
+
+infix right 0 (<|) = apL
+infix left 0 (|>) = apR
+infix right 2 (||) = or
+infix right 3 (&&) = and
+infix non 4 (==) = eq
+infix non 4 (/=) = neq
+infix non 4 (<) = lt
+infix non 4 (>) = gt
+infix non 4 (<=) = le
+infix non 4 (>=) = ge
+infix right 5 (++) = append
+infix left 6 (+) = add
+infix left 6 (-) = sub
+infix left 7 (*) = mul
+infix left 7 (/) = fdiv
+infix left 7 (//) = idiv
+infix left 9 (<<) = composeL
+infix right 9 (>>) = composeR
+
+type Int = Int
+
+type Float = Float
+
+class Num a where
+    fromInt : Int -> a
+
+    add : a -> a -> a
+
+    sub : a -> a -> a
+
+    mul : a -> a -> a
+
+    neg : a -> a
+    neg x = sub (fromInt 0) x
+
+instance Num Int where
+    fromInt n = n
+    add = Nuni.Kernel.Basics.add
+    sub = Nuni.Kernel.Basics.sub
+    mul = Nuni.Kernel.Basics.mul
+    neg = Nuni.Kernel.Basics.negate
+
+instance Num Float where
+    fromInt = Nuni.Kernel.Basics.toFloat
+    add = Nuni.Kernel.Basics.add
+    sub = Nuni.Kernel.Basics.sub
+    mul = Nuni.Kernel.Basics.mul
+    neg = Nuni.Kernel.Basics.negate
+
+toFloat : Int -> Float
+toFloat = Nuni.Kernel.Basics.toFloat
+
+fdiv : Float -> Float -> Float
+fdiv = Nuni.Kernel.Basics.fdiv
+
+idiv : Int -> Int -> Int
+idiv = Nuni.Kernel.Basics.idiv
+
+modBy : Int -> Int -> Int
+modBy = Nuni.Kernel.Basics.modBy
+
+remainderBy : Int -> Int -> Int
+remainderBy = Nuni.Kernel.Basics.remainderBy
+
+class Eq a where
+    eq : a -> a -> Bool
+
+instance Eq Int where
+    eq = Nuni.Kernel.Basics.eq
+
+instance Eq Float where
+    eq = Nuni.Kernel.Basics.eq
+
+neq : Eq a => a -> a -> Bool
+neq = Nuni.Kernel.Basics.neq
+
+lt : Ord a => a -> a -> Bool
+lt = Nuni.Kernel.Basics.lt
+
+gt : Ord a => a -> a -> Bool
+gt = Nuni.Kernel.Basics.gt
+
+le : Ord a => a -> a -> Bool
+le = Nuni.Kernel.Basics.le
+
+ge : Ord a => a -> a -> Bool
+ge = Nuni.Kernel.Basics.ge
+
+min : Ord a => a -> a -> a
+min x y = if lt x y then x else y
+
+max : Ord a => a -> a -> a
+max x y = if gt x y then x else y
+
+class Eq a => Ord a where
+    compare : a -> a -> Order
+
+instance Ord Int where
+    compare = Nuni.Kernel.Basics.compare
+
+instance Ord Float where
+    compare = Nuni.Kernel.Basics.compare
+
+type Order = LT | EQ | GT
+
+type Bool = False | True deriving (Ord)
+
+not : Bool -> Bool
+not value = if value then False else True
+
+and : Bool -> Bool -> Bool
+and a b = if a then b else False
+
+or : Bool -> Bool -> Bool
+or a b = if a then True else b
+
+xor : Bool -> Bool -> Bool
+xor a b = if a then not b else b
+
+class Append a where
+    append : a -> a -> a
+
+class Chain m where
+    andThen : (a -> m b) -> m a -> m b
+
+negate : Num a => a -> a
+negate n = neg n
+
+abs : (Num a, Ord a) => a -> a
+abs n = if lt n (fromInt 0) then neg n else n
+
+clamp : Ord a => a -> a -> a -> a
+clamp low high number =
+    if lt number low then low
+    else if gt number high then high
+    else number
+
+composeL : (b -> c) -> (a -> b) -> (a -> c)
+composeL g f x = g (f x)
+
+composeR : (a -> b) -> (b -> c) -> (a -> c)
+composeR f g x = g (f x)
+
+apR : a -> (a -> b) -> b
+apR x f = f x
+
+apL : (a -> b) -> a -> b
+apL f x = f x
+
+identity : a -> a
+identity x = x
+
+always : a -> b -> a
+always a _ = a
+"""

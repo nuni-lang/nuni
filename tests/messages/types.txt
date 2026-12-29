@@ -1,0 +1,390 @@
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:16:11
+
+This record has no field `z`:
+
+16|     point.z + point.x
+              ^
+
+It has `x`, `y`.
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:21:7
+
+The record that is changed has no field `xx`:
+
+21|     { point | xx = 1 }
+          ^^^^^
+
+It has `x`, `y`.
+
+Hint: Did you mean `x`?
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:26:19
+
+The field `x` gets a value of the wrong type:
+
+26|     { point | x = "1" }
+                      ^^^
+
+It is:
+
+    String
+
+But the field is:
+
+    Int
+
+Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if
+it is none.
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:31:13
+
+This element of the list has the wrong type:
+
+31|     [ 1, 2, "three" ]
+                ^^^^^^^
+
+It is:
+
+    String
+
+But here it must be:
+
+    Int
+
+Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if
+it is none.
+
+-- SHADOWING --------------------------------------------------- types.nuni:35:3
+
+There is a `n` here already:
+
+35| e n =
+      ^
+
+This is the other one:
+
+91| n =
+    ^
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:41:13
+
+This does not match the annotation of `e`:
+
+41|             n
+                ^
+
+It is:
+
+    Int
+
+But the annotation says:
+
+    String
+
+Hint: `String.fromInt` turns an `Int` into a `String`.
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:46:17
+
+This function does not take what it is given:
+
+46|     [ 1, 2 ] |> List.map String.toUpper
+                    ^^^^^^^^^^^^^^^^^^^^^^^
+
+It is given:
+
+    List Int
+
+But it takes:
+
+    List String
+
+Hint: `Int` should be `String`. `String.fromInt` turns an `Int` into a `String`.
+
+-- SHADOWING -------------------------------------------------- types.nuni:51:16
+
+There is a `n` here already:
+
+51|     List.map (\n -> n + 1) [ "a" ]
+                   ^
+
+This is the other one:
+
+91| n =
+    ^
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:51:30
+
+This element of the list has the wrong type:
+
+51|     List.map (\n -> n + 1) [ "a" ]
+                                 ^^^
+
+It is:
+
+    String
+
+But here it must be:
+
+    Int
+
+Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if
+it is none.
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:56:5
+
+The left side of `+` has the wrong type:
+
+56|     "a" + 1
+        ^^^
+
+It is:
+
+    String
+
+But `+` needs:
+
+    Int
+
+Hint: `++` joins texts, and `+` adds numbers.
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:61:5
+
+The left side of `+` has the wrong type:
+
+61|     "a" + "b"
+        ^^^
+
+It is:
+
+    String
+
+But `+` needs:
+
+    Int
+
+Hint: `++` joins texts, and `+` adds numbers.
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:67:9
+
+This step does not fit the `do` that it is in:
+
+67|         File.read (Path.from "x")
+            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+It is:
+
+    Task Error String
+
+But here it must be:
+
+    Task String ()
+
+Hint: All steps of a `do` fail with one type. `Task.mapError` changes that of a
+step.
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:75:9
+
+This step does not fit the `do` that it is in:
+
+75|         Dict.empty
+            ^^^^^^^^^^
+
+It is:
+
+    Dict _ _
+
+But here it must be:
+
+    Task String ()
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:82:9
+
+A `do` gives something that has steps, such as a `Task` or a `Result`:
+
+82|         Console.print "x"
+            ^^^^^^^^^^^^^^^^^
+
+But here it must be:
+
+    Int
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:88:5
+
+This does not match the annotation of `m`:
+
+88|     x
+        ^
+
+It is:
+
+    other
+
+But the annotation says:
+
+    thing
+
+Hint: A small letter in an annotation stands for any type, and who uses the
+definition chooses it. So it cannot be a certain one here.
+
+-- UNKNOWN NAME ------------------------------------------------ types.nuni:92:5
+
+I cannot find a value `String.lenght`:
+
+92|     String.lenght "abc" + lenght "abc" + map 1
+        ^^^^^^^^^^^^^
+
+Hint: Did you mean `String.length`?
+
+-- UNKNOWN NAME ----------------------------------------------- types.nuni:92:27
+
+I cannot find a value `lenght`:
+
+92|     String.lenght "abc" + lenght "abc" + map 1
+                              ^^^^^^
+
+Hint: Did you mean `List.length` or `String.length`?
+
+-- UNKNOWN NAME ----------------------------------------------- types.nuni:92:42
+
+I cannot find a value `map`:
+
+92|     String.lenght "abc" + lenght "abc" + map 1
+                                             ^^^
+
+Hint: Did you mean `Dict.map`, `List.map` or `Maybe.map`?
+
+-- TYPE MISMATCH ----------------------------------------------- types.nuni:97:5
+
+This does not match the annotation of `o`:
+
+97|     { x = 1, z = 2 }
+        ^^^^^^^^^^^^^^^^
+
+It is:
+
+    { x : Int, z : _ }
+
+But the annotation says:
+
+    { x : Int, y : Int }
+
+Hint: The field `y` is missing.
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:102:5
+
+This does not match the annotation of `p`:
+
+102|     x
+         ^
+
+It is:
+
+    Maybe Int
+
+But the annotation says:
+
+    Int
+
+Hint: There may be `Nothing`. A `case` says what happens then, or
+`Maybe.withDefault` puts a value in its place.
+
+-- TYPE MISMATCH --------------------------------------------- types.nuni:108:13
+
+This value does not fit the pattern before the `=`:
+
+108|             3
+                 ^
+
+It is:
+
+    Int
+
+But the pattern is for:
+
+    ( _, _ )
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:115:6
+
+Only a number can be negated:
+
+115|     -"a"
+          ^^^
+
+It is:
+
+    String
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:123:9
+
+This branch of the `if` has another type than those before it:
+
+123|         "a"
+             ^^^
+
+It is:
+
+    String
+
+But those before it are:
+
+    Int
+
+The branches of an `if` all have one type.
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:128:5
+
+The left side of `&&` has the wrong type:
+
+128|     1 && True
+         ^
+
+It is:
+
+    Int
+
+But `&&` needs:
+
+    Bool
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:134:9
+
+Nothing here uses what this step finds:
+
+134|         Task.succeed 3
+             ^^^^^^^^^^^^^^
+
+It is:
+
+    Task String Int
+
+Hint: `name <- …` gives what it finds a name, and `_ <- …` says that nobody
+needs it.
+
+-- TYPE MISMATCH ---------------------------------------------- types.nuni:139:4
+
+This parameter does not match the annotation of `v2`:
+
+139| v2 { x, z } =
+        ^^^^^^^^
+
+The pattern is for:
+
+    { _ | x : Int, z : _ }
+
+But the annotation says:
+
+    { x : Int, y : Int }
+
+Hint: There should be no field `z`.
+
+-- TYPE MISMATCH --------------------------------------------- types.nuni:144:15
+
+`e` takes 1 argument, but it is given 2:
+
+144|     identity (e 1 2)
+                   ^
+
+Hint: A comma, an operator or parentheses may be missing, or a line is too far
+to the right and goes on with this one.
+
+27 mistakes.

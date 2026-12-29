@@ -1,0 +1,874 @@
+module Random.Match exposing (Question, question)
+
+{-| Programs whose `case` takes values apart in all the ways there are, with what they have to print.
+
+What a pattern does is worked out here in the simplest way, as chapter 7 of the specification says it: one branch after another is tried, and in it one part after another. `Term.Decide` asks as little as it can, in another order, and has to come to the same.
+
+@docs Question, question
+
+-}
+
+import Random.Choice exposing (Random, below, fresh, oneOf, often, times)
+import State exposing (succeed)
+
+
+{-| -}
+type alias Question =
+    { source : String, prints : String }
+
+
+
+-- VALUES
+
+
+{-| What a value can be. A `Figure` is a type of the program. A record has a number as well, so in `{ x = n, z = 1 } | { y = n, z = 2 }` something decides what `n` is.
+-}
+type Shape
+    = Number
+    | Word
+    | Perhaps Shape
+    | Row Shape
+    | Pair Shape Shape
+    | Record Shape Shape
+    | Figure
+
+
+{-| A pair is made with `,` and a record with `{`.
+-}
+type Value
+    = Whole Int
+    | Text String
+    | Make String (List Value)
+    | Several (List Value)
+
+
+{-| The ways to make a value of this shape, with what each is made of. There are none for a number, a text and a list.
+-}
+makers : Shape -> List ( String, List Shape )
+makers shape =
+    case shape of
+        Perhaps inner ->
+            [ ( "Nothing", [] ), ( "Just", [ inner ] ) ]
+
+        Pair a b ->
+            [ ( ",", [ a, b ] ) ]
+
+        Record a b ->
+            [ ( "{", [ a, b, Number ] ) ]
+
+        Figure ->
+            [ ( "Nowhere", [] ), ( "Circle", [ Number ] ), ( "Square", [ Number ] ), ( "Named", [ Word ] ), ( "Both", [ Figure, Figure ] ), ( "Labelled", [ Word, Number ] ) ]
+
+        _ ->
+            []
+
+
+declared : String
+declared =
+    "type Figure\n    = Nowhere\n    | Circle Int\n    | Square Int\n    | Named String\n    | Both Figure Figure\n    | Labelled String Int\n"
+
+
+typeOf : Shape -> String
+typeOf shape =
+    case shape of
+        Number ->
+            "Int"
+
+        Word ->
+            "String"
+
+        Perhaps inner ->
+            "(Maybe " ++ typeOf inner ++ ")"
+
+        Row inner ->
+            "(List " ++ typeOf inner ++ ")"
+
+        Pair a b ->
+            "( " ++ typeOf a ++ ", " ++ typeOf b ++ " )"
+
+        Record a b ->
+            "{ x : " ++ typeOf a ++ ", y : " ++ typeOf b ++ ", z : Int }"
+
+        Figure ->
+            "Figure"
+
+
+writeValue : Value -> String
+writeValue value =
+    case value of
+        Whole n ->
+            if n < 0 then
+                "(" ++ String.fromInt n ++ ")"
+
+            else
+                String.fromInt n
+
+        Text text ->
+            quoted text
+
+        Make maker parts ->
+            made maker (List.map writeValue parts)
+
+        Several parts ->
+            "[" ++ String.join ", " (List.map writeValue parts) ++ "]"
+
+
+made : String -> List String -> String
+made maker parts =
+    case ( maker, parts ) of
+        ( ",", _ ) ->
+            "( " ++ String.join ", " parts ++ " )"
+
+        ( "{", _ ) ->
+            "{ " ++ String.join ", " (List.map2 (\name part -> name ++ " = " ++ part) [ "x", "y", "z" ] parts) ++ " }"
+
+        ( _, [] ) ->
+            maker
+
+        _ ->
+            "(" ++ String.join " " (maker :: parts) ++ ")"
+
+
+quoted : String -> String
+quoted text =
+    "\"" ++ text ++ "\""
+
+
+
+-- PATTERNS
+
+
+{-| `Begins` has a name for the rest, or `_`.
+-}
+type Pattern
+    = Any
+    | Name String
+    | Exactly Value
+    | Begins String (Maybe String)
+    | Made String (List Pattern)
+    | Listed (List Pattern)
+    | More Pattern Pattern
+    | OneOf (List Pattern)
+    | Same Pattern String
+
+
+writePattern : Pattern -> String
+writePattern pattern =
+    case pattern of
+        Any ->
+            "_"
+
+        Name name ->
+            name
+
+        Exactly (Whole n) ->
+            String.fromInt n
+
+        Exactly value ->
+            writeValue value
+
+        Begins text rest ->
+            "(" ++ quoted text ++ " ++ " ++ Maybe.withDefault "_" rest ++ ")"
+
+        Made maker parts ->
+            made maker (List.map writePattern parts)
+
+        Listed parts ->
+            "[" ++ String.join ", " (List.map writePattern parts) ++ "]"
+
+        More first rest ->
+            "(" ++ writePattern first ++ " :: " ++ writePattern rest ++ ")"
+
+        OneOf several ->
+            "(" ++ String.join " | " (List.map writePattern several) ++ ")"
+
+        Same inner name ->
+            "(" ++ writePattern inner ++ " as " ++ name ++ ")"
+
+
+{-| What the names of the pattern stand for if the value is one of those that it wants, once for each way in which it is, the first one first. Several of `p | q` can want it.
+-}
+taken : Pattern -> Value -> List (List ( String, Value ))
+taken pattern value =
+    case ( pattern, value ) of
+        ( Any, _ ) ->
+            [ [] ]
+
+        ( Name name, _ ) ->
+            [ [ ( name, value ) ] ]
+
+        ( Exactly wanted, _ ) if wanted == value ->
+            [ [] ]
+
+        ( Begins text rest, Text whole ) if String.startsWith text whole ->
+            [ Maybe.map (\name -> [ ( name, Text (String.dropLeft (String.length text) whole) ) ]) rest |> Maybe.withDefault [] ]
+
+        ( Made maker wanted, Make other parts ) if maker == other ->
+            takenEach wanted parts
+
+        ( Listed wanted, Several parts ) if List.length wanted == List.length parts ->
+            takenEach wanted parts
+
+        ( More first rest, Several (part :: parts) ) ->
+            takenEach [ first, rest ] [ part, Several parts ]
+
+        ( OneOf several, _ ) ->
+            List.concatMap (\one -> taken one value) several
+
+        ( Same inner name, _ ) ->
+            List.map ((::) ( name, value )) (taken inner value)
+
+        _ ->
+            []
+
+
+takenEach : List Pattern -> List Value -> List (List ( String, Value ))
+takenEach wanted parts =
+    case ( wanted, parts ) of
+        ( first :: others, part :: rest ) ->
+            List.concatMap (\names -> List.map ((++) names) (takenEach others rest)) (taken first part)
+
+        _ ->
+            [ [] ]
+
+
+{-| The names that are a number or a text.
+-}
+namesOf : Shape -> Pattern -> List ( String, Shape )
+namesOf shape pattern =
+    let
+        among shapes parts =
+            List.map2 namesOf shapes parts |> List.concat
+    in
+    case ( pattern, shape ) of
+        ( Name name, _ ) ->
+            [ ( name, shape ) ]
+
+        ( Begins _ (Just name), _ ) ->
+            [ ( name, Word ) ]
+
+        ( Made maker parts, _ ) ->
+            among (partsOf maker shape) parts
+
+        ( Listed parts, Row inner ) ->
+            List.concatMap (namesOf inner) parts
+
+        ( More first rest, Row inner ) ->
+            among [ inner, shape ] [ first, rest ]
+
+        ( OneOf (first :: _), _ ) ->
+            namesOf shape first
+
+        ( Same inner name, _ ) ->
+            ( name, shape ) :: namesOf shape inner
+
+        _ ->
+            []
+
+
+partsOf : String -> Shape -> List Shape
+partsOf maker shape =
+    List.find (Tuple.first >> (==) maker) (makers shape) |> Maybe.map Tuple.second |> Maybe.withDefault []
+
+
+{-| The pattern with one less of its alternatives, in each way there is.
+-}
+smaller : Pattern -> List Pattern
+smaller pattern =
+    case pattern of
+        Made maker parts ->
+            List.map (Made maker) (oneSmaller smaller parts)
+
+        Listed parts ->
+            List.map Listed (oneSmaller smaller parts)
+
+        More first rest ->
+            List.map (\one -> More one rest) (smaller first) ++ List.map (More first) (smaller rest)
+
+        OneOf [ only ] ->
+            [ only ]
+
+        OneOf several ->
+            List.map OneOf (List.indexedMap (\i _ -> List.take i several ++ List.drop (i + 1) several) several ++ oneSmaller smaller several)
+
+        Same inner name ->
+            List.map (\one -> Same one name) (smaller inner)
+
+        _ ->
+            []
+
+
+{-| The list with one of its parts changed, in each way there is.
+-}
+oneSmaller : (a -> List a) -> List a -> List (List a)
+oneSmaller change parts =
+    List.indexedMap (\i part -> List.map (\one -> List.take i parts ++ one :: List.drop (i + 1) parts) (change part)) parts |> List.concat
+
+
+
+-- CONDITIONS
+
+
+{-| `half n` is a function of the program: `Just` the half of an even number.
+-}
+type Condition
+    = Above String Int
+    | TakesHalf Pattern String
+    | Takes Pattern String
+
+
+writeCondition : Condition -> String
+writeCondition condition =
+    case condition of
+        Above name n ->
+            name ++ " > " ++ String.fromInt n
+
+        TakesHalf pattern name ->
+            writePattern pattern ++ " <- half " ++ name
+
+        Takes pattern name ->
+            writePattern pattern ++ " <- " ++ name
+
+
+{-| What the names stand for with those of this condition, once for each way in which it holds.
+-}
+holds : Condition -> List ( String, Value ) -> List (List ( String, Value ))
+holds condition names =
+    let
+        valueOf name =
+            List.find (Tuple.first >> (==) name) names |> Maybe.map Tuple.second |> Maybe.withDefault (Whole 0)
+
+        with =
+            List.map (\more -> more ++ names)
+    in
+    case condition of
+        Above name n if Whole value <- valueOf name, value > n ->
+            [ names ]
+
+        Above _ _ ->
+            []
+
+        TakesHalf pattern name ->
+            taken pattern (half (valueOf name)) |> with
+
+        Takes pattern name ->
+            taken pattern (valueOf name) |> with
+
+
+half : Value -> Value
+half value =
+    case value of
+        Whole n if modBy 2 n == 0 ->
+            Make "Just" [ Whole (n // 2) ]
+
+        _ ->
+            Make "Nothing" []
+
+
+
+-- AT RANDOM
+
+
+both : (a -> b -> c) -> Random a -> Random b -> Random c
+both make one other =
+    do
+        a <- one
+        b <- other
+        succeed (make a b)
+
+
+shapeAt : Int -> Random Shape
+shapeAt depth =
+    if depth == 0 then
+        oneOf (succeed Number) [ succeed Word, succeed Figure ]
+
+    else
+        let
+            inner =
+                shapeAt (depth - 1)
+        in
+        oneOf (State.map Perhaps inner)
+            [ State.map Row inner
+            , both Pair inner inner
+            , both Record inner inner
+            , succeed Figure
+            , inner
+            ]
+
+
+number : Random Int
+number =
+    State.map (\n -> n - 2) (below 6)
+
+
+word : Random String
+word =
+    chosen "" [ "a", "ab", "abc", "b", "ba", "é", "éa", "a/b" ]
+
+
+chosen : a -> List a -> Random a
+chosen first others =
+    oneOf (succeed first) (List.map succeed others)
+
+
+valueOfShape : Int -> Shape -> Random Value
+valueOfShape depth shape =
+    case shape of
+        Number ->
+            State.map Whole number
+
+        Word ->
+            State.map Text word
+
+        Row inner ->
+            do
+                n <- below 4
+                times n (valueOfShape depth inner) |> State.map Several
+
+        _ ->
+            do
+                ( maker, parts ) <- maker_ depth shape
+                State.each (valueOfShape (depth - 1)) parts |> State.map (Make maker)
+
+
+{-| Deep within a figure there are no more figures.
+-}
+maker_ : Int -> Shape -> Random ( String, List Shape )
+maker_ depth shape =
+    case List.filter (\( _, parts ) -> depth > 0 || shape /= Figure || not (List.member Figure parts)) (makers shape) of
+        first :: others ->
+            chosen first others
+
+        [] ->
+            succeed ( "Nowhere", [] )
+
+
+patternOf : Int -> Shape -> Random Pattern
+patternOf depth shape =
+    do
+        kind <- below 100
+        if depth <= 0 || kind < 25 then
+            simple shape
+
+        else if kind < 45 then
+            alternatives (depth - 1) (patternOf (depth - 1) shape) shape
+
+        else if kind < 52 && isSimple shape then
+            both Same (patternOf (depth - 1) shape) (fresh "n")
+
+        else
+            apart depth shape
+
+
+{-| Up to four patterns with the names of the first.
+-}
+alternatives : Int -> Random Pattern -> Shape -> Random Pattern
+alternatives depth one shape =
+    do
+        first <- one
+        n <- below 3
+        others <- times (n + 1) (varied depth shape first)
+        succeed (OneOf (first :: others))
+
+
+isSimple : Shape -> Bool
+isSimple shape =
+    shape == Number || shape == Word
+
+
+simple : Shape -> Random Pattern
+simple shape =
+    if isSimple shape then
+        oneOf (succeed Any) [ State.map Name (fresh "n"), State.map Name (fresh "n") ]
+
+    else
+        succeed Any
+
+
+apart : Int -> Shape -> Random Pattern
+apart depth shape =
+    case shape of
+        Number ->
+            State.map (Whole >> Exactly) number
+
+        Word ->
+            oneOf (State.map (Text >> Exactly) word)
+                [ both Begins beginning (State.map Just (fresh "n"))
+                , State.map (\text -> Begins text Nothing) beginning
+                ]
+
+        Row inner ->
+            oneOf
+                (do
+                    n <- below 3
+                    times n (patternOf (depth - 1) inner) |> State.map Listed
+                )
+                [ both More (patternOf (depth - 1) inner) (patternOf (depth - 1) shape) ]
+
+        _ ->
+            do
+                ( maker, parts ) <- maker_ 1 shape
+                State.each (patternOf (depth - 1)) parts |> State.map (Made maker)
+
+
+beginning : Random String
+beginning =
+    chosen "a" [ "ab", "b", "é", "a/" ]
+
+
+{-| Another pattern with the same names.
+-}
+varied : Int -> Shape -> Pattern -> Random Pattern
+varied depth shape pattern =
+    if List.isEmpty (namesOf shape pattern) then
+        State.map nameless (patternOf depth shape)
+
+    else
+        case ( pattern, shape ) of
+            ( Made maker parts, _ ) ->
+                let
+                    shapes =
+                        partsOf maker shape
+
+                    alike =
+                        List.filter (Tuple.second >> (==) shapes) (makers shape) |> List.map Tuple.first
+                in
+                do
+                    other <- chosen maker alike
+                    isTurned <- often 50
+                    let
+                        -- So a name can stand for another part, as in `( n, 1 ) | ( 2, n )`.
+                        same =
+                            case ( shapes, parts ) of
+                                ( a :: b :: _, one :: two :: more ) if isTurned, a == b ->
+                                    two :: one :: more
+
+                                _ ->
+                                    parts
+                    State.each (\( one, part ) -> varied depth one part) (List.map2 Tuple.pair shapes same) |> State.map (Made other)
+
+            ( Listed parts, Row inner ) ->
+                State.each (varied depth inner) parts |> State.map Listed
+
+            ( More first rest, Row inner ) ->
+                both More (varied depth inner first) (varied depth shape rest)
+
+            ( Begins _ rest, _ ) ->
+                State.map (\text -> Begins text rest) beginning
+
+            ( Same inner name, _ ) ->
+                State.map (\one -> Same one name) (varied depth shape inner)
+
+            _ ->
+                succeed pattern
+
+
+nameless : Pattern -> Pattern
+nameless pattern =
+    case pattern of
+        Name _ ->
+            Any
+
+        Begins text _ ->
+            Begins text Nothing
+
+        Made maker parts ->
+            Made maker (List.map nameless parts)
+
+        Listed parts ->
+            Listed (List.map nameless parts)
+
+        More first rest ->
+            More (nameless first) (nameless rest)
+
+        OneOf several ->
+            OneOf (List.map nameless several)
+
+        Same inner _ ->
+            nameless inner
+
+        _ ->
+            pattern
+
+
+{-| A value that the pattern wants.
+-}
+wantedBy : Shape -> Pattern -> Random Value
+wantedBy shape pattern =
+    case ( pattern, shape ) of
+        ( Exactly value, _ ) ->
+            succeed value
+
+        ( Begins text _, _ ) ->
+            State.map (\rest -> Text (text ++ rest)) word
+
+        ( Made maker parts, _ ) ->
+            wantedByEach (partsOf maker shape) parts |> State.map (Make maker)
+
+        ( Listed parts, Row inner ) ->
+            State.each (wantedBy inner) parts |> State.map Several
+
+        ( More first rest, Row inner ) ->
+            do
+                parts <- wantedByEach [ inner, shape ] [ first, rest ]
+                succeed
+                    (case parts of
+                        [ part, Several others ] ->
+                            Several (part :: others)
+
+                        _ ->
+                            Several parts
+                    )
+
+        ( OneOf several, _ ) ->
+            do
+                one <- chosen Any several
+                wantedBy shape one
+
+        ( Same inner _, _ ) ->
+            wantedBy shape inner
+
+        _ ->
+            valueOfShape 1 shape
+
+
+wantedByEach : List Shape -> List Pattern -> Random (List Value)
+wantedByEach shapes parts =
+    State.each (\( shape, part ) -> wantedBy shape part) (List.map2 Tuple.pair shapes parts)
+
+
+{-| Conditions on these names, and the names with those that they give.
+-}
+conditions : Int -> List ( String, Shape ) -> Random ( List Condition, List ( String, Shape ) )
+conditions most names =
+    do
+        isEnough <- often 50
+        if most == 0 || isEnough then
+            succeed ( [], names )
+
+        else
+            case names of
+                [] ->
+                    succeed ( [], [] )
+
+                first :: others ->
+                    do
+                        ( name, shape ) <- chosen first others
+                        ( condition, more ) <-
+                            if shape == Number then
+                                oneOf (State.map (\n -> ( Above name n, [] )) number)
+                                    [ do
+                                        pattern <- patternOf 2 (Perhaps Number)
+                                        succeed ( TakesHalf pattern name, namesOf (Perhaps Number) pattern )
+                                    ]
+
+                            else
+                                do
+                                    pattern <- patternOf 2 shape
+                                    succeed ( Takes pattern name, namesOf shape pattern )
+                        ( later, all ) <- conditions (most - 1) (more ++ names)
+                        succeed ( condition :: later, all )
+
+
+
+-- THE PROGRAM
+
+
+type alias Branch =
+    { pattern : Pattern, conditions : List Condition, names : List String }
+
+
+{-| What a branch gives for a value: its number and what its names stand for.
+-}
+given : ( Int, Branch ) -> Value -> Maybe String
+given ( number_, { pattern, conditions = asked, names } ) value =
+    let
+        all =
+            List.foldl (\condition -> List.concatMap (holds condition)) (taken pattern value) asked
+
+        say found name =
+            case List.find (Tuple.first >> (==) name) found of
+                Just ( _, Whole n ) ->
+                    ":" ++ String.fromInt n
+
+                Just ( _, Text text ) ->
+                    ":" ++ text
+
+                _ ->
+                    ":?"
+    in
+    Maybe.map (\found -> String.fromInt number_ ++ String.concat (List.map (say found) names)) (List.head all)
+
+
+{-| What the branches give for each value.
+-}
+answersOf : List ( Int, Branch ) -> List Value -> List (Maybe String)
+answersOf branches values =
+    List.map (\value -> List.filterMap (\one -> given one value) branches |> List.head) values
+
+
+{-| The same branches without the alternatives that none of the values needs. So whatever is left is needed, and the compiler must not say anything else.
+-}
+needed : List Value -> List ( Int, Branch ) -> List ( Int, Branch )
+needed values branches =
+    let
+        answers =
+            answersOf branches values
+
+        less ( number_, one ) =
+            List.map (\pattern -> ( number_, { one | pattern = pattern } )) (smaller one.pattern)
+                ++ List.map (\asked -> ( number_, { one | conditions = asked } )) (oneSmaller lessAsked one.conditions)
+
+        lessAsked condition =
+            case condition of
+                Above _ _ ->
+                    []
+
+                TakesHalf pattern name ->
+                    List.map (\one -> TakesHalf one name) (smaller pattern)
+
+                Takes pattern name ->
+                    List.map (\one -> Takes one name) (smaller pattern)
+    in
+    case List.find (\one -> answersOf one values == answers) (oneSmaller less branches) of
+        Just fewer ->
+            needed values fewer
+
+        Nothing ->
+            branches
+
+
+{-| A branch that none of the values comes to is left out too.
+-}
+question : Random Question
+question =
+    do
+        depth <- below 3
+        -- Of a record there are most ways to write patterns that say nearly the same.
+        shape <- oneOf (shapeAt depth) [ shapeAt depth, State.map (\inner -> Record inner inner) (shapeAt 0) ]
+        n <- below 7
+        branches <- times (n + 1) (branch shape)
+        wanted <- State.each (\one -> times 4 (wantedBy shape one.pattern)) branches
+        others <- times 8 (valueOfShape 2 shape)
+        let
+            values =
+                List.concat wanted ++ others
+
+            numbered =
+                List.indexedMap Tuple.pair branches
+
+            answers =
+                answersOf numbered values
+
+            -- An answer begins with the number of its branch.
+            isReached ( i, _ ) =
+                List.any (\answer -> Maybe.andThen (String.split ":" >> List.head) answer == Just (String.fromInt i)) answers
+
+            reached =
+                List.filter isReached numbered |> needed values
+
+            last =
+                if List.member Nothing answers then
+                    [ "        _ ->\n            \"none\"" ]
+
+                else
+                    []
+        succeed
+            { source =
+                String.join "\n\n\n"
+                    [ "module Main exposing (main)"
+                    , declared
+                    , "half : Int -> Maybe Int\nhalf n =\n    if modBy 2 n == 0 then\n        Just (n // 2)\n\n    else\n        Nothing"
+                    , "f : " ++ typeOf shape ++ " -> String\nf value =\n    case value of\n" ++ String.join "\n\n" (List.map (writeBranch shape) reached ++ last)
+                    , "main : String\nmain =\n    String.join \" \" (List.map f [ " ++ String.join ", " (List.map writeValue values) ++ " ])\n"
+                    ]
+            , prints = List.map (Maybe.withDefault "none") answers |> String.join " "
+            }
+
+
+{-| Its pattern asks for something, or nothing would come to the branches after it.
+-}
+branch : Shape -> Random Branch
+branch shape =
+    let
+        any =
+            do
+                pattern <- oneOf (apart 3 shape) [ alternatives 2 (apart 2 shape) shape ]
+                ( asked, names ) <- conditions 3 (namesOf shape pattern)
+                succeed { pattern = pattern, conditions = asked, names = List.map Tuple.first names }
+    in
+    case shape of
+        Record one other if one == other, isSimple one ->
+            oneOf any [ either one ]
+
+        _ ->
+            any
+
+
+{-| `{ x = n } | { y = n } if n > 0`, where both can match and only the condition says which one it is.
+-}
+either : Shape -> Random Branch
+either shape =
+    let
+        loose =
+            oneOf (succeed Any) [ succeed Any, apart 1 shape |> State.map nameless ]
+    in
+    do
+        name <- fresh "n"
+        first <- each_ [ succeed (Name name), loose, oneOf (succeed Any) [ State.map (Whole >> Exactly) number ] ]
+        second <- each_ [ loose, succeed (Name name), succeed Any ]
+        asked <-
+            if shape == Number then
+                State.map (Above name) number
+
+            else
+                State.map (\text -> Takes (Begins text Nothing) name) beginning
+        succeed { pattern = OneOf [ Made "{" first, Made "{" second ], conditions = [ asked ], names = [ name ] }
+
+
+each_ : List (Random a) -> Random (List a)
+each_ =
+    State.each identity
+
+
+writeBranch : Shape -> ( Int, Branch ) -> String
+writeBranch shape ( number_, { pattern, conditions = asked, names } ) =
+    let
+        numbers =
+            namesOf shape pattern ++ List.concatMap namesIn asked |> List.filter (Tuple.second >> (==) Number) |> List.map Tuple.first
+
+        say name =
+            " ++ \":\" ++ "
+                ++
+                    (if List.member name numbers then
+                        "String.fromInt " ++ name
+
+                     else
+                        name
+                    )
+    in
+    "        "
+        ++ writePattern pattern
+        ++
+            (if List.isEmpty asked then
+                ""
+
+             else
+                " if " ++ String.join ", " (List.map writeCondition asked)
+            )
+        ++ " ->\n            "
+        ++ quoted (String.fromInt number_)
+        ++ String.concat (List.map say names)
+
+
+namesIn : Condition -> List ( String, Shape )
+namesIn condition =
+    case condition of
+        Above _ _ ->
+            []
+
+        TakesHalf pattern _ ->
+            namesOf (Perhaps Number) pattern
+
+        Takes pattern _ ->
+            namesOf Word pattern

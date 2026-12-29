@@ -1,0 +1,27 @@
+a, before main: 1
+main: "begins"
+the first argument: 5
+between: 2
+mapped: 3
+mapped: 1
+mapped: 2
+kept: True
+kept: False
+kept: True
+item: 3
+size: 1
+item: 2
+size: 2
+item: 1
+size: 3
+key: -2
+key: -1
+new: 7
+counted: 7
+counted: 8
+an element: 1
+pushed: 2
+pushed: 4
+sum: 4
+sum: 6
+asked: True

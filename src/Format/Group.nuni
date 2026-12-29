@@ -1,0 +1,182 @@
+module Format.Group exposing (next, optional, withFirst, following, listed, listedClosely, grouped, extended, field)
+
+{-| What types, patterns and expressions have in common: parts that follow each other, and brackets.
+
+A part is given as a function of the gap before it.
+
+@docs next, optional, withFirst, following, listed, listedClosely, grouped, extended, field
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, closing, deeper, enter, hasLines, touching, value)
+import Format.Written as Written
+import Source exposing (Span)
+import Syntax exposing (Field(..))
+import Syntax.Token as Token
+
+
+{-| A part that is one word.
+-}
+next : Gap -> List Piece
+next gap =
+    [ Next gap ]
+
+
+{-| Something that may be missing.
+-}
+optional : (a -> List b) -> Maybe a -> List b
+optional part a =
+    case a of
+        Just found ->
+            part found
+
+        Nothing ->
+            []
+
+
+{-| Parts that begin alike, but for the first one: `= A | B | C`.
+-}
+withFirst : (a -> List b) -> (a -> List b) -> List a -> List b
+withFirst first other parts =
+    case parts of
+        one :: others ->
+            first one ++ List.concatMap other others
+
+        [] ->
+            []
+
+
+{-| Parts that stand beside each other, as the arguments of a function do. One that has several lines, or that began a line, gets a line of its own.
+
+`from` is where the part before them ends, or any place on its last line. From its beginning, the lines of that part would count as well.
+
+-}
+following : Place -> Int -> Int -> List ( Span, Gap -> List Piece ) -> List Piece
+following place indent from parts =
+    case parts of
+        ( span, part ) :: rest ->
+            let
+                gap =
+                    if Written.isSplit from span.to place.written then
+                        below place (deeper indent)
+
+                    else
+                        beside place indent
+            in
+            part gap ++ following place indent span.to rest
+
+        [] ->
+            []
+
+
+{-| Brackets with commas between the parts. If they have several lines, the commas come first:
+
+    [ 1, 2 ]        [ 1
+                    , 2
+                    ]
+
+-}
+listed : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+listed place start span parts =
+    inBrackets beside place start span parts
+
+
+{-| The same without spaces inside: `(Eq a, Ord b)`.
+-}
+listedClosely : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+listedClosely place start span parts =
+    inBrackets touching place start span parts
+
+
+inBrackets : (Place -> Int -> Gap) -> Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+inBrackets padding place start span parts =
+    let
+        indent =
+            start.indent
+
+        ( comma, close ) =
+            if hasLines place span then
+                ( closing place indent, closing place indent )
+
+            else
+                ( touching place indent, padding place indent )
+    in
+    case parts of
+        [] ->
+            [ Next start, Next (touching place indent) ]
+
+        first :: others ->
+            List.concat
+                [ [ Next start ]
+                , first (padding place (indent + 2))
+                , List.concatMap (\part -> Next comma :: part (beside place (indent + 2))) others
+                , [ Next close ]
+                ]
+
+
+{-| Parentheses around one part. If a line ends only between the two and the part, that has a line of its own.
+-}
+grouped : Place -> Gap -> Span -> ( Span, Gap -> List Piece ) -> List Piece
+grouped place start span ( inner, part ) =
+    let
+        indent =
+            start.indent
+    in
+    if not (hasLines place span) then
+        Next start :: part (touching place (indent + 1)) ++ [ Next (touching place indent) ]
+
+    else if hasLines place inner then
+        Next start :: part (touching place (indent + 1)) ++ [ Next (closing place indent) ]
+
+    else
+        Next start :: part (below place (deeper indent)) ++ [ Next (closing place indent) ]
+
+
+{-| A record that is made of another one, `{ point | x = 1, y = 2 }`, or
+
+    { point
+        | x = 1
+        , y = 2
+    }
+
+-}
+extended : Place -> Gap -> Span -> List (Gap -> List Piece) -> List Piece
+extended place start span parts =
+    let
+        indent =
+            start.indent
+
+        inner =
+            deeper indent
+
+        ( ( bar, comma ), ( name, close ) ) =
+            if hasLines place span then
+                ( ( below place inner, closing place inner ), ( beside place (inner + 2), closing place indent ) )
+
+            else
+                ( ( beside place indent, touching place indent ), ( beside place (indent + 2), beside place indent ) )
+    in
+    List.concat
+        [ [ Next start, Next (beside place indent) ]
+        , withFirst (\part -> Next bar :: part name) (\part -> Next comma :: part name) parts
+        , [ Next close ]
+        ]
+
+
+{-| A field of a record with what it is, `x = 1`, or only its name.
+-}
+field : (a -> Span) -> (Place -> Gap -> a -> List Piece) -> Place -> Field a -> Gap -> List Piece
+field spanOf laidOut place written before =
+    case written of
+        Shared _ ->
+            [ Next before ]
+
+        Assigned name inner ->
+            let
+                whole =
+                    Source.around name.span (spanOf inner)
+
+                start =
+                    enter place whole before
+            in
+            [ Next start, Sign Token.Equals (beside place start.indent) ] ++ laidOut place (value place whole start) inner

@@ -1,0 +1,149 @@
+module Cases exposing (Case, Program(..), read, write, isAccepted, codes)
+
+{-| Small programs, and what the compiler says about each. A file in `tests/cases` has many of them:
+
+    # names.shadowing: a parameter within a function
+    f x = \x -> x
+    => 3002 1:8-1:9 There is a `x` here already …
+
+    # names.shadowing: an imported name
+    f map = map
+
+First comes the rule of the specification it is about, and what is special about it. Then comes the program, which is the module `Main`, and below it each mistake with its number, its place and all of its text on one line. If nothing is there, the program is right.
+
+A case of several modules is a project, and has the name of the module before each:
+
+    # types.import: a type of another module
+    @ A
+    module A exposing (..)
+    …
+    @ Main
+    …
+    => Main 4001 5:5-5:8 This does not match …
+
+`@ some/package A` is a module of a package that was fetched for the project.
+
+An import without a use is told too, but a program with one is right.
+
+@docs Case, Program, read, write, isAccepted, codes
+
+-}
+
+
+{-| -}
+type alias Case =
+    { name : String, program : Program, says : List String }
+
+
+{-| -}
+type Program
+    = Alone String
+    | Of (List ( String, String ))
+
+
+{-| -}
+read : String -> List Case
+read text =
+    case String.split "\n# " ("\n" ++ text) of
+        _ :: cases ->
+            List.map one cases
+
+        [] ->
+            []
+
+
+one : String -> Case
+one text =
+    let
+        ( says, lines ) =
+            String.lines text |> List.partition (String.startsWith "=> ")
+    in
+    { name = List.head lines |> Maybe.withDefault ""
+    , program = programOf (List.drop 1 lines |> trimmed)
+    , says = List.map (String.dropLeft 3) says
+    }
+
+
+{-| Without the empty lines at the end, which only divide the cases.
+-}
+trimmed : List String -> List String
+trimmed lines =
+    List.foldr
+        (\line rest ->
+            if line == "" && List.isEmpty rest then
+                []
+
+            else
+                line :: rest
+        )
+        []
+        lines
+
+
+programOf : List String -> Program
+programOf lines =
+    case List.head lines |> Maybe.andThen moduleOf of
+        Nothing ->
+            Alone (textOf lines)
+
+        Just _ ->
+            Of (List.foldr inModules ( [], [] ) lines |> Tuple.first)
+
+
+{-| From the last line to the first: the lines since the last name of a module are those below the next one.
+-}
+inModules : String -> ( List ( String, String ), List String ) -> ( List ( String, String ), List String )
+inModules line ( modules, below ) =
+    case moduleOf line of
+        Just name ->
+            ( ( name, textOf below ) :: modules, [] )
+
+        Nothing ->
+            ( modules, line :: below )
+
+
+moduleOf : String -> Maybe String
+moduleOf line =
+    if String.startsWith "@ " line then
+        Just (String.dropLeft 2 line)
+
+    else
+        Nothing
+
+
+textOf : List String -> String
+textOf lines =
+    String.concat (List.map (\line -> line ++ "\n") lines)
+
+
+{-| The text that `read` reads.
+-}
+write : List Case -> String
+write =
+    List.map
+        (\{ name, program, says } ->
+            let
+                text =
+                    case program of
+                        Alone source ->
+                            source
+
+                        Of modules ->
+                            String.concat (List.map (\( module_, source ) -> "@ " ++ module_ ++ "\n" ++ source) modules)
+            in
+            "# " ++ name ++ "\n" ++ text ++ String.concat (List.map (\line -> "=> " ++ line ++ "\n") says)
+        )
+        >> String.join "\n"
+
+
+{-| -}
+isAccepted : Case -> Bool
+isAccepted =
+    codes >> List.all (\code -> code == 3048)
+
+
+{-| The numbers of its mistakes.
+-}
+codes : Case -> List Int
+codes =
+    .says >> List.filterMap (String.words >> List.filterMap String.toInt >> List.head)

@@ -1,0 +1,99 @@
+module Random.Program exposing (program)
+
+{-| Programs that are made at random, have right types and come to an end.
+
+Every expression is made for a type, from what is in scope: that is why the types are right. Why it ends is said in `Random.Function`.
+
+A program shows values of many types. Whoever wants to know if two ways to compute it are the same only has to compare one text.
+
+Most programs give a text. In a few of them something is divided by zero, or a `Debug.todo` is reached.
+
+@docs program
+
+-}
+
+import Random.Choice exposing (Random, below, from, fresh, often, times)
+import Random.Kind exposing (Kind(..), toText)
+import Random.Types exposing (any, declarations)
+import Random.Function exposing (definitions)
+import Random.Prelude
+import Random.Scope exposing (Scope, allow)
+import Random.Write exposing (list, nest, parens)
+import Random.Expression exposing (called, expression, partially)
+import State exposing (succeed)
+
+
+{-| The program for a seed.
+-}
+program : Int -> String
+program seed =
+    from seed
+        (do
+            types <- declarations
+            -- Some values are there for the functions, and some are made with those.
+            before <- times 1 (constant { values = [], functions = [] })
+            count <- State.map ((+) 2) (below 5)
+            ( functions, scope ) <- definitions count { values = List.map (\( name, kind, _ ) -> ( name, kind )) before, functions = [] } []
+            after <- times 2 (constant scope)
+            let
+                known =
+                    { scope | values = List.map (\( name, kind, _ ) -> ( name, kind )) after ++ scope.values }
+            number <- State.map ((+) 2) (below 4)
+            shown <- times number (display known)
+            succeed (String.join "\n\n" (Random.Prelude.text :: types ++ functions ++ List.map (\( _, _, source ) -> source) (before ++ after) ++ [ "main : String\nmain =\n    String.join \"\\n\" " ++ nest (list shown) ]) ++ "\n")
+        )
+
+
+constant : Scope -> Random ( String, Kind, String )
+constant scope =
+    do
+        name <- fresh "value"
+        kind <- any 2
+        allow 2
+        body <- expression 3 scope kind
+        succeed ( name, kind, name ++ " : " ++ toText kind ++ "\n" ++ name ++ " =\n    " ++ nest body ++ "\n" )
+
+
+display : Scope -> Random String
+display scope =
+    do
+        i <- below (2 * List.length scope.functions + 1)
+        allow 3
+        case List.get i scope.functions of
+            -- Otherwise most functions would be called by nobody.
+            Just { gives } ->
+                do
+                    isInParts <- often 50
+                    value <- (if isInParts then partially else called) 3 scope gives
+                    shownAs scope gives value
+
+            Nothing ->
+                do
+                    kind <- any 2
+                    value <- expression 3 scope kind
+                    shownAs scope kind value
+
+
+{-| The text that shows a value. A function shows what it gives, and a `Dict` its pairs in the order of their keys.
+-}
+shownAs : Scope -> Kind -> String -> Random String
+shownAs scope kind value =
+    case kind of
+        Function one other ->
+            do
+                given <- expression 1 scope one
+                shownAs scope other (value |> call given)
+
+        Table _ ->
+            succeed ("Debug.toString (Dict.toList " ++ parens value ++ " |> List.sortBy Tuple.first)")
+
+        Step _ ->
+            succeed ("Debug.toString (start 3 " ++ parens value ++ ")")
+
+        _ ->
+            succeed ("Debug.toString " ++ parens value)
+
+
+call : String -> String -> String
+call given function =
+    parens function ++ " " ++ parens given

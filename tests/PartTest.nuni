@@ -1,0 +1,160 @@
+module PartTest exposing (runtime, names, apart, files, inFiles)
+
+{-| Does a large program stay the same where nobody changed it?
+-}
+
+import Block exposing (Atom(..), Counted(..), End(..), Operation(..), Program, Step(..))
+import C
+import C.Part
+import C.Runtime
+import Compile
+import Expect
+import Layout exposing (Layout(..))
+import Set exposing (Set)
+import Small
+import Test exposing (Test, describe, test)
+
+
+runtime : Test
+runtime =
+    let
+        split lines =
+            C.Runtime.split [] [ String.join "\n" lines ]
+
+        both name lines { header, source } =
+            test name <| \_ -> split lines |> Expect.equal { header = String.join "\n" header, source = String.join "\n" source }
+    in
+    describe "the runtime as a header and a source"
+        [ both "a function is declared in one and is in the other"
+            [ "static int64_t twice(int64_t n) {", "    return 2 * n;", "}", "#define ONE 1" ]
+            { header = [ "int64_t twice(int64_t n);", "#define ONE 1" ], source = [ "int64_t twice(int64_t n) {", "    return 2 * n;", "}", "#define ONE 1" ] }
+        , both "a small function that is copied to where it is called is in both"
+            [ "static inline int one(void) { return 1; }" ]
+            { header = [ "static inline int one(void) { return 1; }" ], source = [ "static inline int one(void) { return 1; }" ] }
+        , both "a variable has its value only once"
+            [ "static int count = 3;", "NUNI_OWN int mine;" ]
+            { header = [ "extern int count;", "extern _Thread_local int mine;" ], source = [ "int count = 3;", "_Thread_local int mine;" ] }
+        , both "a table over several lines"
+            [ "static const int table[] = {", "    1, 2,", "};" ]
+            { header = [ "extern const int table[];" ], source = [ "const int table[] = {", "    1, 2,", "};" ] }
+        , test "the signs come first" <| \_ -> C.Runtime.split [ "NUNI_TLS" ] [ "int x;" ] |> .header |> Expect.equal "#define NUNI_TLS\nint x;"
+        ]
+
+
+{-| `each` calls itself, so there is a copy of it for each function that it is given. The copies are held alike, and only what they call tells them apart. The first number takes too long to be computed by the compiler, so all of it is there when the program runs.
+-}
+textOf : List String -> String
+textOf uses =
+    String.join "\n"
+        ([ "main = String.fromInt (all [ less 1000000000, 2 ])"
+         , "each f xs = case xs of"
+         , "    [] -> []"
+         , "    x :: rest -> f x :: each f rest"
+         , "sum xs = case xs of"
+         , "    [] -> 0"
+         , "    x :: rest -> x + sum rest"
+         , "count n = if n > 100 then n else count (n * 3)"
+         , "less n = if n < 100 then n else less (n - 7)"
+         , "more n = if n > 50 then n else more (n + 9)"
+         ]
+            ++ uses
+        )
+
+
+program : List String -> Result String (Program Counted)
+program uses =
+    Compile.compile { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone (textOf uses))) |> Result.mapError (List.concatMap Tuple.second >> List.map .message >> String.join "\n")
+
+
+names : Test
+names =
+    let
+        -- Each function with those that it calls, as a number alone does not say that it is still that of the same one.
+        numbersIn uses =
+            program uses |> Result.map (C.Part.named >> .functions >> List.map (\one -> ( one.name.number, List.concatMap callsIn one.blocks )) >> Set.fromList)
+
+        callsIn { steps } =
+            List.filterMap
+                (\step ->
+                    case step of
+                        Do (Set _ (Call name _)) ->
+                            Just name.number
+
+                        _ ->
+                            Nothing
+                )
+                steps
+
+        before =
+            numbersIn [ "all xs = sum (each more xs) + sum (each count xs)" ]
+
+        after =
+            numbersIn [ "all xs = sum (each more xs) + sum (each less xs) + sum (each count xs)" ]
+    in
+    describe "the names of functions"
+        [ test "are all different" <|
+            \_ ->
+                Result.map2 (\{ functions } numbers -> (Set.toList numbers |> List.map Tuple.first |> Set.fromList |> Set.size) == List.length functions) (program [ "all xs = sum (each more xs) + sum (each less xs) + sum (each count xs)" ]) after |> Expect.equal (Ok True)
+        , test "also of copies that nothing tells apart but that one adds and the other multiplies" <|
+            \_ ->
+                program [ "all xs = sum (each (\\x -> x + 7) xs) + sum (each (\\x -> x * 7) xs)" ]
+                    |> Result.map (C.Part.named >> .functions >> List.map (.name >> .number) >> (\all -> List.length all - Set.size (Set.fromList all)))
+                    |> Expect.equal (Ok 0)
+        , test "stay when there is another copy of a function" <|
+            \_ -> Result.map2 (\old new -> Set.toList (Set.diff old new) |> List.length) before after |> Expect.equal (Ok 0)
+        , test "and there is one" <| \_ -> Result.map2 (\old new -> Set.size new > Set.size old) before after |> Expect.equal (Ok True)
+        ]
+
+
+files : Test
+files =
+    test "a small program is one file" <| \_ -> program [ "all xs = sum (each count xs)" ] |> Result.map C.isLarge |> Expect.equal (Ok False)
+
+
+{-| The names of all functions, among them copies of `each` or, if that becomes a part of it, of `sum`, which are held alike. One of them does this for each `x`.
+-}
+copies : String -> Result String (Set Int)
+copies one =
+    program [ "all xs = sum (each (\\x -> " ++ one ++ ") xs) + sum (each (\\x -> modBy 3 x) xs) + sum (each more xs)" ]
+        |> Result.map (C.Part.named >> .functions >> List.map (.name >> .number) >> Set.fromList)
+
+
+apart : Test
+apart =
+    let
+        differ one two =
+            Result.map2 (\first second -> ( Set.size (Set.diff first second), Set.size (Set.diff second first) )) (copies one) (copies two) |> Expect.equal (Ok ( 1, 1 ))
+    in
+    describe "what a copy does is a part of its name, and all others keep theirs"
+        [ test "a number" <| \_ -> differ "x + 1" "x + 2"
+        , test "a `Float`" <| \_ -> differ "if String.fromFloat 1.5 == String.fromInt x then 1 else 2" "if String.fromFloat 2.5 == String.fromInt x then 1 else 2"
+        , test "a text" <| \_ -> differ "if String.fromInt x == \"a\" then 1 else 2" "if String.fromInt x == \"b\" then 1 else 2"
+        , test "a list that is a constant" <| \_ -> differ "List.length (List.push x [ 1, 2 ])" "List.length (List.push x [ 1, 3 ])"
+        , test "what it asks the runtime for" <| \_ -> differ "modBy 7 x" "remainderBy 7 x"
+        ]
+
+
+{-| So many functions, each with more steps than a small program has. They call each other, or they would be copied to where they are called.
+-}
+inFiles : Test
+inFiles =
+    test "a function is in the file that its name says, and in no other" <|
+        \_ ->
+            let
+                steps count =
+                    List.repeat count (Do (Set { number = 1, text = "", layout = Integer } (Copy (Whole 1))))
+
+                function number count =
+                    { name = { number = number, copyOf = { home = { package = "p", name = "Main" }, name = "f" } }, lent = Set.empty, result = Integer, blocks = [ { number = 0, parameters = [], steps = steps count, end = Return (Whole 0) } ] }
+
+                filesOf counts =
+                    program [ "all xs = 1" ]
+                        |> Result.map (\one -> { one | functions = List.indexedMap function counts, values = [] })
+                        |> Result.map (\one -> ( C.isLarge one, C.Part.parts one |> List.map (List.map (.name >> .number)) ))
+            in
+            Expect.all
+                [ \_ -> filesOf [ 1000, 1000, 1000, 1000 ] |> Expect.equal (Ok ( False, [ [ 0, 1, 2, 3 ] ] ))
+                , \_ -> filesOf [ 1000, 1000, 1000, 1001 ] |> Expect.equal (Ok ( True, [ [ 0, 2 ], [ 1, 3 ] ] ))
+                , \_ -> filesOf [ 8001, 1, 1, 1, 1 ] |> Expect.equal (Ok ( True, [ [ 0, 4 ], [ 1 ], [ 2 ], [ 3 ] ] ))
+                ]
+                ()

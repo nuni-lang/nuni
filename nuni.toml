@@ -1,0 +1,6 @@
+[project]
+name = "compiler"
+nuni = "0.1.0-alpha.3"
+
+[dependencies]
+"nuni/toml" = { git = "https://github.com/nuni-lang/toml", version = "0.2.0" }

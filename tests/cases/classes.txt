@@ -1,0 +1,954 @@
+# names.class: one above itself
+class C a => C a
+=> 3047 1:14-1:15 `C` would have to be there before itself
+
+# names.class: two above each other
+class D a => C a
+class C a => D a
+=> 3047 1:14-1:15 `C` would have to be there before itself
+
+# names.class: a class above that does not exist
+class Foo a => C a
+=> 3037 1:7-1:10 I cannot find a class `Foo`
+
+# names.class: a context on another variable
+class Eq b => C a where
+    f : a -> Int
+=> 3038 1:10-1:11 There is no `b` in what follows
+
+# names.class: a method without the variable
+class C a where
+    f : Int
+=> 3039 2:5-2:6 The type of a method has to speak of `a`, or nobody could know which instance is meant
+
+# names.class: a method that asks more of the variable
+class C a where
+    f : Eq a => a -> Int
+=> 3039 2:9-2:13 What has to be so for `a` is for the class to say, and not for a method
+
+# names.class: a method that asks something of another one
+class C a where
+    f : Eq b => a -> b -> Int
+
+# names.context: an unknown class
+f : Foo a => a -> Int
+f x = 1
+=> 3037 1:5-1:8 I cannot find a class `Foo`
+
+# names.context: a type is no class
+f : Maybe a => a -> Int
+f x = 1
+=> 3037 1:5-1:10 I cannot find a class `Maybe`
+
+# names.context: on a type
+f : Eq Int => Int -> Int
+f x = 1
+=> 3038 1:8-1:11 A context says something of variables, and this is none
+
+# names.context: on a type with a variable
+f : Eq (List a) => a -> Int
+f x = 1
+=> 3038 1:8-1:16 A context says something of variables, and this is none
+
+# names.context: on a variable that the type does not have
+f : Eq b => a -> Int
+f x = 1
+=> 3038 1:8-1:9 There is no `b` in what follows
+
+# names.context: on a variable in parentheses
+f : Eq (a) => a -> a -> Bool
+f x y = x == y
+
+# names.deriving: an unknown class
+type T = A deriving (Foo)
+=> 3037 1:22-1:25 I cannot find a class `Foo`
+
+# names.instance.duplicate: two
+class C a
+type T = A
+instance C T
+instance C T
+=> 3046 4:10-4:13 There is an instance of `C` for `T` already
+
+# names.instance.duplicate: with other variables
+class C a
+type T a b = A a b
+instance C (T a b)
+instance C (T c d)
+=> 3046 4:10-4:19 There is an instance of `C` for `T` already
+
+# names.instance.duplicate: one that is derived
+type T = A deriving (Ord)
+instance Ord T where
+    compare a b = EQ
+=> 3046 2:10-2:15 There is an instance of `Ord` for `T` already
+
+# names.instance.duplicate: derived twice
+type T = A deriving (Ord, Ord)
+=> 3046 1:27-1:30 There is another instance of `Ord`
+
+# names.instance.duplicate: the last that is there by itself
+type T = A Int
+instance Eq T where
+    eq a b = True
+
+# names.instance.head: an unknown class
+type T = A
+instance Foo T
+=> 3037 2:10-2:13 I cannot find a class `Foo`
+
+# names.instance.head: an unknown type
+class C a
+instance C Foo
+=> 3008 2:12-2:15 I cannot find a type `Foo`
+
+# names.instance.head: an alias
+class C a
+type alias R = { x : Int }
+instance C R
+=> 3044 3:12-3:13 An instance is for a type, and this is an alias of one, so the type itself can have it
+
+# names.instance.head: an alias of a type
+class C a
+type T = A
+type alias U = T
+instance C U
+=> 3044 4:12-4:13 An instance is for a type, and this is an alias of one, so the type itself can have it
+
+# names.instance.head: a record
+class C a
+instance C { x : Int }
+=> 3044 2:12-2:23 An instance is for one type that is declared, and this is none
+
+# names.instance.head: a tuple
+class C a
+instance C ( a, b )
+=> 3044 2:12-2:20 An instance is for one type that is declared, and this is none
+
+# names.instance.head: unit
+class C a
+instance C ()
+=> 3044 2:12-2:14 An instance is for one type that is declared, and this is none
+
+# names.instance.head: a function
+class C a
+instance C (a -> b)
+=> 3044 2:13-2:19 An instance is for one type that is declared, and this is none
+
+# names.instance.head: a variable
+class C a
+instance C a
+=> 3044 2:12-2:13 An instance is for one type that is declared, and this is none
+
+# names.instance.head: a type at a type
+class C a
+instance C (List Int)
+=> 3044 2:13-2:21 An instance is for a type with a different variable for each of its parameters
+
+# names.instance.head: a variable twice
+class C a
+type T a b = A a b
+instance C (T a a)
+=> 3044 3:13-3:18 An instance is for a type with a different variable for each of its parameters
+
+# names.instance.head: too many arguments
+class C a
+type T a = A a
+instance C (T a b)
+=> 3016 3:13-3:18 `T` has 1 parameter, and here are 2
+
+# names.instance.head: a context on what is no variable of it
+class C a
+type T a = A a
+instance Eq b => C (T a)
+=> 3038 3:13-3:14 There is no `b` in what follows
+
+# names.instance.head: types of the library, in the module of the class
+class C a
+instance C Int
+instance C String
+instance C (List a)
+instance C (Maybe a)
+instance C (Result e a)
+
+# names.instance.methods: a value that is no method
+class C a where
+    f : a -> Int
+type T = A
+instance C T where
+    f x = 1
+    g x = 1
+=> 3041 6:5-6:6 `C` has no method `g`
+
+# names.instance.methods: twice
+class C a where
+    f : a -> Int
+type T = A
+instance C T where
+    f x = 1
+    f x = 2
+=> 3043 6:5-6:6 There is another method `f`
+
+# names.instance.methods: one is missing
+class C a where
+    f : a -> Int
+type T = A
+instance C T
+=> 3042 4:10-4:13 This instance does not say what `f` is
+
+# names.instance.methods: two are missing
+class C a where
+    f : a -> Int
+    g : a -> Int
+type T = A
+instance C T
+=> 3042 5:10-5:13 This instance does not say what `f` and `g` are
+
+# names.instance.methods: one with a default is missing
+class C a where
+    f : a -> Int
+    f x = 1
+type T = A
+instance C T
+result = f A
+
+# names.instance.orphan: neither class nor type is here
+instance Append Int where
+    append a b = a
+=> 3045 1:10-1:20 An instance is in the module of its class or in that of its type: Hint: Both are in `Basics`.
+
+# names.instance.orphan: a class of the library on a type of ours
+type V = V Int Int
+instance Append V where
+    append a b = a
+x = V 1 2 ++ V 3 4
+
+# types.class: a type without an instance
+class C a where
+    f : a -> Int
+type T = A
+x = f A
+=> 4007 4:5-4:6 This needs an instance of `C` for `T`, and there is none
+
+# types.class: a method at a type with one
+class C a where
+    f : a -> Int
+instance C Int where
+    f x = x
+result = f 1
+
+# types.class: `+` on texts
+x = "a" + "b"
+=> 4001 1:5-1:8 The left side of `+` has the wrong type: It is: String But `+` needs: Int Hint: `++` joins texts, and `+` adds numbers.
+
+# types.class: `++` on numbers
+f n = String.length (1 ++ 2)
+=> 4001 1:22-1:28 The argument of `String.length` has the wrong type: It is: Int But `String.length` needs: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# types.class: `<` on a type that does not derive it
+type T = A | B
+x = A < B
+=> 4007 2:7-2:8 This needs an instance of `Ord` for `T`, and there is none
+
+# types.class: `<` on a type that derives it
+type T = A | B deriving (Ord)
+x = A < B
+
+# types.class: `==` on a function
+f a = a
+x = f == f
+=> 4007 2:7-2:9 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.class: `==` on what holds a function
+type T = T (Int -> Int)
+x = T identity == T identity
+=> 4007 2:16-2:18 This needs an instance of `Eq` for `T`, and there is none
+
+# types.class: `==` on a list of functions
+x = [ identity ] == [ identity ]
+=> 4007 1:18-1:20 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.class: `==` on a record with a function
+x = { f = identity, n = 1 } == { f = identity, n = 2 }
+=> 4007 1:29-1:31 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.class: `==` on types of ours
+type T a = Leaf | Node (T a) a (T a)
+x = Node Leaf 1 Leaf == Leaf
+
+# types.class: whole numbers are no `Float` by themselves
+f : Int -> Float
+f n = n * 1.5
+=> 4001 2:11-2:14 The right side of `*` has the wrong type: It is: Float But with this left side it must be: Int Hint: `round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`.
+
+# types.class: a whole number where a `Float` is needed
+x : Float
+x = 1 + 2.5
+
+# types.class: a whole number where a text is needed
+x : String
+x = 1
+=> 4001 2:5-2:6 This does not match the annotation of `x`: It is: Int But the annotation says: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# types.class: keys of a `Dict` need an order
+import Dict
+type T = A
+x = Dict.insert A 1 Dict.empty
+=> 4007 3:5-3:16 This needs an instance of `Ord` for `T`, and there is none
+
+# types.class: names of variables say nothing
+f : number -> number -> number
+f a b = a + b
+=> 4008 2:11-2:12 This works only if there is an instance of `Num` for `number`, and the type annotation does not say so
+
+# types.class: `comparable` neither
+f : comparable -> comparable -> Bool
+f a b = a < b
+=> 4008 2:11-2:12 This works only if there is an instance of `Ord` for `comparable`, and the type annotation does not say so
+
+# types.context: what a function needs is found
+twice x = x + x
+y = twice "a"
+=> 4001 2:11-2:14 The argument of `twice` has the wrong type: It is: String But `twice` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.context.annotation: a class that is not said
+f : a -> a -> Bool
+f x y = x == y
+=> 4008 2:11-2:13 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.context.annotation: another class than what is said
+f : Eq a => a -> a -> Bool
+f x y = x < y
+=> 4008 2:11-2:12 This works only if there is an instance of `Ord` for `a`, and the type annotation does not say so
+
+# types.context.annotation: what is above what is said
+f : Ord a => a -> a -> Bool
+f x y = x == y || x < y
+
+# types.context.annotation: above two times
+class Eq a => B a
+class B a => C a
+f : C a => a -> a -> Bool
+f x y = x == y
+
+# types.context.annotation: on a part of the type
+f : Eq a => List a -> List a -> Bool
+f x y = x == y
+
+# types.context.annotation: a list needs it of its elements
+f : List a -> List a -> Bool
+f x y = x == y
+=> 4008 2:11-2:13 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.context.annotation: in a `let` with the variable of the outer one
+f : a -> a -> Bool
+f x y =
+    let
+        g : a -> Bool
+        g z = z == x
+    in
+    g y
+=> 4008 5:17-5:19 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.restriction: a value in a `let` has one type
+f =
+    let
+        g = compare
+    in
+    ( g 1 2, g "a" "b" )
+=> 4001 5:16-5:19 The 1st argument of `g` has the wrong type: It is: String But `g` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.restriction: a function in a `let` has several
+f =
+    let
+        g x y = compare x y
+    in
+    ( g 1 2, g "a" "b" )
+
+# types.restriction: a value of the module has several
+g = compare
+f = ( g 1 2, g "a" "b" )
+
+# types.ambiguity: nothing says which
+import Json
+x = Json.decode "1" |> Result.map (\_ -> 1)
+=> 4009 2:5-2:16 Nothing says which instance of `Decode` is meant here: Hint: A type annotation can.
+
+# types.ambiguity: a class of ours on nothing known
+class C a where
+    f : a -> Int
+instance C Int where
+    f x = x
+result = f []
+instance C (List a) where
+    f x = 1
+y = f Nothing
+instance C a => C (Maybe a) where
+    f x = 1
+=> 4009 8:5-8:6 Nothing says which instance of `C` is meant here: Hint: A type annotation can.
+
+# types.ambiguity: a number is an `Int`
+class C a where
+    f : a -> Int
+instance C Int where
+    f x = x
+result = f 7
+
+# types.ambiguity: an empty list compared
+x = [] == []
+y = Nothing < Nothing
+
+# types.method: an instance with another type
+class C a where
+    f : a -> Int
+type T = A
+instance C T where
+    f x = "a"
+=> 4001 5:11-5:14 This does not match the annotation of `f`: It is: String But the annotation says: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.method: a default with another type
+class C a where
+    f : a -> Int
+    f x = "a"
+=> 4001 3:11-3:14 This does not match the annotation of `f`: It is: String But the annotation says: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.method: a default that says too much
+class C a where
+    f : a -> a
+    f x = 1
+=> 4008 3:11-3:12 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.method: a default that needs what is not said
+class C a where
+    f : a -> Bool
+    f x = x == x
+=> 4008 3:13-3:15 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.method: a default with what is above
+class Eq a => C a where
+    f : a -> Bool
+    f x = x == x
+
+# types.method: an instance that needs what its context does not say
+class C a where
+    f : a -> Bool
+type T a = T a
+instance C (T a) where
+    f (T x) = x == x
+=> 4008 5:17-5:19 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.method: an instance whose context says it
+class C a where
+    f : a -> Bool
+type T a = T a
+instance Eq a => C (T a) where
+    f (T x) = x == x
+
+# types.method: more parameters than the method has
+class C a where
+    f : a -> Int
+type T = A
+instance C T where
+    f x y = 1
+=> 4001 5:5-5:6 This does not match the annotation of `f`: It is: T -> _ -> _ But the annotation says: T -> Int Hint: `_ -> _` should be `Int`. This is a function that still waits for 1 argument.
+
+# types.instance: the context of the instance holds
+class C a where
+    f : a -> Int
+instance C Int where
+    f x = x
+instance C a => C (List a) where
+    f x = List.sum (List.map f x)
+result = f [ [ 1 ], [ 2 ] ]
+
+# types.instance: the context of the instance does not hold
+class C a where
+    f : a -> Int
+instance C Int where
+    f x = x
+instance C a => C (List a) where
+    f x = List.sum (List.map f x)
+result = f [ "a" ]
+=> 4007 7:10-7:11 This needs an instance of `C` for `String`, and there is none
+
+# types.instance: a class of ours on a record
+class C a where
+    f : a -> Int
+x = f { a = 1 }
+=> 4007 3:5-3:6 This needs an instance of `C` for `{ a : Int }`, and there is none
+
+# types.instance: a class of ours on a tuple
+class C a where
+    f : a -> Int
+x = f ( 1, 2 )
+=> 4007 3:5-3:6 This needs an instance of `C` for `( Int, Int )`, and there is none
+
+# types.instance: a class of ours on unit
+class C a where
+    f : a -> Int
+x = f ()
+=> 4007 3:5-3:6 This needs an instance of `C` for `()`, and there is none
+
+# types.instance: a class of ours on a function
+class C a where
+    f : a -> Int
+x = f (\y -> y)
+=> 4007 3:5-3:6 This needs an instance of `C` for `_ -> _`, and there is none
+
+# types.instance.superclass: the one above is missing
+class C a
+class C a => D a
+type T = A
+instance D T
+=> 4010 4:10-4:13 `C` is above `D`, so it needs an instance here too, and one that needs no more than this one
+
+# types.instance.superclass: it is there
+class C a
+class C a => D a
+type T = A
+instance C T
+instance D T
+
+# types.instance.superclass: the one above needs more
+class C a
+class C a => D a
+type T a = A a
+instance C a => C (T a)
+instance D (T a)
+=> 4010 5:10-5:17 `C` is above `D`, so it needs an instance here too, and one that needs no more than this one
+
+# types.instance.superclass: the context gives it
+class C a
+class C a => D a
+type T a = A a
+instance C a => C (T a)
+instance D a => D (T a)
+
+# types.instance.superclass: `Ord` has `Eq` above it, which is there by itself
+type T = A
+instance Ord T where
+    compare a b = EQ
+
+# types.instance.superclass: but not for functions
+type T = T (Int -> Int)
+instance Ord T where
+    compare a b = EQ
+=> 4010 2:10-2:15 `Eq` is above `Ord`, so it needs an instance here too, and one that needs no more than this one
+
+# types.structural: records and tuples have an order
+x = { a = 1, b = "x" } < { a = 2, b = "y" }
+y = List.sort [ ( 1, 'a' ), ( 0, 'b' ) ]
+
+# types.structural: if their parts do
+type T = A
+x = { a = A } < { a = A }
+=> 4007 2:15-2:16 This needs an instance of `Ord` for `T`, and there is none
+
+# types.structural.row: a record with a rest
+same : Eq r => { r | x : Int } -> { r | x : Int } -> Bool
+same a b = a == b
+y = same { x = 1, y = "a" } { x = 1, y = "b" }
+
+# types.structural.row: the rest needs it too
+same : { r | x : Int } -> { r | x : Int } -> Bool
+same a b = a == b
+=> 4008 2:14-2:16 This works only if there is an instance of `Eq` for `r`, and the type annotation does not say so
+
+# types.structural.row: the rest has a function
+same a b = a.x == b.x && a == b
+y = same { x = 1, y = identity } { x = 1, y = identity }
+=> 4007 2:5-2:9 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.deriving: a class of ours
+class C a
+type T = A deriving (C)
+=> 4012 2:22-2:23 `C` cannot be derived: Hint: An `instance` can say what it is for this type.
+
+# types.deriving: a number
+type T = A deriving (Num)
+=> 4012 1:22-1:25 `Num` cannot be derived: Hint: An `instance` can say what it is for this type.
+
+# types.deriving: a part without it
+type U = B
+type T = A U deriving (Ord)
+=> 4007 2:24-2:27 A part of `T` has a type without an instance of `Ord`
+
+# types.deriving: a function as a part
+type T = A (Int -> Int) deriving (Ord)
+=> 4007 1:35-1:38 A part of `T` has a type without an instance of `Ord`
+
+# types.deriving: the parameter has to have it
+type U = B
+type T a = A a deriving (Ord)
+x = A B < A B
+=> 4007 3:9-3:10 This needs an instance of `Ord` for `U`, and there is none
+
+# types.deriving: each needs the other
+type T a b = Done a | More (T b a) deriving (Ord)
+x = Done 1 < More (Done "a")
+
+# types.deriving: on more than a parameter
+type T f = T (f Int) deriving (Ord)
+=> 4012 1:32-1:35 Whether `T` can have this depends on more than its parameters: Hint: An `instance` can say it.
+
+# types.deriving: a record as a part
+type T a = T { x : a, y : List a } deriving (Ord, Encode, Decode)
+
+# types.do: over one type
+f x y =
+    do
+        a <- x
+        b <- y
+        Ok (a + b)
+
+# types.do: over two types
+f =
+    do
+        a <- Just 1
+        b <- Ok 2
+        Just (a + b)
+=> 4001 4:14-4:18 This step does not fit the `do` that it is in: It is: Result _ Int But here it must be: Maybe _ Hint: `Just` makes a `Maybe` of a value.
+
+# types.do: a line that finds something
+f =
+    do
+        Just 1
+        Just 2
+=> 4001 3:9-3:15 Nothing here uses what this step finds: It is: Maybe Int Hint: `name <- …` gives what it finds a name, and `_ <- …` says that nobody needs it.
+
+# types.do: the last line is no step
+f x =
+    do
+        a <- Just x
+        1
+=> 4001 4:9-4:10 The last line of this `do` does not fit those before it: It is: Int But here it must be: Maybe _ Hint: `Just` makes a `Maybe` of a value.
+
+# types.do: a list is none
+f =
+    do
+        a <- [ 1, 2 ]
+        [ a ]
+=> 4007 3:9-3:22 This needs an instance of `Chain` for `List`, and there is none
+
+# types.do: a pattern that does not always fit
+f x =
+    do
+        (Just a) <- x
+        Ok a
+=> 5003 3:10-3:16 This pattern does not match `Nothing`
+
+# types.termination: a method that gets a larger type each time
+class Size a where
+    size : a -> Int
+instance Size Int where
+    size n = 1
+instance Size a => Size (List a) where
+    size x =
+        case x of
+            [] -> 0
+            _ -> size [ x ]
+main = String.fromInt (size [ 1 ])
+=> 8005 9:18-9:22 This is used at a larger type each time, so there would be no end of types to compile it for
+
+# types.restriction: a number in a `let` is of the type that is needed
+f : Float
+f =
+    let
+        n = 1
+    in
+    n + 1.5
+
+# types.restriction: but of one
+f =
+    let
+        n = 1
+    in
+    ( n + 1.5, String.fromInt n )
+=> 4001 5:31-5:32 The argument of `String.fromInt` has the wrong type: It is: Float But `String.fromInt` needs: Int Hint: `round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`.
+
+# types.restriction: by a pattern
+f =
+    let
+        ( n, _ ) = ( 1, 2 )
+    in
+    ( n + 1.5, String.fromInt n )
+=> 4001 5:31-5:32 The argument of `String.fromInt` has the wrong type: It is: Float But `String.fromInt` needs: Int Hint: `round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`.
+
+# types.restriction: a number of the module is of several
+n = 1
+f = ( n + 1.5, String.fromInt n )
+
+# types.context: of a definition in a `let`, on a variable from outside
+f x =
+    let
+        isIt y = y == x
+    in
+    List.any isIt [ x ]
+a = f 1
+b = f "a"
+
+# types.context: and where it does not hold
+f x =
+    let
+        isIt y = y == x
+    in
+    List.any isIt [ x ]
+a = f identity
+=> 4007 6:5-6:6 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.context: through three definitions
+f a b = a < b
+g a = f a a
+h a = g [ a ]
+type T = T
+x = h T
+=> 4007 5:5-5:6 This needs an instance of `Ord` for `T`, and there is none
+
+# types.context: functions that need each other have it together
+f a n = if n == 0 then a == a else g a (n - 1)
+g a n = f a n
+x = g identity 1
+=> 4007 3:5-3:6 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.context: one with an annotation needs it said
+f a n = if n == 0 then a == a else g a (n - 1)
+g : a -> Int -> Bool
+g a n = f a n
+=> 4008 3:9-3:10 This works only if there is an instance of `Eq` for `a`, and the type annotation does not say so
+
+# types.predicate: a local with a context
+f =
+    let
+        same a = a == a
+    in
+    same identity
+=> 4007 5:5-5:9 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.predicate: a method with a context of its own
+class C a where
+    has : Eq b => a -> b -> b -> Bool
+instance C Int where
+    has _ x y = x == y
+result = has 1 identity identity
+=> 4007 5:10-5:13 This needs an instance of `Eq` for `_ -> _`, and there is none
+
+# types.predicate: a method with one, and what an instance needs of it
+class C a where
+    has : a -> b -> b -> Bool
+instance C Int where
+    has _ x y = x == y
+=> 4008 4:19-4:21 This works only if there is an instance of `Eq` for `b`, and the type annotation does not say so
+
+# types.do: an operator before it
+f x =
+    Maybe.map ((+) 1) <|
+        do
+            a <- x
+            Just a
+
+# types.do: a step alone that finds nothing
+import Task exposing (Task)
+f : Task String () -> Task String Int
+f t =
+    do
+        t
+        t
+        Task.succeed 1
+
+# types.do: a `let` in it is general
+f x =
+    do
+        a <- x
+        let same b = b
+        Just ( same a, same "a" )
+
+# types.do: what a step finds is not general
+f x =
+    do
+        g <- x
+        Just ( g 1.5, g "a" )
+=> 4001 4:25-4:28 The argument of `g` has the wrong type: It is: String But `g` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.do: a class of ours for steps
+class Run m where
+    run : m a -> Int
+type Id a = Id a
+instance Chain Id where
+    andThen f (Id a) = f a
+x =
+    do
+        a <- Id 1
+        b <- Id "a"
+        Id ( a, b )
+
+# types.instance: with a context for each of two variables
+class C a where
+    size : a -> Int
+instance C Int where
+    size x = x
+type P a b = P a b
+instance (C a, C b) => C (P a b) where
+    size (P a b) = size a + size b
+result = size (P 1 "a")
+=> 4007 8:10-8:14 This needs an instance of `C` for `String`, and there is none
+
+# types.instance: an alias stands for its type
+class C a where
+    size : a -> Int
+instance C Int where
+    size x = x
+type alias N = Int
+n : N
+n = 1
+result = size n
+
+# types.instance.superclass: above the one above
+class A a
+class A a => B a
+class B a => C a
+type T = T
+instance B T
+instance C T
+=> 4010 5:10-5:13 `A` is above `B`, so it needs an instance here too, and one that needs no more than this one
+
+# types.instance.superclass: a context that says less
+type T a = T a (Int -> Int)
+instance Eq a => Eq (T a) where
+    eq (T a _) (T b _) = a == b
+instance Ord (T a) where
+    compare _ _ = EQ
+=> 4010 4:10-4:19 `Eq` is above `Ord`, so it needs an instance here too, and one that needs no more than this one
+
+# types.structural: a class of ours is for no tuple
+class Eq a => C a where
+    size : a -> Int
+instance C Int where
+    size x = x
+result = size ( 1, 2 )
+=> 4007 5:10-5:14 This needs an instance of `C` for `( Int, Int )`, and there is none
+
+# types.structural: a type that holds itself in a record
+type T = T { next : Maybe T, all : List T, pair : ( T, T ) }
+f : T -> T -> Bool
+f a b = a == b
+
+# types.structural: a type that holds a function deep inside
+type T = T { next : Maybe T, all : List ( Int, Int -> Int ) }
+f : T -> T -> Bool
+f a b = a == b
+=> 4007 3:11-3:13 This needs an instance of `Eq` for `T`, and there is none
+
+# types.structural: a type that has a variable for a type
+type T f = T (f Int)
+f : T Maybe -> T Maybe -> Bool
+f a b = a == b
+=> 4007 3:11-3:13 This needs an instance of `Eq` for `T Maybe`, and there is none
+
+# types.structural: with an instance of `Eq` that is written
+type T = T (Int -> Int)
+instance Eq T where
+    eq a b = True
+x = [ T identity ] == [ T identity ]
+
+# types.structural: a parameter that is only named
+type T a = T
+x = T == T
+f : T (Int -> Int) -> Bool
+f a = a == T
+
+# types.deriving.context: only of the parameters that count
+type T a b = T a (List b) deriving (Ord)
+f : (Ord a, Ord b) => T a b -> T a b -> Bool
+f x y = x < y
+
+# types.deriving.context: and not less
+type T a b = T a (List b) deriving (Ord)
+f : Ord a => T a b -> T a b -> Bool
+f x y = x < y
+=> 4008 3:11-3:12 This works only if there is an instance of `Ord` for `b`, and the type annotation does not say so
+
+# types.deriving.context: a parameter that is only named
+type T a = T Int deriving (Ord)
+f : T a -> T a -> Bool
+f x y = x < y
+
+# types.deriving.context: two types that need each other
+type A a = A (List (B a)) deriving (Ord)
+type B a = B a (A a) deriving (Ord)
+f : Ord a => A a -> A a -> Bool
+f x y = x < y
+
+# types.deriving.context: two types where one cannot
+type A a = A (List (B a)) deriving (Ord)
+type B a = B a (A a) (Int -> Int) deriving (Ord)
+=> 4007 1:37-1:40 A part of `A` has a type without an instance of `Ord`
+=> 4007 2:45-2:48 A part of `B` has a type without an instance of `Ord`
+
+# types.deriving.context: two types where one does not say it
+type A a = A (List (B a)) deriving (Ord)
+type B a = B a (A a)
+=> 4007 1:37-1:40 A part of `A` has a type without an instance of `Ord`
+
+# types.deriving.context: a type that gets larger inside
+type N a = E | N a (N (List a)) deriving (Ord)
+f : Ord a => N a -> N a -> Bool
+f x y = x < y
+
+# types.deriving: `Eq`
+type T = A | B deriving (Eq)
+x = A == B
+
+# types.deriving: `Eq` and `Ord`
+type T = A | B deriving (Eq, Ord)
+x = A < B
+
+# types.deriving: `Eq` of a function
+type T = A (Int -> Int) deriving (Eq)
+=> 4007 1:35-1:37 A part of `T` has a type without an instance of `Eq`
+
+# types.deriving: `Encode` and `Decode`
+import Json
+type T = A Int | B { x : List T } deriving (Encode, Decode)
+x = Json.encode (A 1)
+
+# types.deriving: `Encode` of a function
+type T = A (Int -> Int) deriving (Encode)
+=> 4007 1:35-1:41 A part of `T` has a type without an instance of `Encode`
+
+# types.method: a method for types that take one, with another shape
+class Box f where
+    change : (a -> b) -> f a -> f b
+instance Box List where
+    change f x = List.head x
+=> 4001 4:18-4:29 This does not match the annotation of `change`: It is: Maybe a But the annotation says: List b
+
+# types.method: a method that is less general than the class says
+class Box f where
+    change : (a -> b) -> f a -> f b
+type One a = One a
+instance Box One where
+    change f x = x
+=> 4001 5:18-5:19 This does not match the annotation of `change`: It is: One a But the annotation says: One b Hint: `a` should be `b`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.method: a default through another method
+class C a where
+    one : a -> Int
+    two : a -> Int
+    two x = one x + one x
+instance C Int where
+    one x = x
+result = two 3
+
+# types.method: a variable of the head is of any type
+class C a where
+    one : a -> Int
+instance C (List a) where
+    one x = List.sum x
+=> 4001 4:13-4:23 This does not match the annotation of `one`: It is: a But the annotation says: Int Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.method: a variable of the head is not a certain one
+class C a where
+    one : a -> String
+instance C (List a) where
+    one x = String.concat x
+=> 4001 4:27-4:28 The argument of `String.concat` has the wrong type: It is: List a But `String.concat` needs: List String Hint: `a` should be `String`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.

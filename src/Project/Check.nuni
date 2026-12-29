@@ -1,0 +1,183 @@
+module Project.Check exposing (Outcome(..), Learned, check, outcomeOf, Earlier, beginning)
+
+{-| Checks the modules of a project one after the other, each with what is known of those it imports.
+
+    B       has a mistake       Rejected
+    A       imports B           Blocked, and nothing is told of it
+    Main    imports nothing     Accepted
+
+What is wrong with `B` would be told once more in `A`, in other words and in a place where nobody can mend it. So there a note says which module to look at.
+
+@docs Outcome, Learned, check, outcomeOf
+
+
+# Checking again
+
+Somebody who writes a module changes that one all the time, and none of those before it in the order. So a check leaves one place in the order, that of its first change, and what was known there. The next one goes on from it if its own first change is not before that, and else begins anew.
+
+@docs Earlier, beginning
+
+-}
+
+import Dict
+import Global exposing (Home)
+import Problem exposing (Kind(..), Problem, problem)
+import Project exposing (Project)
+import Project.Modules exposing (Import, Module, inOrder)
+import Set exposing (Set)
+import State exposing (State)
+
+
+{-| What became of a module: what others can know of it, or what is wrong with it, or a note for each module that keeps it from being checked. A module that is not even read has no note, as what is wrong is told where somebody imports it.
+-}
+type Outcome a
+    = Accepted a
+    | Rejected (List Problem)
+    | Blocked (List Problem)
+
+
+{-| What was learned about a module, and what is wrong with it.
+-}
+type alias Learned a =
+    { problems : List Problem, found : a }
+
+
+{-| How far a check has come. `state` is what is known of all modules together, and `found` what was learned of each. The last one that is `done` is the first in the list.
+-}
+type alias Progress s a =
+    { state : s, found : Dict.Dict Home a, accepted : Set Home, done : List ( Module, Outcome a ) }
+
+
+{-| What a check leaves for the next one: the modules there were, and how far it had come at the first that was new. As a value does not change, one can go on from there again.
+-}
+type Earlier s a
+    = Earlier { start : s, modules : List Module, before : Progress s a }
+
+
+{-| There was no check yet. This is what is known before any module.
+-}
+beginning : s -> Earlier s a
+beginning state =
+    Earlier { start = state, modules = [], before = startWith state }
+
+
+startWith : s -> Progress s a
+startWith state =
+    { state = state, found = Dict.empty, accepted = Set.empty, done = [] }
+
+
+{-| The outcome of each module, each after those it imports. The first argument looks at one.
+
+It looks at all of them, as an editor asks about modules with mistakes too, and about those that need them. But of a module that builds on a mistake nobody can say what is wrong, so then that is not told.
+
+-}
+check : (Module -> List ( Import, a ) -> State s (Learned a)) -> Earlier s a -> Project -> { modules : List ( Module, Outcome a ), state : s, next : Earlier s a }
+check one (Earlier { start, modules, before }) project =
+    let
+        all =
+            inOrder project
+
+        known =
+            sameAtStart modules all
+
+        new =
+            List.drop known all
+
+        begin =
+            if List.length before.done <= known then
+                before
+
+            else
+                startWith start
+
+        atChange =
+            List.foldl (step one) begin (List.take known all |> List.drop (List.length begin.done))
+
+        end =
+            List.foldl (step one) atChange new
+    in
+    { modules = List.reverse end.done
+    , state = end.state
+
+    -- If nothing is new, the place of the last change is still the one to begin at.
+    , next = Earlier { start = start, modules = all, before = if List.isEmpty new then begin else atChange }
+    }
+
+
+step : (Module -> List ( Import, a ) -> State s (Learned a)) -> Module -> Progress s a -> Progress s a
+step one next { state, found, accepted, done } =
+    let
+        ( learned, newer ) =
+            State.run state (one next (List.filterMap (\use -> Dict.get use.home found |> Maybe.map (Tuple.pair use)) next.imports))
+
+        outcome =
+            outcomeOf accepted next learned
+
+        right =
+            case outcome of
+                Accepted _ ->
+                    Set.insert next.home accepted
+
+                _ ->
+                    accepted
+    in
+    { state = newer, found = Dict.insert next.home learned.found found, accepted = right, done = ( next, outcome ) :: done }
+
+
+{-| How many modules at the start of both lists are the same. What an `import` means is no matter of the text alone: a package can call its module something else now.
+-}
+sameAtStart : List Module -> List Module -> Int
+sameAtStart before now =
+    let
+        isSame ( a, b ) =
+            a.home == b.home && a.path == b.path && a.isRead == b.isRead && a.file.source == b.file.source && a.problems == b.problems && List.map meant a.imports == List.map meant b.imports
+
+        meant { written, home, isDefault } =
+            ( written.name.span, home, isDefault )
+    in
+    List.map2 Tuple.pair before now |> List.takeWhile isSame |> List.length
+
+
+{-| What becomes of a module after what was learned about it. `accepted` are the modules without mistakes. What is wrong with the imports of a module itself is more than a note, and comes first.
+-}
+outcomeOf : Set Home -> Module -> Learned a -> Outcome a
+outcomeOf accepted next { problems, found } =
+    let
+        missing =
+            List.filter (\use -> not (Set.member use.home accepted)) next.imports
+    in
+    if not next.isRead then
+        Blocked []
+
+    else if not (List.isEmpty next.problems) then
+        Rejected next.problems
+
+    else if not (List.isEmpty missing) then
+        Blocked (notes missing)
+
+    else if List.isEmpty problems then
+        Accepted found
+
+    else
+        Rejected problems
+
+
+{-| One for each module, at the first `import` of it. An import that is written nowhere is at the name of the module, which says less, so it is only taken if there is no other.
+-}
+notes : List Import -> List Problem
+notes missing =
+    let
+        ( implied, written ) =
+            List.partition .isDefault missing
+
+        add use ( seen, told ) =
+            if Dict.member use.home seen then
+                ( seen, told )
+
+            else
+                ( Dict.insert use.home () seen, note use :: told )
+
+        note use =
+            problem NotChecked use.written.name.span ("`" ++ use.written.name.text ++ "` has problems, so this module is not checked")
+    in
+    List.foldl add ( Dict.empty, [] ) (written ++ implied) |> Tuple.second |> List.reverse

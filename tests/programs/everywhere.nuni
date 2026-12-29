@@ -1,0 +1,139 @@
+module Main exposing (main)
+
+{-| Something is written in every place where the language can have something, so the order of all of it is seen.
+-}
+
+
+type alias R = { a : Int, b : Int, c : String }
+
+
+type T = T Int Int Int | U { x : Int, y : Int }
+
+
+l : String -> a -> a
+l = Debug.log
+
+
+three : Int -> Int -> Int -> Int
+three a b c = a * 100 + b * 10 + c
+
+
+fun : String -> Int -> Int -> Int
+fun name =
+    let
+        made = l (name ++ " made") 1
+    in
+    \x -> let one = l (name ++ " one") x in \y -> one + y + made
+
+
+base : () -> R
+base _ = l "base" { a = 1, b = 2, c = "c" }
+
+
+class Show2 a where
+    show2 : a -> String
+
+
+instance Show2 Int where
+    show2 n = l "show2 Int" (String.fromInt n)
+
+
+instance Show2 a => Show2 (List a) where
+    show2 list = List.map show2 list |> String.concat
+
+
+parts : Result String Int
+parts =
+    do
+        a <- l "a" (Ok 1)
+        b <- l "b" (if a == 1 then Ok 2 else Err "no")
+        let c = l "c" 3
+        _ <- l "d" (Err "stop")
+        e <- l "e" (Ok 5)
+        Ok (a + b + c + e)
+
+
+main : String
+main =
+    let
+        r1 = { c = l "r.c" "x", a = l "r.a" 1, b = l "r.b" 2 }
+
+        r2 = { r1 | b = l "u.b" 3, a = l "u.a" 4 }
+
+        ( t1, t2 ) = ( l "t1" 1, l "t2" 2 )
+
+        ( t3, _ ) = l "t3" ( l "t3a" 1, l "t3b" 2 )
+
+        v1 = l "x" 5 |> three (l "y" 1) (l "z" 2)
+
+        v2 = (three (l "a1" 1) << l "f") (l "a2" 2) (l "a3" 3)
+
+        v3 = (fun "p") (l "p1" 1) (l "p2" 2)
+
+        v4 = (l "fn" three) (l "q1" 1) (l "q2" 2) (l "q3" 3)
+
+        v5 = l "m1" 1 - l "m2" 2 * l "m3" 3 // l "m4" 2
+
+        v6 = l "n1" [ l "e1" 1 ] ++ l "n2" [ l "e2" 2 ]
+
+        v7 = l "c1" 1 :: l "c2" 2 :: l "c3" []
+
+        v8 = if l "i1" False then l "i2" 1 else if l "i3" True then l "i4" 2 else l "i5" 3
+
+        v9 =
+            case T (l "k1" 1) (l "k2" 2) (l "k3" 3) of
+                T 1 2 4 -> l "no" 1
+
+                T _ b 3 -> l "yes" b
+
+                T _ _ _ -> l "other" 9
+
+                U { x, y } -> x + y
+
+        w1 = l "s1" "a" == l "s2" "b" || l "s3" 1 < l "s4" 2 && l "s5" True
+
+        w2 = (l "rec" { x = l "rx" 1, y = l "ry" 2 }).y
+
+        w3 = List.map (l "mapped" (\x -> l "each" x + 1)) (l "list" [ 1, 2 ])
+
+        w4 = l "comp" (l "g" negate >> l "h" abs) (l "arg" -3)
+
+        w5 = l "less" 1 < l "more" 2
+
+        w6 = compare (l "cmp1" 1) (l "cmp2" 2)
+
+        w7 = max (l "max1" 1) (l "max2" 2)
+
+        w8 = clampy (l "cl1" 1) <| l "cl2" 2
+
+        clampy x y = l "clampy" (x + y)
+
+        w9 = String.join (l "sep" ",") [ l "j1" "a", l "j2" "b" ]
+
+        z1 = (base ()).a + (base ()).b
+
+        g = fun "partial" (l "pa" 1)
+
+        z2 = g 1 + g 2
+
+        z3 = List.foldr (\x n -> l "foldr" (x + n)) (l "zero" 0) [ 1, 2, 3 ]
+
+        z4 = List.sortBy (\x -> l "key" -x) [ 1, 2 ]
+
+        z5 = List.filterMap (\x -> if l "fm" x > 1 then Just (l "just" x) else Nothing) [ 1, 2 ] |> List.map (l "after")
+
+        z6 = l "ta" 2 ^ l "tb" 3 + modBy (l "tc" 3) (l "td" 7)
+
+        z7 = l "neg" (negate (l "negated" 2))
+
+        z8 = { a = l "za" 1 }.a
+
+        z9 = U { y = l "Uy" 1, x = l "Ux" 2 }
+    in
+    [ show2 [ v1, v2, v3, v4, v5, v8, v9, w2, w4, w7, w8, z1, z2, z3, z6, z7, z8, t1, t2, t3 ]
+    , Debug.toString ( v6, v7, r2 )
+    , Debug.toString ( w1, w3, w5 )
+    , Debug.toString ( w6, w9, parts )
+    , Debug.toString ( z4, z5, z9 )
+    ]
+        |> String.join (l "last" " ")

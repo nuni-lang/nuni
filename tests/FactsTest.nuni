@@ -1,0 +1,118 @@
+module FactsTest exposing (facts)
+
+{-| Where the names of a program are written, and what each is, also in a program with mistakes.
+
+A place is told by `line:column` and what is written there, so that nobody has to count bytes.
+
+-}
+
+import Compile
+import Dict
+import Expect exposing (Expectation)
+import Meaning.Facts as Facts exposing (Role(..), Symbol(..))
+import Small
+import Source exposing (Span)
+import Test exposing (Test, describe, test)
+
+
+{-| The occurrences in the module of this name, in their order in the text. A definition has a `=` before its symbol.
+-}
+occurrencesIn : String -> List ( String, String ) -> List String
+occurrencesIn name files =
+    let
+        text =
+            Dict.fromList files |> Dict.get name |> Maybe.withDefault ""
+
+        shown { span, symbol, role } =
+            place text span ++ (if role == Defines then " = " else " ") ++ symbolText symbol
+    in
+    Dict.get { package = "p", name = name } (Compile.check (Small.project files)).facts
+        |> Maybe.map .occurrences
+        |> Maybe.withDefault []
+        |> List.sortBy (\one -> ( one.span.from, one.span.to ))
+        |> List.map shown
+
+
+place : String -> Span -> String
+place text { from, to } =
+    let
+        before =
+            String.split "\n" (String.left from text)
+    in
+    String.fromInt (List.length before) ++ ":" ++ String.fromInt (String.length (List.last before |> Maybe.withDefault "") + 1) ++ " " ++ String.slice from to text
+
+
+symbolText : Symbol -> String
+symbolText symbol =
+    let
+        full { home, name } =
+            home.name ++ "." ++ name
+    in
+    case symbol of
+        Module home ->
+            "module " ++ home.name
+
+        Type global ->
+            "type " ++ full global
+
+        Class global ->
+            "class " ++ full global
+
+        Constructor global ->
+            "constructor " ++ full global
+
+        Value global ->
+            "value " ++ full global
+
+        Method class name ->
+            "method " ++ full class ++ "." ++ name
+
+        Within { number } ->
+            "local " ++ String.fromInt number
+
+        Field name ->
+            "field " ++ name
+
+
+are : List String -> List String -> (() -> Expectation)
+are expected lines =
+    \_ -> occurrencesIn "M" [ ( "M", String.join "\n" ("module M exposing (..)" :: lines) ) ] |> List.drop 1 |> Expect.equal expected
+
+
+facts : Test
+facts =
+    describe "facts"
+        [ test "a definition, its annotation and its parameters" <|
+            are [ "2:1 f value M.f", "2:5 Int type Basics.Int", "2:12 Int type Basics.Int", "3:1 f = value M.f", "3:3 x = local 0", "4:5 x local 0", "4:7 + method Basics.Num.add" ]
+                [ "f : Int -> Int", "f x =", "    x + 1" ]
+        , test "both sides of a point" <|
+            are [ "2:1 f = value M.f", "2:5 List module List", "2:10 map value List.map" ]
+                [ "f = List.map" ]
+        , test "a type with its constructors, in a type, a pattern and an expression" <|
+            are [ "2:6 T = type M.T", "2:10 A = constructor M.A", "2:12 Int type Basics.Int", "2:18 B = constructor M.B", "3:1 f = value M.f", "3:4 A constructor M.A", "3:6 n = local 0", "3:11 B constructor M.B" ]
+                [ "type T = A Int | B", "f (A n) = B" ]
+        , test "an alias of a record is a type, also as a constructor" <|
+            are [ "2:12 P = type M.P", "2:18 x field x", "2:22 Int type Basics.Int", "3:1 f = value M.f", "3:5 P type M.P" ]
+                [ "type alias P = { x : Int }", "f = P 1" ]
+        , test "a class, its methods and an instance" <|
+            are
+                [ "2:7 C = class M.C", "3:5 m = method M.C.m", "3:14 Int type Basics.Int", "4:10 C class M.C", "4:12 Int type Basics.Int", "5:5 m method M.C.m", "5:7 x = local 0", "5:11 x local 0", "6:1 f = value M.f", "6:5 m method M.C.m" ]
+                [ "class C a where", "    m : a -> Int", "instance C Int where", "    m x = x", "f = m 1" ]
+        , test "a word in `{ x }` is a field and a value" <|
+            are [ "2:1 f = value M.f", "2:5 x = local 0", "2:5 x field x", "2:13 x local 0", "2:13 x field x", "3:1 g = value M.g", "3:3 r = local 1", "3:7 r local 1", "3:9 x field x" ]
+                [ "f { x } = { x }", "g r = r.x" ]
+        , test "names of a `let`, with the type of one" <|
+            are [ "2:1 f = value M.f", "4:9 a local 0", "4:13 Int type Basics.Int", "5:9 a = local 0", "7:5 a local 0" ]
+                [ "f =", "    let", "        a : Int", "        a = 1", "    in", "    a" ]
+        , test "an import, with its name, and what it exposes" <|
+            \_ ->
+                occurrencesIn "M" [ ( "M", "module M exposing (f)\nimport A as B exposing (T(..), g)\nf = B.g" ), ( "A", "module A exposing (..)\ntype T = C\ng = 1" ) ]
+                    |> Expect.equal [ "1:8 M = module M", "1:20 f value M.f", "2:8 A module A", "2:13 B module A", "2:25 T type A.T", "2:32 g value A.g", "3:1 f = value M.f", "3:5 B module A", "3:7 g value A.g" ]
+        , test "a program with an unknown name, a wrong type and half an expression" <|
+            are [ "2:1 f = value M.f", "2:3 x = local 0", "2:15 x local 0", "3:1 g = value M.g", "3:9 + method Basics.Num.add", "3:11 f value M.f", "4:1 h = value M.h", "4:5 f value M.f" ]
+                [ "f x = nowhere x", "g = \"a\" + f", "h = f (" ]
+        , test "a module that needs one with a mistake" <|
+            \_ ->
+                occurrencesIn "M" [ ( "M", "module M exposing (..)\nimport A\nf = A.g" ), ( "A", "module A exposing (..)\ng = \"a\" + 1" ) ]
+                    |> Expect.equal [ "1:8 M = module M", "2:8 A module A", "3:1 f = value M.f", "3:5 A module A", "3:7 g value A.g" ]
+        ]

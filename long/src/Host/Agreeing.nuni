@@ -1,0 +1,129 @@
+module Host.Agreeing exposing (client, tls, onSixCores, tlsOnSixCores, inOrder, limits)
+
+{-| Does a program write what is in its file `.out`, also where that needs a server beside it, or six cores?
+
+The programs that need nothing of the kind are run by `Library`.
+
+@docs client, tls, onSixCores, tlsOnSixCores, inOrder, limits
+
+-}
+
+import Bytes
+import Duration
+import Expecting
+import File
+import Making exposing (Place, Way(..))
+import Path
+import Process exposing (Exit(..))
+import Running
+import Serving
+import Task exposing (Task)
+
+
+{-| A client of HTTP, among servers that answer wrongly in many ways, and of TLS.
+-}
+client : Place -> Task String ()
+client place =
+    Serving.helped place "http_server"
+        (\plain ->
+            Serving.helped place "tls_server"
+                (\secure -> inEachWay place "Client" (plain.ports ++ secure.ports) secure.root)
+        )
+
+
+{-| Connections in TLS, with servers whose certificate is good, too old, of somebody else, or of nobody known.
+-}
+tls : Place -> Task String ()
+tls place =
+    Serving.helped place "tls_server" (\server -> inEachWay place "Tls" server.ports server.root)
+
+
+inEachWay : Place -> String -> List String -> String -> Task String ()
+inEachWay place name arguments root =
+    let
+        variables =
+            [ ( "SSL_CERT_FILE", root ), ( "NUNI_TEST", "yes" ), ( "NUNI_MEMORY", "256M" ) ]
+
+        inOne way =
+            do
+                let
+                    -- An empty one for each, so that no file of the way before is found.
+                    here =
+                        Path.join ("in" ++ Debug.toString way) place.directory
+                File.makeDirectory (Path.join "files" here) |> Task.mapError File.errorToString
+                program <- Making.program place way name
+                expected <- Expecting.file (name ++ ".out")
+                { exit, stdout, stderr } <- Running.command program arguments |> Running.with variables |> Running.at here |> Running.ended (Duration.minutes 5)
+                Expecting.equal (name ++ ", " ++ Debug.toString way) ( expected, "" ) ( Bytes.toStringLossy stdout ++ Expecting.ending exit, Bytes.toStringLossy stderr )
+    in
+    Task.forEach inOne Making.ways
+
+
+{-| Tasks on six cores that share connections, channels, cells or lists. They write the same as always, and nothing is found by what looks for two threads at the same memory, nor by what looks for errors and leaks.
+-}
+onSixCores : String -> Place -> Task String ()
+onSixCores name place =
+    do
+        other <- Serving.freePort
+        sixCores name [ String.fromInt other ] [] place
+
+
+{-| The same with connections in TLS.
+-}
+tlsOnSixCores : Place -> Task String ()
+tlsOnSixCores place =
+    Serving.helped place "tls_server"
+        (\server -> sixCores "TlsShared" (List.take 1 server.ports) [ ( "SSL_CERT_FILE", server.root ) ] place)
+
+
+{-| Each program gets a port for a server of its own first, and then these arguments. Those that need fewer do not look at the others.
+-}
+sixCores : String -> List String -> List ( String, String ) -> Place -> Task String ()
+sixCores name more variables place =
+    let
+        inOne expected way =
+            do
+                program <- Making.program place way name
+                port <- Serving.freePort
+                { exit, stdout, stderr } <-
+                    Running.command program (String.fromInt port :: more)
+                        |> Running.with (( "NUNI_CORES", "6" ) :: variables)
+                        |> Running.at place.directory
+                        |> Running.ended (Duration.seconds 100)
+                Expecting.equal (name ++ ", " ++ Debug.toString way) ( expected, "", Exited 0 ) ( Bytes.toStringLossy stdout, Bytes.toStringLossy stderr, exit )
+    in
+    do
+        expected <- Expecting.file (name ++ ".out")
+        Task.forEach (inOne expected) [ Races, Release, Checked ]
+
+
+{-| What the functions given to `List.parallelMap` do besides comes in the order of the list, on any number of cores, and so does the first that stops the program. As threads are seldom late in the same way twice, each is run many times.
+
+The file of these programs has what they say on the standard error, and nothing comes to the other.
+
+-}
+inOrder : String -> Place -> Task String ()
+inOrder name place =
+    do
+        program <- Making.program place Release name
+        expected <- Expecting.file (name ++ ".out")
+        let
+            once cores =
+                do
+                    { exit, stdout, stderr } <- Running.command program [] |> Running.with [ ( "NUNI_CORES", cores ) ] |> Running.ended (Duration.seconds 5)
+                    Expecting.equal (name ++ " on " ++ cores ++ " cores")
+                        ( expected, "" )
+                        ( Bytes.toStringLossy (Expecting.told stderr) ++ Expecting.ending exit, Bytes.toStringLossy stdout )
+        Task.forEach once (List.concatMap (List.repeat 20) [ "1", "2", "12" ])
+
+
+{-| Work on lists in parallel keeps to a limit of memory, and to five seconds. It would take far longer if each element were looked for from the beginning of its list.
+-}
+limits : Place -> Task String ()
+limits place =
+    do
+        program <- Making.program place Release "ParallelLimits"
+        expected <- Expecting.file "ParallelLimits.out"
+        { exit, stdout } <-
+            Running.command program [] |> Running.with [ ( "NUNI_CORES", "4" ), ( "NUNI_MEMORY", "256M" ) ] |> Running.ended (Duration.seconds 5)
+        Expecting.equal "ParallelLimits" ( expected, Exited 0 ) ( Bytes.toStringLossy stdout, exit )

@@ -1,0 +1,153 @@
+module C.Pack exposing (types, packers)
+
+{-| Values of several words as one.
+
+A function that is a value gets and gives single words, as whoever calls it does not know which function it is. A list has two words, and a value that is `Several` or `OneOf` can have more. As an argument or a result there they are in an object of their own, and nowhere else:
+
+    Just 3      { 1, 3 }        an object of the constructor 1, with 3 in it
+    Nothing     { 0, _ }        the number 1, which is no address: those are even
+
+That is also the object that the runtime makes for such a value, and expects.
+
+@docs types, packers
+
+-}
+
+import C.Value exposing (field, ofWords, packing, typeOf, wordsOf)
+import Dict
+import Layout exposing (Layout(..), arranged, placed, references, width)
+
+
+{-| The types of the values that are `Several` or `OneOf`, by how many words they have.
+-}
+types : List Layout -> List String
+types layouts =
+    let
+        one n =
+            "typedef struct { nuni_w w[" ++ String.fromInt n ++ "]; } nu_w" ++ String.fromInt n ++ ";"
+    in
+    List.map width layouts |> List.unique |> List.sort |> List.map one
+
+
+{-| Two functions for each kind of value: `nu_pack` makes one word of a value, and `nu_unpack` the value again.
+-}
+packers : List Layout -> List String
+packers layouts =
+    List.filterMap (\layout -> packing layout |> Maybe.map (\kind -> ( kind, layout ))) layouts
+        |> Dict.fromList
+        |> Dict.toList
+        |> List.sortBy Tuple.first
+        |> List.concatMap (\( kind, layout ) -> packer kind layout)
+
+
+{-| One of the constructors that a value can be of. In its object are the words from these places of the value, one after the other, and the first `counted` are references. `isOnly` is a value that needs not be asked.
+-}
+type alias Case =
+    { tag : Int, counted : Int, places : List Int, isOnly : Bool }
+
+
+casesOf : Layout -> List Case
+casesOf layout =
+    case layout of
+        OneOf constructors ->
+            List.indexedMap
+                (\tag parts ->
+                    { tag = tag
+                    , counted = (arranged parts).counted
+                    , places = (placed { tag = tag, parts = parts, held = layout }).places |> List.concat |> List.sort
+                    , isOnly = False
+                    }
+                )
+                constructors
+
+        _ ->
+            [ { tag = 0, counted = references layout, places = List.range 0 (width layout - 1), isOnly = True } ]
+
+
+packer : String -> Layout -> List String
+packer kind layout =
+    let
+        cases =
+            casesOf layout
+
+        function result name parameter lines =
+            [ "static inline " ++ result ++ " " ++ name ++ kind ++ "(" ++ parameter ++ ") {" ]
+                ++ List.map (\line -> "    " ++ line) lines
+                ++ [ "    nuni_internal(\"a value that is none\");", "}" ]
+    in
+    function "nuni_w" "nu_pack" (typeOf layout ++ " x") (List.concatMap (pack layout) cases)
+        ++ function (typeOf layout) "nu_unpack" "nuni_w box" (List.concatMap (unpack layout) cases)
+
+
+pack : Layout -> Case -> List String
+pack layout { tag, counted, places, isOnly } =
+    let
+        words =
+            wordsOf layout "x"
+
+        wordAt place =
+            List.get place words |> Maybe.withDefault ""
+
+        start =
+            if isOnly then
+                ""
+
+            else
+                "if (" ++ wordAt (references layout) ++ " == " ++ String.fromInt tag ++ ") "
+    in
+    if List.isEmpty places then
+        [ start ++ "return " ++ String.fromInt (2 * tag + 1) ++ ";" ]
+
+    else
+        [ start
+            ++ "{ nuni_w box = nuni_con("
+            ++ String.join ", " (List.map String.fromInt [ tag, counted, List.length places ])
+            ++ "); "
+            ++ String.concat (List.indexedMap (\i place -> field "box" i ++ " = " ++ wordAt place ++ "; ") places)
+            ++ "return box; }"
+        ]
+
+
+{-| If nobody else holds the object, the references in it go on as they are, and else there is one holder more for each.
+-}
+unpack : Layout -> Case -> List String
+unpack layout { tag, counted, places, isOnly } =
+    let
+        inObject =
+            List.indexedMap (\i place -> ( place, field "box" i )) places
+
+        wordAt place =
+            case List.find (\( other, _ ) -> other == place) inObject of
+                Just ( _, word ) ->
+                    word
+
+                Nothing ->
+                    if place == references layout then
+                        String.fromInt tag
+
+                    else
+                        "NUNI_EMPTY"
+
+        value =
+            ofWords layout (List.map wordAt (List.range 0 (width layout - 1)))
+
+        shares =
+            wordsOf layout "x" |> List.indexedMap Tuple.pair |> List.filter (\( place, _ ) -> List.member place (List.take counted places)) |> List.map (\( _, word ) -> "nuni_dup(" ++ word ++ "); ")
+
+        start =
+            if isOnly then
+                ""
+
+            else
+                "if (nuni_tag(box) == " ++ String.fromInt tag ++ ") "
+    in
+    if List.isEmpty places then
+        [ start ++ "return " ++ value ++ ";" ]
+
+    else
+        [ start ++ "{"
+        , "    " ++ typeOf layout ++ " x = " ++ value ++ ";"
+        , "    if (nuni_unique(box)) nuni_free(NUNI_H(box)); else { " ++ String.concat shares ++ "nuni_unshare(box); }"
+        , "    return x;"
+        , "}"
+        ]

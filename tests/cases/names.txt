@@ -1,0 +1,739 @@
+# names.var: an unknown name
+x = y
+=> 3001 1:5-1:6 I cannot find a value `y`
+
+# names.var: one that is nearly right
+x = List.mapp
+length = 1
+y = lenght
+=> 3001 1:5-1:14 I cannot find a value `List.mapp`: Hint: Did you mean `List.map`, `List.map2` or `List.map3`?
+=> 3001 3:5-3:11 I cannot find a value `lenght`: Hint: Did you mean `length`?
+
+# names.var: a module that is not imported
+x = Dict.empty
+=> 3001 1:5-1:15 I cannot find a value `Dict.empty`
+
+# names.var: a value of a module that is not exposed
+x = List.concatHelp
+=> 3001 1:5-1:20 I cannot find a value `List.concatHelp`: Hint: Did you mean `List.concatMap`?
+
+# names.var: an unknown constructor
+x = Foo 1
+=> 3026 1:5-1:8 I cannot find a constructor `Foo`
+
+# names.var: a type is no constructor
+type T = A
+x = T
+=> 3026 2:5-2:6 I cannot find a constructor `T`
+
+# names.var: a constructor of a module
+x = [ Maybe.Just 1, Just 2 ]
+
+# names.var: a local before one of the module of the same import
+map = 1
+x = map + List.length (List.map identity [ map ])
+
+# names.shadowing: a parameter that is a value of the module
+f = 1
+g f = f
+=> 3002 2:3-2:4 There is a `f` here already
+
+# names.shadowing: a parameter within a function
+f x = \x -> x
+=> 3002 1:8-1:9 There is a `x` here already
+
+# names.shadowing: a name in a branch
+f x =
+    case x of
+        Just x -> x
+        Nothing -> 1
+=> 3002 3:14-3:15 There is a `x` here already
+
+# names.shadowing: a name of a `let`
+f x =
+    let
+        x = 1
+    in
+    x
+=> 3002 3:9-3:10 There is a `x` here already
+
+# names.shadowing: a name of a `do`
+f x =
+    do
+        x <- x
+        Just x
+=> 3002 3:9-3:10 There is a `x` here already
+
+# names.shadowing: a name after `as`
+f x = \(y as x) -> y
+=> 3002 1:14-1:15 There is a `x` here already
+
+# names.shadowing: a field of a pattern
+f x = \{ x } -> x
+=> 3002 1:10-1:11 There is a `x` here already
+
+# names.shadowing: a value declared later
+g f = f
+f = 1
+=> 3002 1:3-1:4 There is a `f` here already
+
+# names.shadowing: an imported name
+f map identity = map + identity
+
+# names.shadowing: the same name in two branches
+f x =
+    case x of
+        Just y -> y
+        Nothing -> let y = 1 in y
+
+# names.shadowing: a name twice in one pattern
+f ( x, x ) = x
+=> 3003 1:8-1:9 There is another name `x`
+
+# names.shadowing: twice in the parameters
+f x x = x
+=> 3003 1:5-1:6 There is another name `x`
+
+# names.shadowing: twice in a `let`
+f =
+    let
+        a = 1
+        a = 2
+    in
+    a
+=> 3003 4:9-4:10 There is another name `a`
+
+# names.shadowing: twice in a `let` by a pattern
+f =
+    let
+        a = 1
+        ( a, b ) = ( 1, 2 )
+    in
+    a
+=> 3003 4:11-4:12 There is another name `a`
+
+# names.shadowing: twice in a record pattern
+f { x, x } = x
+=> 3021 1:8-1:9 There is another field `x`
+
+# names.shadowing: twice by `as`
+f (x as x) = x
+=> 3003 1:9-1:10 There is another name `x`
+
+# names.shadowing: a method of a class of the module
+class C a where
+    describe : a -> Int
+f describe = describe
+=> 3002 3:3-3:11 There is a `describe` here already
+
+# names.pattern: too few parts
+f x =
+    case x of
+        Just -> 1
+        Nothing -> 2
+=> 3028 3:9-3:13 `Just` has 1 part, and here are 0
+
+# names.pattern: too many parts
+f x =
+    case x of
+        Just a b -> 1
+        Nothing -> 2
+=> 3028 3:9-3:17 `Just` has 1 part, and here are 2
+
+# names.pattern: the constructor of a record
+type alias R = { x : Int }
+f (R x) = x
+=> 3029 2:4-2:7 `R` makes a record: Hint: A pattern for one is `{ x, y }`, with the fields that are needed.
+
+# names.pattern: four parts of a tuple
+f ( a, b, c, d ) = a
+=> 3022 1:3-1:17 A tuple has two or three parts: Hint: A record can have more, and gives each a name.
+
+# names.pattern: an unknown constructor
+f x =
+    case x of
+        Foo -> 1
+        _ -> 2
+=> 3026 3:9-3:12 I cannot find a constructor `Foo`
+
+# names.pattern: a constructor of a module that is not imported
+f x =
+    case x of
+        Foo.Bar -> 1
+        _ -> 2
+=> 3026 3:9-3:16 I cannot find a constructor `Foo.Bar`
+
+# names.record: a field twice
+f = { a = 1, a = 2 }
+=> 3021 1:14-1:15 There is another field `a`
+
+# names.record: a field twice in a change
+f r = { r | a = 1, a = 2 }
+=> 3021 1:20-1:21 There is another field `a`
+
+# names.record: a field twice, once by its name
+f a = { a, a = 2 }
+=> 3021 1:12-1:13 There is another field `a`
+
+# names.record: a field by its name that is unknown
+f = { a }
+=> 3001 1:7-1:8 I cannot find a value `a`
+
+# names.record: the record that is changed is unknown
+f = { r | a = 1 }
+=> 3001 1:7-1:8 I cannot find a value `r`
+
+# names.record: a tuple of four
+f = ( 1, 2, 3, 4 )
+=> 3022 1:5-1:19 A tuple has two or three parts: Hint: A record can have more, and gives each a name.
+
+# names.operator: an unknown one
+f = 1 +++ 2
+=> 3027 1:7-1:10 I cannot find an operator `+++`: Hint: Did you mean `++`?
+
+# names.operator: an unknown one in parentheses
+f = (+++)
+=> 3027 1:5-1:10 I cannot find an operator `+++`: Hint: Did you mean `++`?
+
+# names.operator.chain: comparisons in a row
+f a b c = a == b == c
+=> 3031 1:11-1:22 I do not know which `==` comes first here: Hint: Parentheses say it.
+
+# names.operator.chain: comparisons of two kinds
+f a b c = a < b == c
+=> 3031 1:11-1:21 I do not know whether `<` or `==` comes first here: Hint: Parentheses say it.
+
+# names.operator.chain: one to the left and one to the right
+f a b c = a << b >> c
+=> 3031 1:11-1:22 I do not know whether `<<` or `>>` comes first here: Hint: Parentheses say it.
+
+# names.operator.chain: pipes of both ways
+f a b c = a |> b <| c
+=> 3031 1:11-1:22 I do not know whether `|>` or `<|` comes first here: Hint: Parentheses say it.
+
+# names.operator.chain: parentheses
+f a b c = (a == b) == c
+
+# names.operator.chain: one binds tighter
+f a b c = a + 1 == b && b < c || c == 1
+
+# names.cycle: a value that needs itself
+x = x + 1
+=> 3004 1:1-1:2 `x` needs itself before it can be computed
+
+# names.cycle: two values
+x = y
+y = x
+=> 3004 1:1-1:2 `x` needs itself before it can be computed
+
+# names.cycle: through a function that is called
+x = f 1
+f n = if n == 0 then 0 else f (n - 1)
+
+# names.cycle: a value and a function that needs it
+x = f 1
+f n = x + n
+
+# names.cycle: under a function
+x = \n -> if n == 0 then 0 else x (n - 1)
+
+# names.cycle: a value in a `let`
+f =
+    let
+        a = a + 1
+    in
+    a
+=> 3004 3:9-3:10 `a` needs itself before it can be computed
+
+# names.cycle: a value in a `let` under a function
+f =
+    let
+        a = \n -> a n
+    in
+    a
+=> 3004 3:9-3:10 `a` needs itself before it can be computed
+
+# names.cycle: functions in a `let`
+f =
+    let
+        even n = if n == 0 then True else odd (n - 1)
+        odd n = if n == 0 then False else even (n - 1)
+    in
+    even 4
+
+# names.cycle: a pattern in a `let`
+f =
+    let
+        ( a, b ) = ( 1, a )
+    in
+    b
+=> 3004 3:11-3:12 `a` needs itself before it can be computed
+
+# names.cycle: in a `let`, in another order
+f =
+    let
+        a = b
+        b = 1
+    in
+    a
+
+# names.annotation: more parameters than arrows
+f : Int -> Int
+f x y = x
+=> 3030 2:1-2:2 The type of `f` has fewer parameters than the 2 it is defined with
+
+# names.annotation: a value with a parameter
+f : Int
+f x = x
+=> 3030 2:1-2:2 The type of `f` has fewer parameters than the 1 it is defined with
+
+# names.annotation: the arrows are in an alias
+type alias F = Int -> Int -> Int
+f : F
+f x y = x + y
+
+# names.annotation: in a `let`
+f =
+    let
+        g : Int
+        g x = x
+    in
+    g
+=> 3030 4:9-4:10 The type of `g` has fewer parameters than the 1 it is defined with
+
+# names.decl.clash: two values
+x = 1
+x = 2
+=> 3005 2:1-2:2 There is another value `x`
+
+# names.decl.clash: two types
+type T = A
+type T = B
+=> 3014 2:6-2:7 There is another type `T`
+
+# names.decl.clash: a type and an alias
+type T = A
+type alias T = Int
+=> 3014 2:12-2:13 There is another type `T`
+
+# names.decl.clash: a type and a class
+type T = A
+class T a
+=> 3014 2:7-2:8 There is another type `T`
+
+# names.decl.clash: two constructors
+type T = A | A
+=> 3015 1:14-1:15 There is another constructor `A`
+
+# names.decl.clash: two constructors of two types
+type T = A
+type U = A
+=> 3015 2:10-2:11 There is another constructor `A`
+
+# names.decl.clash: a constructor and that of a record
+type T = R
+type alias R = { x : Int }
+=> 3015 2:12-2:13 There is another constructor `R`
+
+# names.decl.clash: a type and its constructor
+type T = T
+type alias R = Int
+type U = R
+
+# names.decl.clash: a value and a method
+class C a where
+    f : a -> Int
+f = 1
+=> 3005 2:5-2:6 There is another value `f`
+
+# names.decl.clash: two methods
+class C a where
+    f : a -> Int
+class D a where
+    f : a -> Int
+=> 3005 4:5-4:6 There is another value `f`
+
+# names.decl.clash: the name of a type of the library
+type Maybe a = None | Some a
+x : Maybe Int
+x = Some 1
+
+# names.decl.union: a parameter twice
+type T a a = A a
+=> 3005 1:10-1:11 There is another parameter `a`
+
+# names.decl.union: a variable that is no parameter
+type T = A a
+=> 3017 1:12-1:13 The type has no parameter `a`
+
+# names.decl.union: a parameter that nothing uses
+type T a = A
+
+# names.decl.alias: a parameter that nothing uses
+type alias T a = Int
+=> 3018 1:14-1:15 `T` says nothing of `a`
+
+# names.decl.alias: a variable that is no parameter
+type alias T = List a
+=> 3017 1:21-1:22 The type has no parameter `a`
+
+# names.decl.alias: one of itself
+type alias T = { next : Maybe T }
+=> 3020 1:12-1:13 `T` would stand for a type that has `T` in it
+
+# names.decl.alias: two of each other
+type alias A = List B
+type alias B = List A
+=> 3020 1:12-1:13 `A` would stand for a type that has `A` in it
+
+# names.decl.alias: through a type
+type alias A = { next : B }
+type B = B (Maybe A)
+
+# names.decl.alias: the constructor of a record that is open
+type alias R r = { r | x : Int }
+f = R 1
+=> 3026 2:5-2:6 I cannot find a constructor `R`
+
+# names.decl.alias: the constructor of what is no record
+type alias R = Int
+f = R 1
+=> 3026 2:5-2:6 I cannot find a constructor `R`
+
+# names.type: an unknown one
+x : Foo
+x = 1
+=> 3008 1:5-1:8 I cannot find a type `Foo`
+
+# names.type: one that is nearly right
+x : Strin
+x = "a"
+=> 3008 1:5-1:10 I cannot find a type `Strin`: Hint: Did you mean `String`?
+
+# names.type: one of a module that is not imported
+x : Dict.Dict Int Int
+x = 1
+=> 3008 1:5-1:14 I cannot find a type `Dict.Dict`
+
+# names.type: a class is none
+x : Ord
+x = 1
+=> 3008 1:5-1:8 I cannot find a type `Ord`: Hint: Did you mean `Order`?
+
+# names.type: too few arguments
+x : Maybe
+x = Nothing
+=> 3016 1:5-1:10 `Maybe` has 1 parameter, and here are 0
+
+# names.type: too many arguments
+x : Int Int
+x = 1
+=> 3016 1:5-1:12 `Int` has 0 parameters, and here are 1
+
+# names.type: too few arguments of an alias
+type alias P a = ( a, a )
+x : P
+x = ( 1, 1 )
+=> 3016 2:5-2:6 `P` has 1 parameter, and here are 0
+
+# names.type: a field twice
+x : { a : Int, a : Int }
+x = { a = 1 }
+=> 3021 1:16-1:17 There is another field `a`
+
+# names.type: four parts of a tuple
+x : ( Int, Int, Int, Int )
+x = 1
+=> 3022 1:5-1:27 A tuple has two or three parts: Hint: A record can have more, and gives each a name.
+
+# names.export: a value that is not there
+module Main exposing (x, y)
+x = 1
+=> 3006 1:26-1:27 This module exposes `y`, and does not define it
+
+# names.export: a type that is not there
+module Main exposing (x, T)
+x = 1
+=> 3006 1:26-1:27 This module exposes `T`, and does not define it
+
+# names.export: an operator that is not there
+module Main exposing (x, (+))
+x = 1
+=> 3006 1:27-1:28 This module exposes `+`, and does not define it
+
+# names.export: a name twice
+module Main exposing (x, x)
+x = 1
+=> 3007 1:26-1:27 `x` is exposed twice
+
+# names.export: a type twice
+module Main exposing (T, T(..))
+type T = A
+=> 3007 1:26-1:27 `T` is exposed twice
+
+# names.export: an alias with its constructors
+module Main exposing (R(..))
+type alias R = { x : Int }
+=> 3025 1:23-1:24 `R` is an alias, and has no constructors that `(..)` could stand for
+
+# names.export: a constructor as a type
+module Main exposing (A)
+type T = A
+=> 3006 1:23-1:24 This module exposes `A`, and does not define it
+
+# names.export: a method alone
+module Main exposing (f)
+class C a where
+    f : a -> Int
+=> 3040 1:23-1:24 `f` is a method: Hint: `C(..)` stands for the class with all of them.
+
+# names.export: a class with its methods and one without
+module Main exposing (C(..), D)
+class C a where
+    f : a -> Int
+class D a where
+    g : a -> Int
+
+# names.import.exposing: a value that is not there
+import Dict exposing (nothing)
+x = 1
+=> 3010 1:23-1:30 The module `Dict` does not expose `nothing`
+
+# names.import.exposing: a type that is not there
+import Dict exposing (Table)
+x = 1
+=> 3010 1:23-1:28 The module `Dict` does not expose `Table`
+
+# names.import.exposing: a constructor as a type
+import Result exposing (Ok)
+x = Ok 1
+=> 3011 1:25-1:27 `Ok` is a constructor: Hint: `Result(..)` brings it, with the others of its type.
+
+# names.import.exposing: the constructors of a type that hides them
+import Dict exposing (Dict(..))
+x = Dict.empty
+=> 3048 1:23-1:27 Nothing here uses `Dict(..)` of `Dict`
+
+# names.import.exposing: a name twice
+import Dict exposing (empty, empty)
+x = empty
+=> 3048 1:30-1:35 Nothing here uses `empty` of `Dict`
+
+# names.import.exposing: a method alone
+import Basics exposing (compare)
+x = compare 1 2
+=> 3040 1:25-1:32 `compare` is a method: Hint: `Ord(..)` stands for the class with all of them.
+
+# names.import.exposing: a class that hides its methods
+import Basics exposing (Chain(..))
+x = 1
+=> 3034 1:25-1:34 The methods of `Chain` are not exposed by its module: Hint: `Chain` alone brings the class.
+
+# names.import.exposing: an operator that is not there
+import Dict exposing ((+++))
+x = 1
+=> 3010 1:24-1:27 The module `Dict` does not expose `+++`
+
+# names.import.ambiguous: two that bring the same name
+import Dict exposing (empty)
+import Set exposing (empty)
+x = empty
+=> 3013 3:5-3:10 `empty` can be that of `Dict` or of `Set`
+
+# names.import.ambiguous: nobody uses it
+import Dict exposing (..)
+import Set exposing (..)
+x = 1
+=> 3048 1:1-1:26 Nothing here uses the import of `Dict`
+=> 3048 2:1-2:25 Nothing here uses the import of `Set`
+
+# names.import.ambiguous: two that bring everything
+import Dict exposing (..)
+import Set exposing (..)
+x = empty
+=> 3013 3:5-3:10 `empty` can be that of `Dict` or of `Set`
+
+# names.import.ambiguous: named goes before everything
+import Dict exposing (..)
+import Set exposing (empty)
+x : Set.Set Int
+x = empty
+=> 3048 1:1-1:26 Nothing here uses the import of `Dict`
+
+# names.import.ambiguous: one of the module goes first
+import Dict exposing (empty)
+empty = 1
+x = empty + 1
+=> 3048 1:1-1:29 Nothing here uses the import of `Dict`
+
+# names.import.ambiguous: two modules of one name
+import Dict as D
+import Set as D
+x = D.empty
+=> 3013 3:5-3:12 `D.empty` can be that of `Dict` or of `Set`
+
+# names.import.ambiguous: a type that two modules have from a third is one, and their values are two
+import Json.Decode exposing (..)
+import Json.Encode exposing (..)
+x : Value
+x = null
+=> 3013 4:5-4:9 `null` can be that of `Json.Decode` or of `Json.Encode`
+
+# names.import.ambiguous: a module in the place of one of the library
+import Dict as String
+x = String.length "a"
+=> 3001 2:5-2:18 I cannot find a value `String.length`
+
+# names.import.ambiguous: and both
+import Dict as String
+import String
+x = String.length "a"
+=> 3048 1:1-1:22 Nothing here uses the import of `Dict`
+
+# names.list: a type of its own
+type List a = Empty
+=> 3014 1:6-1:10 Every module has the type `List`, and none can define another one
+
+# names.list: with a module
+x : List.List Int
+x = [ 1 ]
+=> 3008 1:5-1:14 I cannot find a type `List.List`
+
+# names.list: from its module
+import List exposing (List)
+x = [ 1 ]
+=> 3010 1:23-1:27 Every module has the type `List` already, and none exposes it
+
+# imports.not-found: an unknown module
+import Foo
+x = 1
+=> 2001 1:8-1:11 I cannot find a module `Foo`
+
+# imports.not-found: one that is nearly right
+import Dictt
+x = 1
+=> 2001 1:8-1:13 I cannot find a module `Dictt`: Hint: Did you mean `Dict`?
+
+# imports.kernel: only for the library
+import Nuni.Kernel.List
+x = 1
+=> 2001 1:8-1:24 I cannot find a module `Nuni.Kernel.List`
+
+# names.do: a name after its line
+f x =
+    do
+        a <- x
+        let
+            b = a + 1
+        Just (a + b)
+
+# names.do: a name before its line
+f x =
+    do
+        a <- b
+        b <- x
+        Just a
+=> 3001 3:14-3:15 I cannot find a value `b`
+
+# names.do: another `andThen` changes nothing
+andThen = 1
+f x =
+    do
+        a <- x
+        Just (a + andThen)
+
+# names.list: what `List` does not expose
+import List exposing (Lists)
+x = 1
+=> 3010 1:23-1:28 The module `List` does not expose `Lists`
+
+# names.list: with its constructors
+import List exposing (List(..))
+x = 1
+=> 3010 1:23-1:27 Every module has the type `List` already, and none exposes it
+
+# appendix 9006: as many constructors as a byte can number, one of them with a part
+type T = C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 | C16 | C17 | C18 | C19 | C20 | C21 | C22 | C23 | C24 | C25 | C26 | C27 | C28 | C29 | C30 | C31 | C32 | C33 | C34 | C35 | C36 | C37 | C38 | C39 | C40 | C41 | C42 | C43 | C44 | C45 | C46 | C47 | C48 | C49 | C50 | C51 | C52 | C53 | C54 | C55 | C56 | C57 | C58 | C59 | C60 | C61 | C62 | C63 | C64 | C65 | C66 | C67 | C68 | C69 | C70 | C71 | C72 | C73 | C74 | C75 | C76 | C77 | C78 | C79 | C80 | C81 | C82 | C83 | C84 | C85 | C86 | C87 | C88 | C89 | C90 | C91 | C92 | C93 | C94 | C95 | C96 | C97 | C98 | C99 | C100 | C101 | C102 | C103 | C104 | C105 | C106 | C107 | C108 | C109 | C110 | C111 | C112 | C113 | C114 | C115 | C116 | C117 | C118 | C119 | C120 | C121 | C122 | C123 | C124 | C125 | C126 | C127 | C128 | C129 | C130 | C131 | C132 | C133 | C134 | C135 | C136 | C137 | C138 | C139 | C140 | C141 | C142 | C143 | C144 | C145 | C146 | C147 | C148 | C149 | C150 | C151 | C152 | C153 | C154 | C155 | C156 | C157 | C158 | C159 | C160 | C161 | C162 | C163 | C164 | C165 | C166 | C167 | C168 | C169 | C170 | C171 | C172 | C173 | C174 | C175 | C176 | C177 | C178 | C179 | C180 | C181 | C182 | C183 | C184 | C185 | C186 | C187 | C188 | C189 | C190 | C191 | C192 | C193 | C194 | C195 | C196 | C197 | C198 | C199 | C200 | C201 | C202 | C203 | C204 | C205 | C206 | C207 | C208 | C209 | C210 | C211 | C212 | C213 | C214 | C215 | C216 | C217 | C218 | C219 | C220 | C221 | C222 | C223 | C224 | C225 | C226 | C227 | C228 | C229 | C230 | C231 | C232 | C233 | C234 | C235 | C236 | C237 | C238 | C239 | C240 | C241 | C242 | C243 | C244 | C245 | C246 | C247 | C248 | C249 | C250 | C251 | C252 | C253 | C254 | C255 | P Int
+f = C1
+
+# appendix 9006: one more
+type T = C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 | C16 | C17 | C18 | C19 | C20 | C21 | C22 | C23 | C24 | C25 | C26 | C27 | C28 | C29 | C30 | C31 | C32 | C33 | C34 | C35 | C36 | C37 | C38 | C39 | C40 | C41 | C42 | C43 | C44 | C45 | C46 | C47 | C48 | C49 | C50 | C51 | C52 | C53 | C54 | C55 | C56 | C57 | C58 | C59 | C60 | C61 | C62 | C63 | C64 | C65 | C66 | C67 | C68 | C69 | C70 | C71 | C72 | C73 | C74 | C75 | C76 | C77 | C78 | C79 | C80 | C81 | C82 | C83 | C84 | C85 | C86 | C87 | C88 | C89 | C90 | C91 | C92 | C93 | C94 | C95 | C96 | C97 | C98 | C99 | C100 | C101 | C102 | C103 | C104 | C105 | C106 | C107 | C108 | C109 | C110 | C111 | C112 | C113 | C114 | C115 | C116 | C117 | C118 | C119 | C120 | C121 | C122 | C123 | C124 | C125 | C126 | C127 | C128 | C129 | C130 | C131 | C132 | C133 | C134 | C135 | C136 | C137 | C138 | C139 | C140 | C141 | C142 | C143 | C144 | C145 | C146 | C147 | C148 | C149 | C150 | C151 | C152 | C153 | C154 | C155 | C156 | C157 | C158 | C159 | C160 | C161 | C162 | C163 | C164 | C165 | C166 | C167 | C168 | C169 | C170 | C171 | C172 | C173 | C174 | C175 | C176 | C177 | C178 | C179 | C180 | C181 | C182 | C183 | C184 | C185 | C186 | C187 | C188 | C189 | C190 | C191 | C192 | C193 | C194 | C195 | C196 | C197 | C198 | C199 | C200 | C201 | C202 | C203 | C204 | C205 | C206 | C207 | C208 | C209 | C210 | C211 | C212 | C213 | C214 | C215 | C216 | C217 | C218 | C219 | C220 | C221 | C222 | C223 | C224 | C225 | C226 | C227 | C228 | C229 | C230 | C231 | C232 | C233 | C234 | C235 | C236 | C237 | C238 | C239 | C240 | C241 | C242 | C243 | C244 | C245 | C246 | C247 | C248 | C249 | C250 | C251 | C252 | C253 | C254 | C255 | C256 | P Int
+f = C1
+=> 9006 1:6-1:7 `T` has 257 constructors, and there can be 256 at most if one of them has parts. Those without parts can be a type of their own, which can have any number, and be a part of one constructor here
+
+# appendix 9006: more names than that, and none has a part
+type T = C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | C11 | C12 | C13 | C14 | C15 | C16 | C17 | C18 | C19 | C20 | C21 | C22 | C23 | C24 | C25 | C26 | C27 | C28 | C29 | C30 | C31 | C32 | C33 | C34 | C35 | C36 | C37 | C38 | C39 | C40 | C41 | C42 | C43 | C44 | C45 | C46 | C47 | C48 | C49 | C50 | C51 | C52 | C53 | C54 | C55 | C56 | C57 | C58 | C59 | C60 | C61 | C62 | C63 | C64 | C65 | C66 | C67 | C68 | C69 | C70 | C71 | C72 | C73 | C74 | C75 | C76 | C77 | C78 | C79 | C80 | C81 | C82 | C83 | C84 | C85 | C86 | C87 | C88 | C89 | C90 | C91 | C92 | C93 | C94 | C95 | C96 | C97 | C98 | C99 | C100 | C101 | C102 | C103 | C104 | C105 | C106 | C107 | C108 | C109 | C110 | C111 | C112 | C113 | C114 | C115 | C116 | C117 | C118 | C119 | C120 | C121 | C122 | C123 | C124 | C125 | C126 | C127 | C128 | C129 | C130 | C131 | C132 | C133 | C134 | C135 | C136 | C137 | C138 | C139 | C140 | C141 | C142 | C143 | C144 | C145 | C146 | C147 | C148 | C149 | C150 | C151 | C152 | C153 | C154 | C155 | C156 | C157 | C158 | C159 | C160 | C161 | C162 | C163 | C164 | C165 | C166 | C167 | C168 | C169 | C170 | C171 | C172 | C173 | C174 | C175 | C176 | C177 | C178 | C179 | C180 | C181 | C182 | C183 | C184 | C185 | C186 | C187 | C188 | C189 | C190 | C191 | C192 | C193 | C194 | C195 | C196 | C197 | C198 | C199 | C200 | C201 | C202 | C203 | C204 | C205 | C206 | C207 | C208 | C209 | C210 | C211 | C212 | C213 | C214 | C215 | C216 | C217 | C218 | C219 | C220 | C221 | C222 | C223 | C224 | C225 | C226 | C227 | C228 | C229 | C230 | C231 | C232 | C233 | C234 | C235 | C236 | C237 | C238 | C239 | C240 | C241 | C242 | C243 | C244 | C245 | C246 | C247 | C248 | C249 | C250 | C251 | C252 | C253 | C254 | C255 | C256 | C257 | C258 | C259 | C260 | C261 | C262 | C263 | C264 | C265 | C266 | C267 | C268 | C269 | C270 | C271 | C272 | C273 | C274 | C275 | C276 | C277 | C278 | C279 | C280 | C281 | C282 | C283 | C284 | C285 | C286 | C287 | C288 | C289 | C290 | C291 | C292 | C293 | C294 | C295 | C296 | C297 | C298 | C299 | C300
+f = C1
+
+# names.pattern.choice: a name that one of them lacks
+f x =
+    case x of
+        Ok a | Err _ -> a
+=> 3049 3:16-3:21 This pattern has no name `a`, and another one beside the `|` has
+
+# names.pattern.choice: two different names
+f x =
+    case x of
+        Ok a | Err b -> a + b
+=> 3049 3:9-3:13 This pattern has no name `b`, and another one beside the `|` has
+=> 3049 3:16-3:21 This pattern has no name `a`, and another one beside the `|` has
+
+# names.pattern.choice: a name twice in the second
+f x =
+    case x of
+        ( a, 1 ) | ( a, a ) -> a
+        _ -> 1
+=> 3003 3:25-3:26 There is another name `a`
+
+# names.pattern.choice: a name twice in the first
+f x =
+    case x of
+        ( a, a ) | ( a, 1 ) -> a
+        _ -> 1
+=> 3003 3:14-3:15 There is another name `a`
+
+# names.pattern.choice: beside another pattern with the same name
+f x =
+    case x of
+        ( Ok a | Err a, a ) -> a
+=> 3003 3:25-3:26 There is another name `a`
+
+# names.pattern.choice: one within another
+f x =
+    case x of
+        ( a, 1 ) | (( 1, a ) | ( 2, a )) -> a
+        _ -> 1
+
+# names.pattern.choice: with `as`
+f x =
+    case x of
+        Just 1 as a | a -> a
+
+# names.shadowing: in one of several patterns
+f a x =
+    case x of
+        Ok a | Err a -> a
+=> 3002 3:12-3:13 There is a `a` here already
+
+# names.condition: known in the next ones and in the body
+f x =
+    case x of
+        n if Just m <- n, k <- m, k > m -> k + m
+        _ -> 1
+
+# names.condition: not in its own value, and not in another branch
+f x =
+    case x of
+        n if Just m <- m -> 1
+        _ -> n
+=> 3001 3:24-3:25 I cannot find a value `m`
+=> 3001 4:14-4:15 I cannot find a value `n`
+
+# names.condition: a name that is there already
+f x =
+    case x of
+        n if Just n <- x -> 1
+        n if Just x <- n -> 1
+        _ -> 2
+=> 3002 3:19-3:20 There is a `n` here already
+=> 3002 4:19-4:20 There is a `x` here already

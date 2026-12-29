@@ -1,0 +1,336 @@
+module Format.Expression exposing (definition, annotation, equation)
+
+{-| The gaps in a definition and in the expressions of it.
+
+An expression stays on one line, or each of its parts has some of its own: every function here asks this first, for its own node. The parts are asked again by themselves, so a short one stays on one line in a long one. The arguments of a call are the exception, as `Format.Group.following` explains.
+
+@docs definition, annotation, equation
+
+-}
+
+import Format.Gap exposing (..)
+import Format.Group exposing (extended, field, following, grouped, listed, withFirst)
+import Format.Operators exposing (operators)
+import Format.Pattern exposing (pattern, patterns)
+import Format.Type exposing (qualified)
+import Source exposing (Span)
+import Syntax exposing (..)
+import Syntax.Token as Token
+
+
+
+-- DEFINITIONS
+
+
+{-| The type is on a line of its own, and has one or several lines whatever the definition has.
+-}
+definition : Place -> Gap -> Definition -> List Piece
+definition place start written =
+    case written.annotation of
+        Just above ->
+            annotation place start above ++ equation place (aligned (Lines 1) start.indent) written.equation
+
+        Nothing ->
+            equation place start written.equation
+
+
+{-| The type begins beside the `:`, or below it if it has several lines.
+-}
+annotation : Place -> Gap -> Annotation -> List Piece
+annotation place start { span, type_ } =
+    let
+        inside =
+            item start place
+    in
+    [ Next start, Next (beside inside start.indent) ] ++ qualified inside (value inside span start) type_
+
+
+{-| The same for the body and its `=`.
+-}
+equation : Place -> Gap -> Equation -> List Piece
+equation place start { span, parameters, body } =
+    let
+        inside =
+            item start place
+    in
+    Next start :: patterns inside start.indent parameters ++ Sign Token.Equals (beside inside start.indent) :: expression inside (value inside span start) body
+
+
+
+-- EXPRESSIONS
+
+
+expression : Place -> Gap -> Expression -> List Piece
+expression place before ((Expression span form) as whole) =
+    let
+        start =
+            enter place span before
+
+        indent =
+            start.indent
+
+        part one gap =
+            expression place gap one
+    in
+    case form of
+        Accessor _ ->
+            [ Next start, Next (touching place indent) ]
+
+        OperatorName _ ->
+            [ Next start, Next (touching place indent), Next (touching place indent) ]
+
+        Access inner _ ->
+            expression place start inner ++ [ Next (touching place indent), Next (touching place indent) ]
+
+        Negate inner ->
+            Next start :: expression place (touching place (indent + 1)) inner
+
+        Call function arguments ->
+            call place start function arguments
+
+        Operators first others ->
+            operators (expression place) place start span first others
+
+        If _ _ _ ->
+            conditional place start (hasLines place span) whole
+
+        Case matched branches ->
+            choice place start span matched branches
+
+        Let definitions body ->
+            let
+                gap =
+                    if hasLines place span then
+                        aligned (Lines 1) indent
+
+                    else
+                        beside place indent
+            in
+            bindings place start span definitions ++ Next gap :: expression place gap body
+
+        Do others last ->
+            Next start :: steps place (deeper indent) (others ++ [ RunStep last ])
+
+        Lambda parameters body ->
+            case parameters of
+                first :: others ->
+                    [ Next start ] ++ pattern place (touching place indent) first ++ patterns place indent others ++ Sign Token.Arrow (beside place indent) :: expression place (value place span start) body
+
+                [] ->
+                    []
+
+        Unit ->
+            listed place start span []
+
+        Parentheses inner ->
+            grouped place start span ( expressionSpan inner, part inner )
+
+        Tuple parts | ListOf parts ->
+            listed place start span (List.map part parts)
+
+        Record fields ->
+            listed place start span (List.map (field expressionSpan expression place) fields)
+
+        Update _ fields ->
+            extended place start span (List.map (field expressionSpan expression place) fields)
+
+        _ ->
+            [ Next start ]
+
+
+{-| A function of several lines begins a line, as its arguments are to the right of it.
+-}
+call : Place -> Gap -> Expression -> List Expression -> List Piece
+call place start function arguments =
+    let
+        first =
+            if isBeside start && hasLines place (expressionSpan function) then
+                aligned (Lines 1) (deeper start.indent)
+
+            else
+                start
+    in
+    expression place first function
+        ++ following place first.indent (expressionSpan function).to (List.map (\one -> ( expressionSpan one, \gap -> expression place gap one )) arguments)
+
+
+
+-- STATEMENTS
+
+
+{-| A row of `else if` is one statement: all of it has one line, or each part has some of its own.
+-}
+conditional : Place -> Gap -> Bool -> Expression -> List Piece
+conditional place start isSpread (Expression span form) =
+    let
+        indent =
+            start.indent
+
+        ( inner, otherwise ) =
+            if isSpread then
+                ( below place (deeper indent), aligned (Lines 2) indent )
+
+            else
+                ( beside place indent, beside place indent )
+    in
+    case form of
+        If condition yes no ->
+            List.concat
+                [ question place start span condition
+                , expression place inner yes
+                , [ Next otherwise ]
+                , conditional place (beside place indent) isSpread no
+                ]
+
+        _ ->
+            expression place inner (Expression span form)
+
+
+{-| `if condition then` or `case value of`. If what is asked has several lines, the last word has one of its own.
+-}
+question : Place -> Gap -> Span -> Expression -> List Piece
+question place start { from } asked =
+    let
+        indent =
+            start.indent
+
+        ( gap, after ) =
+            if hasLines place { from = from, to = (expressionSpan asked).to } then
+                ( below place (deeper indent), aligned (Lines 1) indent )
+
+            else
+                ( beside place indent, beside place indent )
+    in
+    Next start :: expression place gap asked ++ [ Next after ]
+
+
+choice : Place -> Gap -> Span -> Expression -> List Branch -> List Piece
+choice place start span matched branches =
+    let
+        branch gap { wanted, conditions, body } =
+            let
+                inside =
+                    item gap place
+
+                whole =
+                    Source.around (patternSpan wanted) (expressionSpan body)
+            in
+            pattern inside gap wanted ++ guards inside gap (patternSpan wanted) conditions ++ Sign Token.Arrow (beside inside gap.indent) :: expression inside (value inside whole gap) body
+    in
+    question place start span matched ++ List.concat (List.indexedMap (block place start span >> branch) branches)
+
+
+{-| The conditions of a branch, after its pattern. If the two have several lines, the `if` begins one, and if the conditions have, so does each `,`.
+-}
+guards : Place -> Gap -> Span -> List Condition -> List Piece
+guards place { indent } wanted conditions =
+    let
+        spanOf one =
+            case one of
+                Holds one_ ->
+                    expressionSpan one_
+
+                Matches span _ _ ->
+                    span
+
+        whole =
+            List.foldl (\one before -> Source.around before (spanOf one)) wanted conditions
+
+        after span =
+            if hasLines place span then
+                below place (deeper indent)
+
+            else
+                beside place indent
+
+        comma =
+            if hasLines place { whole | from = List.head conditions |> Maybe.map (spanOf >> .from) |> Maybe.withDefault whole.to } then
+                below place (deeper indent)
+
+            else
+                touching place indent
+
+        condition one =
+            case one of
+                Holds one_ ->
+                    expression place (beside place (deeper indent)) one_
+
+                Matches span taken given ->
+                    pattern place (beside place (deeper indent)) taken ++ Next (beside place indent) :: expression place (value place span (beside place (deeper indent))) given
+    in
+    withFirst (\one -> Next (after whole) :: condition one) (\one -> Next comma :: condition one) conditions
+
+
+{-| The gaps before the items of a block. If all is on one line, it stays there.
+
+After the end of a text of several lines it cannot, as `item` says. The first word asks for that already, so the line ends there and not within the item.
+
+-}
+block : Place -> Gap -> Span -> Int -> Gap
+block place { indent } span index =
+    if hasLines place span then
+        inBlock (deeper indent) index
+
+    else
+        let
+            gap =
+                beside place indent
+        in
+        { gap | least = (item gap place).least }
+
+
+{-| A `let` up to its `in`.
+-}
+bindings : Place -> Gap -> Span -> List Binding -> List Piece
+bindings place start span definitions =
+    let
+        binding index written =
+            let
+                gap =
+                    block place start span index
+
+                inside =
+                    item gap place
+            in
+            case written of
+                Defined defining ->
+                    definition place gap defining
+
+                Taken whole wanted body ->
+                    pattern inside gap wanted ++ Sign Token.Equals (beside inside gap.indent) :: expression inside (value inside whole gap) body
+    in
+    Next start :: List.concat (List.indexedMap binding definitions)
+
+
+{-| The lines of a `do`.
+-}
+steps : Place -> Int -> List Step -> List Piece
+steps place indent written =
+    let
+        inside =
+            line indent place
+
+        step index one =
+            let
+                start =
+                    { distance =
+                        if index == 0 then
+                            Lines 1
+
+                        else
+                            NextStep
+                    , indent = indent
+                    , least = place.least
+                    }
+            in
+            case one of
+                BindStep whole wanted body ->
+                    pattern inside start wanted ++ Next (beside inside indent) :: expression inside (value inside whole start) body
+
+                LetStep whole definitions ->
+                    bindings inside start whole definitions
+
+                RunStep body ->
+                    expression inside start body
+    in
+    List.concat (List.indexedMap step written)

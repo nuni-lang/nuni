@@ -1,0 +1,125 @@
+module Command.Project exposing (read, readWith, library, parts)
+
+{-| Reads all files of a project, and those of the packages it uses. What comes out is a `Project`, which knows of no disk any more.
+
+@docs read, readWith, library, parts
+
+-}
+
+import Command.Places exposing (Places)
+import Bytes exposing (Bytes)
+import Command.Needs exposing (Rule(..))
+import Command.Read exposing (below)
+import Dict exposing (Dict)
+import File
+import Path exposing (Path)
+import Project exposing (Package, Project, Source)
+import Task exposing (Task)
+
+
+{-| The project in this directory, or a file that is a program by itself. It fits together, or that is what fails.
+-}
+read : Places -> Path -> Task String Project
+read places =
+    readWith places Dict.empty
+
+
+{-| The same, where these files have another text than on the disk, or are not even there. That is how an editor has them, by their paths.
+-}
+readWith : Places -> Dict String Bytes -> Path -> Task String Project
+readWith places open path =
+    do
+        isDirectory <-
+            if Dict.member (Path.toString path) open then
+                Task.succeed False
+
+            else
+                File.info path |> Task.mapError File.errorToString |> Task.map (\about -> about.kind == File.Directory)
+        project <-
+            if isDirectory then
+                inDirectory places open path
+
+            else
+                Task.map2 (\known content -> Project.alone known (Path.toString path) content) (library places) (textIn open path)
+        case Project.mistakes project of
+            [] ->
+                Task.succeed project
+
+            mistakes ->
+                Task.fail (String.join "\n" mistakes)
+
+
+{-| The directories of a project that have modules in them.
+-}
+parts : List String
+parts =
+    [ "src", "tests", "benchmarks" ]
+
+
+inDirectory : Places -> Dict String Bytes -> Path -> Task String Project
+inDirectory places open directory =
+    do
+        root <- package open directory (List.map (\part -> ( part, part /= "src" )) parts)
+        given <- library places
+        found <- Command.Needs.packages places AsLocked { directory = directory, manifest = root.manifest }
+        used <- Task.sequence (List.map (\one -> package open one.directory [ ( "src", False ) ] |> Task.map (\it -> { it | isFetched = one.locked /= Nothing })) found)
+        Task.succeed { root = root, packages = List.foldl (\one -> Dict.insert one.manifest.name one) given used }
+
+
+{-| The packages that every project has.
+-}
+library : Places -> Task String (Dict String Package)
+library places =
+    do
+        core <- package Dict.empty (Path.join "core" places.library) [ ( "src", False ) ]
+        testing <- package Dict.empty (Path.join "test" places.library) [ ( "src", False ) ]
+        Task.succeed (Dict.fromList [ ( Project.core, core ), ( Project.testing, testing ) ])
+
+
+{-| A package, with the modules in these directories of it. `True` is for those that hold tests.
+-}
+package : Dict String Bytes -> Path -> List ( String, Bool ) -> Task String Package
+package open directory directories =
+    let
+        filesIn ( name, isForTests ) =
+            do
+                isThere <- File.info (Path.join name directory) |> Task.attempt
+                found <-
+                    case ( isThere, isForTests ) of
+                        ( Err (File.NotFound _), True ) ->
+                            Task.succeed []
+
+                        _ ->
+                            below [ "nuni" ] (Path.join name directory)
+                Task.sequence (List.filterMap (source open (Path.join name directory) isForTests) (found ++ List.filter (\file -> not (List.member file found)) (openIn (Path.join name directory))))
+
+        openIn part =
+            Dict.keys open |> List.filter (String.startsWith (Path.toString part ++ "/")) |> List.sort |> List.map Path.from
+    in
+    do
+        manifest <- Command.Needs.manifestIn directory
+        sources <- Task.sequence (List.map filesIn directories)
+        Task.succeed { manifest = manifest, sources = List.concat sources, isFetched = False }
+
+
+{-| Reads a file, if its path says the name of a module.
+-}
+source : Dict String Bytes -> Path -> Bool -> Path -> Maybe (Task String Source)
+source open root isForTests path =
+    let
+        content name =
+            do
+                bytes <- textIn open path
+                Task.succeed { name = name, path = Path.toString path, isForTests = isForTests, needsHeader = True, content = bytes }
+    in
+    Path.toString path |> String.dropLeft (String.length (Path.toString root) + 1) |> Project.moduleName |> Maybe.map content
+
+
+textIn : Dict String Bytes -> Path -> Task String Bytes
+textIn open path =
+    case Dict.get (Path.toString path) open of
+        Just text ->
+            Task.succeed text
+
+        Nothing ->
+            Command.Read.file path

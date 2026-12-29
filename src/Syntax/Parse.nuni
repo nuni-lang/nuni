@@ -1,0 +1,246 @@
+module Syntax.Parse exposing (File, parse, fromBytes)
+
+{-| Makes a tree of the words, by the grammar of chapter 3 of the specification.
+
+Each rule of the grammar is a function here, which looks at the next word to choose, and calls the functions of the rules it is made of: this is _recursive descent_. The rule stands above it: `[ ]` is what may be missing, `{ }` what may be there several times, also never, and a word in quotes stands for itself.
+
+Here are the rules for a file. Those for declarations, types, patterns and expressions are in modules of their own, below this one, and `Syntax.Rule` has what they share.
+
+Columns and mistakes are the business of `Syntax.Reader`. Where the grammar and the words do not fit, a function calls `fail` and gives something `Broken`.
+
+@docs File, parse, fromBytes
+
+-}
+
+import Bytes exposing (Bytes)
+import Problem exposing (Kind(..), Problem, problem)
+import State exposing (succeed)
+import Syntax exposing (..)
+import Syntax.Parse.Declaration exposing (declaration, infix, saysWhatIs)
+import Syntax.Reader as Reader exposing (Reader, isAhead, isAtEnd, items, join, look, lookAfter, spanned, take, tellAt, unless)
+import Syntax.Rule exposing (broken, lowerName, mark, moduleName, operatorName, separated, upperName, word)
+import Syntax.Token exposing (Mark(..), Token(..))
+import Syntax.Word as Word exposing (Word)
+
+
+{-| All that is known of a file by reading it. The words, one after the other, are the text, and what the tree does not say is in them.
+-}
+type alias File =
+    { source : String, words : List Word, tree : Module, problems : List Problem }
+
+
+{-| Reads the text of a file.
+-}
+parse : String -> File
+parse source =
+    let
+        words =
+            Word.words source
+
+        ( tree, problems ) =
+            Reader.read file words
+    in
+    { source = source, words = words, tree = tree, problems = problems }
+
+
+{-| The same for a file as it is on the disk. It has to be UTF-8, and if it is not, only the first byte that is wrong is told. What stands in its place, a `�`, would be one more mistake.
+-}
+fromBytes : Bytes -> File
+fromBytes bytes =
+    case Bytes.toString bytes of
+        Just source ->
+            parse source
+
+        Nothing ->
+            let
+                -- All before the wrong byte is right, so this is as many characters as the mistake is away from the start.
+                before =
+                    Bytes.slice 0 (Bytes.validWidth bytes) bytes |> Bytes.toStringLossy |> String.length
+
+                read =
+                    parse (Bytes.toStringLossy bytes)
+            in
+            { read | problems = [ problem NotText { from = before, to = before + 1 } "A program is a text in UTF-8, and this byte is none of it" ] }
+
+
+
+-- A FILE
+
+
+{-| File = [ Header ] { Import } { Infix } Declaration { Declaration }. Each of them begins at the first column.
+-}
+file : Reader Module
+file =
+    do
+        -- The first column is that of the items, so nothing there is seen before the first one begins.
+        startsAtFirstColumn <- isAtEnd
+        unless startsAtFirstColumn Indentation "expected this at the start of the line"
+        headers <- items 1 (begins "module") header
+        case List.drop 1 headers of
+            second :: _ ->
+                tellAt second.span Syntax "A file has one header, and this is another one"
+
+            [] ->
+                succeed ()
+        imports <- items 1 (begins "import") importing
+        infixes <- items 1 isInfix infix
+        declarations <- items 1 (succeed True) declaration
+        unless (not (List.isEmpty declarations)) Syntax "expected a declaration, such as `name = …`"
+        succeed { header = List.head headers, imports = imports, infixes = infixes, declarations = declarations }
+
+
+{-| `module`, `import` and others are only something else than a name if they begin a declaration, and are not what is defined there: `import = 1` is fine.
+-}
+begins : String -> Reader Bool
+begins wanted =
+    do
+        first <- look
+        second <- lookAfter
+        succeed (first == Just (Lower Nothing wanted) && not (saysWhatIs second))
+
+
+{-| `infix left 5 (+) = add` says how an operator is read, and `infix left right = …` defines a function. The number tells them apart.
+-}
+isInfix : Reader Bool
+isInfix =
+    do
+        first <- look
+        hasNumber <-
+            isAhead
+                (\token ->
+                    case token of
+                        Number _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                (\token -> List.member token (List.map (Lower Nothing) [ "infix", "left", "right", "non" ]))
+        succeed (first == Just (Lower Nothing "infix") && hasNumber)
+
+
+{-| Header = "module" ModuleName "exposing" Exposing [ documentation ], where the last one begins a line.
+-}
+header : Reader Header
+header =
+    do
+        ( span, ( name, names ) ) <-
+            spanned
+                (do
+                    take
+                    first <- moduleName
+                    second <- exposing_
+                    succeed ( first, second )
+                )
+        isDone
+        isDocumented <- join ((==) Documentation)
+        describes <-
+            if isDocumented then
+                do
+                    ( place, _ ) <- spanned take
+                    isDone
+                    succeed (Just place)
+
+            else
+                succeed Nothing
+        succeed { span = span, name = name, exposed = names, documentation = describes }
+
+
+isDone : Reader ()
+isDone =
+    do
+        isAlone <- isAtEnd
+        unless isAlone Syntax "I got stuck here: this does not belong to the line"
+
+
+{-| Import = "import" ModuleName [ "as" upper ] [ "exposing" Exposing ]
+-}
+importing : Reader Import
+importing =
+    do
+        ( span, new ) <-
+            spanned
+                (do
+                    take
+                    name <- moduleName
+                    next <- look
+                    alias <-
+                        if next == Just (Lower Nothing "as") then
+                            do
+                                take
+                                State.map Just upperName
+
+                        else
+                            succeed Nothing
+                    after <- look
+                    names <-
+                        if after == Just (Lower Nothing "exposing") then
+                            State.map Just exposing_
+
+                        else
+                            succeed Nothing
+                    succeed (\place -> { span = place, name = name, alias = alias, exposed = names })
+                )
+        isDone
+        succeed (new span)
+
+
+{-| Exposing = "exposing" "(" ( ".." | Exposed { "," Exposed } ) ")"
+-}
+exposing_ : Reader Exposing
+exposing_ =
+    do
+        word "exposing" "expected `exposing` after the name of the module"
+        ( span, found ) <-
+            spanned
+                (do
+                    mark Open "expected `(` and the names that others may use"
+                    next <- look
+                    if next == Just (Operator "..") then
+                        do
+                            take
+                            mark Close "expected `)`"
+                            succeed Nothing
+
+                    else
+                        do
+                            names <- separated (Mark Comma) exposed
+                            mark Close "expected `)`, or `,` and another name"
+                            succeed (Just names)
+                )
+        succeed (Maybe.map (Only span) found |> Maybe.withDefault (Everything span))
+
+
+{-| Exposed = lower | "(" operator ")" | upper [ "(" ".." ")" ]
+-}
+exposed : Reader Exposed
+exposed =
+    do
+        next <- look
+        case next of
+            Just (Lower Nothing _) ->
+                State.map ExposedValue lowerName
+
+            Just (Mark Open) ->
+                do
+                    take
+                    State.map ExposedOperator operatorName
+
+            Just (Upper Nothing _) ->
+                do
+                    name <- upperName
+                    after <- look
+                    if after == Just (Mark Open) then
+                        do
+                            take
+                            dots <- look
+                            unless (dots == Just (Operator "..")) Syntax "expected `..`, for all constructors of the type"
+                            take
+                            mark Close "expected `)`"
+                            succeed (ExposedUnion name)
+
+                    else
+                        succeed (ExposedType name)
+
+            _ ->
+                broken Syntax "expected a name that others may use" (ExposedValue { span = { from = 0, to = 0 }, text = "" })

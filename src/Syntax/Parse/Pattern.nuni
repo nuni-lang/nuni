@@ -1,0 +1,258 @@
+module Syntax.Parse.Pattern exposing (pattern, patternTerm, startsPattern, isInPattern)
+
+{-| The rules for patterns, such as `Just n`.
+
+Between `case … of` and `->` a constructor takes what follows as its arguments. Before the `=` of a function, `f Just x = …` has two parameters, and one that has parts stands in parentheses: `f (Just x) = …`. So there are two rules, `pattern` for the
+first place and `patternTerm` for the second.
+
+@docs pattern, patternTerm, startsPattern, isInPattern
+
+-}
+
+import Problem exposing (Kind(..))
+import State exposing (succeed)
+import Syntax exposing (Name, Pattern(..), PatternForm(..))
+import Syntax.Reader exposing (Reader, look, lookAfter, spanned, take, touches)
+import Syntax.Rule exposing (broken, enclosed, field, lowerName, separated, several, taking)
+import Syntax.Token exposing (Mark(..), Token(..))
+
+
+{-| Pattern = Named { "|" Named }
+-}
+pattern : Reader Pattern
+pattern =
+    severalOr Either (separated (Mark Bar) named)
+
+
+{-| What these parts are together, if they are more than one.
+-}
+severalOr : (List Pattern -> PatternForm) -> Reader (List Pattern) -> Reader Pattern
+severalOr together parts =
+    do
+        ( span, found ) <- spanned parts
+        case found of
+            [ only ] ->
+                succeed only
+
+            _ ->
+                succeed (Pattern span (together found))
+
+
+{-| Named = Beginning { "::" Beginning } [ "as" lower ]
+-}
+named : Reader Pattern
+named =
+    do
+        ( span, ( whole, name ) ) <-
+            spanned
+                (do
+                    inner <- severalOr Conses (separated (Operator "::") beginning)
+                    after <- alias
+                    succeed ( inner, after )
+                )
+        succeed
+            (case name of
+                Just found ->
+                    Pattern span (As whole found)
+
+                Nothing ->
+                    whole
+            )
+
+
+alias : Reader (Maybe Name)
+alias =
+    do
+        next <- look
+        if next == Just (Lower Nothing "as") then
+            do
+                take
+                name <- lowerName
+                succeed (Just name)
+
+        else
+            succeed Nothing
+
+
+{-| Beginning = text "++" ( lower | "\_" ) | PatternPart
+
+A text with a `++` after it is how the value begins. Anything but a name for the rest would leave open where the one ends and the other begins.
+
+-}
+beginning : Reader Pattern
+beginning =
+    do
+        found <- look
+        next <- lookAfter
+        case ( found, next ) of
+            ( Just (Quoted text), Just (Operator "++") ) ->
+                do
+                    ( span, after ) <-
+                        spanned
+                            (do
+                                take
+                                take
+                                restOfText
+                            )
+                    succeed (Pattern span (Beginning text after))
+
+            _ ->
+                patternPart
+
+
+restOfText : Reader Pattern
+restOfText =
+    do
+        found <- look
+        case found of
+            Just (Lower Nothing _ | Mark Underscore) ->
+                patternTerm
+
+            _ ->
+                do
+                    ( span, form ) <- spanned (broken Syntax "expected a name for the rest of the text, or `_`" BrokenPattern)
+                    succeed (Pattern span form)
+
+
+{-| PatternPart = upper { PatternTerm } | PatternTerm
+
+A part of a constructor cannot have the name `as`, as that would name the whole.
+
+-}
+patternPart : Reader Pattern
+patternPart =
+    do
+        found <- look
+        case found of
+            Just (Upper home name) ->
+                do
+                    ( span, parts ) <-
+                        spanned
+                            (do
+                                take
+                                several (\token -> startsPattern token && token /= Lower Nothing "as") patternTerm
+                            )
+                    succeed (Pattern span (Construct home name parts))
+
+            _ ->
+                patternTerm
+
+
+{-| PatternTerm = "\_" | lower | upper | [ "-" ] whole number | text | character
+| "(" [ Pattern { "," Pattern } ] ")" | "[" [ Pattern { "," Pattern } ] "]" | "{" [ Field { "," Field } ] "}"
+-}
+patternTerm : Reader Pattern
+patternTerm =
+    do
+        found <- look
+        ( span, form ) <-
+            spanned
+                (case found of
+                    Just (Mark Underscore) ->
+                        taking Anything
+
+                    Just (Lower Nothing name) ->
+                        taking (Bind name)
+
+                    Just (Upper home name) ->
+                        taking (Construct home name [])
+
+                    Just (Number n) ->
+                        taking (WholePattern n)
+
+                    Just (Operator "-") ->
+                        do
+                            take
+                            negative
+
+                    Just (Quoted text) ->
+                        taking (TextPattern text)
+
+                    Just (Character c) ->
+                        taking (CharacterPattern c)
+
+                    Just (Mark Open) ->
+                        do
+                            take
+                            parts <- enclosed Close "expected `)`" pattern
+                            succeed
+                                (case parts of
+                                    [] ->
+                                        UnitPattern
+
+                                    [ only ] ->
+                                        ParenthesesPattern only
+
+                                    _ ->
+                                        TuplePattern parts
+                                )
+
+                    Just (Mark OpenList) ->
+                        do
+                            take
+                            parts <- enclosed CloseList "expected `]`, or `,` and another pattern" pattern
+                            succeed (ListPattern parts)
+
+                    Just (Mark OpenRecord) ->
+                        do
+                            take
+                            fields <- enclosed CloseRecord "expected `}`, or `,` and another field" (field pattern)
+                            succeed (RecordPattern fields)
+
+                    Just (Fraction _) ->
+                        broken Syntax "A `Float` cannot be a pattern, as two of them that look the same may not be" BrokenPattern
+
+                    Just Smallest ->
+                        broken BadNumber "This number is too large for an `Int`, which has 64 bits" BrokenPattern
+
+                    _ ->
+                        broken Syntax "expected a pattern" BrokenPattern
+                )
+        succeed (Pattern span form)
+
+
+{-| The number after a `-`, which touches it. The smallest `Int` can only be written so.
+-}
+negative : Reader PatternForm
+negative =
+    do
+        found <- look
+        ( touchesBefore, _ ) <- touches
+        case ( touchesBefore, found ) of
+            ( True, Just (Number n) ) ->
+                taking (NegativePattern -n)
+
+            ( True, Just Smallest ) ->
+                taking (NegativePattern -9223372036854775808)
+
+            _ ->
+                broken Syntax "expected a whole number that touches this `-`" BrokenPattern
+
+
+{-| Whether a pattern can begin with this word.
+-}
+startsPattern : Token -> Bool
+startsPattern token =
+    case token of
+        Mark other ->
+            List.member other [ Underscore, Open, OpenList, OpenRecord ]
+
+        Lower Nothing _
+            | Upper _ _
+            | Number _
+            | Smallest
+            | Operator "-"
+            | Fraction _
+            | Quoted _
+            | Character _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether it can stand anywhere in one, outside of brackets.
+-}
+isInPattern : Token -> Bool
+isInPattern token =
+    startsPattern token || List.member token [ Mark Bar, Operator "::", Operator "++" ]

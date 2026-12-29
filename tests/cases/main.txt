@@ -1,0 +1,65 @@
+# main.type: a text
+main = "a"
+
+# main.type: a task
+import Console
+main = Console.print "a"
+
+# main.type: a number
+main = 1
+=> 6001 1:1-1:5 `main` has to be a `Task String ()` or a `String`, and this is `Num a => a`
+
+# main.type: a task that gives a number
+import Task
+main = Task.succeed 1
+=> 6001 2:1-2:5 `main` has to be a `Task String ()` or a `String`, and this is `Num b => Task a b`
+
+# main.type: a task with another kind of failure
+import Task exposing (Task)
+main : Task Int ()
+main = Task.fail 1
+=> 6001 3:1-3:5 `main` has to be a `Task String ()` or a `String`, and this is `Task Int ()`
+
+# main.type: a task that never ends
+import Task exposing (Task)
+main : Task x a
+main = Task.andThen (\_ -> main) (Task.succeed 1)
+
+# main.type: a task with any failure
+import Task
+main = Task.succeed ()
+
+# main.type: one variable for both
+import Task exposing (Task)
+main : Task a a
+main = Task.andThen (\_ -> main) (Task.succeed 1)
+=> 6001 3:1-3:5 `main` has to be a `Task String ()` or a `String`, and this is `Task a a`
+
+# main.type: an alias
+type alias Text = String
+main : Text
+main = "a"
+
+# main.type: a function
+main x = "a"
+=> 6001 1:1-1:5 `main` has to be a `Task String ()` or a `String`, and this is `a -> String`
+
+# main.type: any type
+main = Debug.todo "a"
+=> 6001 1:1-1:5 `main` has to be a `Task String ()` or a `String`, and this is `a`
+
+# main.recursive: a text that needs itself
+main = main ++ "a"
+=> 3004 1:1-1:5 `main` needs itself before it can be computed
+
+# main.recursive: through a function
+f x = if x then main else "a"
+main = f False
+=> 6003 2:1-2:5 `main` is a text, and needs itself to be computed
+
+# main.recursive: a task that begins again
+import Task
+main = Task.andThen (\_ -> main) (Task.succeed ())
+
+# main: none
+x = 1

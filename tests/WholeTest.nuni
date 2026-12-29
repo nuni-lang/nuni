@@ -1,0 +1,99 @@
+module WholeTest exposing (counting, others)
+
+{-| `Term.Whole` asks a list for its size instead of counting, and only where nobody can tell.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, optimized, primitives, termsOf)
+import Primitive exposing (Primitive(..))
+import Term exposing (Program)
+import Term.Simplify exposing (simplify)
+import Term.Whole exposing (wholeLists)
+import Test exposing (Test, describe, test)
+
+
+pass : Program -> Program
+pass =
+    simplify >> wholeLists
+
+
+{-| A loop with this for each element, and a program that counts three of them.
+-}
+counter : String -> String
+counter turn =
+    """count : Int -> List Int -> Int
+count n list =
+  case list of
+    [] -> n
+    x :: rest ->
+      """ ++ turn ++ """
+
+main = String.fromInt (count 2 [ 7, 0, 9 ])
+"""
+
+
+asksSize : Program -> Bool
+asksSize program =
+    let
+        isSize primitive =
+            case primitive of
+                Outside { name } _ ->
+                    name == "List.size"
+
+                _ ->
+                    False
+    in
+    primitives isSize program > 0
+
+
+{-| Whether the pass does its work, and that nobody can tell.
+-}
+gives : Bool -> String -> Expectation
+gives expected source =
+    Expect.all [ \_ -> keeps pass source, \_ -> termsOf source |> Result.map (pass >> asksSize) |> Expect.equal (Ok expected) ] ()
+
+
+counting : Test
+counting =
+    describe "a loop that counts asks for the size"
+        [ test "with one more each time" <|
+            \_ -> counter "count (n + 1) rest" |> gives True
+        , test "with the 1 first" <|
+            \_ -> counter "count (1 + n) rest" |> gives True
+        , test "with the list first" <|
+            \_ -> "count list n =\n  case list of\n    [] -> n\n    _ :: rest -> count rest (n + 1)\nmain = String.fromInt (count [ 1, 2, 3 ] 4)" |> gives True
+        , test "in the library" <|
+            \_ -> "main = String.fromInt (List.length [ \"a\", \"b\" ])" |> optimized |> Result.map asksSize |> Expect.equal (Ok True)
+        , test "also if the elements are larger than a word" <|
+            \_ -> "main = String.fromInt (List.length [ Just 1, Nothing ])" |> optimized |> Result.map asksSize |> Expect.equal (Ok True)
+        , test "also if something is computed that nobody needs and nobody can see" <|
+            \_ -> counter "let unused = x * 2 in count (n + 1) rest" |> gives True
+        ]
+
+
+others : Test
+others =
+    describe "a loop that does something else stays"
+        [ test "it writes each element" <|
+            \_ -> counter "let unused = Debug.log \"x\" x in count (n + 1) rest" |> gives False
+        , test "it stops for one of them" <|
+            \_ -> counter "let unused = 10 // x in count (n + 1) rest" |> gives False
+        , test "it can stop in a function that it calls" <|
+            \_ -> (counter "let unused = half x in count (n + 1) rest" ++ "half x = if x == 0 then Debug.todo \"none\" else half (x - x)\n") |> gives False
+        , test "it adds something else" <|
+            \_ -> counter "count (n + 2) rest" |> gives False
+        , test "it adds the element" <|
+            \_ -> counter "count (n + x) rest" |> gives False
+        , test "it takes away" <|
+            \_ -> counter "count (n - 1) rest" |> gives False
+        , test "it counts some of them" <|
+            \_ -> counter "if x > 1 then count (n + 1) rest else count n rest" |> gives False
+        , test "it leaves two out" <|
+            \_ -> counter "case rest of\n        [] -> n\n        _ :: more -> count (n + 1) more" |> gives False
+        , test "it ends with something else than the number" <|
+            \_ -> "count n list =\n  case list of\n    [] -> 0\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (count 1 [ 1, 2 ])" |> gives False
+        , test "it ends with what is left of the list" <|
+            \_ -> "count : Int -> List Int -> List Int\ncount n list =\n  case list of\n    [] -> list\n    _ :: rest -> count (n + 1) rest\nmain = String.fromInt (List.sum (count 1 [ 1, 2 ]))" |> gives False
+        , test "it adds a fraction" <|
+            \_ -> "count n list =\n  case list of\n    [] -> n\n    _ :: rest -> count (n + 1.5) rest\nmain = String.fromFloat (count 1 [ 1, 2 ])" |> gives False
+        ]

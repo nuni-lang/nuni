@@ -1,0 +1,102 @@
+module Main exposing (main)
+
+-- Shorter names for types. A program with them is the same as without.
+
+
+type alias Name =
+    String
+
+
+type alias Step =
+    Int -> Next
+
+
+type alias Next =
+    Name -> Name
+
+
+type alias Two a b =
+    Pair a (Pair b a)
+
+
+type alias Names =
+    Two Name Count
+
+
+type alias Count =
+    Int
+
+
+type alias Inside f =
+    f Name
+
+
+type Pair a b
+    = Pair a b
+
+
+type Tree a
+    = Leaf
+    | Node (Branch a)
+
+
+type alias Branch a =
+    Pair a (Tree a)
+
+
+class Describe a where
+    describe : a -> Next
+
+
+instance Describe Int where
+    describe n before =
+        before ++ String.fromInt n
+
+
+instance Describe String where
+    describe s before =
+        before ++ s
+
+
+instance (Describe a, Describe b) => Describe (Pair a b) where
+    describe (Pair a b) before =
+        describe b (describe a before ++ ",")
+
+
+instance Describe a => Describe (Tree a) where
+    describe tree before =
+        case tree of
+            Leaf ->
+                before ++ "."
+
+            Node branch ->
+                describe branch before
+
+
+names : Names
+names =
+    Pair "a" (Pair 1 "b")
+
+
+repeat : Step
+repeat n s =
+    if n == 0 then
+        ""
+
+    else
+        s ++ repeat (n - 1) s
+
+
+first : Inside Maybe -> Name
+first name =
+    Maybe.withDefault "nobody" name
+
+
+small : Tree Count
+small =
+    Node (Pair 1 (Node (Pair 2 Leaf)))
+
+
+main : Name
+main =
+    describe names "" ++ " " ++ repeat 3 (first (Just "x")) ++ " " ++ describe small "" ++ first Nothing ++ (if names == Pair "a" (Pair 1 "b") && small /= Leaf then "!" else "?")

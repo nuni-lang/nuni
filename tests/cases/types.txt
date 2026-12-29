@@ -1,0 +1,1344 @@
+# types.literal: a text and a number
+x : Int
+x = "a"
+=> 4001 2:5-2:8 This does not match the annotation of `x`: It is: String But the annotation says: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.literal: a fraction is no `Int`
+x : Int
+x = 1.5
+=> 4001 2:5-2:8 This does not match the annotation of `x`: It is: Float But the annotation says: Int Hint: `round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`.
+
+# types.literal: a character is no text
+x : String
+x = 'a'
+=> 4001 2:5-2:8 This does not match the annotation of `x`: It is: Char But the annotation says: String Hint: `String.fromChar` turns a `Char` into a `String`. A text is in double quotes.
+
+# types.literal: unit
+x : ()
+x = ()
+
+# types.var: a definition at two types
+same x = x
+y = ( same 1, same "a" )
+
+# types.var: a parameter has one type
+f g = ( g 1.5, g "a" )
+=> 4001 1:18-1:21 The argument of `g` has the wrong type: It is: String But `g` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.var: a name of a branch has one type
+f x =
+    case x of
+        g -> ( g 1.5, g "a" )
+=> 4001 3:25-3:28 The argument of `g` has the wrong type: It is: String But `g` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.lambda: a parameter used in two ways
+f = \x -> ( x ++ "a", x * 1.5 )
+=> 4001 1:23-1:24 The left side of `*` has the wrong type: It is: String But `*` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.call: too many arguments
+f x = x + 1
+y = f 1 2
+=> 4001 2:5-2:6 `f` takes 1 argument, but it is given 2: Hint: A comma, an operator or parentheses may be missing, or a line is too far to the right and goes on with this one.
+
+# types.call: a value is no function
+x = "a" 1
+=> 4001 1:5-1:8 `"a"` is no function, but it is given 1 argument: It is: String Hint: A comma, an operator or parentheses may be missing before what follows it.
+
+# types.call: the second argument is wrong
+f : Int -> String -> Int
+f n s = n
+x = f 1 2.5
+=> 4001 3:9-3:12 The 2nd argument of `f` has the wrong type: It is: Float But `f` needs: String Hint: `String.fromFloat` turns a `Float` into a `String`.
+
+# types.call: the arguments are in the wrong order
+x = List.map [ 1 ] identity
+=> 4001 1:14-1:19 The 1st argument of `List.map` has the wrong type: It is: List _ But `List.map` needs: _ -> _
+=> 4001 1:20-1:28 The 2nd argument of `List.map` has the wrong type: It is: _ -> _ But `List.map` needs: List _ Hint: Brackets make a list of one value: `[ x ]`.
+
+# types.call: some of the arguments
+add : Int -> Int -> Int
+add a b = a + b
+x : Int -> Int
+x = add 1
+
+# types.call: too few where a value is needed
+add : Int -> Int -> Int
+add a b = a + b
+x : Int
+x = add 1
+=> 4001 4:5-4:10 This does not match the annotation of `x`: It is: Int -> Int But the annotation says: Int Hint: This is a function that still waits for 1 argument.
+
+# types.operator: the right side is wrong
+x = "a" ++ 'b'
+=> 4001 1:12-1:15 The right side of `++` has the wrong type: It is: Char But with this left side it must be: String Hint: `String.fromChar` turns a `Char` into a `String`. A text is in double quotes.
+
+# types.operator: the sides are of two types
+x = 1.5 == "a"
+=> 4001 1:12-1:15 The right side of `==` has the wrong type: It is: String But with this left side it must be: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.operator: a pipe into what does not fit
+x = "a" |> List.length
+=> 4001 1:12-1:23 This function does not take what it is given: It is given: String But it takes: List _ Hint: Brackets make a list of one value: `[ x ]`.
+
+# types.operator: a list in front of a list
+x = [ "a" ] :: [ "b" ]
+=> 4001 1:18-1:21 This element of the list has the wrong type: It is: String But here it must be: List String Hint: Brackets make a list of one value: `[ x ]`.
+
+# types.if: the question is no `Bool`
+x = if "a" then 1 else 2
+=> 4001 1:8-1:11 This condition must be a `Bool`: It is: String
+
+# types.if: the branches differ
+x = if True then "a" else 'b'
+=> 4001 1:27-1:30 This branch of the `if` has another type than those before it: It is: Char But those before it are: String The branches of an `if` all have one type.
+
+# types.if: the third branch differs
+x = if True then "a" else if False then "b" else 'c'
+=> 4001 1:50-1:53 This branch of the `if` has another type than those before it: It is: Char But those before it are: String The branches of an `if` all have one type.
+
+# types.case: a pattern of another type
+f x =
+    case x of
+        "a" -> 1
+        'b' -> 2
+        _ -> 3
+=> 4001 4:9-4:12 This pattern does not fit the value of the `case`: The pattern is for: Char But the value is: String Hint: `String.fromChar` turns a `Char` into a `String`. A text is in double quotes.
+
+# types.case: the pattern does not fit the value
+x =
+    case Just 1 of
+        Ok a -> 1
+        _ -> 2
+=> 4001 3:9-3:13 This pattern does not fit the value of the `case`: The pattern is for: Result _ _ But the value is: Maybe Int Hint: There may be an `Err`. A `case` says what happens then, or `Result.withDefault` puts a value in its place.
+
+# types.case: the branches differ
+f x =
+    case x of
+        1 -> "a"
+        _ -> 'b'
+=> 4001 4:14-4:17 This branch of the `case` has another type than those before it: It is: Char But those before it are: String The branches of a `case` all have one type.
+
+# types.list: elements of two types
+x = [ "a", 'b' ]
+=> 4001 1:12-1:15 This element of the list has another type than those before it: It is: Char But those before it are: String The elements of a list all have one type.
+
+# types.list: the third one
+x = [ "a", "b", 'c' ]
+=> 4001 1:17-1:20 This element of the list has another type than those before it: It is: Char But those before it are: String The elements of a list all have one type.
+
+# types.tuple: two and three parts
+x : ( Int, Int )
+x = ( 1, 2, 3 )
+=> 4001 2:5-2:16 This does not match the annotation of `x`: It is: ( Int, Int, Int ) But the annotation says: ( Int, Int )
+
+# types.negate: a text
+x = -"a"
+=> 4001 1:6-1:9 Only a number can be negated: It is: String
+
+# types.ctor: a part of another type
+type T = T Int
+x = T "a"
+=> 4001 2:7-2:10 The argument of `T` has the wrong type: It is: String But `T` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.ctor: fresh at each use
+x = ( Just 1, Just "a" )
+
+# types.ctor: too few parts
+type T = T Int Int
+x : T
+x = T 1
+=> 4001 3:5-3:8 This does not match the annotation of `x`: It is: Int -> T But the annotation says: T Hint: This is a function that still waits for 1 argument.
+
+# types.pattern.literal: a number of a pattern is an `Int`
+f : Float -> Int
+f x =
+    case x of
+        1 -> 1
+        _ -> 2
+=> 4001 4:9-4:10 This pattern does not fit the value of the `case`: The pattern is for: Int But the value is: Float Hint: `toFloat` turns an `Int` into a `Float`.
+
+# types.pattern.tuple: of two and of three
+f x =
+    case x of
+        ( a, b ) -> 1
+        ( a, b, c ) -> 2
+=> 4001 4:9-4:20 This pattern does not fit the value of the `case`: The pattern is for: ( _, _, _ ) But the value is: ( _, _ )
+
+# types.pattern.list: elements of two types
+f x =
+    case x of
+        [ "a", 'b' ] -> 1
+        _ -> 2
+=> 4001 3:16-3:19 This part of the pattern has the wrong type: It is for: Char But here it finds: String Hint: `String.fromChar` turns a `Char` into a `String`. A text is in double quotes.
+
+# types.pattern.list: the rest is a list
+f x =
+    case x of
+        a :: "b" -> 1
+        _ -> 2
+=> 4001 3:14-3:17 This part of the pattern has the wrong type: It is for: String But here it finds: List _ Hint: Brackets make a list of one value: `[ x ]`.
+
+# types.pattern.alias: has the type of the whole
+f (( a, b ) as c) = c ++ "a"
+=> 4001 1:26-1:29 The right side of `++` has the wrong type: It is: String But with this left side it must be: ( _, _ )
+
+# types.pattern.unit: is no number
+f x =
+    case x of
+        () -> 1
+        1 -> 2
+=> 4001 4:9-4:10 This pattern does not fit the value of the `case`: The pattern is for: Int But the value is: ()
+
+# types.pattern.ctor: a part of another type
+f : Maybe Int -> Int
+f x =
+    case x of
+        Just "a" -> 1
+        _ -> 2
+=> 4001 4:14-4:17 This part of the pattern has the wrong type: It is for: String But here it finds: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.def: functions that call each other have one type
+f x = g "a"
+g x = f 1.5 + h x
+h x = x + 1
+=> 4001 2:17-2:18 The argument of `h` has the wrong type: It is: String But `h` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.def: an annotation makes it several
+f : a -> Int
+f x = g x
+g x = f "a" + f 1
+
+# types.def: a later one uses it at two types
+f x = [ x ]
+g = ( f 1, f "a" )
+
+# types.def: the annotation is wrong
+f : Int -> String
+f x = x
+=> 4001 2:7-2:8 This does not match the annotation of `f`: It is: Int But the annotation says: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# types.def: the annotation says more than is true
+f : a -> a
+f x = x + 1
+=> 4008 2:9-2:10 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.def: two variables that are one
+f : a -> b
+f x = x
+=> 4001 2:7-2:8 This does not match the annotation of `f`: It is: a But the annotation says: b Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.def: a variable that is a list
+f : a -> Int
+f x = List.length x
+=> 4001 2:19-2:20 The argument of `List.length` has the wrong type: It is: a But `List.length` needs: List _ Hint: Brackets make a list of one value: `[ x ]`.
+
+# types.def: less than is true
+f : Int -> Int
+f x = x
+
+# types.def: a variable for any result, which nothing can give
+f : Int -> a
+f x = "a"
+=> 4001 2:7-2:10 This does not match the annotation of `f`: It is: String But the annotation says: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.def: a variable for any result, which has an end
+f : Int -> a
+f x = f x
+
+# types.infinite: a function that is given itself
+f x = x x
+=> 4002 1:9-1:10 The type of this would be a part of itself, and so have no end
+
+# types.infinite: a list in itself
+f x = [ x, [ x ] ]
+=> 4002 1:14-1:15 The type of this would be a part of itself, and so have no end
+
+# types.infinite: through a `let`
+f x =
+    let
+        y = x :: x
+    in
+    y
+=> 4002 3:18-3:19 The type of this would be a part of itself, and so have no end
+
+# types.infinite: two functions
+f x = g x
+g x = f [ x ]
+=> 4002 2:11-2:12 The type of this would be a part of itself, and so have no end
+
+# types.infinite: a record in itself
+f r = { r | a = r } == r.a
+=> 4002 1:17-1:18 The type of this would be a part of itself, and so have no end
+
+# types.error: a second mistake that does not follow
+x = [ [ 1.5, "a" ], "b" ]
+=> 4001 1:14-1:17 This element of the list has another type than those before it: It is: String But those before it are: Float The elements of a list all have one type.
+=> 4001 1:21-1:24 This element of the list has another type than those before it: It is: String But those before it are: List _ The elements of a list all have one type.
+
+# types.error: one that follows is not told
+x : Int
+x = "a"
+y = x + 1
+=> 4001 2:5-2:8 This does not match the annotation of `x`: It is: String But the annotation says: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let: a function at two types
+f =
+    let
+        id a = a
+    in
+    ( id 1, id "s" )
+
+# types.let: what a parameter fixes has one type
+f x =
+    let
+        g y = x
+    in
+    ( g 1 + 1.5, g 1 ++ "a" )
+=> 4001 5:25-5:28 The right side of `++` has the wrong type: It is: String But with this left side it must be: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let: functions of each other
+f =
+    let
+        g x = if x == 0 then "" else h (x - 1)
+        h x = g x ++ "a"
+    in
+    g 3
+
+# types.let: an annotation separates functions of each other
+wrap x = size [ x ]
+size : List a -> Int
+size list = if List.length list > 1 then both list else List.length list
+both list = wrap 1 + wrap "a" + List.length list
+
+# types.let: without the annotation they have one type
+wrap x = size [ x ]
+size list = if List.length list > 1 then both list else List.length list
+both list = wrap 1 + wrap "a" + List.length list
+=> 4001 3:27-3:30 The argument of `wrap` has the wrong type: It is: String But `wrap` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let.once: what calls something has one type
+f =
+    let
+        c = identity []
+    in
+    ( 1.5 :: c, "a" :: c )
+=> 4001 5:24-5:25 The right side of `::` has the wrong type: It is: List Float But with this left side it must be: List String Hint: `Float` should be `String`. `String.fromFloat` turns a `Float` into a `String`.
+
+# types.let.once: a list of nothing has several
+f =
+    let
+        c = []
+    in
+    ( 1.5 :: c, "a" :: c )
+
+# types.let.once: a constructor of functions has several
+f =
+    let
+        c = Just (\x -> x)
+    in
+    ( Maybe.map (\g -> g 1) c, Maybe.map (\g -> g "a") c )
+
+# types.let.once: an annotation that says more
+f =
+    let
+        c : List a
+        c = identity []
+    in
+    c
+=> 4009 3:13-3:19 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+
+# types.let.once: the value of an operator
+f =
+    let
+        c = identity << identity
+    in
+    ( c 1.5, c "a" )
+=> 4001 5:16-5:19 The argument of `c` has the wrong type: It is: String But `c` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let.once: the value of an `if`
+f b =
+    let
+        c = if b then [] else []
+    in
+    ( 1.5 :: c, "a" :: c )
+=> 4001 5:24-5:25 The right side of `::` has the wrong type: It is: List Float But with this left side it must be: List String Hint: `Float` should be `String`. `String.fromFloat` turns a `Float` into a `String`.
+
+# types.let.destructure: a function in a tuple
+f =
+    let
+        ( g, _ ) = ( \a -> a, 0 )
+    in
+    ( g 1, g "a" )
+
+# types.let.destructure: what is computed has one type
+f =
+    let
+        ( g, _ ) = identity ( \a -> a, 0 )
+    in
+    ( g 1.5, g "a" )
+=> 4001 5:16-5:19 The argument of `g` has the wrong type: It is: String But `g` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let.destructure: the pattern does not fit
+f =
+    let
+        ( a, b ) = [ 1, 2 ]
+    in
+    a
+=> 4001 3:20-3:28 This value does not fit the pattern before the `=`: It is: List _ But the pattern is for: ( _, _ )
+
+# types.let.annotation: a variable of its own
+f : a -> ( Int, String )
+f x =
+    let
+        g : b -> b
+        g y = y
+    in
+    ( g 1, g "a" )
+
+# types.let.annotation: the variable of the outer one
+f : a -> Int
+f x =
+    let
+        g : a -> a
+        g y = y
+    in
+    g 1
+=> 4001 7:5-7:8 This does not match the annotation of `f`: It is: a But the annotation says: Int Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+=> 4008 7:7-7:8 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.let.annotation: a variable that stands for a parameter
+f x =
+    let
+        g : b -> b
+        g y = x
+    in
+    g 1
+=> 4001 4:15-4:16 The type of this is known outside of the definition too, so it cannot be `b`, which the annotation says is any type
+
+# types.let.annotation: its own use has its own type
+f : a -> Int
+f x = f [ x ]
+=> 4001 2:9-2:14 The argument of `f` has the wrong type: It is: List _ But `f` needs: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.let.annotation: through another one it may differ
+f : a -> Int
+f x = if True then 1 else g x
+g : a -> Int
+g x = f 1
+
+# types.let.annotation: another one without an annotation
+f : a -> Int
+f x = g x + 1
+g x = f x
+
+# types.escape: the type of a parameter does not get out as any
+f : (a -> a) -> Int
+f g = g 1
+=> 4001 2:7-2:10 This does not match the annotation of `f`: It is: a But the annotation says: Int Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+=> 4008 2:9-2:10 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.escape: a function that has to work for all types
+apply : (a -> b) -> ( Int, String )
+apply g = ( g 1, g "a" )
+=> 4001 2:11-2:25 This does not match the annotation of `apply`: It is: ( b, b ) But the annotation says: ( Int, String ) Hint: `b` should be `Int`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+=> 4008 2:15-2:16 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+=> 4001 2:20-2:23 The argument of `g` has the wrong type: It is: String But `g` needs: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.escape: a value of any type
+x : List a
+x = [ 1.5 ]
+=> 4001 2:7-2:10 This element of the list has the wrong type: It is: Float But here it must be: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.escape: an annotation of a value of nothing
+x : List a
+x = []
+y = ( 1 :: x, "a" :: x )
+
+# types.record: another field
+x : { a : Int }
+x = { b = 1 }
+=> 4001 2:5-2:14 This does not match the annotation of `x`: It is: { b : _ } But the annotation says: { a : Int } Hint: The field `a` is missing.
+
+# types.record: a field too many
+x : { a : Int }
+x = { a = 1, b = 2 }
+=> 4001 2:5-2:21 This does not match the annotation of `x`: It is: { a : Int, b : _ } But the annotation says: { a : Int } Hint: There should be no field `b`.
+
+# types.record: a field too few
+x : { a : Int, b : Int }
+x = { a = 1 }
+=> 4001 2:5-2:14 This does not match the annotation of `x`: It is: { a : Int } But the annotation says: { a : Int, b : Int } Hint: The field `b` is missing.
+
+# types.record: the order does not matter
+x : { a : Int, b : Int }
+x = { b = 1, a = 1 }
+
+# types.record: none
+x : {}
+x = {}
+
+# types.record: a field of another type
+x : { a : Int }
+x = { a = "a" }
+=> 4001 2:11-2:14 The field `a` gets a value of the wrong type: It is: String But the field is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.record: a field that is nearly right
+type alias R = { name : String, size : Int }
+x : R
+x = { name = "a", sise = 1 }
+=> 4001 3:5-3:29 This does not match the annotation of `x`: It is: { name : String, sise : _ } But the annotation says: { name : String, size : Int } Hint: The field `size` is missing. Did you mean `sise`?
+
+# types.record.unify: an open one takes more
+f : { r | a : Int } -> Int
+f r = r.a
+x = f { a = 1, b = 2 }
+
+# types.record.unify: an open one lacks a field
+f : { r | a : Int } -> Int
+f r = r.a
+x = f { b = 2 }
+=> 4001 3:7-3:16 The argument of `f` has the wrong type: It is: { b : _ } But `f` needs: { _ | a : Int } Hint: The field `a` is missing.
+
+# types.record.unify: two open ones of one rest
+f : { r | a : Int } -> { r | a : Int } -> Int
+f r s = r.a + s.a
+x = f { a = 1, b = 2 } { a = 1, c = 2 }
+=> 4001 3:24-3:40 The 2nd argument of `f` has the wrong type: It is: { a : Int, c : _ } But `f` needs: { a : Int, b : Int } Hint: The field `b` is missing.
+
+# types.record.access: a field that is not there
+x = { a = 1 }.b
+=> 4001 1:15-1:16 This record has no field `b`: It has `a`.
+
+# types.record.access: of what is no record
+x = "a".b
+y = "a" |> .b
+=> 4001 1:5-1:8 `"a"` is no function, but it is given 1 argument: It is: String Hint: A comma, an operator or parentheses may be missing before what follows it.
+=> 4001 2:12-2:14 This function does not take what it is given: It is given: String But it takes: { _ | b : _ }
+
+# types.record.access: by an accessor
+x = List.map .b [ { a = 1 } ]
+=> 4001 1:19-1:28 This element of the list has the wrong type: It is: { a : _ } But here it must be: { _ | b : _ } Hint: The field `b` is missing.
+
+# types.record.update: a field that is not there
+r = { a = 1 }
+x = { r | b = 1 }
+=> 4001 2:7-2:8 The record that is changed has no field `b`: It has `a`.
+
+# types.record.update: another type
+r = { a = 1 }
+x = { r | a = "a" }
+=> 4001 2:15-2:18 The field `a` gets a value of the wrong type: It is: String But the field is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.record.update: what the open one does not say
+f : { r | a : Int } -> { r | a : Int }
+f r = { r | b = 1 }
+=> 4001 2:9-2:10 The record that is changed has no field `b`: It has `a`.
+
+# types.record.update: keeps the rest
+f : { r | a : Int } -> { r | a : Int }
+f r = { r | a = r.a + 1 }
+x = (f { a = 1, b = "b" }).b ++ ""
+
+# types.record.pattern: a field that is not there
+f { a, b } = a
+x = f { a = 1 }
+=> 4001 2:7-2:16 The argument of `f` has the wrong type: It is: { a : _ } But `f` needs: { _ | a : _, b : _ } Hint: The field `b` is missing.
+
+# types.record.pattern: more fields are fine
+f { a, b } = a
+x = f { a = 1, b = 2, c = 3 }
+
+# types.record.annotation: closed, and a field more is used
+f : { a : Int } -> Int
+f r = r.b
+=> 4001 2:9-2:10 This record has no field `b`: It has `a`.
+
+# types.record.annotation: the rest is another one
+f : { r | a : Int } -> { s | a : Int } -> { r | a : Int }
+f r s = s
+=> 4001 2:9-2:10 This does not match the annotation of `f`: It is: { s | a : Int } But the annotation says: { r | a : Int }
+
+# types.record.annotation: an open alias with a record
+type alias Named r = { r | name : String }
+x : Named { age : Int }
+x = { name = "a", age = 1 }
+
+# types.record.annotation: an open alias with a type
+type alias Named r = { r | name : String }
+x : Named Int
+x = 1
+=> 4004 2:11-2:14 `Named` adds fields to this type, so it has to be a record
+
+# types.record.annotation: an open alias of an open one
+type alias Named r = { r | name : String }
+type alias Aged r = { r | age : Int }
+f : Named (Aged r) -> Int
+f x = x.age
+y = f { name = "a", age = 1, more = 2 }
+
+# types.record.annotation: a field in the alias and in the rest
+type alias Named r = { r | name : String }
+x : Named { name : Int }
+x = { name = 1 }
+=> 4001 3:14-3:15 The field `name` gets a value of the wrong type: It is: Int But the field is: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# types.record.alias: its constructor
+type alias P a = { x : a, y : Int }
+p : P String
+p = P "a" 1
+
+# types.record.alias: its constructor with the parts exchanged
+type alias P = { x : String, y : Int }
+p = P 1 "a"
+=> 4001 2:7-2:8 The 1st argument of `P` has the wrong type: It is: Int But `P` needs: String Hint: `String.fromInt` turns an `Int` into a `String`.
+=> 4001 2:9-2:12 The 2nd argument of `P` has the wrong type: It is: String But `P` needs: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.record.alias: parameters of its own at each use
+type alias P a = { x : a }
+p = ( P 1, P "a" )
+
+# types.polymorphic recursion: with an annotation
+type Nest a = Flat a | Nest (Nest (List a))
+depth : Nest a -> Int
+depth n =
+    case n of
+        Flat _ -> 0
+        Nest inner -> other inner
+other : Nest a -> Int
+other n = depth n
+
+# types.polymorphic recursion: without one
+type Nest a = Flat a | Nest (Nest (List a))
+depth n =
+    case n of
+        Flat _ -> 0
+        Nest inner -> 1 + depth inner
+=> 4002 5:33-5:38 The type of this would be a part of itself, and so have no end
+
+# types.kind: a type at a type without parameters
+type T = T (Int Int)
+=> 3016 1:13-1:20 `Int` has 0 parameters, and here are 1
+
+# types.kind: a variable that is applied and is not
+type T f = T (f Int) f
+=> 4011 1:22-1:23 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind: a parameter that takes a type
+type T f = T (f Int)
+x : T Maybe
+x = T (Just 1)
+
+# types.kind: a type where one that takes a type is needed
+type T f = T (f Int)
+x : T Int
+x = 1
+=> 4011 2:7-2:10 The kind of this type is `*`, and `* -> *` is needed here
+
+# types.kind: one that takes a type where a type is needed
+x : List Maybe
+x = []
+=> 4011 1:10-1:15 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind: a part of the arguments
+type T f = T (f Int)
+x : T (Result String)
+x = T (Ok 1)
+
+# types.kind: a part that is too small
+type T f = T (f Int)
+x : T Result
+x = 1
+=> 4011 2:7-2:13 The kind of this type is `* -> * -> *`, and `* -> *` is needed here
+
+# types.kind.annotation: a variable with and without an argument
+f : a Int -> a
+f x = f x
+=> 4011 1:14-1:15 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.annotation: a variable of a class of types that take one
+class Box f where
+    get : f a -> a
+first : Box f => f Int -> Int
+first b = get b + 1
+
+# types.kind.annotation: a class of types that take one on a type
+class Box f where
+    get : f a -> a
+f : Box a => a -> Int
+f x = 1
+=> 4011 3:5-3:10 The kind of this type is `*`, and `* -> *` is needed here
+
+# types.kind.annotation: a class of types on one that takes one
+f : Eq f => f Int -> Int
+f x = 1
+=> 4011 1:5-1:9 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.annotation: an alias needs all of its arguments
+type alias L a = List a
+type T f = T (f Int)
+x : T L
+x = T [ 1 ]
+=> 3016 3:7-3:8 `L` has 1 parameter, and here are 0
+
+# types.kind.class: methods that disagree
+class C f where
+    one : f Int -> Int
+    two : f -> Int
+=> 4011 3:11-3:12 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.instance: too many arguments
+class Box f where
+    get : f a -> Int
+type B a = B a
+instance Box (B a) where
+    get x = 1
+=> 4011 4:10-4:19 The kind of this type is `*`, and `* -> *` is needed here
+
+# types.kind.instance: too few arguments
+class C a where
+    get : a -> Int
+type B a = B a
+instance C B where
+    get x = 1
+=> 4011 4:10-4:13 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.instance: some of the arguments
+class Box f where
+    get : f a -> Int
+instance Box (Result e) where
+    get x = 1
+y = get (Ok 1)
+
+# types.var-app: a variable that is applied fits a type
+class Container f where
+    change : (a -> b) -> f a -> f b
+instance Container List where
+    change f x = List.map f x
+double : Container f => f Int -> f Int
+double x = change ((*) 2) x
+y = double [ 1 ]
+
+# types.var-app: it does not fit one without arguments
+class Container f where
+    change : (a -> b) -> f a -> f b
+double : Container f => f Int -> f Int
+double x = change ((*) 2) x
+y = double 1.5
+=> 4001 5:12-5:15 The argument of `double` has the wrong type: It is: Float But `double` needs: _ Int
+
+# types.var-app: it does not fit a tuple
+class Container f where
+    change : (a -> b) -> f a -> f b
+y = change identity ( 1, 2 )
+=> 4001 3:21-3:29 The 2nd argument of `change` has the wrong type: It is: ( Int, Int ) But `change` needs: _ _
+
+# types.hint: a record without fields
+x = {}.a
+=> 4001 1:8-1:9 This record has no field `a`: It has no fields.
+
+# types.hint: no reason but the program itself
+f x =
+    let
+        ( a, b ) = x
+        y = [ x, a ]
+    in
+    ( y, b )
+=> 4002 4:18-4:19 The type of this would be a part of itself, and so have no end
+
+# types.hint: a parameter does not fit the annotation
+f : Int -> Int
+f ( a, b ) = a
+=> 4001 2:3-2:11 This parameter does not match the annotation of `f`: The pattern is for: ( _, _ ) But the annotation says: Int
+
+# types.hint: a pipe into what is no function
+x = 1 |> "a"
+=> 4001 1:10-1:13 The right side of `|>` must be a function: It is: String
+
+# types.hint: a pipe from what is no function
+x = "a" <| 1
+=> 4001 1:5-1:8 The left side of `<|` must be a function: It is: String
+
+# types.hint: what a function gives
+x = List.map2 (\a b -> a) [ 1 ] [ 2 ] |> List.filter (\a -> a + 1)
+=> 4001 1:61-1:66 This is what the function for `List.filter` gives, and it has the wrong type: It is: Int But for `List.filter` it must be: Bool
+
+# types.hint: what a function that is an argument gives
+x = List.filter (\a -> a + 1) [ 1 ]
+=> 4001 1:24-1:29 This is what the function for `List.filter` gives, and it has the wrong type: It is: Int But for `List.filter` it must be: Bool
+
+# types.hint: a field of what is no record
+f : Int -> Int
+f n = n.a
+=> 4001 2:9-2:10 This is no record, so it has no field `a`: It is: Int
+
+# types.hint: a change of what is no record
+f : Int -> Int
+f n = { n | a = 1 }
+=> 4001 2:9-2:10 Only a record can be changed in this way: It is: Int
+
+# types.hint: steps that fail with different types
+f : Result String Int
+f =
+    do
+        a <- Err 1.5
+        b <- Err "a"
+        Ok (a + b)
+=> 4001 4:14-4:21 This step does not fit the `do` that it is in: It is: Result Float _ But here it must be: Result String _ Hint: All steps of a `do` fail with one type. `Result.mapError` changes that of a step.
+
+# types.hint: a `do` where a number is needed
+f : Int
+f =
+    do
+        a <- Just 1
+        Just a
+=> 4001 4:9-4:20 A `do` gives something that has steps, such as a `Task` or a `Result`: But here it must be: Int
+
+# types.hint: a `Result` where a `Task` is needed
+import Task exposing (Task)
+f : Task String Int
+f = Ok 1
+=> 4001 3:5-3:9 This does not match the annotation of `f`: It is: Result _ Int But the annotation says: Task String Int Hint: `Task.fromResult` makes a `Task` of a `Result`.
+
+# types.hint: a `Maybe` where a `Task` is needed
+import Task exposing (Task)
+f : Task String Int
+f = Just 1
+=> 4001 3:5-3:11 This does not match the annotation of `f`: It is: Maybe Int But the annotation says: Task String Int Hint: `Result.fromMaybe` makes a `Result` of a `Maybe`, and `Task.fromResult` a `Task` of that.
+
+# types.hint: a `Maybe` where a `Result` is needed
+f : Result String Int
+f = Just 1
+=> 4001 2:5-2:11 This does not match the annotation of `f`: It is: Maybe Int But the annotation says: Result String Int
+
+# types.hint: a `Maybe` where a value is needed
+f : Int
+f = List.head [ 1 ]
+=> 4001 2:5-2:20 This does not match the annotation of `f`: It is: Maybe Int But the annotation says: Int Hint: There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place.
+
+# types.hint: a value where a `Result` is needed
+f : Result String Int
+f = 1
+=> 4001 2:5-2:6 This does not match the annotation of `f`: It is: Int But the annotation says: Result String Int Hint: `Ok` makes a `Result` of a value.
+
+# types.hint: a value where a `Task` is needed
+import Task exposing (Task)
+f : Task String Int
+f = 1
+=> 4001 3:5-3:6 This does not match the annotation of `f`: It is: Int But the annotation says: Task String Int Hint: `Task.succeed` makes a `Task` of a value.
+
+# types.hint: a `Task` where a value is needed
+import File
+import Path
+f : String
+f = File.read (Path.from "a")
+=> 4001 4:5-4:30 This does not match the annotation of `f`: It is: Task Error String But the annotation says: String Hint: A `Task` has its value only when it has run. `Task.map` and `Task.andThen`, or a `do`, go on with it.
+
+# types.hint: a part of a field
+f : { a : { b : Int, c : Int } }
+f =
+    let
+        r = { a = { b = 1, c = "c" } }
+    in
+    r
+=> 4001 6:5-6:6 This does not match the annotation of `f`: It is: { a : { b : Int, c : String } } But the annotation says: { a : { b : Int, c : Int } } Hint: In the field `c`, `String` should be `Int`. `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.kind: one that takes itself
+f : a a -> Int
+f x = 1
+=> 4011 1:7-1:8 The kind of this type is `* -> _`, and `*` is needed here
+
+# types.kind: a variable that is applied and that a type takes
+type T f = T (f f)
+=> 4011 1:17-1:18 The kind of this type is `* -> _`, and `*` is needed here
+
+# types.ambiguity: a variable that is applied, of which nobody says what it is
+class Box f where
+    empty : f Int
+    size : f Int -> Int
+x = size empty
+=> 4009 4:5-4:9 Nothing says which instance of `Box` is meant here: Hint: A type annotation can.
+
+# types.hint: what a definition gives and what its own use needs
+f n = if f n == 1 then "a" else "b"
+=> 4001 1:24-1:27 These two types should be one: Here it is: String But elsewhere it is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.kind: two that take each other
+type T f g = T (f g) (g f)
+=> 4011 1:23-1:26 The kind of this type is `* -> _`, and `*` is needed here
+=> 4011 1:25-1:26 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.annotation: two that take each other
+f : a b -> b a -> Int
+f x y = 1
+=> 4011 1:12-1:15 The kind of this type is `* -> _`, and `*` is needed here
+=> 4011 1:14-1:15 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.ambiguity: an instance for a variable that is applied
+class Box f where
+    empty : f Int
+x = empty == empty
+=> 4007 3:11-3:13 This needs an instance of `Eq` for `_ Int`, and nothing says what type that is: Hint: A type annotation can.
+
+# types.context.annotation: an instance for a variable that is applied
+class Box f where
+    get : f Int -> Int
+f : Box f => f Int -> f Int -> Bool
+f a b = a == b
+=> 4007 4:11-4:13 This needs an instance of `Eq` for `f Int`, and there is none
+
+# types.let: a part that a parameter fixes and one that it does not
+f x =
+    let
+        g y = ( x, y )
+    in
+    ( g 1, g "a" )
+
+# types.let: the part that a parameter fixes
+f x =
+    let
+        ( a, _ ) = ( x, 1 )
+    in
+    ( a * 1.5, a ++ "a" )
+=> 4001 5:21-5:24 The right side of `++` has the wrong type: It is: String But with this left side it must be: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.let.once: a record of functions has several
+f =
+    let
+        r = { same = \x -> x }
+    in
+    ( r.same 1, r.same "a" )
+
+# types.let.once: an accessor has several
+f =
+    let
+        get = .x
+    in
+    ( get { x = 1 }, get { x = "a", y = 1 } )
+
+# types.let.once: a name has several
+f =
+    let
+        same = identity
+    in
+    ( same 1, same "a" )
+
+# types.let.once: a list in a list has several
+f =
+    let
+        c = [ [], [] ]
+    in
+    ( [ 1.5 ] :: c, [ "a" ] :: c )
+
+# types.let.once: a field has one
+f r =
+    let
+        c = { a = [] }.a
+    in
+    ( 1.5 :: c, "a" :: c )
+=> 4001 5:24-5:25 The right side of `::` has the wrong type: It is: List Float But with this left side it must be: List String Hint: `Float` should be `String`. `String.fromFloat` turns a `Float` into a `String`.
+
+# types.let.once: a value of the module has several, whatever it calls
+c = identity []
+f = ( 1.5 :: c, "a" :: c )
+
+# types.let.once: a `do` has one
+f =
+    let
+        c =
+            do
+                a <- Just 1
+                Just []
+    in
+    ( Maybe.map ((::) 1.5) c, Maybe.map ((::) "a") c )
+=> 4001 8:52-8:53 The 2nd argument of `Maybe.map` has the wrong type: It is: Maybe (List Float) But `Maybe.map` needs: Maybe (List String) Hint: `Float` should be `String`. `String.fromFloat` turns a `Float` into a `String`.
+
+# types.let.once: an annotation without a variable of its own
+f : a -> List a
+f x =
+    let
+        c : List a
+        c = List.reverse [ x ]
+    in
+    c
+
+# types.let.once: an annotation of what calls nothing
+f =
+    let
+        c : List a
+        c = []
+    in
+    ( 1.5 :: c, "a" :: c )
+
+# types.let.once: a context of what is computed once
+f =
+    let
+        c : Num a => a
+        c = 1
+    in
+    ( c + 1.5, c )
+=> 4009 3:22-3:23 This is computed once, so it has one type, and this says that it has any: Hint: It could be a function.
+
+# types.ambiguity: a number where there is no instance for `Int`
+class C a where
+    size : a -> Int
+instance C Float where
+    size x = 1
+result = size 1
+=> 4009 5:10-5:14 Nothing says which instance of `C` is meant here: Hint: A type annotation can.
+
+# types.ambiguity: a number where there is one for `Float`, which is asked for
+class C a where
+    size : a -> Int
+instance C Float where
+    size x = 1
+result = size 1.0
+
+# types.ambiguity: two classes on one number
+type T = T
+class C a where
+    size : a -> Int
+instance C T where
+    size x = 1
+f a = size a + (if a == a + 1 then 1 else 2)
+result = f 1
+=> 4009 7:10-7:11 Nothing says which instance of `C` is meant here: Hint: A type annotation can.
+
+# types.ambiguity: a text of nothing
+import Json
+x = Json.encode (Result.withDefault Nothing (Json.decode "1"))
+=> 4009 2:5-2:16 Nothing says which instance of `Encode` is meant here: Hint: A type annotation can.
+
+# types.ambiguity: what a `let` leaves open
+class C a where
+    size : List a -> Int
+f =
+    let
+        n = size []
+    in
+    n
+=> 4009 5:13-5:17 Nothing says which instance of `C` is meant here: Hint: A type annotation can.
+
+# types.numbers: `/` is for `Float`
+f : Int -> Float
+f n = n / 2
+=> 4001 2:7-2:8 The left side of `/` has the wrong type: It is: Int But `/` needs: Float Hint: `toFloat` turns an `Int` into a `Float`.
+
+# types.numbers: `//` is for `Int`
+f : Float -> Float
+f n = n // 2
+=> 4001 2:7-2:8 The left side of `//` has the wrong type: It is: Float But `//` needs: Int Hint: `round`, `floor`, `ceiling` and `truncate` turn a `Float` into an `Int`.
+=> 4001 2:7-2:13 This does not match the annotation of `f`: It is: Int But the annotation says: Float Hint: `toFloat` turns an `Int` into a `Float`.
+
+# types.numbers: a whole number and a fraction
+x = [ 1, 2.5 ]
+y = 1 / 2 + 3
+
+# types.numbers: a number of any type
+f : Num a => a -> a
+f x = x * x + 1 - x
+y = ( f 2, f 2.5 )
+
+# types.numbers: a pattern is for an `Int`
+f x =
+    case x of
+        0 -> 1.5
+        _ -> toFloat x
+
+# types.record.access: the rest is kept in a list
+names : List { r | name : String } -> List String
+names all = List.map .name all
+x = names [ { name = "a", age = 1 } ]
+
+# types.record.access: records of two shapes in one list
+x = List.map .name [ { name = "a", age = 1 }, { name = "b" } ]
+=> 4001 1:47-1:61 This element of the list has the wrong type: It is: { name : String } But here it must be: { age : Int, name : String } Hint: The field `age` is missing.
+
+# types.record.unify: a rest is of one type for all uses of a parameter
+f g = ( g { a = 1 }, g { a = 1, b = 2 } )
+=> 4001 1:24-1:40 The argument of `g` has the wrong type: It is: { a : Int, b : _ } But `g` needs: { a : Int } Hint: There should be no field `b`.
+
+# types.record.unify: shared fields agree
+f r = r.a + 1.5
+x = f { a = "a", b = 1 }
+=> 4001 2:13-2:16 The field `a` gets a value of the wrong type: It is: String But the field is: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.record.unify: a record that is open is not one that is closed
+f : { r | a : Int } -> { a : Int }
+f r = r
+=> 4001 2:7-2:8 This does not match the annotation of `f`: It is: { r | a : Int } But the annotation says: { a : Int }
+
+# types.record.unify: a rest that is a record too
+f : { r | a : Int } -> { r | a : Int } -> Int
+f r s = r.a + s.a
+g : { r | a : Int, b : Int } -> Int
+g r = f r r
+x = g { a = 1, b = 2, c = 3 }
+
+# types.record.unify: a rest that has a field too, of which the written one counts
+f : r -> { r | a : Int } -> Int
+f _ s = s.a
+x = f { a = 1 } { a = 1 }
+
+# types.record.unify: a rest as a type of its own
+f : r -> { r | a : Int } -> Int
+f _ s = s.a
+x = f { b = 1 } { a = 1, b = 2 }
+
+# types.record.unify: a rest that is a number
+f : r -> { r | a : Int } -> Int
+f _ s = s.a
+x = f 1 { a = 1 }
+=> 4001 3:7-3:8 The 1st argument of `f` has the wrong type: It is: Int But `f` needs: _
+
+# types.record.update: of two fields, where one is wrong
+r = { a = 1, b = "b" }
+x = { r | a = 2, b = 3 }
+=> 4001 2:22-2:23 The field `b` gets a value of the wrong type: It is: Int But the field is: String Hint: `String.fromInt` turns an `Int` into a `String`.
+
+# types.record.update: a function changes what it knows
+older r = { r | age = r.age + 1 }
+x = ( older { age = 1 }, older { age = 1.5, name = "a" } )
+
+# types.record.pattern: in a `case`, two branches together
+f : { a : Int } -> Int
+f r =
+    case r of
+        { b } -> b
+=> 4001 4:9-4:14 This pattern does not fit the value of the `case`: The pattern is for: { _ | b : _ } But the value is: { a : Int } Hint: There should be no field `b`.
+
+# types.record.alias: two of the same fields are one type
+type alias A = { x : Int }
+type alias B = { x : Int }
+f : A -> B
+f a = a
+
+# types.record.alias: its constructor with too few parts
+type alias A = { x : Int, y : Int }
+f : A
+f = A 1
+=> 4001 3:5-3:8 This does not match the annotation of `f`: It is: Int -> { x : Int, y : Int } But the annotation says: { x : Int, y : Int } Hint: This is a function that still waits for 1 argument.
+
+# types.def: a parameter that is used in two ways through a call
+twice f x = f (f x)
+result = twice String.fromInt 1
+=> 4001 2:16-2:30 The 1st argument of `twice` has the wrong type: It is: Int -> String But `twice` needs: Int -> Int Hint: `String` should be `Int`. `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.def: three that need each other only through one with an annotation, which is more than the rule allows
+f x = g [ x ]
+g : List a -> Int
+g x = h x 1
+h x n = if n == 0 then f 1 else f "a"
+
+# types.def: three that need each other, and none has one
+f x = g [ x ]
+g x = h x 1
+h x n = if n == 0 then f 1.5 else f "a"
+=> 4001 3:37-3:40 The argument of `f` has the wrong type: It is: String But `f` needs: Float Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.def: an annotation with a type that nobody uses twice
+f : a -> b -> a
+f x y = if True then x else y
+=> 4001 2:29-2:30 This does not match the annotation of `f`: It is: b But the annotation says: a Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.def: a function for a parameter that has to be of any type
+f : (a -> a) -> ( Int, a )
+f g = ( g 1, g )
+=> 4001 2:7-2:17 This does not match the annotation of `f`: It is: ( a, a -> a ) But the annotation says: ( Int, a ) Hint: `a` should be `Int`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+=> 4008 2:11-2:12 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.escape: a type from a branch
+f : Maybe a -> a
+f m =
+    case m of
+        Just x -> x
+        Nothing -> 0
+=> 4008 5:20-5:21 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.escape: a list of the variable and of a number
+f : a -> List a
+f x = [ x, 1 ]
+=> 4008 2:12-2:13 This works only if there is an instance of `Num` for `a`, and the type annotation does not say so
+
+# types.escape: into a list of the outer definition
+f : a -> List b -> List b
+f x all =
+    let
+        add : c -> List b
+        add y = y :: all
+    in
+    add x
+=> 4001 5:22-5:25 The right side of `::` has the wrong type: It is: List b But with this left side it must be: List c Hint: `b` should be `c`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.infinite: a function that gives itself
+f x = f
+=> 4002 1:7-1:8 The type of this would be a part of itself, and so have no end
+
+# types.infinite: through a tuple
+f x = if True then x else ( x, 1 )
+=> 4002 1:27-1:35 The type of this would be a part of itself, and so have no end
+
+# types.infinite: through a type is fine
+type T = T (T -> Int)
+f (T g) = g (T g)
+
+# types.var-app: a type with one more argument
+class Box f where
+    first : f a -> a
+instance Box (Result e) where
+    first r = Debug.todo ""
+f : Result String Int -> Int
+f r = first r + 1
+
+# types.var-app: the last argument is what counts
+class Box f where
+    first : f a -> a
+instance Box (Result e) where
+    first r = Debug.todo ""
+f : Result Int String -> Int
+f r = first r + 1
+=> 4001 6:7-6:14 The left side of `+` has the wrong type: It is: String But `+` needs: Int Hint: `++` joins texts, and `+` adds numbers.
+
+# types.var-app: a variable that is applied is no function
+class Box f where
+    first : f a -> a
+f = first (\x -> x)
+=> 4001 3:12-3:19 The argument of `first` has the wrong type: It is: _ -> _ But `first` needs: _ _ Hint: This is a function that still waits for 1 argument.
+
+# types.var-app: two variables that are applied
+class Box f where
+    change : (a -> b) -> f a -> f b
+both : (Box f, Box g) => f (g Int) -> f (g Int)
+both = change (change ((+) 1))
+
+# types.var-app: a context for one that is applied
+class Box f where
+    change : (a -> b) -> f a -> f b
+both : Box f => f (g Int) -> f (g Int)
+both = change (change ((+) 1))
+=> 4008 4:16-4:22 This works only if there is an instance of `Box` for `g`, and the type annotation does not say so
+
+# types.import: an instance of another module holds
+import Date exposing (Date)
+f : Date -> Date -> Bool
+f a b = a < b
+
+# types.kind: from another type of the module
+type F f = F (f Int)
+type G g = G (F g) g
+=> 4011 2:20-2:21 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind: of an alias
+type alias A f = { x : f Int }
+f : A Int -> Int
+f x = 1
+=> 4011 2:7-2:10 The kind of this type is `*`, and `* -> *` is needed here
+
+# types.kind: a parameter nobody uses is a type
+type P f = P
+f : P Maybe -> Int
+f x = 1
+=> 4011 2:7-2:12 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.annotation: one variable for both
+f : a -> a Int -> Int
+f x y = 1
+=> 4011 1:10-1:15 The kind of this type is `* -> _`, and `*` is needed here
+
+# types.kind.class: from the class above
+class A f where
+    one : f Int -> Int
+class A f => B f where
+    two : f -> Int
+=> 4011 4:11-4:12 The kind of this type is `* -> *`, and `*` is needed here
+
+# types.kind.instance: a type where one that takes a type is needed
+class A f where
+    one : f Int -> Int
+instance A Int where
+    one x = 1
+=> 4011 3:10-3:15 The kind of this type is `*`, and `* -> *` is needed here
+
+# types.annotation: an alias with a parameter for a function
+type alias Step s a = s -> ( a, s )
+get : Step s s
+get s = ( s, s )
+
+# types.annotation: the parts of an alias in the wrong order
+type alias Step s a = s -> ( a, s )
+get : Step s Int
+get s = ( s, 1 )
+=> 4001 3:9-3:17 This does not match the annotation of `get`: It is: ( s, Int ) But the annotation says: ( Int, s ) Hint: `s` should be `Int`. A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.pattern.choice: patterns of two types
+f x =
+    case x of
+        1 | "a" -> 1
+        _ -> 2
+=> 4001 3:13-3:16 This pattern does not fit the value of the `case`: The pattern is for: String But the value is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.pattern.choice: a name of two types
+type T = A Int | B String
+f x =
+    case x of
+        A n | B n -> 1
+=> 4001 4:17-4:18 `n` has another type than in the pattern before it: It is: String But before it is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.pattern.choice: the types become one
+f : Result a a -> a
+f (Ok x | Err x) = x
+
+# types.pattern.choice: more general than it is
+f : Result a b -> a
+f (Ok x | Err x) = x
+=> 4001 2:15-2:16 `x` has another type than in the pattern before it: It is: a But before it is: b Hint: A small letter in an annotation stands for any type, and who uses the definition chooses it. So it cannot be a certain one here.
+
+# types.pattern.beginning: the rest is a text
+f x =
+    case x of
+        "a" ++ rest -> rest + 1
+        _ -> 2
+=> 4001 3:24-3:28 The left side of `+` has the wrong type: It is: String But `+` needs: Int Hint: `++` joins texts, and `+` adds numbers.
+
+# types.pattern.beginning: of something else
+f : Int -> Int
+f x =
+    case x of
+        "a" ++ _ -> 1
+        _ -> 2
+=> 4001 4:9-4:17 This pattern does not fit the value of the `case`: The pattern is for: String But the value is: Int Hint: `String.toInt` and `String.toFloat` read a number, and give `Nothing` if it is none.
+
+# types.condition: no `Bool`
+f x =
+    case x of
+        n if n + 1 -> 1
+        _ -> 2
+=> 4001 3:14-3:19 This condition must be a `Bool`: It is: Int
+
+# types.condition: a pattern of another type
+f x =
+    case x of
+        n if Just m <- String.length n -> 1
+        _ -> 2
+=> 4001 3:14-3:20 This pattern does not fit the value behind the `<-`: The pattern is for: Maybe _ But the value is: Int Hint: There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place.
+
+# types.condition: what it learns is known in the body
+f x =
+    case x of
+        n if Just m <- String.toInt n -> m
+        _ -> "a"
+=> 4001 4:14-4:17 This branch of the `case` has another type than those before it: It is: String But those before it are: Int The branches of a `case` all have one type.
+
+# types.condition: a value in it is not general
+f x =
+    case x of
+        _ if g <- (\a -> a), g True -> g 1
+        _ -> 2
+=> 4001 3:42-3:43 The argument of `g` has the wrong type: It is: Int But `g` needs: Bool
+
+# types.record.pattern: a field with a pattern of another type
+f : { a : Int } -> Int
+f r =
+    case r of
+        { a = Just _ } -> 1
+        _ -> 2
+=> 4001 4:15-4:21 This part of the pattern has the wrong type: It is for: Maybe _ But here it finds: Int Hint: There may be `Nothing`. A `case` says what happens then, or `Maybe.withDefault` puts a value in its place.

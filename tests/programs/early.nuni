@@ -1,0 +1,182 @@
+module Main exposing (main)
+
+{-| Something takes a part of an object, and other parts are read only after that.
+-}
+
+
+type alias Bag =
+    { name : String, items : List Int, others : List Int, a : Int, b : Int, c : Int, d : Int, e : Int, inner : Inner }
+
+
+type alias Inner =
+    { deep : List Int, text : String, p : Int, q : Int, r : Int, s : Int, t : Int, u : Int }
+
+
+type Shape
+    = Dot
+    | Line (List Int) String Int Int Int Int Int Int
+    | Box String (List Int) (List Int) Int Int Int Int Int
+
+
+bag : Bag
+bag =
+    { name = "bag", items = [ 1 ], others = [ 2 ], a = 0, b = 0, c = 0, d = 0, e = 0, inner = { deep = [ 3 ], text = "in", p = 0, q = 0, r = 0, s = 0, t = 0, u = 0 } }
+
+
+add : Int -> Bag -> Bag
+add n old =
+    { old | items = List.push n old.items, a = old.a + 1 }
+
+
+{-| The rest is read after two ways that come together.
+-}
+some : Int -> Bag -> Bag
+some n old =
+    let
+        items =
+            if modBy 3 n == 0 then
+                List.push n old.items
+
+            else if modBy 3 n == 1 then
+                old.items
+
+            else
+                old.others
+    in
+    { old | items = items, b = old.b + old.c }
+
+
+{-| The whole is needed after the step.
+-}
+both : Int -> Bag -> ( Bag, Bag )
+both n old =
+    let
+        more =
+            List.push n old.items
+    in
+    ( { old | items = more }, old )
+
+
+inside : Int -> Bag -> Bag
+inside n old =
+    let
+        within =
+            old.inner
+    in
+    { old | inner = { within | deep = List.push n within.deep, text = within.text ++ "." }, name = old.name ++ within.text }
+
+
+{-| Each of the ways reads the same part again.
+-}
+again : Int -> Bag -> Bag
+again n old =
+    let
+        items =
+            List.push n old.items
+    in
+    if modBy 2 n == 0 then
+        { old | items = items, others = List.push n old.others }
+
+    else
+        { old | items = items, others = List.push -n old.others, d = List.length old.others }
+
+
+grow : Int -> Shape -> Shape
+grow n shape =
+    case shape of
+        Dot ->
+            Line [ n ] "line" 0 0 0 0 0 0
+
+        Line list text a b c d e f ->
+            if n > 6 then
+                Box text (List.push n list) list b c d e f
+
+            else
+                Line (List.push n list) (text ++ String.fromInt a) (b + 1) c d e f a
+
+        Box text one two a b c d e ->
+            Box (text ++ "b") (List.push n two) one b c d e (a + 1)
+
+
+{-| Whether there is a part is only asked after the step.
+-}
+late : List Int -> Shape -> ( Int, Int )
+late list shape =
+    let
+        sum =
+            List.sum (List.push 1 list)
+    in
+    case shape of
+        Line _ _ a _ _ _ _ _ ->
+            ( sum, a )
+
+        _ ->
+            ( sum, -1 )
+
+
+rest : List (List Int) -> List (List Int)
+rest lists =
+    case lists of
+        first :: more ->
+            List.push 0 first :: rest more
+
+        [] ->
+            []
+
+
+{-| What is only asked about the part is asked after it was given away.
+-}
+counted : Int -> Bag -> Bag
+counted n old =
+    { old | items = List.push n old.items, a = List.length old.items, others = List.push (List.length old.others) old.others, b = List.length old.others }
+
+
+{-| To know how long a list is does not say that it has a first element.
+-}
+afterFirst : List (List Int) -> List (List Int) -> ( Int, Int )
+afterFirst lists others =
+    let
+        count =
+            List.length lists
+
+        all =
+            List.push [ count ] lists
+    in
+    case lists of
+        first :: _ ->
+            ( List.length all, List.sum (List.push 1 first) )
+
+        [] ->
+            ( List.length all + List.length others, -1 )
+
+
+loop : (Int -> a -> a) -> Int -> a -> a
+loop f n value =
+    if n == 0 then
+        value
+
+    else
+        loop f (n - 1) (f n value)
+
+
+main : String
+main =
+    let
+        shared =
+            loop add 3 bag
+    in
+    [ loop add 4 bag |> Debug.toString
+    , loop some 9 bag |> Debug.toString
+    , both 7 shared |> Debug.toString
+    , shared |> Debug.toString
+    , loop inside 3 shared |> Debug.toString
+    , loop again 5 shared |> Debug.toString
+    , loop counted 4 shared |> Debug.toString
+    , List.map (\lists -> afterFirst lists []) [ [], [ [ 5 ], [] ], [] ] |> Debug.toString
+    , loop grow 9 Dot |> Debug.toString
+    , loop grow 5 Dot |> Debug.toString
+    , [ late [ 1, 2 ] Dot, late [] (grow 1 Dot) ] |> Debug.toString
+    , rest [ [ 1 ], [], [ 2, 3 ] ] |> Debug.toString
+    , loop add 100000 bag |> .items |> List.sum |> String.fromInt
+    ]
+        |> String.join "\n"

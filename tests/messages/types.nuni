@@ -1,0 +1,148 @@
+module Main exposing (main)
+
+import Console
+import Dict
+import File
+import Path
+import Task exposing (Task)
+
+
+type alias Point =
+    { x : Int, y : Int }
+
+
+a : Point -> Int
+a point =
+    point.z + point.x
+
+
+b : Point -> Point
+b point =
+    { point | xx = 1 }
+
+
+c : Point -> Point
+c point =
+    { point | x = "1" }
+
+
+d : List Int
+d =
+    [ 1, 2, "three" ]
+
+
+e : Int -> String
+e n =
+    case n of
+        1 ->
+            "a"
+
+        _ ->
+            n
+
+
+f : List String
+f =
+    [ 1, 2 ] |> List.map String.toUpper
+
+
+g : List String
+g =
+    List.map (\n -> n + 1) [ "a" ]
+
+
+h : Int
+h =
+    "a" + 1
+
+
+i : String
+i =
+    "a" + "b"
+
+
+j : Task String ()
+j =
+    do
+        File.read (Path.from "x")
+        Console.print "x"
+
+
+k : Task String ()
+k =
+    do
+        text <- File.read (Path.from "x") |> Task.mapError File.errorToString
+        Dict.empty
+        Console.print text
+
+
+l : Int
+l =
+    do
+        Console.print "x"
+        Console.print "x"
+
+
+m : other -> thing
+m x =
+    x
+
+
+n =
+    String.lenght "abc" + lenght "abc" + map 1
+
+
+o : Point
+o =
+    { x = 1, z = 2 }
+
+
+p : Maybe Int -> Int
+p x =
+    x
+
+
+q =
+    let
+        ( u, v ) =
+            3
+    in
+    u
+
+
+r : Int
+r =
+    -"a"
+
+
+s x =
+    if x then
+        1
+
+    else
+        "a"
+
+
+t : Bool
+t =
+    1 && True
+
+
+u2 : Task String ()
+u2 =
+    do
+        Task.succeed 3
+        Console.print "x"
+
+
+v2 : Point -> Int
+v2 { x, z } =
+    x
+
+
+w2 =
+    identity (e 1 2)
+
+
+main =
+    j

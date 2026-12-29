@@ -1,0 +1,70 @@
+module Random.Choice exposing (Random, Made, from, below, oneOf, often, fresh, times)
+
+{-| Choices for programs that are made at random. They come from a number, so the same number gives the same program again.
+
+@docs Random, Made, from, below, oneOf, often, fresh, times
+
+-}
+
+import Random.Kind exposing (Kind)
+import State exposing (State, change, get, succeed)
+
+
+{-| `seed` is where the next choice comes from, `next` the number of the next name, and `calls` how many more calls of functions of the program there may be in the function that is being written. Without that, a program could take longer than anyone waits. `types` are those that were made for this program.
+-}
+type alias Made =
+    { seed : Int, next : Int, calls : Int, types : List Kind }
+
+
+{-| -}
+type alias Random a =
+    State Made a
+
+
+{-| What this makes for a seed.
+-}
+from : Int -> Random a -> a
+from seed step =
+    State.run { seed = 1 + modBy 2147483646 (seed * 7919), next = 0, calls = 0, types = [] } step |> Tuple.first
+
+
+{-| A number from 0 up to this one, without it. (Stephen Park and Keith Miller, _Random number generators: good ones are hard to find_, 1988.)
+-}
+below : Int -> Random Int
+below limit =
+    do
+        change (\made -> { made | seed = modBy 2147483647 (made.seed * 48271) })
+        { seed } <- get
+        succeed (modBy limit (seed // 8))
+
+
+{-| One of these, the first if there is no other.
+-}
+oneOf : Random a -> List (Random a) -> Random a
+oneOf first others =
+    do
+        i <- below (1 + List.length others)
+        List.get (i - 1) others |> Maybe.withDefault first
+
+
+{-| Whether something happens that does so in so many of a hundred cases.
+-}
+often : Int -> Random Bool
+often percent =
+    State.map (\n -> n < percent) (below 100)
+
+
+{-| A name that nothing else has.
+-}
+fresh : String -> Random String
+fresh text =
+    do
+        { next } <- get
+        change (\made -> { made | next = made.next + 1 })
+        succeed (text ++ String.fromInt next)
+
+
+{-| -}
+times : Int -> Random a -> Random (List a)
+times n one =
+    State.each (\_ -> one) (List.range 1 n)

@@ -1,0 +1,67 @@
+module FuseTest exposing (joined, separate)
+
+{-| `Term.Fuse` joins what makes a list with what takes it apart, but only if nobody can tell that the elements are made one by one.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, optimized, primitives)
+import Primitive exposing (Primitive(..))
+import Term exposing (Program)
+import Term.Optimize exposing (optimize)
+import Test exposing (Test, describe, test)
+
+
+{-| In how many places a program still puts an element into a list.
+-}
+elements : Program -> Int
+elements =
+    primitives
+        (\primitive ->
+            case primitive of
+                Cons _ | Extend _ | MakeList _ ->
+                    True
+
+                _ ->
+                    False
+        )
+
+
+{-| That nobody can tell, and whether any list is made in the end. This is the body of `g`, which is called in a loop, so its parameters are not known. `count n` makes a list, and `add` takes one apart and writes.
+-}
+makesList : Bool -> String -> Expectation
+makesList expected body =
+    let
+        source =
+            "f : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (g n m)\ng : Int -> Int -> Int\n" ++ body ++ "\nmain = String.fromInt (f 3 1)\ncount n = if n == 0 then [] else n :: count (n - 1)\nadd n list =\n  case list of\n    [] -> n\n    x :: rest -> add (Debug.log \"add\" (n + x)) rest\n"
+    in
+    Expect.all [ \_ -> keeps optimize source, \_ -> optimized source |> Result.map (elements >> (\n -> n > 0)) |> Expect.equal (Ok expected) ] ()
+
+
+joined : Test
+joined =
+    describe "no list is made"
+        [ test "between two loops" <|
+            \_ -> "g n m = m + List.sum (List.map (\\x -> x * 2) (count n))" |> makesList False
+        , test "that some elements are left out of" <|
+            \_ -> "g n m = List.sum (List.filter (\\x -> x > m) (count n))" |> makesList False
+        , test "if the last one stops early" <|
+            \_ -> "g n m = if List.any (\\x -> x > m) (count n) then 1 else 2" |> makesList False
+        , test "if what takes it apart writes something" <|
+            \_ -> "g n m = add m (count n)" |> makesList False
+        , test "that is used once on each of two ways" <|
+            \_ -> "g n m =\n  let list = count n in\n  if m > 5 then List.sum list else List.foldl (\\x y -> x * y) 1 list" |> makesList False
+        ]
+
+
+separate : Test
+separate =
+    describe "the list is made first"
+        [ test "if each element is written" <|
+            \_ -> "g n m = List.foldl (\\x y -> Debug.log \"take\" (x + y)) m (List.map (Debug.log \"make\") (List.range 1 n))" |> makesList True
+        , test "if an element can stop the program and the last loop writes" <|
+            \_ -> "g n m = List.foldl (\\x y -> Debug.log \"take\" (x + y)) m (List.map (\\x -> 10 // (x - 2)) (List.range 1 n))" |> makesList True
+        , test "if an element can stop the program and the last loop stops early" <|
+            \_ -> "g n m = if List.any (\\x -> x < 0) (List.map (\\x -> 10 // (x - 2)) (List.range 1 n)) then 1 else 2" |> makesList True
+        , test "if it is needed twice" <|
+            \_ -> "g n m =\n  let list = count n in\n  List.sum list * List.foldl (\\x y -> x + y * 2) m list" |> makesList True
+        ]

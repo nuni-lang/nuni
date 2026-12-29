@@ -1,0 +1,100 @@
+module Term.Optimize exposing (optimize, watched)
+
+{-| The optimizations of a program, in their order.
+
+`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Sort` looks at those that a list is sorted with. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls. `Term.Arity` works with these two, as it finds functions that give one, and then there are more calls that give one to another.
+
+`Term.Fuse` joins a function that makes a list with the one that takes it apart. That needs the copies: only there is it known what is done with each element.
+
+Then `Term.Whole` finds loops that count a list. What it puts in their place is small, so it can be copied to where it is called.
+
+`Term.Merge` makes one loop of functions that call each other. Before it, each can still be copied for itself.
+
+`Term.Hole` takes elements out of their list while they are changed. It comes late, as a hole would tell the others something wrong about the element.
+
+Last, `Term.Build` turns functions that make a list into loops. Nothing before it has to know of a list that is not finished.
+
+@docs optimize, watched
+
+-}
+
+import Set
+import Term exposing (Program)
+import Term.Arity exposing (atOnce)
+import Term.Build exposing (inLoops)
+import Term.Copy exposing (forFunctions)
+import Term.Fuse as Fuse exposing (Fused, fuse)
+import Term.Hole exposing (withHoles)
+import Term.Merge exposing (merged)
+import Term.Simplify exposing (simplify, simplifyBut, simplifyOnly)
+import Term.Sort exposing (byNumbers, isSort)
+import Term.Whole exposing (wholeLists)
+
+
+{-| How often a copy leads to another one. A function that is passed on through an object is known after the first time.
+-}
+turns : Int
+turns =
+    3
+
+
+{-| How many links of a chain are joined.
+-}
+links : Int
+links =
+    12
+
+
+{-| -}
+optimize : Program -> Program
+optimize program =
+    watched (\_ _ nothing -> nothing) () program |> Tuple.first
+
+
+{-| The same, with something that sees the program after each pass, by the name of its module. The tests ask there whether it still means the same.
+-}
+watched : (String -> Program -> a -> a) -> a -> Program -> ( Program, a )
+watched see start program =
+    let
+        pass name change ( before, seen ) =
+            let
+                after =
+                    change before
+            in
+            ( after, see name after seen )
+
+        turn =
+            pass "Copy" forFunctions >> pass "Arity" atOnce >> pass "Simplify" simplify
+    in
+    ( program, start )
+        |> pass "Simplify" (simplifyBut isSort)
+        |> pass "Sort" byNumbers
+        |> (\begin -> List.foldl (\_ -> turn) begin (List.range 1 turns))
+        |> withoutLists pass links Fuse.none
+        |> pass "Whole" wholeLists
+        |> pass "Simplify" simplify
+        |> pass "Merge" merged
+        |> pass "Hole" withHoles
+        |> pass "Build" inLoops
+
+
+{-| Each time, one link of every chain is joined to the next. `Term.Fuse` makes no function of more than a few others, so there is an end, but we do not wait for more links than that either.
+-}
+withoutLists : (String -> (Program -> Program) -> ( Program, a ) -> ( Program, a )) -> Int -> Fused -> ( Program, a ) -> ( Program, a )
+withoutLists pass left fused (( program, _ ) as before) =
+    if left == 0 then
+        before
+
+    else
+        let
+            next =
+                fuse fused program
+        in
+        if Set.isEmpty next.changed then
+            before
+
+        else
+            before
+                |> pass "Fuse" (\_ -> next.program)
+                |> pass "Simplify" (simplifyOnly (\number -> Set.member number next.changed))
+                |> withoutLists pass (left - 1) next.fused

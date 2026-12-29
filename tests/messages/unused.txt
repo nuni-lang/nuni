@@ -1,0 +1,43 @@
+-- NOT USED --------------------------------------------------- unused.nuni:3:29
+
+Nothing here uses `empty` of `Dict`:
+
+3| import Dict exposing (Dict, empty)
+                               ^^^^^
+
+-- NOT USED ---------------------------------------------------- unused.nuni:4:1
+
+Nothing here uses the import of `Set`:
+
+4| import Set
+   ^^^^^^^^^^
+
+-- NOT USED ---------------------------------------------------- unused.nuni:5:1
+
+Nothing here uses the import of `Json.Encode`:
+
+5| import Json.Encode as E
+   ^^^^^^^^^^^^^^^^^^^^^^^
+
+-- NOT USED ---------------------------------------------------- unused.nuni:6:1
+
+Nothing here uses the import of `Maybe`:
+
+6| import Maybe exposing (Maybe(..))
+   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+-- NOT USED ---------------------------------------------------- unused.nuni:7:1
+
+Nothing here uses the import of `Char`:
+
+7| import Char exposing (toUpper)
+   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+-- NOT USED --------------------------------------------------- unused.nuni:8:29
+
+Nothing here uses `Bytes` of `Bytes`:
+
+8| import Bytes as B exposing (Bytes)
+                               ^^^^^
+
+No mistakes. `check --fix` removes what is not used.

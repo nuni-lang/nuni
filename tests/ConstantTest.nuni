@@ -1,0 +1,93 @@
+module ConstantTest exposing (constants, computed, apart)
+
+{-| `Block.Constant` makes an object once, before the program starts, if nothing in it has to be computed.
+-}
+
+import Block exposing (Atom(..), Operation(..), Step(..), atomsOf)
+import Block.Constant exposing (constant)
+import Blocks exposing (after, counts, functionsOf, right)
+import Expect exposing (Expectation)
+import Primitive exposing (Primitive(..))
+import Test exposing (Test, describe, test)
+
+
+{-| How many constants there are, and how many objects and lists are still made while the program runs. `f` calls itself, so its body stays, and `n` is not known.
+-}
+has : { constants : Int, made : Int } -> String -> Expectation
+has expected body =
+    let
+        source =
+            "type T = T Int T | E\nkeep : Int -> List T -> Int\nkeep n ts = if n == 0 then List.length ts else keep (n - 1) (List.push E ts)\nf : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (" ++ body ++ ")\nmain = String.fromInt (f 3 1)\nlate = List.sum [ 1, 2 ]\n"
+
+        isMade (Set _ operation) =
+            case operation of
+                Make _ parts ->
+                    not (List.isEmpty parts)
+
+                Primitive (MakeList _) elements ->
+                    not (List.isEmpty elements)
+
+                _ ->
+                    False
+    in
+    Expect.all
+        [ \_ -> right constant source
+        , \_ -> after constant source |> Result.map (\program -> { constants = List.length program.constants, made = counts isMade program }) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+constants : Test
+constants =
+    describe "made once"
+        [ test "a list of numbers" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, 2, 3 ]" |> has { constants = 1, made = 0 }
+        , test "a list in a list, each by itself" <|
+            \_ -> "List.foldl (\\x y -> List.length x + y * n) m [ [ 1 ], [ 2, 3 ] ]" |> has { constants = 3, made = 0 }
+        , test "the same one in two branches" <|
+            \_ -> "if m > 2 then keep n [ T 1 E ] else keep 1 [ T 1 E ]" |> has { constants = 7, made = 0 }
+        ]
+
+
+computed : Test
+computed =
+    describe "made each time"
+        [ test "a list with a parameter in it" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, m, 3 ]" |> has { constants = 0, made = 1 }
+        , test "but not the parts of it that are known" <|
+            \_ -> "List.foldl (\\x y -> List.length x + y * n) m [ [ 1 ], [ m, 3 ] ]" |> has { constants = 1, made = 2 }
+        , test "one with what is computed before main, as that is not there yet" <|
+            \_ -> "List.foldl (\\x y -> x + y * n) m [ 1, late ]" |> has { constants = 1, made = 1 }
+        ]
+
+
+{-| The names of each function begin with the same numbers. So what one stands for in a function says nothing of the next one.
+-}
+apart : Test
+apart =
+    test "a constant of one function is none of another" <|
+        \_ ->
+            let
+                all =
+                    List.map (\i -> "a" ++ String.fromInt i) (List.range 1 12)
+
+                using name =
+                    name ++ " : Int -> " ++ String.concat (List.map (\_ -> "List Int -> ") all) ++ "Int\n" ++ name ++ " n " ++ String.join " " all ++ " = if n == 0 then 0 else " ++ name ++ " (n - 1) " ++ String.join " " (List.map (\one -> "(List.push n " ++ one ++ ")") all) ++ "\n"
+
+                -- One of the others comes before `f` and one after it, whichever way the functions are ordered.
+                source =
+                    using "g" ++ using "h" ++ "f : Int -> Int -> Int\nf n m = if n == 0 then m else f (n - 1) (List.foldl (\\x y -> List.length x + y * n) m [ [ 1 ], [ 2, 3 ] ])\nmain = String.fromInt (g 3" ++ String.repeat 12 " []" ++ " + f 3 1 + h 3" ++ String.repeat 12 " []" ++ ")\n"
+
+                fixed (Set _ operation) =
+                    List.filterMap
+                        (\atom ->
+                            case atom of
+                                Constant number _ ->
+                                    Just number
+
+                                _ ->
+                                    Nothing
+                        )
+                        (atomsOf operation)
+            in
+            after constant source |> Result.map (\program -> List.concatMap (\name -> functionsOf name program) [ "g", "h" ] |> List.concatMap .blocks |> List.concatMap .steps |> List.concatMap fixed) |> Expect.equal (Ok [])

@@ -1,0 +1,82 @@
+module SyntaxTest exposing (layout, texts, tokens)
+
+import Expect
+import Problem exposing (Kind(..))
+import Syntax exposing (..)
+import Syntax.Parse exposing (parse)
+import Syntax.Token as Token exposing (Token(..))
+import Syntax.Word as Word
+import Test exposing (Test, describe, test)
+
+
+solid : String -> List Token
+solid source =
+    Word.words source |> List.map .token |> List.filter (\token -> token /= Blank)
+
+
+tokens : Test
+tokens =
+    describe "words"
+        [ test "are the file, one after the other" <|
+            \_ ->
+                let
+                    source =
+                        "f x=\n  -- é\n  {- a {- b -} -}\t'\"\\u{e9}\" 0x1F ??"
+                in
+                Word.words source |> List.map (\{ span } -> String.slice span.from span.to source) |> String.concat |> Expect.equal source
+        , test "a name has its module" <| \_ -> solid "Json.Decode.string A.B" |> Expect.equal [ Lower (Just "Json.Decode") "string", Upper (Just "A") "B" ]
+        , test "are as long as they can be" <| \_ -> solid "->|>" |> Expect.equal [ Operator "->|>" ]
+        , test "a comment can touch what holds others together" <| \_ -> solid "=--a\n->-- b" |> Expect.equal [ Mark Token.Equals, Comment, Mark Token.Arrow, Comment ]
+        , test "but not an operator, which has the signs" <| \_ -> solid "::-- b" |> Expect.equal [ Operator "::--", Lower Nothing "b" ]
+        , test "comments have comments in them" <| \_ -> solid "{- {- -} x -} 1" |> Expect.equal [ Comment, Number 1 ]
+        , test "the digits of 0x are bits" <| \_ -> solid "0xFFFFFFFFFFFFFFFF 0x10" |> Expect.equal [ Number -1, Number 16 ]
+        ]
+
+
+texts : Test
+texts =
+    test "what a text says" <| \_ -> solid "\"a\\n\\u{1F600}\\\"\"" |> Expect.equal [ Quoted "a\n\u{1F600}\"" ]
+
+
+{-| The names that are defined, with how many branches or definitions each has, and what is wrong.
+-}
+outline : String -> ( List ( String, Int ), List Kind )
+outline source =
+    let
+        { tree, problems } =
+            parse source
+
+        size (Expression _ form) =
+            case form of
+                Case _ branches ->
+                    List.length branches
+
+                Let definitions _ ->
+                    List.length definitions
+
+                Operators _ others ->
+                    List.length others
+
+                _ ->
+                    0
+
+        named { form } =
+            case form of
+                Define { equation } ->
+                    Just ( equation.name.text, size equation.body )
+
+                _ ->
+                    Nothing
+    in
+    ( List.filterMap named tree.declarations, List.map .kind problems )
+
+
+layout : Test
+layout =
+    describe "layout"
+        [ test "a branch goes on while it is to the right" <| \_ -> outline "f x =\n    case x of\n      1 ->\n        2\n       + 3\n      _ -> 4\n" |> Expect.equal ( [ ( "f", 2 ) ], [] )
+        , test "what is at the column of no block ends it" <| \_ -> outline "f = g (case x of\n    1 -> 2\n    _ -> 3) 4\n" |> Expect.equal ( [ ( "f", 0 ) ], [] )
+        , test "each definition may have a mistake of its own" <| \_ -> outline "f = )\ng = 1\nh = (\nk = 2 + 3" |> Expect.equal ( [ ( "f", 0 ), ( "g", 0 ), ( "h", 0 ), ( "k", 1 ) ], [ Syntax, Syntax ] )
+        , test "a `let` starts to the right of its word" <| \_ -> outline "f =\n    if a then let\n      b = 1\n     in b else 2" |> Tuple.second |> Expect.equal [ Syntax ]
+        , test "the equals sign ends where the grammar says so" <| \_ -> outline "f=-1\n" |> Expect.equal ( [ ( "f", 0 ) ], [] )
+        ]

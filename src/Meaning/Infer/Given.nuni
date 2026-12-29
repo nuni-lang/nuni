@@ -1,0 +1,169 @@
+module Meaning.Infer.Given exposing (literalType, made, madeRecord, promise, synonyms, written, wrong)
+
+{-| The types that need not be found, as somebody has said them: the language, the declaration of a type, or an annotation.
+
+@docs literalType, made, madeRecord, promise, synonyms, written, wrong
+
+-}
+
+import Dict exposing (Dict)
+import Global
+import Meaning exposing (..)
+import Meaning.Declared exposing (Declared)
+import Meaning.Scheme as Scheme exposing (Scheme)
+import Meaning.Type as Type
+import Meaning.Unknown as Unknown exposing (Learning, Type(..), asRest, unknown)
+import State exposing (change, each, eachNamed, get, optional, succeed)
+
+
+
+-- THE LANGUAGE
+
+
+{-| The type of what is written out in a pattern. There a whole number is an `Int`, and in an expression it can be of any type of numbers.
+-}
+literalType : Literal -> Type
+literalType literal =
+    case literal of
+        Whole _ ->
+            Unknown.applied Global.int []
+
+        Fraction _ ->
+            Unknown.applied Global.float []
+
+        Text _ ->
+            Unknown.applied Global.string []
+
+        Character _ ->
+            Unknown.applied Global.char []
+
+
+
+-- DECLARATIONS AND ANNOTATIONS
+
+
+{-| The type a constructor gives and the types of its parts, for new arguments of the type.
+-}
+made : Union -> Constructor -> Learning { type_ : Type, arguments : List Type, fields : List Type }
+made union constructor =
+    do
+        arguments <- each (\_ -> unknown) union.parameters
+        let
+            images =
+                Dict.fromList (List.map2 Tuple.pair union.parameters arguments)
+        fields <- each (written images) constructor.fields
+        succeed { type_ = Unknown.applied union.name arguments, arguments = arguments, fields = fields }
+
+
+{-| The same for a record, whose constructor is the name of an alias. Its parts are in the order in which the alias has them.
+-}
+madeRecord : Alias -> Learning { type_ : Type, arguments : List Type, fields : List Type }
+madeRecord alias_ =
+    do
+        arguments <- each (\_ -> unknown) alias_.parameters
+        fields <- eachNamed (written (Dict.fromList (List.map2 Tuple.pair alias_.parameters arguments))) (fieldsOf alias_ |> Maybe.withDefault [])
+        succeed { type_ = Unknown.record fields Nothing, arguments = arguments, fields = List.map Tuple.second fields }
+
+
+{-| The scheme that a signature says, and what each variable is within its definition. Those further out are known already.
+-}
+promise : Dict String Type -> Signature -> Learning { scheme : Scheme, named : Dict String Type }
+promise around { variables, context, type_ } =
+    do
+        numbers <- Unknown.variables variables
+        let
+            images =
+                Dict.union (Dict.fromList (List.map2 (\name n -> ( name, Shaped (Type.Variable n) )) variables numbers)) around
+        found <- written images type_
+        succeed
+            { scheme =
+                { variables = numbers
+                , context = List.filterMap (\{ class, variable } -> Dict.get variable images |> Maybe.map (\about -> { class = class, type_ = about })) context
+                , type_ = found
+                }
+            , named = images
+            }
+
+
+{-| A type as it was written, with these types for its variables. From here on nobody knows that there are aliases.
+-}
+written : Dict String Type -> Annotation -> Learning Type
+written images (Annotation _ form) =
+    let
+        again =
+            written images
+    in
+    case form of
+        Variable name ->
+            succeed (Dict.get name images |> Maybe.withDefault wrong)
+
+        Unclear ->
+            succeed wrong
+
+        Named name ->
+            succeed (Unknown.applied name [])
+
+        Applied function argument ->
+            do
+                taker <- again function
+                given <- again argument
+                succeed (Shaped (Type.Apply taker given))
+
+        Arrow from to ->
+            do
+                parameter <- again from
+                result <- again to
+                succeed (Unknown.function [ parameter ] result)
+
+        RecordType fields rest ->
+            do
+                found <- eachNamed again fields
+                extended <- optional again rest
+                _ <- optional asRest extended
+                succeed (Unknown.record found extended)
+
+        Short name arguments ->
+            do
+                { declared } <- get
+                case Dict.get name declared.synonyms of
+                    Just type_ ->
+                        do
+                            given <- each again arguments
+                            Scheme.with (Dict.fromList (List.indexedMap Tuple.pair given)) (Settled type_)
+
+                    Nothing ->
+                        succeed wrong
+
+
+{-| With the types that these aliases stand for, each made after those it speaks of. The parameters are the variables 0, 1 and so on.
+
+One alias can use another twice, and that a third one twice. So each is made once, and who writes its name gets that with other types in the place of the variables.
+
+-}
+synonyms : List Alias -> Declared -> Declared
+synonyms aliases before =
+    let
+        add { name, parameters, type_ } =
+            do
+                is <- written (Dict.fromList (List.indexedMap (\n parameter -> ( parameter, Shaped (Type.Variable n) )) parameters)) type_
+                found <- Unknown.settle is
+                change
+                    (\learned ->
+                        let
+                            known =
+                                learned.declared
+                        in
+                        { learned | declared = { known | synonyms = Dict.insert name found known.synonyms } }
+                    )
+
+        ( _, { declared, types } ) =
+            State.run (Unknown.start "" before []) (each add aliases)
+    in
+    { declared | types = types }
+
+
+{-| The type of what has a mistake.
+-}
+wrong : Type
+wrong =
+    Shaped Type.Mistaken

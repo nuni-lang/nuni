@@ -1,0 +1,14 @@
+sum: 6 500500 1000
+grid: 1 2 3 .|.|0 1 2 3 .|
+rests: 1 2 3 .|2 3 .|3 .|.|
+tail: 1 2 3 ..
+join: a, b; c, a, b; a, b
+shape: none, one true, one, two, the first false, two, the third is true, many
+tree: a(b)(c(d))
+oldest: Di: Al, a, b; nobody
+pairs: 1a2b
+equal: yes no yes yes no 
+order: yes yes yes yes 
+empty: 11
+append: 1 2 3 4 1 2 3 .a, b, a, b
+

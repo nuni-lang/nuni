@@ -1,0 +1,57 @@
+module Meaning.Row exposing (inOrder, compared)
+
+{-| The fields of a record, whatever is known of each: a type, or one that is still being found.
+
+They are in the order of their names, so that a record is the same however it came together.
+
+@docs inOrder, compared
+
+-}
+
+
+{-| These fields in the order of their names. A record that extends another one can have a field that the other has as well. Then the first of the two stays, as the other could never be asked for:
+
+    { { name : Int } | name : String }     is     { name : String }
+
+-}
+inOrder : List ( String, a ) -> List ( String, a )
+inOrder fields =
+    let
+        keep (( name, _ ) as field) kept =
+            case kept of
+                ( before, _ ) :: _ ->
+                    if before == name then
+                        kept
+
+                    else
+                        field :: kept
+
+                [] ->
+                    [ field ]
+    in
+    -- Fields of one name stay in the order they had.
+    List.sortBy Tuple.first fields |> List.foldl keep [] |> List.reverse
+
+
+{-| The fields that both have, and those that only one has. Both are in order.
+-}
+compared : List ( String, a ) -> List ( String, a ) -> { shared : List ( a, a ), onlyLeft : List ( String, a ), onlyRight : List ( String, a ) }
+compared left right =
+    let
+        go shared onlyLeft onlyRight lefts rights =
+            case ( lefts, rights ) of
+                ( (( name, a ) as one) :: others, (( other, b ) as two) :: rest ) ->
+                    case compare name other of
+                        LT ->
+                            go shared (one :: onlyLeft) onlyRight others rights
+
+                        GT ->
+                            go shared onlyLeft (two :: onlyRight) lefts rest
+
+                        EQ ->
+                            go (( a, b ) :: shared) onlyLeft onlyRight others rest
+
+                _ ->
+                    { shared = List.reverse shared, onlyLeft = List.reverse onlyLeft ++ lefts, onlyRight = List.reverse onlyRight ++ rights }
+    in
+    go [] [] [] left right

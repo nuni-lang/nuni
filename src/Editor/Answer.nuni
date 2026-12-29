@@ -1,0 +1,326 @@
+module Editor.Answer exposing (answer, layout, diagnostics, unreadable)
+
+{-| What is said to an editor, in the words of the protocol.
+
+`Editor` and the modules below it know the answers. Here places become lines and columns, and modules become files.
+
+@docs answer, layout, diagnostics, unreadable
+
+-}
+
+import Compile exposing (Report)
+import Editor exposing (Entry)
+import Editor.Change exposing (Changes)
+import Editor.Complete exposing (Suggestion, complete)
+import Editor.Describe exposing (moduleOf)
+import Editor.Protocol exposing (Topic(..), uriOf)
+import Editor.Protocol.Position exposing (Lines, Point, Unit, linesOf, placeOf, pointAt)
+import Global exposing (Home)
+import Json.Encode as Encode exposing (Value)
+import Meaning.Facts exposing (Role(..), Symbol(..))
+import Problem exposing (Kind(..), Problem)
+import Project exposing (Project)
+import Project.Check exposing (Outcome(..))
+import Source exposing (Change, Span)
+
+
+{-| The answer to a question about the file under this path, or why there is none. The text is that of the file now, and only for completion it may be newer than the report, if that is not too old for it.
+-}
+answer : Unit -> Project -> Report -> { path : String, text : String } -> Topic -> Result String Value
+answer unit project report { path, text } topic =
+    let
+        lines =
+            linesOf text
+
+        at =
+            placeOf unit lines
+
+        orNull =
+            Maybe.withDefault Encode.null
+
+        about look =
+            homeAt report path |> Maybe.map look |> Maybe.withDefault Encode.null |> Ok
+
+        locations =
+            Encode.list (locationOf unit report)
+    in
+    case topic of
+        Hover point ->
+            about (\home -> Editor.hover report home (at point) |> Maybe.map (hovered unit lines) |> orNull)
+
+        Definition point ->
+            about (\home -> Editor.definition report home (at point) |> Maybe.map (locationOf unit report) |> orNull)
+
+        References point withDefinition ->
+            about
+                (\home ->
+                    Editor.uses report home (at point)
+                        |> List.filter (\{ place, role } -> if role == Defines then withDefinition else place.home.package == project.root.manifest.name)
+                        |> List.map .place
+                        |> locations
+                )
+
+        Rename point new ->
+            homeAt report path
+                |> Result.fromMaybe "This file is no part of the project"
+                |> Result.andThen (\home -> Editor.Change.rename project report home (at point) new)
+                |> Result.map (workspaceEdit unit report)
+
+        Complete point ->
+            case homeAt report path |> Maybe.andThen (\home -> complete project report home text (at point)) of
+                Just all ->
+                    Ok (Encode.list (suggested unit lines) all)
+
+                Nothing ->
+                    Err "This file was not there when the project was checked"
+
+        Outline ->
+            about (\home -> Editor.outline report home |> Encode.list (outlined unit lines))
+
+        Layout ->
+            Ok (layout unit text)
+
+        Fixes from to ->
+            about
+                (\home ->
+                    Editor.Change.fixes project report home { from = at from, to = at to }
+                        |> Encode.list
+                            (\{ title, problem, change } ->
+                                Encode.object
+                                    [ ( "title", Encode.string title )
+                                    , ( "kind", Encode.string "quickfix" )
+                                    , ( "diagnostics", Encode.list (diagnostic unit lines) [ problem ] )
+                                    , ( "edit", workspaceEdit unit report [ ( home, [ change ] ) ] )
+                                    ]
+                            )
+                )
+
+
+{-| The changes that lay out this text. It needs no project.
+-}
+layout : Unit -> String -> Value
+layout unit text =
+    Editor.Change.formatted text |> Maybe.map List.singleton |> Maybe.withDefault [] |> Encode.list (edit unit (linesOf text))
+
+
+homeAt : Report -> String -> Maybe Home
+homeAt { modules } path =
+    List.find (\( module_, _ ) -> module_.path == path) modules |> Maybe.map (\( { home }, _ ) -> home)
+
+
+
+-- PLACES
+
+
+pointValue : Point -> Value
+pointValue { line, character } =
+    Encode.object [ ( "line", Encode.int line ), ( "character", Encode.int character ) ]
+
+
+range : Unit -> Lines -> Span -> Value
+range unit lines { from, to } =
+    Encode.object [ ( "start", pointValue (pointAt unit lines from) ), ( "end", pointValue (pointAt unit lines to) ) ]
+
+
+locationOf : Unit -> Report -> { home : Home, span : Span } -> Value
+locationOf unit report { home, span } =
+    case moduleOf report home of
+        Just { path, file } ->
+            Encode.object [ ( "uri", Encode.string (uriOf path) ), ( "range", range unit (linesOf file.source) span ) ]
+
+        Nothing ->
+            Encode.null
+
+
+
+-- CHANGES
+
+
+edit : Unit -> Lines -> Change -> Value
+edit unit lines { span, text } =
+    Encode.object [ ( "range", range unit lines span ), ( "newText", Encode.string text ) ]
+
+
+{-| Changes to several files, whose places are those in the texts before.
+-}
+workspaceEdit : Unit -> Report -> Changes -> Value
+workspaceEdit unit report changes =
+    let
+        ofModule ( home, some ) =
+            moduleOf report home |> Maybe.map (\{ path, file } -> ( uriOf path, Encode.list (edit unit (linesOf file.source)) some ))
+    in
+    Encode.object [ ( "changes", Encode.object (List.filterMap ofModule changes) ) ]
+
+
+
+-- WHAT THERE IS
+
+
+hovered : Unit -> Lines -> { span : Span, about : { code : String, documentation : String } } -> Value
+hovered unit lines { span, about } =
+    let
+        text =
+            "```nuni\n" ++ about.code ++ "\n```" ++ (if about.documentation == "" then "" else "\n\n" ++ about.documentation)
+    in
+    Encode.object
+        [ ( "contents", Encode.object [ ( "kind", Encode.string "markdown" ), ( "value", Encode.string text ) ] )
+        , ( "range", range unit lines span )
+        ]
+
+
+outlined : Unit -> Lines -> Entry -> Value
+outlined unit lines entry =
+    let
+        item { name, symbol, all, span } more =
+            Encode.object ([ ( "name", Encode.string name ), ( "kind", Encode.int (kindInOutline symbol) ), ( "range", range unit lines all ), ( "selectionRange", range unit lines span ) ] ++ more)
+    in
+    item entry [ ( "children", Encode.list (\part -> item part []) entry.parts ) ]
+
+
+{-| What needs an `import` first comes behind the others.
+-}
+suggested : Unit -> Lines -> Suggestion -> Value
+suggested unit lines { name, symbol, about, change } =
+    let
+        more =
+            case change of
+                Just import_ ->
+                    [ ( "additionalTextEdits", Encode.list (edit unit lines) [ import_ ] ), ( "sortText", Encode.string ("~" ++ name ++ " " ++ about) ) ]
+
+                Nothing ->
+                    []
+    in
+    Encode.object ([ ( "label", Encode.string name ), ( "kind", Encode.int (kindInList symbol) ), ( "detail", Encode.string about ) ] ++ more)
+
+
+{-| The numbers of the protocol for what is in an outline. They are not those for what is suggested.
+-}
+kindInOutline : Symbol -> Int
+kindInOutline symbol =
+    case symbol of
+        Module _ ->
+            2
+
+        Type _ ->
+            10
+
+        Class _ ->
+            11
+
+        Constructor _ ->
+            22
+
+        Value _ ->
+            12
+
+        Method _ _ ->
+            6
+
+        Within _ ->
+            13
+
+        Field _ ->
+            8
+
+
+{-| And those for what is suggested.
+-}
+kindInList : Symbol -> Int
+kindInList symbol =
+    case symbol of
+        Module _ ->
+            9
+
+        Type _ ->
+            13
+
+        Class _ ->
+            8
+
+        Constructor _ ->
+            4
+
+        Value _ ->
+            3
+
+        Method _ _ ->
+            2
+
+        Within _ ->
+            6
+
+        Field _ ->
+            5
+
+
+
+-- WHAT IS WRONG
+
+
+{-| What there is to say about each file of the project itself, also of those of which that is nothing.
+-}
+diagnostics : Unit -> Project -> Report -> List { path : String, all : Value }
+diagnostics unit project report =
+    let
+        problemsOf outcome =
+            case outcome of
+                Accepted { unused } ->
+                    List.map .problem unused
+
+                Rejected problems | Blocked problems ->
+                    problems
+    in
+    List.filter (\( { home }, _ ) -> home.package == project.root.manifest.name) report.modules
+        |> List.map (\( { path, file }, outcome ) -> { path = path, all = Encode.list (diagnostic unit (linesOf file.source)) (problemsOf outcome) })
+
+
+diagnostic : Unit -> Lines -> Problem -> Value
+diagnostic unit lines problem =
+    Encode.object
+        ([ ( "range", range unit lines problem.span )
+         , ( "severity", Encode.int (severity problem.kind) )
+         , ( "code", Encode.int (Problem.code problem.kind) )
+         , ( "source", Encode.string "nuni" )
+         , ( "message", Encode.string (Problem.explained problem) )
+         ]
+            ++ -- An editor shows what is not used in a paler color.
+                (if problem.kind == NotUsed then
+                    [ ( "tags", Encode.list Encode.int [ 1 ] ) ]
+
+                 else
+                    []
+                )
+        )
+
+
+{-| What there is to say about a file whose project cannot be read, at its beginning.
+-}
+unreadable : String -> Value
+unreadable why =
+    let
+        start =
+            Encode.object [ ( "line", Encode.int 0 ), ( "character", Encode.int 0 ) ]
+    in
+    Encode.list identity
+        [ Encode.object
+            [ ( "range", Encode.object [ ( "start", start ), ( "end", start ) ] )
+            , ( "severity", Encode.int 1 )
+            , ( "source", Encode.string "nuni" )
+            , ( "message", Encode.string ("Nothing is checked, as this project cannot be read:\n\n" ++ why) )
+            ]
+        ]
+
+
+{-| 1 is a mistake, 3 something to know, and 4 a hint.
+-}
+severity : Kind -> Int
+severity kind =
+    case kind of
+        NotUsed ->
+            4
+
+        NotChecked ->
+            3
+
+        _ ->
+            1

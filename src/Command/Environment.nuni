@@ -1,0 +1,63 @@
+module Command.Environment exposing (become, starting)
+
+{-| Starts the programs of a project with the variables in its `.env` (`Project.Environment`). Those that are set already stay as they are, so that `PORT=80 nuni run` does what it says.
+
+@docs become, starting
+
+-}
+
+import Command.Read exposing (exists)
+import Env
+import File
+import Path exposing (Path)
+import Process
+import Project.Environment exposing (decode)
+import Task exposing (Task)
+
+
+{-| This process goes on as that program, so signals reach it, and its end is ours. The project is the one in this directory, if there is one.
+-}
+become : Maybe Path -> String -> List String -> Task String a
+become root program arguments =
+    do
+        variables <- Maybe.map variablesIn root |> Maybe.withDefault (Task.succeed [])
+        Process.become { program = program, arguments = arguments, environment = variables } |> Task.mapError Process.errorToString
+
+
+{-| How to start this program from here. If there are variables for it, that is by way of ourselves (`become`), as nobody may see them in the list of processes.
+-}
+starting : Path -> String -> Task String { program : String, arguments : List String }
+starting root program =
+    do
+        variables <- variablesIn root
+        ourselves <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
+        Task.succeed
+            (case ( variables, ourselves ) of
+                ( _ :: _, Just us ) ->
+                    { program = Path.toString us, arguments = [ "become", Path.toString root, program ] }
+
+                _ ->
+                    { program = program, arguments = [] }
+            )
+
+
+variablesIn : Path -> Task String (List ( String, String ))
+variablesIn root =
+    let
+        path =
+            Path.join ".env" root
+    in
+    do
+        isThere <- exists path
+        if isThere then
+            do
+                text <- File.read path |> Task.mapError File.errorToString
+                case decode text of
+                    Ok variables ->
+                        Task.succeed (List.filter (\( name, _ ) -> Env.get name == Nothing) variables)
+
+                    Err { line, message } ->
+                        Task.fail (Path.toString path ++ ":" ++ String.fromInt line ++ ": " ++ message)
+
+        else
+            Task.succeed []

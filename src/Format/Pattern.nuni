@@ -1,0 +1,74 @@
+module Format.Pattern exposing (pattern, patterns)
+
+{-| The gaps in a pattern.
+
+Nearly all patterns are on one line. One that is not is laid out as the expression that looks like it, and stays to the right of where its branch or definition begins.
+
+@docs pattern, patterns
+
+-}
+
+import Format.Gap exposing (Gap, Piece(..), Place, below, beside, deeper, enter, hasLines, touching)
+import Format.Group exposing (field, following, grouped, listed, listedClosely, withFirst)
+import Syntax exposing (..)
+
+
+{-| One pattern, after this gap.
+-}
+pattern : Place -> Gap -> Pattern -> List Piece
+pattern place before (Pattern span form) =
+    let
+        start =
+            enter place span before
+
+        indent =
+            start.indent
+
+        part one gap =
+            pattern place gap one
+
+        -- A sign between two patterns begins a line, if all of it has several.
+        sign =
+            if hasLines place span then
+                below place (deeper indent)
+
+            else
+                beside place indent
+    in
+    case form of
+        As inner name ->
+            pattern place start inner ++ following place indent (patternSpan inner).to [ ( { from = name.span.from, to = name.span.from }, Format.Group.next ), ( name.span, Format.Group.next ) ]
+
+        Construct _ _ parts ->
+            Next start :: following place indent span.from (List.map (\one -> ( patternSpan one, part one )) parts)
+
+        NegativePattern _ ->
+            [ Next start, Next (touching place indent) ]
+
+        UnitPattern ->
+            listedClosely place start span []
+
+        ParenthesesPattern inner ->
+            grouped place start span ( patternSpan inner, part inner )
+
+        TuplePattern parts | ListPattern parts ->
+            listed place start span (List.map part parts)
+
+        RecordPattern fields ->
+            listed place start span (List.map (field patternSpan pattern place) fields)
+
+        Conses parts | Either parts ->
+            withFirst (pattern place start) (\one -> Next sign :: pattern place (beside place indent) one) parts
+
+        Beginning _ rest ->
+            Next start :: Next sign :: pattern place (beside place indent) rest
+
+        _ ->
+            [ Next start ]
+
+
+{-| Parameters. If one has several lines, they are to the right of the definition.
+-}
+patterns : Place -> Int -> List Pattern -> List Piece
+patterns place indent several =
+    List.concatMap (pattern place (beside place (deeper indent))) several

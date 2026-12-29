@@ -1,0 +1,444 @@
+module C exposing (print, printParts, isLarge, partsOf)
+
+{-| Writes a program as C.
+
+There is nothing left to decide here. A function is a function of C, a name is a variable, a block is a label, and `goto` goes from one to the next:
+
+    static int64_t nu_f1$orZero(nuni_w v0$m) {
+        int64_t v1;
+        …
+    b2:;
+        v1 = nuni_tag(v0$m);
+        switch (v1) { case 1: goto b3; default: goto b4; }
+
+What begins with `nuni_` is the runtime (`runtime/include/nuni.h` in the repository `nuni` says how a value is held there). The names of functions begin with `nu_`, a letter and a number, so that no two are the same, and none is a word of C. The runtime
+looks for the text after the `$` when it says where a program stopped.
+
+`C.Function`, `C.Closure`, `C.Constant`, `C.Pack` and `C.Value` write what is in the middle, and this module what is around it. A large program can be several files (`C.Part`), and each of them is written in the same way.
+
+@docs print, printParts, isLarge, partsOf
+
+-}
+
+import Block exposing (Atom(..), Block, Counted(..), Fixed, Operation(..), Program, Step(..))
+import C.Closure exposing (entrance)
+import C.Constant
+import C.Function exposing (function, head, parametersOf)
+import C.Part
+import C.Pack exposing (packers, types)
+import C.Runtime
+import C.Value exposing (global, referencesOf, typeOf)
+import Dict
+import Set
+import Layout exposing (Layout(..), isCounted)
+import Primitive exposing (Primitive(..))
+import Runtime exposing (Part(..))
+import Term exposing (Name, Start(..))
+
+
+{-| The whole program as one file.
+-}
+print : Program Counted -> String
+print program =
+    let
+        used =
+            partsOf program
+
+        include file =
+            "#include \"" ++ file ++ "\""
+    in
+    written "static "
+        (List.map (\sign -> "#define " ++ sign) (C.Runtime.signs used) ++ List.map include (C.Runtime.files used))
+        program
+        { functions = program.functions, begins = True }
+
+
+{-| The same as several files, which include the runtime (`C.Runtime.split`). The last one has the values of the program, and begins it.
+-}
+printParts : Program Counted -> List String
+printParts program =
+    let
+        all =
+            C.Part.named program
+
+        one =
+            written "" [ "#include \"" ++ C.Runtime.headerName ++ "\"" ] all
+    in
+    List.map (\functions -> one { functions = functions, begins = False }) (C.Part.parts all) ++ [ one { functions = [], begins = True } ]
+
+
+{-| Whether that is worth it.
+-}
+isLarge : Program Counted -> Bool
+isLarge =
+    C.Part.isLarge
+
+
+{-| A file with some functions of a program. The one in which it `begins` has its values too. `own` is what stands before all that is defined here: other files can use it, or it is `static`.
+-}
+written : String -> List String -> Program Counted -> { functions : List (Block.Function Counted), begins : Bool } -> String
+written own runtime program piece =
+    let
+        { main } =
+            program
+
+        makers =
+            List.map (\one -> { name = one.name, lent = Set.empty, result = one.layout, blocks = one.blocks }) program.values
+
+        blocks =
+            List.concatMap .blocks piece.functions ++ (if piece.begins then List.concatMap .blocks program.values else [])
+
+        operations =
+            List.concatMap (.steps >> List.filterMap operationIn) blocks
+
+        constants =
+            constantsOf program (List.concatMap atomsOf blocks)
+
+        texts =
+            textsOf (List.concatMap atomsOf blocks ++ List.concatMap (.operation >> Block.atomsOf) constants)
+
+        data =
+            { texts = List.indexedMap (\i text -> ( text, i )) texts |> Dict.fromList
+            , constants = List.indexedMap (\i { number } -> ( number, i )) constants |> Dict.fromList
+            }
+
+        -- The functions that are values somewhere here, with how many values they hold there.
+        closed =
+            operations ++ List.map .operation constants |> List.filterMap closedIn |> Set.fromList
+
+        named =
+            Set.fromList (List.map (.name >> .number) piece.functions ++ List.filterMap calledIn operations ++ List.map Tuple.first (Set.toList closed))
+
+        declared =
+            List.filter (\one -> Set.member one.name.number named) program.functions
+
+        read =
+            Set.fromList (List.filterMap readIn (List.concatMap atomsOf blocks) ++ List.filterMap forcedIn operations)
+
+        values =
+            List.filter (\one -> piece.begins || Set.member one.name.number read) program.values
+
+        layouts =
+            List.concatMap layoutsIn blocks ++ List.concatMap (\one -> one.result :: List.map .layout (parametersOf one)) declared ++ List.map .layout values
+                |> List.filter (\layout -> not (List.member layout [ Integer, Floating, Reference, Slice ]))
+                |> Set.fromList
+                |> Set.toList
+
+        byNumber =
+            List.map (\one -> ( one.name.number, one )) declared |> Dict.fromList
+
+        ( onRead, inOrder ) =
+            List.partition (\one -> one.start == OnRead) values
+
+        variables =
+            List.map (\{ name, layout } -> (if piece.begins then own else "extern ") ++ typeOf layout ++ " " ++ global 'g' name ++ ";") inOrder
+    in
+    List.concat
+        [ runtime
+        , types layouts
+        , packers (Slice :: layouts)
+        , List.indexedMap textConstant texts
+        , variables
+        , List.map (\one -> own ++ head 'f' one ++ ";") declared
+        , if piece.begins then
+            -- One is called once, and so C would put it into its caller. A small program were then a part of the runtime, and could not say where it stopped.
+            List.map (\one -> "__attribute__((noinline)) " ++ own ++ head 'm' one ++ ";") makers ++ List.concatMap (reader own) onRead
+
+          else
+            List.map (\one -> own ++ readerHead one ++ ";") onRead
+        , List.filterMap (\( number, held ) -> Dict.get number byNumber |> Maybe.map (entrance held)) (List.sort (Set.toList closed)) |> List.concat
+        , C.Constant.constants data constants
+        , List.concatMap (function own data 'f') piece.functions
+        , if piece.begins then
+            List.concatMap (function own data 'm') makers ++ beginning own program
+
+          else
+            []
+        ]
+        |> String.join "\n"
+
+
+{-| The function that the runtime calls. The first step of a task is a number that nobody reads (`Meaning.Main`). It was made as any value is, and the runtime does the rest.
+-}
+beginning : String -> Program Counted -> List String
+beginning own { values, main } =
+    let
+        isMain one =
+            one.name.number == main.number
+
+        isTask =
+            List.any (\one -> isMain one && one.layout == Integer) values
+
+        read =
+            if List.any (\one -> isMain one && one.start == OnRead) values then
+                global 'r' main ++ "()"
+
+            else
+                global 'g' main
+    in
+    List.concat
+        [ [ own ++ "void nuni_program(void) {" ]
+        , if isTask then
+            [ "    nuni_host_init();" ]
+
+          else
+            []
+        , List.map start values
+        , [ if isTask then
+                "    nuni_host_run();"
+
+            else
+                "    nuni_print_line(" ++ read ++ ");"
+          , "}"
+          , ""
+          ]
+        ]
+
+
+{-| The constants that these need, with those that they are made of. Each comes after its parts, so whoever needs one is met before it from the end.
+-}
+constantsOf : Program Counted -> List Atom -> List Fixed
+constantsOf { constants } atoms =
+    let
+        numberOf atom =
+            case atom of
+                Constant number _ ->
+                    Just number
+
+                _ ->
+                    Nothing
+
+        add one ( needed, found ) =
+            if Set.member one.number needed then
+                ( List.foldl Set.insert needed (List.filterMap numberOf (Block.atomsOf one.operation)), one :: found )
+
+            else
+                ( needed, found )
+
+        ( _, all ) =
+            List.foldr add ( Set.fromList (List.filterMap numberOf atoms), [] ) constants
+    in
+    all
+
+
+operationIn : Counted -> Maybe Operation
+operationIn step =
+    case step of
+        Do (Set _ operation) ->
+            Just operation
+
+        _ ->
+            Nothing
+
+
+{-| The number of the function that an operation makes a value of, and how many values that holds.
+-}
+closedIn : Operation -> Maybe ( Int, Int )
+closedIn operation =
+    case operation of
+        Close { number } held ->
+            Just ( number, List.length held )
+
+        _ ->
+            Nothing
+
+
+{-| The function that is called there, if it is a known one.
+-}
+calledIn : Operation -> Maybe Int
+calledIn operation =
+    case operation of
+        Call { number } _ ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+{-| The value that is read there, of those that are computed when they are.
+-}
+forcedIn : Operation -> Maybe Int
+forcedIn operation =
+    case operation of
+        Force { number } ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+readIn : Atom -> Maybe Int
+readIn atom =
+    case atom of
+        Read { number } _ ->
+            Just number
+
+        _ ->
+            Nothing
+
+
+{-| The parts of the runtime that a program uses. `Compute` works with the same threads as `Team`.
+-}
+partsOf : Program Counted -> List Part
+partsOf { functions, values } =
+    let
+        partIn step =
+            case step of
+                Do (Set _ (Primitive (Outside { part } _) _)) ->
+                    [ part ]
+
+                _ ->
+                    []
+
+        found =
+            List.concatMap .blocks functions ++ List.concatMap .blocks values |> List.concatMap .steps |> List.concatMap partIn |> List.unique
+    in
+    if List.member Compute found && not (List.member Team found) then
+        Team :: found
+
+    else
+        found
+
+
+{-| All values are computed before the program does anything. One that is computed when it is read may be there already.
+-}
+start : { value | name : Name, start : Start, layout : Layout } -> String
+start one =
+    case one.start of
+        InOrder ->
+            "    " ++ computed (global 'g' one.name) one
+
+        OnRead ->
+            "    " ++ global 'r' one.name ++ "();"
+
+
+{-| Computes a value. From then on nobody counts who holds it.
+-}
+computed : String -> { value | name : Name, layout : Layout } -> String
+computed place { name, layout } =
+    let
+        made =
+            place ++ " = " ++ global 'm' name ++ "();"
+    in
+    if isCounted layout then
+        let
+            all_ =
+                referencesOf layout place
+        in
+        made ++ " nuni_immortal_all((nuni_w[]){ " ++ String.join ", " all_ ++ " }, " ++ String.fromInt (List.length all_) ++ ");"
+
+    else
+        made
+
+
+{-| The function that reads a value which needs itself, and computes it the first time. If it is read once more until then, there is no end to it.
+-}
+reader : String -> { value | name : Name, layout : Layout } -> List String
+reader own one =
+    [ own ++ readerHead one ++ " {"
+    , "    static int started, ready;"
+    , "    static " ++ typeOf one.layout ++ " result;"
+    , "    if (!ready) {"
+    , "        if (started) nuni_trap(\"stack\", 20);"
+    , "        started = 1;"
+    , "        nuni_circular++;"
+    , "        " ++ computed "result" one
+    , "        nuni_circular--;"
+    , "        ready = 1;"
+    , "    }"
+    , "    return result;"
+    , "}"
+    ]
+
+
+readerHead : { value | name : Name, layout : Layout } -> String
+readerHead { name, layout } =
+    typeOf layout ++ " " ++ global 'r' name ++ "(void)"
+
+
+
+-- TEXTS
+
+
+{-| Each once.
+-}
+textsOf : List Atom -> List String
+textsOf atoms =
+    List.filterMap
+        (\one ->
+            case one of
+                Text text ->
+                    Just text
+
+                _ ->
+                    Nothing
+        )
+        atoms
+        |> List.unique
+
+
+atomsOf : Block Counted -> List Atom
+atomsOf { steps, end } =
+    List.concatMap atomsIn steps ++ Block.atomsOfEnd end
+
+
+atomsIn : Counted -> List Atom
+atomsIn step =
+    case step of
+        Do (Set _ operation) ->
+            Block.atomsOf operation
+
+        Reuse _ _ _ parts ->
+            parts
+
+        _ ->
+            []
+
+
+{-| An object of the runtime that is there from the start. The compiler of C counts its bytes.
+-}
+textConstant : Int -> String -> String
+textConstant i text =
+    let
+        quoted =
+            "\"" ++ String.concat (List.map escaped (String.toList text)) ++ "\""
+    in
+    "static struct { nuni_w h; nuni_w len; char b[sizeof " ++ quoted ++ "]; } nu_s" ++ String.fromInt i ++ " = {NUNI_STATIC_HDR(NUNI_STRING, 0, 0), sizeof " ++ quoted ++ " - 1, " ++ quoted ++ "};"
+
+
+{-| What could mean something else between the quotes of C is written as a number of eight's, always with three digits, as a digit may follow. `?` is so too: `??/` is a sign of its own.
+-}
+escaped : Char -> String
+escaped c =
+    let
+        code =
+            Char.toCode c
+
+        digit n =
+            String.fromInt (modBy 8 n)
+    in
+    if code < 32 || code == 127 || c == '"' || c == '\\' || c == '?' then
+        "\\" ++ digit (code // 64) ++ digit (code // 8) ++ digit code
+
+    else
+        String.fromChar c
+
+
+
+-- LAYOUTS
+
+
+{-| How the values are held that have a name in a block.
+-}
+layoutsIn : Block Counted -> List Layout
+layoutsIn { parameters, steps } =
+    let
+        inStep step =
+            case step of
+                Do (Set { layout } _) ->
+                    Just layout
+
+                _ ->
+                    Nothing
+    in
+    List.map .layout parameters ++ List.filterMap inStep steps

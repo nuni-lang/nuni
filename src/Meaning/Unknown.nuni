@@ -1,0 +1,605 @@
+module Meaning.Unknown exposing
+    ( Type(..), function, applied, record
+    , Learning, Learned, Need, start, tell, report, need
+    , unknown, deeper, variables
+    , known, last, Part, partOf, behind, opened, row, Row, bind, Sort(..), levelOf, sortOf, restrict, asRest, lower, within, leaves, levelOfVariable
+    , settle, seen, describe
+    )
+
+{-| Types while they are being found.
+
+At first nobody knows the type of a parameter, so it is an `Unknown` with a number. Each use says something about it, and that is written down in a table: once `Unknown 3` is known to be `Unknown 4 -> Int`, it is that wherever it is.
+
+`Meaning.Unify` finds out what to write, and `Meaning.Scheme` what may stay open. At the end, `settle` follows what is written and makes a type of it that has no unknowns, which is kept in the other table, that of all types (`Meaning.Type`).
+
+
+# Types
+
+@docs Type, function, applied, record
+
+
+# Learning
+
+@docs Learning, Learned, Need, start, tell, report, need
+
+
+# Unknowns and variables
+
+@docs unknown, deeper, variables
+
+
+# The table
+
+@docs known, last, Part, partOf, behind, opened, Row, row, bind, Sort, levelOf, sortOf, restrict, asRest, lower, within, leaves, levelOfVariable
+
+
+# What was found
+
+@docs settle, seen, describe
+
+-}
+
+import Global exposing (Global)
+import Impossible exposing (impossible)
+import Meaning.Declared exposing (Declared)
+import Meaning.Row as Row
+import Meaning.Type as Type exposing (Shape(..), Types)
+import Problem exposing (Kind, Problem, problem)
+import Set exposing (Set)
+import Source exposing (Span)
+import State exposing (State, change, get, succeed)
+
+
+{-| `Shaped` is a type whose outside is known. A `Variable` there stands for every type, and is only equal to itself. `Mistaken` is equal to every type, so that one mistake is told once.
+
+`Settled` is a type that is in the table of all types already, so it has no unknowns, but it can have variables. Two with the same number are equal. If neither has variables, two with different numbers are different, and nobody walks through them.
+
+-}
+type Type
+    = Unknown Int
+    | Shaped (Shape Type)
+    | Settled Type.Type
+
+
+{-| The type of a function with these parameters.
+-}
+function : List Type -> Type -> Type
+function parameters result =
+    List.foldr (\from to -> Shaped (Function from to)) result parameters
+
+
+{-| The type of this name with these arguments.
+-}
+applied : Global -> List Type -> Type
+applied name arguments =
+    List.foldl (\argument before -> Shaped (Apply before argument)) (Shaped (Constructor name)) arguments
+
+
+{-| The type of a record with these fields, in any order, and with this rest.
+-}
+record : List ( String, Type ) -> Maybe Type -> Type
+record fields rest =
+    Shaped (Record (Row.inOrder fields) rest)
+
+
+
+-- LEARNING
+
+
+{-| Steps that can learn more about the unknowns of a group of definitions.
+-}
+type alias Learning a =
+    State Learned a
+
+
+{-| `source` is the text of the module, for messages. `cells` has what is known of each unknown, at the place of its number. `variables` has how many definitions deep each variable stands for all types, and what it is called if somebody has named it, and `level` how many definitions deep we are. `agreed` are the pairs of types that `Meaning.Unify` has compared already in one go. `needs` are the instances that have to be there, and are not looked for yet. The last problem is the first.
+-}
+type alias Learned =
+    { source : String, cells : List Cell, level : Int, variables : List { level : Int, name : String }, declared : Declared, types : Types, agreed : Set ( Part, Part ), needs : List Need, problems : List Problem }
+
+
+{-| What is used here needs an instance of the class for this type. While the type is unknown, nobody can say whether there is one.
+-}
+type alias Need =
+    { span : Span, class : Global, type_ : Type }
+
+
+{-| Nothing is known yet, but all this was declared, and these problems were found.
+-}
+start : String -> Declared -> List Problem -> Learned
+start source declared problems =
+    { source = source, cells = [], level = 0, variables = [], declared = declared, types = declared.types, agreed = Set.empty, needs = [], problems = problems }
+
+
+{-| Notes a problem, and goes on.
+-}
+tell : Kind -> Span -> String -> Learning ()
+tell kind span message =
+    report (problem kind span message)
+
+
+{-| The same for a problem of which there is more to say.
+-}
+report : Problem -> Learning ()
+report new =
+    change (\learned -> { learned | problems = new :: learned.problems })
+
+
+{-| Notes that an instance is needed.
+-}
+need : Need -> Learning ()
+need new =
+    do
+        change (\learned -> { learned | needs = new :: learned.needs })
+        type_ <- known new.type_
+        case ( new.class == Global.num, type_ ) of
+            ( True, Unknown i ) ->
+                do
+                    _ <- restrict OfNumbers i
+                    succeed ()
+
+            _ ->
+                succeed ()
+
+
+{-| A new unknown.
+-}
+unknown : Learning Type
+unknown =
+    do
+        -- Only the number is kept. Who kept the table would make `List.push` copy it.
+        number <- get |> State.map (.cells >> List.length)
+        change (\learned -> { learned | cells = List.push (Open { level = learned.level, sort = OfAll }) learned.cells })
+        succeed (Unknown number)
+
+
+{-| New variables with these names, by their numbers. One that nobody has named has none. They stand for all types within the next definition, and nobody outside of it knows them.
+-}
+variables : List String -> Learning (List Int)
+variables names =
+    do
+        before <- State.map (.variables >> List.length) get
+        change (\learned -> { learned | variables = learned.variables ++ List.map (\name -> { level = learned.level + 1, name = name }) names })
+        succeed (List.range before (before + List.length names - 1))
+
+
+{-| What is learned within a definition.
+-}
+deeper : Learning a -> Learning a
+deeper inside =
+    do
+        change (\learned -> { learned | level = learned.level + 1 })
+        a <- inside
+        change (\learned -> { learned | level = learned.level - 1 })
+        succeed a
+
+
+
+-- THE TABLE
+
+
+{-| What is known of an unknown. An `Open` one has its level, for which see `Meaning.Scheme`.
+
+-}
+type Cell
+    = Open { level : Int, sort : Sort }
+    | Is Type
+
+
+{-| What is known already of an open unknown: which types it can become.
+
+That something is a type of numbers is a need as any other, `Num a`, and it would be enough to look at it in the end. But then `1 + "a"` would be wrong at 1, as there is no `Num String`. With this the mistake is where the text is. And the rest of a record can only be a record.
+
+-}
+type Sort
+    = OfAll
+    | OfNumbers
+    | OfRecords
+    deriving (Eq)
+
+
+{-| The type with its outside to see, if that is known: unknowns are followed until there is something else, or one that is open.
+-}
+known : Type -> Learning Type
+known type_ =
+    do
+        end <- last type_
+        case end of
+            Unknown i ->
+                behind i |> State.map (Maybe.withDefault end)
+
+            _ ->
+                succeed end
+
+
+{-| The last unknown on the way to what is known, or the type itself if it is none.
+
+In `1 + 1 + 1 …` the way gets longer with each number, and all who ask go it again. So whoever goes it leaves out every second step for those who come later, which is known as _path halving_ (Robert E. Tarjan and Jan van Leeuwen, _Worst-case analysis of set union algorithms_, 1984).
+
+-}
+last : Type -> Learning Type
+last type_ =
+    case type_ of
+        Unknown i ->
+            do
+                next <- behind i
+                case next of
+                    Just ((Unknown j) as other) ->
+                        do
+                            after <- behind j
+                            case after of
+                                Just ((Unknown _) as further) ->
+                                    do
+                                        bind i further
+                                        last further
+
+                                _ ->
+                                    succeed other
+
+                    _ ->
+                        succeed type_
+
+        _ ->
+            succeed type_
+
+
+{-| A type by its number, where it has one. The same part can be in very many places, and who has seen it in one need not look at it in the others.
+-}
+type Part
+    = OfType Int
+    | OfUnknown Int
+    deriving (Ord)
+
+
+{-| The number of a type, if it is the `last` one.
+-}
+partOf : Type -> Maybe Part
+partOf type_ =
+    case type_ of
+        Unknown i ->
+            Just (OfUnknown i)
+
+        Settled settled ->
+            Just (OfType (Type.number settled))
+
+        Shaped _ ->
+            Nothing
+
+
+{-| What an unknown was found to be, one step further. There is nothing behind an open one.
+-}
+behind : Int -> Learning (Maybe Type)
+behind i =
+    do
+        cell <- cellOf i
+        case cell of
+            Is other ->
+                succeed (Just other)
+
+            Open _ ->
+                succeed Nothing
+
+
+{-| A settled type with its outside to see.
+-}
+opened : Type.Type -> Shape Type
+opened type_ =
+    Type.mapParts Settled (Type.shape type_)
+
+
+set : Int -> Cell -> Learning ()
+set i cell =
+    change (\learned -> { learned | cells = List.set i cell learned.cells })
+
+
+{-| All that is known of the fields of a record, and the rest if there is one. That is no record then, or its fields would be among them.
+-}
+type alias Row =
+    { fields : List ( String, Type ), rest : Maybe Type }
+
+
+{-| Follows the rest of a record, as long as that is another one.
+-}
+row : List ( String, Type ) -> Maybe Type -> Learning Row
+row first end =
+    let
+        -- Put in order once, however many there are on the way.
+        go before rest =
+            let
+                found =
+                    { fields = Row.inOrder (List.concat (List.reverse before)), rest = rest }
+
+                further shape =
+                    case shape of
+                        Record fields next ->
+                            go (fields :: before) next
+
+                        _ ->
+                            succeed found
+            in
+            case rest of
+                Nothing ->
+                    succeed found
+
+                Just type_ ->
+                    do
+                        outside <- known type_
+                        case outside of
+                            Shaped shape ->
+                                further shape
+
+                            Settled settled ->
+                                further (opened settled)
+
+                            Unknown _ ->
+                                succeed found
+    in
+    go [ first ] end
+
+
+{-| This unknown is that type from now on, wherever it is.
+-}
+bind : Int -> Type -> Learning ()
+bind i type_ =
+    set i (Is type_)
+
+
+cellOf : Int -> Learning Cell
+cellOf i =
+    do
+        { cells } <- get
+        case List.get i cells of
+            Just cell ->
+                succeed cell
+
+            Nothing ->
+                impossible "each unknown has a place in the table"
+
+
+{-| How many definitions deep an open unknown is known.
+-}
+levelOf : Int -> Learning Int
+levelOf i =
+    do
+        cell <- cellOf i
+        case cell of
+            Open { level } ->
+                succeed level
+
+            Is _ ->
+                impossible "only open unknowns are asked for their level"
+
+
+{-| Which types an open unknown can become.
+-}
+sortOf : Int -> Learning Sort
+sortOf i =
+    do
+        cell <- cellOf i
+        succeed
+            (case cell of
+                Open { sort } ->
+                    sort
+
+                Is _ ->
+                    OfAll
+            )
+
+
+{-| An open unknown can only become a type of this sort from now on. That is not possible if it is of another sort already.
+-}
+restrict : Sort -> Int -> Learning Bool
+restrict sort i =
+    do
+        level <- levelOf i
+        before <- sortOf i
+        if before == OfAll then
+            do
+                set i (Open { level = level, sort = sort })
+                succeed True
+
+        else
+            succeed (sort == OfAll || sort == before)
+
+
+{-| This type is the rest of a record. If it is not known yet, it is known now that it is a record.
+-}
+asRest : Type -> Learning ()
+asRest type_ =
+    do
+        outside <- known type_
+        case outside of
+            Unknown i ->
+                do
+                    _ <- restrict OfRecords i
+                    succeed ()
+
+            _ ->
+                succeed ()
+
+
+{-| An open unknown is known this far out too.
+-}
+lower : Int -> Int -> Learning ()
+lower level i =
+    do
+        cell <- cellOf i
+        case cell of
+            Open about ->
+                if about.level > level then
+                    set i (Open { about | level = level })
+
+                else
+                    succeed ()
+
+            Is _ ->
+                impossible "only open unknowns have a level"
+
+
+{-| The open unknowns in these types, each once.
+-}
+within : List Type -> Learning (List Int)
+within types =
+    leaves types |> State.map .unknowns
+
+
+{-| What is at the ends of these types: the open unknowns, each once, and the variables, some perhaps more often. The same unknown may be there a billion times, so where we have been is remembered.
+
+The variables of types that are settled are not among them. They stand for all types wherever they are, as the definitions that have them are done.
+
+-}
+leaves : List Type -> Learning { unknowns : List Int, variables : List Int }
+leaves types =
+    do
+        { cells } <- get
+        let
+            visit : Type -> { seen : Set Int, unknowns : List Int, variables : List Int } -> { seen : Set Int, unknowns : List Int, variables : List Int }
+            visit part found =
+                case part of
+                    Unknown i ->
+                        if Set.member i found.seen then
+                            found
+
+                        else
+                            case List.get i cells of
+                                Just (Is other) ->
+                                    visit other { found | seen = Set.insert i found.seen }
+
+                                _ ->
+                                    { found | seen = Set.insert i found.seen, unknowns = i :: found.unknowns }
+
+                    Shaped (Variable n) ->
+                        { found | variables = n :: found.variables }
+
+                    Shaped shape ->
+                        List.foldl visit found (Type.parts shape)
+
+                    Settled _ ->
+                        found
+
+            all =
+                List.foldl visit { seen = Set.empty, unknowns = [], variables = [] } types
+        succeed { unknowns = List.reverse all.unknowns, variables = all.variables }
+
+
+{-| How many definitions deep a variable is known. Nobody further out can have a type with it.
+-}
+levelOfVariable : Int -> Learning Int
+levelOfVariable n =
+    get |> State.map (.variables >> List.get n >> Maybe.map .level >> Maybe.withDefault 0)
+
+
+
+-- WHAT WAS FOUND
+
+
+{-| The type that was found, once all is known that will be.
+
+An unknown that is still open can be any type, as nothing depends on it: a program that looks whether `Nothing` is `Nothing` never asks of what. It becomes `Unasked`, and a record has no further fields if nobody asked for them.
+
+-}
+settle : Type -> Learning Type.Type
+settle =
+    settleWith Type.withoutUnasked
+
+
+{-| `finish` is what is still done to the shape of a type that has none but settled parts.
+-}
+settleWith : (Shape Type.Type -> Shape Type.Type) -> Type -> Learning Type.Type
+settleWith finish type_ =
+    let
+        made : Shape Type.Type -> Learning Type.Type
+        made shape =
+            do
+                { types } <- get
+                let
+                    ( found, after ) =
+                        State.run types (Type.make (finish shape))
+                change (\learned -> { learned | types = after })
+                succeed found
+    in
+    case type_ of
+        Settled found ->
+            succeed found
+
+        Shaped shape ->
+            do
+                outside <- Type.eachPart (settleWith finish) shape
+                made outside
+
+        Unknown i ->
+            do
+                cell <- cellOf i
+                case cell of
+                    Is other ->
+                        do
+                            found <- settleWith finish other
+                            -- It is not walked through again.
+                            bind i (Settled found)
+                            succeed found
+
+                    Open _ ->
+                        made Unasked
+
+
+{-| What is known of these types so far, for a message, and how each is written.
+
+If two different types have one name, each is written with its module.
+
+Nothing is written down, as learning goes on: an unknown that is `_` in the message can still become something. A number that can be of any type is an `Int` to a person.
+
+-}
+seen : List Type -> Learning { types : List Type.Type, show : Type.Type -> String }
+seen types =
+    let
+        asInt i =
+            do
+                sort <- sortOf i
+                if sort == OfNumbers then
+                    bind i (applied Global.int [])
+
+                else
+                    succeed ()
+    in
+    do
+        learned <- get
+        let
+            ( found, _ ) =
+                State.run learned
+                    (do
+                        open <- within types
+                        _ <- State.each asInt open
+                        -- What is not known yet is said: `{ _ | x : Int }`.
+                        State.each (settleWith identity) types
+                    )
+
+            nameOf n =
+                List.get n learned.variables
+                    |> Maybe.andThen
+                        (\{ name } ->
+                            if name == "" then
+                                Nothing
+
+                            else
+                                Just name
+                        )
+
+            all =
+                Type.constructors found
+
+            nameOfType { home, name } =
+                if List.any (\other -> other.name == name && other.home /= home) all then
+                    home.name ++ "." ++ name
+
+                else
+                    name
+        succeed { types = found, show = Type.toStringWith { ofVariable = nameOf, ofType = nameOfType, ofRecord = \_ -> Nothing } }
+
+
+{-| One type as it is written in a message.
+-}
+describe : Type -> Learning String
+describe type_ =
+    do
+        { types, show } <- seen [ type_ ]
+        succeed (String.join "" (List.map show types))

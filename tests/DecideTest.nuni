@@ -1,0 +1,108 @@
+module DecideTest exposing (first, questions)
+
+{-| `Term.Decide` makes questions of patterns. The first branch that fits has to win, and nothing is asked twice.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, means, termsOf)
+import Set
+import Term exposing (Term(..))
+import Term.Evaluate.Primitive exposing (Value(..))
+import Term.Optimize exposing (optimize)
+import Test exposing (Test, describe, test)
+
+
+types : String
+types =
+    "type T = A | B Int T | C T T | D String\n"
+
+
+{-| Which branch of `f`, by its number, each of these values comes to.
+-}
+goes : List Int -> String -> List String -> String -> Expectation
+goes expected type_ values branches =
+    let
+        source =
+            types ++ "f : " ++ type_ ++ " -> Int\nf value =\n  case value of\n" ++ String.concat (List.map (\line -> "    " ++ line ++ "\n") (String.lines branches)) ++ "main = " ++ String.join " ++ \" \" ++ " (List.map (\value -> "String.fromInt (f (" ++ value ++ "))") values) ++ "\n"
+    in
+    Expect.all
+        [ \_ -> keeps optimize source
+        , \_ -> means source |> Result.map .result |> Expect.equal (Ok (Ok (Characters (String.join " " (List.map String.fromInt expected)))))
+        ]
+        ()
+
+
+first : Test
+first =
+    describe "the first branch that fits"
+        [ test "though a later one fits better" <|
+            \_ -> "( _, 1 ) -> 1\n( 1, _ ) -> 2\n( _, 2 ) -> 3\n_ -> 4" |> goes [ 1, 2, 1, 3, 4 ] "( Int, Int )" [ "( 1, 1 )", "( 1, 2 )", "( 2, 1 )", "( 2, 2 )", "( 3, 3 )" ]
+        , test "of constructors in constructors" <|
+            \_ -> "C A _ -> 1\nC _ A -> 2\nC (B n _) (B m _) -> n * 10 + m\nB _ (B _ _) -> 4\n_ -> 5" |> goes [ 1, 2, 78, 4, 5, 5, 5 ] "T" [ "C A A", "C (B 1 A) A", "C (B 7 A) (B 8 A)", "B 1 (B 2 A)", "B 1 A", "A", "C (D \"a\") (B 1 A)" ]
+        , test "of texts" <|
+            \_ -> "D \"\" -> 1\nD \"ab\" -> 2\nD \"a\" -> 3\nD _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5 ] "T" [ "D \"\"", "D \"ab\"", "D \"a\"", "D \"abc\"", "A" ]
+        , test "of lists by their length" <|
+            \_ -> "[] -> 1\n[ _ ] -> 2\n[ 1, _ ] -> 3\n_ :: 2 :: _ -> 4\n_ -> 5" |> goes [ 1, 2, 3, 4, 5, 4, 5 ] "List Int" [ "[]", "[ 9 ]", "[ 1, 2 ]", "[ 3, 2 ]", "[ 3, 3 ]", "[ 1, 2, 3 ]", "[ 1, 1, 2 ]" ]
+        , test "of large numbers" <|
+            \_ -> "0 -> 1\n9223372036854775807 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4, 4 ] "Int" [ "0", "9223372036854775807", "1", "-1", "9223372036854775806" ]
+        , test "of numbers below 0" <|
+            \_ -> "-1 -> 1\n-9223372036854775808 -> 2\n1 -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Int" [ "-1", "-9223372036854775808", "1", "0" ]
+        , test "of records by some of their fields" <|
+            \_ -> "{ b = -1 } -> 1\n{ a = Just n, b = 0 } -> n\n{ a } -> Maybe.withDefault 3 a" |> goes [ 1, 7, 8, 3 ] "{ a : Maybe Int, b : Int }" [ "{ a = Just 7, b = -1 }", "{ a = Just 7, b = 0 }", "{ a = Just 8, b = 1 }", "{ a = Nothing, b = 0 }" ]
+        , test "of several patterns" <|
+            \_ -> "( 1 | 2, 3 | 4 ) -> 1\n( 1, _ ) | ( _, 4 ) -> 2\n_ -> 3" |> goes [ 1, 1, 2, 2, 3 ] "( Int, Int )" [ "( 1, 3 )", "( 2, 4 )", "( 1, 5 )", "( 5, 4 )", "( 2, 5 )" ]
+        , test "of several patterns with names in other places" <|
+            \_ -> "B n (A | D _) | C (B n _) _ -> n\n(A | D _) | C _ (D \"x\" | A) -> 2\n_ -> 3" |> goes [ 7, 8, 9, 2, 2, 2, 3 ] "T" [ "B 7 A", "B 8 (D \"\")", "C (B 9 A) A", "A", "D \"\"", "C A (D \"x\")", "C A (B 1 A)" ]
+        , test "of several patterns, tried again with a condition" <|
+            \_ -> "( Just x, _ ) | ( _, Just x ) if x > 0 -> x\n( Just x, Just y ) if x == y -> 0 - x\n_ -> 0" |> goes [ 2, 3, 4, 1, 0, 0 ] "( Maybe Int, Maybe Int )" [ "( Just -1, Just 2 )", "( Just 3, Just 4 )", "( Nothing, Just 4 )", "( Just -1, Just -1 )", "( Nothing, Nothing )", "( Just -1, Just -2 )" ]
+        , test "of the order in which several patterns are tried" <|
+            \_ -> "( (a, _) | (_, a), (b, _) | (_, b) ) if a + b > 9 -> a * 10 + b\n_ -> 0" |> goes [ 19, 92, 91, 82, 0 ] "( ( Int, Int ), ( Int, Int ) )" [ "( ( 1, 9 ), ( 9, 1 ) )", "( ( 1, 9 ), ( 2, 8 ) )", "( ( 1, 9 ), ( 1, 1 ) )", "( ( 1, 8 ), ( 1, 2 ) )", "( ( 1, 1 ), ( 1, 1 ) )" ]
+        , test "with conditions" <|
+            \_ -> "B n _ if n > 5 -> 1\nB n (B m _) if n > 3, m == n -> 2\nB n _ if n > 1 -> 3\nC a b if a == b -> 4\nB _ _ -> 5\n_ -> 6" |> goes [ 1, 2, 3, 3, 5, 4, 6, 6 ] "T" [ "B 6 A", "B 4 (B 4 A)", "B 4 (B 5 A)", "B 2 A", "B 1 A", "C A A", "C A (B 1 A)", "A" ]
+        , test "with conditions that take something apart" <|
+            \_ -> "D s if Just n <- (if s == \"1\" then Just 1 else if s == \"3\" then Just 3 else Nothing), (1 | 2) as k <- n -> k\nD s if \"a\" ++ rest <- s, D t <- D (rest ++ rest) -> (if t == \"bcbc\" then 4 else 5)\nB n t if B m A <- t, x <- n + m, x > 5 -> x\n_ -> 6" |> goes [ 1, 6, 4, 5, 6, 9, 6 ] "T" [ "D \"1\"", "D \"3\"", "D \"abc\"", "D \"a\"", "D \"ba\"", "B 4 (B 5 A)", "B 1 (B 2 A)" ]
+        , test "by how a text begins" <|
+            \_ -> "\"abc\" -> 1\n\"ab\" ++ rest -> (if rest == \"\" then 2 else if rest == \"cd\" then 3 else 4)\n\"a\" ++ _ -> 5\n\"ä\" ++ rest if rest == \"ü\" -> 6\n\"\" -> 7\n\"\" ++ all -> (if all == \"äö\" then 8 else 9)" |> goes [ 1, 2, 3, 5, 5, 6, 8, 7, 9 ] "String" [ "\"abc\"", "\"ab\"", "\"abcd\"", "\"a\"", "\"acb\"", "\"äü\"", "\"äö\"", "\"\"", "\"ö\"" ]
+        , test "by how a text begins, with something beside it" <|
+            \_ -> "( \"a\" ++ _, True ) -> 1\n( \"ab\", _ ) -> 2\n( \"ab\" ++ r, False ) -> (if r == \"c\" then 3 else 4)\n( _, b ) -> (if b then 5 else 6)" |> goes [ 1, 2, 3, 6, 5 ] "( String, Bool )" [ "( \"ab\", True )", "( \"ab\", False )", "( \"abc\", False )", "( \"a\", False )", "( \"b\", True )" ]
+        , test "by how it begins, a whole text before and after" <|
+            \_ -> "( \"ab\", 1 ) -> 1\n( \"a\" ++ r, 2 ) | ( \"b\" ++ r, _ ) if r == \"b\" -> 2\n( \"ab\" | \"bb\", _ ) -> 3\n_ -> 4" |> goes [ 1, 2, 3, 2, 3, 4 ] "( String, Int )" [ "( \"ab\", 1 )", "( \"ab\", 2 )", "( \"ab\", 3 )", "( \"bb\", 7 )", "( \"ab\", 4 )", "( \"bc\", 1 )" ]
+        , test "of a record with one field" <|
+            \_ -> "{ a = [ { a = n } ] } -> n\n_ -> 2" |> goes [ 1, 2 ] "{ a : List { a : Int } }" [ "{ a = [ { a = 1 } ] }", "{ a = [] }" ]
+        , test "of characters" <|
+            \_ -> "'a' -> 1\n'ä' -> 2\n'\\n' -> 3\n_ -> 4" |> goes [ 1, 2, 3, 4 ] "Char" [ "'a'", "'ä'", "'\\n'", "'b'" ]
+        , test "with a name for the whole and its parts" <|
+            \_ -> "((C a b) as all) -> (if all == C b a then 1 else 2)\nB n rest -> (if rest == A then n else 9)\n_ -> 4" |> goes [ 1, 2, 7, 9, 4 ] "T" [ "C A A", "C A (D \"\")", "B 7 A", "B 7 (B 1 A)", "A" ]
+        ]
+
+
+{-| On no way through a function the same is asked twice.
+-}
+questions : Test
+questions =
+    let
+        repeats seen term =
+            case term of
+                Switch asked cases others ->
+                    let
+                        key =
+                            Debug.toString asked
+                    in
+                    Set.member key seen || List.any (repeats (Set.insert key seen)) (List.map Tuple.second cases ++ List.filterMap identity [ others ])
+
+                Let _ value body ->
+                    repeats seen value || repeats seen body
+
+                Join _ _ body rest ->
+                    repeats Set.empty body || repeats seen rest
+
+                _ ->
+                    False
+    in
+    test "nothing is asked twice" <|
+        \_ ->
+            types
+                ++ "f : T -> T -> Int\nf a b =\n  case ( a, b ) of\n    ( A, A ) -> 1\n    ( B 1 _, B 2 _ ) -> 2\n    ( C (B 1 A) _, _ ) -> 3\n    ( B 1 A, _ ) -> 4\n    ( _, C (B 2 A) A ) -> 5\n    ( C _ (D \"x\"), D \"x\" ) -> 6\n    ( _, A ) -> 7\n    _ -> 8\nmain = String.fromInt (f A A)\n"
+                |> termsOf
+                |> Result.map (.functions >> List.map .body >> List.any (repeats Set.empty))
+                |> Expect.equal (Ok False)

@@ -1,0 +1,132 @@
+module Term.Specialize.Pattern exposing (wish)
+
+{-| What a pattern wants of a value, if all types are known.
+
+`Just n` has the name `n`, and wants the constructor `Just`, whatever is in it. Which numbers a constructor and its parts have is decided here, and `Term.Decide` makes the questions of it.
+
+@docs wish
+
+-}
+
+import Global
+import Impossible exposing (impossible)
+import Layout exposing (Shape)
+import Meaning exposing (..)
+import Meaning.Type exposing (Type)
+import State exposing (State, each, succeed)
+import Term.Decide exposing (Question(..), Wish(..))
+import Term.Specialize.Copy exposing (Inside, Making, Node)
+import Term.Specialize.Layout exposing (elementOf, isBare, isInteger, layout, recordOf, shapeOf)
+
+
+{-| What a pattern wants of its value.
+-}
+wish : Inside -> Pattern Node -> State Making Wish
+wish inside (Pattern note form) =
+    case form of
+        Anything ->
+            succeed Whatever
+
+        Mistaken _ ->
+            impossible "a program with a mistake is not translated"
+
+        Bind { number } ->
+            succeed (Named number)
+
+        Both first second ->
+            do
+                one <- wish inside first
+                other <- wish inside second
+                succeed (All one other)
+
+        Match (Whole n) ->
+            succeed (Asks (IsNumber { number = n, among = Nothing }))
+
+        Match (Fraction _) ->
+            impossible "the grammar has no pattern for a `Float`"
+
+        Match (Text text) ->
+            succeed (Asks (IsText text))
+
+        Beginning text rest ->
+            wish inside rest |> State.map (Begins text >> Asks)
+
+        Either parts ->
+            each (wish inside) parts |> State.map (IsOneOf >> Asks)
+
+        -- The runtime has a character as its number in Unicode.
+        Match (Character c) ->
+            succeed (Asks (IsNumber { number = Char.toCode c, among = Nothing }))
+
+        -- A record is always what it has to be. What is asked are only its parts.
+        Fields fields ->
+            if List.isEmpty fields then
+                succeed Whatever
+
+            else
+                do
+                    { names, shape } <- recordOf inside note.type_
+                    inner <-
+                        each
+                            (\name ->
+                                case List.find (\( other, _ ) -> other == name) fields of
+                                    Just ( _, part ) ->
+                                        wish inside part
+
+                                    Nothing ->
+                                        succeed Whatever
+                            )
+                            names
+                    succeed (made 1 shape inner)
+
+        Construct { union, tag } parts ->
+            if union.name == Global.list then
+                list inside note.type_ parts
+
+            else
+                constructed inside note.type_ union tag parts
+
+
+{-| `[]` has no parts, and `::` has two.
+-}
+list : Inside -> Type -> List (Pattern Node) -> State Making Wish
+list inside type_ parts =
+    case parts of
+        [ first, rest ] ->
+            do
+                element <- elementOf inside type_
+                ofFirst <- wish inside first
+                ofRest <- wish inside rest
+                succeed (Asks (IsCons element ofFirst ofRest))
+
+        _ ->
+            succeed (Asks IsEmpty)
+
+
+constructed : Inside -> Type -> Union -> Int -> List (Pattern Node) -> State Making Wish
+constructed inside whole union tag parts =
+    let
+        among =
+            List.length union.constructors
+    in
+    if isInteger union then
+        succeed (Asks (IsNumber { number = tag, among = Just among }))
+
+    else
+        do
+            layouts <- each (\(Pattern { type_ } _) -> layout inside type_) parts
+            inner <- each (wish inside) parts
+            shape <- shapeOf inside whole tag layouts
+            succeed (made among shape inner)
+
+
+{-| What is wanted of a value that is its only part is wanted of the part.
+-}
+made : Int -> Shape -> List Wish -> Wish
+made among shape inner =
+    case inner of
+        [ only ] if isBare among shape ->
+            only
+
+        _ ->
+            Asks (IsMade { shape = shape, among = among } inner)

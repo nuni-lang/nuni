@@ -1,0 +1,16 @@
+3 4 -1 0
+[Circle 1,Square 2,Named "x",Empty]
+Just 1
+Nothing
+ok 2, missing 6, rest of 7 by 2
+P1?- P22- P3?p3@x P44- P5?- P66p6@x
+P44-
+steps 5
+1 e nothing flat
+[Just "ABC0",Nothing,Just "bc2",Just "abc3"]
+[Just 3,Nothing]
+True
+GT
+[1,3]
+Just ('h',"ello")
+["P1","P3","P5","P2","P4","P6"]

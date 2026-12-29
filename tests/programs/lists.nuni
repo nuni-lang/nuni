@@ -1,0 +1,233 @@
+module Main exposing (main)
+
+-- Lists: written out, put together, taken apart, compared, and with elements of every kind.
+
+
+type Hour
+    = Hour Int
+
+
+instance Eq Hour where
+    eq (Hour a) (Hour b) =
+        a - a // 24 * 24 == b - b // 24 * 24
+
+
+type Tree
+    = Node String (List Tree)
+
+
+type alias Person =
+    { friends : List String, age : Int, name : String }
+
+
+numbers : List Int
+numbers =
+    [ 1, 2, 3 ]
+
+
+grid : List (List Int)
+grid =
+    [ numbers, [], 0 :: numbers ]
+
+
+sum : List Int -> Int
+sum list =
+    case list of
+        [] ->
+            0
+
+        n :: rest ->
+            n + sum rest
+
+
+count : Int -> List a -> Int
+count so list =
+    case list of
+        [] ->
+            so
+
+        _ :: rest ->
+            count (so + 1) rest
+
+
+range : List Int -> Int -> List Int
+range done n =
+    if n == 0 then
+        done
+
+    else
+        range (n :: done) (n - 1)
+
+
+showAll : List Int -> String
+showAll list =
+    case list of
+        [] ->
+            "."
+
+        n :: rest ->
+            String.fromInt n ++ " " ++ showAll rest
+
+
+showGrid : List (List Int) -> String
+showGrid rows =
+    case rows of
+        [] ->
+            ""
+
+        row :: others ->
+            showAll row ++ "|" ++ showGrid others
+
+
+join : List String -> String
+join texts =
+    case texts of
+        [] ->
+            ""
+
+        [ only ] ->
+            only
+
+        first :: rest ->
+            first ++ ", " ++ join rest
+
+
+shape : List Bool -> String
+shape list =
+    case list of
+        [] ->
+            "none"
+
+        [ True ] ->
+            "one true"
+
+        [ _ ] ->
+            "one"
+
+        False :: _ :: [] ->
+            "two, the first false"
+
+        [ _, _ ] ->
+            "two"
+
+        _ :: _ :: True :: _ ->
+            "the third is true"
+
+        _ ->
+            "many"
+
+
+write : Tree -> String
+write (Node name children) =
+    name ++ writeAll children
+
+
+writeAll : List Tree -> String
+writeAll trees =
+    case trees of
+        [] ->
+            ""
+
+        first :: rest ->
+            "(" ++ write first ++ ")" ++ writeAll rest
+
+
+rests : List a -> List (List a)
+rests list =
+    case list of
+        [] ->
+            [ [] ]
+
+        _ :: rest ->
+            list :: rests rest
+
+
+tail : List a -> List a
+tail list =
+    case list of
+        [] ->
+            []
+
+        _ :: rest ->
+            rest
+
+
+oldest : List Person -> Maybe Person -> Maybe Person
+oldest people so =
+    case ( people, so ) of
+        ( [], _ ) ->
+            so
+
+        ( person :: others, Just before ) ->
+            if person.age > before.age then
+                oldest others (Just person)
+
+            else
+                oldest others so
+
+        ( person :: others, Nothing ) ->
+            oldest others (Just person)
+
+
+describe : Maybe Person -> String
+describe maybe =
+    case maybe of
+        Just { name, friends } ->
+            name ++ ": " ++ join friends
+
+        Nothing ->
+            "nobody"
+
+
+pairs : List ( Int, String ) -> String
+pairs list =
+    case list of
+        ( n, text ) :: rest ->
+            String.fromInt n ++ text ++ pairs rest
+
+        [] ->
+            ""
+
+
+yes : Bool -> String
+yes is =
+    if is then
+        "yes "
+
+    else
+        "no "
+
+
+line : String -> String -> String
+line name text =
+    name ++ ": " ++ text ++ "\n"
+
+
+main : String
+main =
+    let
+        long =
+            range [] 1000
+
+        shared =
+            [ "a", "b" ]
+
+        people =
+            [ { name = "Ana", age = 30, friends = [ "Bo", "Cy" ] }, { name = "Di", age = 41, friends = "Al" :: shared } ]
+
+        empty =
+            []
+    in
+    line "sum" (String.fromInt (sum numbers) ++ " " ++ String.fromInt (sum long) ++ " " ++ String.fromInt (count 0 long))
+        ++ line "grid" (showGrid grid)
+        ++ line "rests" (showGrid (rests numbers))
+        ++ line "tail" (showAll (tail (tail (4 :: 5 :: numbers))) ++ showAll (tail [ 1 ]))
+        ++ line "join" (join shared ++ "; " ++ join ("c" :: shared) ++ "; " ++ join shared)
+        ++ line "shape" (join [ shape [], shape [ True ], shape [ False ], shape [ False, True ], shape [ True, True ], shape [ True, True, True ], shape [ True, True, False, True ] ])
+        ++ line "tree" (write (Node "a" [ Node "b" [], Node "c" [ Node "d" [] ] ]))
+        ++ line "oldest" (describe (oldest people Nothing) ++ "; " ++ describe (oldest [] Nothing))
+        ++ line "pairs" (pairs [ ( 1, "a" ), ( 2, "b" ) ])
+        ++ line "equal" (yes (numbers == [ 1, 2, 3 ]) ++ yes (numbers == tail numbers) ++ yes (grid == [ [ 1, 2, 3 ], [], [ 0, 1, 2, 3 ] ]) ++ yes ([ Hour 1 ] == [ Hour 25 ]) ++ yes ([] == [ "" ]))
+        ++ line "order" (yes ([ 1, 2 ] < [ 1, 2, 3 ]) ++ yes ([ "b" ] > [ "a", "c" ]) ++ yes (compare people people == EQ) ++ yes ([ 'a' ] >= []))
+        ++ line "empty" (String.fromInt (count 0 (1 :: empty)) ++ String.fromInt (count 0 ("" :: empty)))
+        ++ line "append" (showAll (numbers ++ [ 4 ] ++ [] ++ numbers) ++ join (shared ++ shared))

@@ -1,0 +1,195 @@
+module Term.Specialize exposing (specialize)
+
+{-| Makes a function for each type that a definition is used at.
+
+A definition such as `length : List a -> Int` works for every `a`. But how a value is held depends on its type, and `==` does something else for each. One way out is to hold all values alike and to hand functions around for
+the rest, which every use pays for. Here there is a copy for each type instead, in which nothing is open:
+
+    pair a = Pair a a                   pair₀ : Int -> Pair Int
+    pair 1, pair "a"                    pair₁ : String -> Pair String
+
+(Stephen Weeks, _Whole-program compilation in MLton_, 2006.) We begin with the one that the program starts with, its `main`. Whenever a definition is used at types it was not used at before, it gets a name and is put on a list, and that goes on until the list is empty. So what is
+not used is not in the program.
+
+`Term.Specialize.Growing` makes sure that this has an end. `Term.Specialize.Copy` keeps the list, `Term.Specialize.Expression` translates what a definition says, `Term.Specialize.Layout` how its values are held, and here the program is put together.
+
+@docs specialize
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Graph
+import Meaning exposing (..)
+import Meaning.Declared exposing (Declared)
+import Set
+import State exposing (State, change, each, get, succeed)
+import Term exposing (fresh)
+import Term.Specialize.Copy exposing (Copy, Making, Meant(..), Wrong, demand)
+import Term.Specialize.Expression exposing (choose, expression, meant, withValues)
+import Term.Specialize.Growing exposing (growing)
+import Term.Specialize.Layout exposing (endless, layoutOf, named)
+
+
+{-| The program with all copies, or why there is none. `declared` has the table its types are in, and the program begins with the definition of this name.
+-}
+specialize : Declared -> Global -> Typed -> Result (List Wrong) Term.Program
+specialize declared start { unions, groups } =
+    let
+        known =
+            { unions = unions, aliases = declared.aliases, synonyms = declared.synonyms, instances = declared.instances, byParts = declared.byParts, endless = endless unions declared.aliases, definitions = List.concat groups |> List.map (\one -> ( one.name, one )) |> Dict.fromList }
+
+        inside =
+            { program = known
+            , owner = { number = -1, copyOf = start }
+            , types = Dict.empty
+            , locals = Dict.empty
+            , place = { home = start.home, span = { from = 0, to = 0 } }
+            }
+
+        copies () =
+            State.run { names = Dict.empty, reached = Set.empty, count = 0, waiting = [], named = Dict.empty, types = declared.types, layouts = Dict.empty, next = 0, values = [], wrong = Nothing }
+                (do
+                    { definition } <- meant inside (Top start) []
+                    name <- demand inside { from = 0, to = 0 } definition []
+                    all <- translateWaiting []
+                    succeed ( name, all )
+                )
+    in
+    -- Before that is known, making copies might never end.
+    case growing known declared.types start of
+        [] ->
+            let
+                ( ( main, found ), { wrong, named } ) =
+                    copies ()
+            in
+            case wrong of
+                Just reason ->
+                    Err [ reason ]
+
+                Nothing ->
+                    Ok { functions = List.filterMap functionOf found, values = inOrder named found |> List.concatMap valuesOf, main = main }
+
+        endlessly ->
+            Err endlessly
+
+
+{-| A definition that was translated.
+-}
+type Made
+    = OfFunction Term.Function
+    | OfValue Term.Value
+
+
+{-| Until no copy is waiting, or something is wrong. To translate one can put others on the list.
+-}
+translateWaiting : List Made -> State Making (List Made)
+translateWaiting done =
+    do
+        { waiting, wrong } <- get
+        case ( waiting, wrong ) of
+            ( [], _ ) ->
+                succeed (List.reverse done)
+
+            ( _, Just _ ) ->
+                succeed []
+
+            ( next :: rest, Nothing ) ->
+                do
+                    change (\making -> { making | waiting = rest, next = 0, values = [] })
+                    made <- translate next
+                    translateWaiting (made :: done)
+
+
+functionOf : Made -> Maybe Term.Function
+functionOf made =
+    case made of
+        OfFunction function ->
+            Just function
+
+        OfValue _ ->
+            Nothing
+
+
+valueOf : Made -> Maybe Term.Value
+valueOf made =
+    case made of
+        OfValue value ->
+            Just value
+
+        OfFunction _ ->
+            Nothing
+
+
+{-| Each value after those that it needs. It can need one through a function it calls, so the functions are put in order too. `named_` has what else a copy needs, which is not in its term.
+-}
+inOrder : Dict Int (List Int) -> List Made -> List (Graph.Group Made)
+inOrder named_ found =
+    let
+        nameOf made =
+            case made of
+                OfFunction { name } | OfValue { name } ->
+                    name
+
+        bodyOf made =
+            case made of
+                OfFunction { body } | OfValue { body } ->
+                    body
+
+        needs made =
+            List.map .number (Term.names (bodyOf made)) ++ (Dict.get (nameOf made).number named_ |> Maybe.withDefault [])
+    in
+    Graph.groups (nameOf >> .number) needs found
+
+
+{-| The values of a group. What needs itself is computed when it is read. `Meaning.Resolve` has refused what can never be computed, but which instance a method is of is known only here.
+-}
+valuesOf : Graph.Group Made -> List Term.Value
+valuesOf together =
+    case together of
+        Graph.Cycle members ->
+            List.filterMap valueOf members |> List.map (\one -> { one | start = Term.OnRead })
+
+        Graph.Single member ->
+            List.filterMap valueOf [ member ]
+
+
+translate : Copy -> State Making Made
+translate { name, inside, captures, parameters, body } =
+    do
+        captured <- each (\( _, { text, layout } ) -> fresh text layout) captures
+        let
+            here =
+                { inside | locals = List.foldl (\( number, local ) -> Dict.insert number (Held local)) inside.locals (List.map2 (\( number, _ ) local -> ( number, local )) captures captured) }
+        result <- layoutOf here body
+        if List.isEmpty parameters then
+            do
+                term <- expression here body
+                size <- used
+                succeed (OfValue { name = name, size = size, start = Term.InOrder, layout = result, body = term })
+
+        else
+            do
+                taken <- each (\((Pattern { type_ } _) as pattern) -> named here (textOf pattern) type_) parameters
+                term <- choose here [ { wanted = List.map2 Tuple.pair taken parameters, conditions = [], body = body } ]
+                -- The general values of a `let` around this function that it uses. They call nothing, so it can make its own.
+                { values } <- get
+                size <- used
+                succeed (OfFunction { name = name, size = size, captures = captured, parameters = taken, result = result, body = withValues values term })
+
+
+{-| How many numbers this function has used.
+-}
+used : State Making Int
+used =
+    State.map .next get
+
+
+textOf : Pattern note -> String
+textOf (Pattern _ form) =
+    case form of
+        Bind { name } ->
+            name
+
+        _ ->
+            "value"

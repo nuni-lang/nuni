@@ -1,0 +1,207 @@
+module Command.Format exposing (run, Answer, answer, laidOut)
+
+{-| The command that lays out files:
+
+    nuni format                 the files of the project
+    nuni format PATH…           these files, and those in these directories
+    nuni format --check …       tells which ones it would change
+    nuni format -               from the standard input to the standard output
+
+The program ends with 1 if a file has a mistake in its syntax, or with `--check` if one would be changed, and with 2 if it was not asked for something it can do.
+
+@docs run
+
+
+# What it answers
+
+@docs Answer, answer, laidOut
+
+-}
+
+import Console
+import Env
+import File
+import Bytes exposing (Bytes)
+import Command.Read
+import Format exposing (format, isSameProgram)
+import Path exposing (Path)
+import Problem
+import Process
+import Syntax.Parse exposing (fromBytes)
+import Task exposing (Task)
+
+
+{-| Does it, with what is after the word `format`.
+-}
+run : List String -> Task x ()
+run arguments =
+    do
+        { printed, told, code } <- answer Env.workingDirectory Command.Read.standardInput arguments
+        Task.forEach Console.printError told
+        Console.write printed
+        if code == 0 then
+            Task.succeed ()
+
+        else
+            Process.exit code
+
+
+{-| What goes to the standard output, what is said on the standard error, and with which code the program ends.
+-}
+type alias Answer =
+    { printed : String, told : List String, code : Int }
+
+
+{-| Lays out the files that are asked for from this directory, and gives what is to be said about it. The second is what reads the standard input.
+-}
+answer : Path -> Task String Bytes -> List String -> Task x Answer
+answer directory input arguments =
+    let
+        ( options, paths ) =
+            List.partition (\argument -> String.startsWith "-" argument && argument /= "-") arguments
+
+        isCheck =
+            List.member "--check" options
+    in
+    (case ( List.find ((/=) "--check") options, paths ) of
+        ( Just unknown, _ ) ->
+            Task.fail ("I do not know the option `" ++ unknown ++ "`")
+
+        ( Nothing, [ "-" ] ) ->
+            Task.map (laidOut isCheck) input
+
+        ( Nothing, [] ) ->
+            do
+                found <- project directory
+                files isCheck found
+
+        _ ->
+            if List.member "-" paths then
+                Task.fail "`-` is the standard input, and stands without other files"
+
+            else
+                files isCheck (List.map Path.from paths)
+    )
+        |> Task.onError (\message -> Task.succeed { printed = "", told = [ message ], code = 2 })
+
+
+{-| What became of a file, with its text.
+-}
+type Outcome
+    = Same String
+    | Changed String
+    | Wrong String
+
+
+outcomeOf : String -> Bytes -> Outcome
+outcomeOf name bytes =
+    let
+        file =
+            fromBytes bytes
+
+        new =
+            format file
+    in
+    if not (List.isEmpty file.problems) then
+        Wrong (List.map (Problem.toString { path = name, source = file.source }) file.problems |> String.join "\n")
+
+    else if new.source == file.source then
+        Same file.source
+
+    else if isSameProgram file new then
+        Changed new.source
+
+    else
+        Wrong ("The formatter is wrong: it would change what " ++ name ++ " says. The file stays as it is.")
+
+
+{-| The answer for the standard input.
+-}
+laidOut : Bool -> Bytes -> Answer
+laidOut isCheck source =
+    case outcomeOf "<stdin>" source of
+        Wrong message ->
+            { printed = "", told = [ message ], code = 1 }
+
+        Same text ->
+            { printed = if isCheck then "" else text, told = [], code = 0 }
+
+        Changed new ->
+            if isCheck then
+                { printed = "-\n", told = [], code = 1 }
+
+            else
+                { printed = new, told = [], code = 0 }
+
+
+{-| A mistake in one file is told, and does not keep the others from being done.
+-}
+files : Bool -> List Path -> Task String Answer
+files isCheck paths =
+    do
+        found <- Task.sequence (List.map (Command.Read.below [ "nuni" ]) paths)
+        done <- Task.sequence (List.map (one isCheck) (List.unique (List.concat found)))
+        Task.succeed
+            { printed = String.concat (List.map .printed done)
+            , told = List.concatMap .told done
+            , code = List.foldl (.code >> max) 0 done
+            }
+
+
+one : Bool -> Path -> Task String Answer
+one isCheck path =
+    let
+        name =
+            Path.toString path
+    in
+    do
+        source <- Command.Read.file path
+        case outcomeOf name source of
+            Same _ ->
+                Task.succeed { printed = "", told = [], code = 0 }
+
+            Wrong message ->
+                Task.succeed { printed = "", told = [ message ], code = 1 }
+
+            Changed new ->
+                if isCheck then
+                    Task.succeed { printed = name ++ "\n", told = [], code = 1 }
+
+                else
+                    do
+                        File.write path new |> explained
+                        Task.succeed { printed = "", told = [], code = 0 }
+
+
+explained : Task File.Error a -> Task String a
+explained =
+    Task.mapError File.errorToString
+
+
+
+-- WHICH FILES
+
+
+{-| The directories with modules in the project around this one.
+-}
+project : Path -> Task String (List Path)
+project directory =
+    let
+        named root name =
+            if root == Env.workingDirectory then
+                Path.from name
+
+            else
+                Path.join name root
+    in
+    do
+        found <- Command.Read.projectAround directory
+        case found of
+            Just root ->
+                do
+                    let candidates = List.map (named root) [ "src", "tests", "benchmarks" ]
+                    are <- Task.sequence (List.map Command.Read.exists candidates)
+                    Task.succeed (List.map2 Tuple.pair candidates are |> List.filter Tuple.second |> List.map Tuple.first)
+
+            Nothing ->
+                Task.fail "There is no project here. Which files, or `-`?"

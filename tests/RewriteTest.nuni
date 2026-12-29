@@ -1,0 +1,140 @@
+module RewriteTest exposing (known, once, computed)
+
+{-| `Term.Simplify` works out what is known already. What is inside of a value that is there to be seen may still have to be computed.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (every, keeps, primitives, termsOf)
+import Layout exposing (Layout(..))
+import Primitive exposing (Numbers(..), Primitive(..))
+import Term exposing (Program, Term(..))
+import Term.Evaluate exposing (observe)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+{-| How many questions are left after the pass.
+-}
+questions : Program -> Int
+questions =
+    every
+        >> List.filter
+            (\term ->
+                case term of
+                    Switch _ _ _ ->
+                        True
+
+                    _ ->
+                        False
+            )
+        >> List.length
+
+
+same : String -> Expectation
+same source =
+    Expect.all [ \_ -> keeps simplify source, \_ -> keeps optimize source ] ()
+
+
+{-| That nobody can tell, and how many questions are left.
+-}
+leaves : Int -> String -> Expectation
+leaves count source =
+    Expect.all [ \_ -> same source, \_ -> termsOf source |> Result.map (simplify >> questions) |> Expect.equal (Ok count) ] ()
+
+
+{-| `f True` asks a list or another value that is there in one of two cases. This is the value and these are the branches.
+-}
+choice : String -> String -> String -> String
+choice type_ value branches =
+    "type T = T Int Int | U\ntype alias R = { a : Int, b : Int, c : Int, d : Int }\nf : Bool -> String\nf b =\n  case (if b then " ++ value ++ " else " ++ type_ ++ ") of\n" ++ branches ++ "\nmain = f (List.isEmpty []) ++ f (List.isEmpty [ 1 ])\n"
+
+
+known : Test
+known =
+    describe "what is known is not asked"
+        [ test "a constructor" <|
+            \_ -> "main =\n  case Just 1 of\n    Just n -> String.fromInt n\n    Nothing -> \"no\"" |> leaves 0
+        , test "a list with elements" <|
+            \_ -> "main =\n  case [ 1 ] of\n    [] -> \"no\"\n    _ -> \"yes\"" |> leaves 0
+        , test "an empty list" <|
+            \_ -> "main =\n  case [] of\n    [] -> \"no\"\n    _ -> \"yes\"" |> leaves 0
+        , test "the same question again" <|
+            \_ -> "f : Maybe Int -> Int -> Int\nf m n = if n == 0 then 0 else case m of\n    Nothing -> f m (n - 1)\n    Just a ->\n      case m of\n        Just b -> a + b + f m (n - 1)\n        Nothing -> 0\nmain = String.fromInt (f (Just 1) 2)" |> leaves 2
+        ]
+
+
+{-| Two of the ways through `f` need the same small code, which only goes on to a large one. Copied to each of them, it would take that along. No small program shows it, as the code has to have lost others that went there, so `f` gets this body here.
+-}
+once : Test
+once =
+    test "code that goes on elsewhere is not copied" <|
+        \_ ->
+            let
+                number n text =
+                    { number = n, text = text, layout = Integer }
+
+                large n =
+                    List.range 1 12 |> List.foldl (\i before -> Primitive Quotient [ Primitive (Add Ints) [ before, Whole i ], Get n ]) (Get n)
+
+                bodyWith parameter =
+                    Join 100 [ number 101 "n" ] (large (number 101 "n")) <|
+                        Join 102 [] (Go 100 [ parameter ]) <|
+                            Switch parameter [ ( 1, Go 102 [] ), ( 2, Whole 0 ) ] (Just (Go 102 []))
+
+                inFunction one =
+                    case ( one.name.copyOf.name, List.map Get one.parameters ) of
+                        ( "f", [ parameter ] ) ->
+                            -- It still calls itself, so it stays a function.
+                            { one | size = 103, body = Switch parameter [ ( 0, one.body ) ] (Just (bodyWith parameter)) }
+
+                        _ ->
+                            one
+            in
+            termsOf "f : Int -> Int\nf a = if a > 100 then f (a - 1) else a\nmain = String.fromInt (f 3 + f 5)"
+                |> Result.map (\program -> { program | functions = List.map inFunction program.functions })
+                |> Result.map (\program -> ( simplify program |> primitives ((==) Quotient), observe (simplify program) == observe program ))
+                |> Expect.equal (Ok ( 12, True ))
+
+
+{-| Whatever is decided, each part is computed once, in its order.
+-}
+computed : Test
+computed =
+    let
+        one =
+            "Debug.log \"one\" 1"
+
+        two =
+            "Debug.log \"two\" 2"
+    in
+    describe "what a value is made of is computed"
+        [ test "the elements of a list" <|
+            \_ -> choice "[]" ("[ " ++ one ++ ", " ++ two ++ " ]") "    [] -> \"empty\"\n    _ :: _ -> \"full\"" |> same
+        , test "an element that stops" <|
+            \_ -> choice "[]" "[ 10 // 0 ]" "    [] -> \"empty\"\n    _ -> \"full\"" |> same
+        , test "an element that is read" <|
+            \_ -> choice "[]" ("[ " ++ one ++ ", " ++ two ++ " ]") "    [] -> \"empty\"\n    x :: _ -> String.fromInt x" |> same
+        , test "the rest of a list" <|
+            \_ -> choice "[]" (one ++ " :: [ " ++ two ++ " ]") "    [] -> \"empty\"\n    _ :: rest -> if List.isEmpty rest then \"one\" else \"more\"" |> same
+        , test "an element of a list in a list" <|
+            \_ -> choice "[]" ("[ [ " ++ one ++ " ], [ " ++ two ++ " ] ]") "    [ [ _ ], _ ] -> \"two\"\n    _ -> \"other\"" |> same
+        , test "the parts of a constructor" <|
+            \_ -> choice "U" ("T (" ++ one ++ ") (" ++ two ++ ")") "    U -> \"no\"\n    T _ _ -> \"yes\"" |> same
+        , test "a part beside one that is read" <|
+            \_ -> choice "U" ("T (" ++ one ++ ") (" ++ two ++ ")") "    U -> \"no\"\n    T _ n -> String.fromInt n" |> same
+        , test "a list in a constructor" <|
+            \_ -> choice "Nothing" ("Just [ " ++ one ++ " ]") "    Nothing -> \"no\"\n    Just _ -> \"yes\"" |> same
+        , test "the fields of a record" <|
+            \_ -> "main = String.fromInt { a = Debug.log \"a\" 1, b = Debug.log \"b\" 2, c = 3, d = 10 // Debug.log \"d\" 4 }.b" |> same
+        , test "what a function holds" <|
+            \_ -> "f a b = a + b\nmain =\n  let g = f (Debug.log \"a\" 1)\n      h = Debug.log \"h\" 2\n  in String.fromInt (g h + g h)" |> same
+        , test "an argument that nobody needs" <|
+            \_ -> "f a b = b\nmain = String.fromInt (f (Debug.log \"a\" 1) (Debug.log \"b\" 2))" |> same
+        , test "the arguments of an operator that knows its result" <|
+            \_ -> "main = if Debug.log \"a\" False && Debug.log \"b\" True then \"y\" else if Debug.log \"c\" True || Debug.log \"d\" True then \"z\" else \"n\"" |> same
+        , test "both sides of an operator" <|
+            \_ -> "main = String.fromInt (Debug.log \"a\" 1 - Debug.log \"b\" 2 * Debug.log \"c\" 3)" |> same
+        , test "a choice that is asked for its result" <|
+            \_ -> "f b = if Debug.log \"asked\" b then Debug.log \"yes\" True else False\nmain = if f True && not (f False) then \"y\" else \"n\"" |> same
+        ]

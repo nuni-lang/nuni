@@ -1,0 +1,286 @@
+module Syntax.Word.Literal exposing (number, quoted, character)
+
+{-| Reads the words that stand for a value: numbers, texts and characters. Each function gets the text from where the word begins, and gives the word and how many characters it has.
+
+A wrong one is taken as far as it was meant to go. So `12ab` is one wrong word, and not a number and a name that both make sense.
+
+@docs number, quoted, character
+
+-}
+
+import Problem exposing (Kind(..), Problem, problem)
+import Syntax.Token exposing (Token(..), unreadable)
+import Syntax.Word.Character exposing (count, isInName)
+import Syntax.Word.Hexadecimal as Hexadecimal
+
+
+
+-- NUMBERS
+
+
+{-| `12`, `1.5`, `2e10` or `0xff`.
+-}
+number : String -> ( Token, Int )
+number text =
+    if String.startsWith "0x" text then
+        hexadecimal text
+
+    else
+        decimal text
+
+
+{-| Number = digits [ "." digits ] [ "e" [ "+" | "-" ] digits ]
+-}
+decimal : String -> ( Token, Int )
+decimal text =
+    let
+        whole =
+            count Char.isDigit text
+
+        fraction =
+            if String.slice whole (whole + 1) text == "." then
+                1 + count Char.isDigit (String.dropLeft (whole + 1) text)
+
+            else
+                0
+
+        beforeExponent =
+            whole + fraction
+
+        exponent =
+            case String.slice beforeExponent (beforeExponent + 2) text |> String.toLower |> String.toList of
+                [ 'e', sign ] ->
+                    let
+                        start =
+                            if sign == '+' || sign == '-' then
+                                2
+
+                            else
+                                1
+                    in
+                    start + count Char.isDigit (String.dropLeft (beforeExponent + start) text)
+
+                [ 'e' ] ->
+                    1
+
+                _ ->
+                    0
+
+        size =
+            beforeExponent + exponent
+
+        digits =
+            String.left size text
+
+        tail =
+            count isInName (String.dropLeft size text)
+
+        wrong at message =
+            ( unreadable BadNumber { from = at, to = size + tail } message, size + tail )
+    in
+    if whole > 1 && String.startsWith "0" text then
+        wrong 0 "A number does not begin with a 0"
+
+    else if fraction == 1 then
+        wrong whole "After the `.` of a number I need a digit"
+
+    else if exponent > 0 && not (String.any Char.isDigit (String.dropLeft beforeExponent digits)) then
+        wrong beforeExponent "After the `e` of a number I need digits, as in `1e6`"
+
+    else if tail > 0 || digits /= "0" && String.startsWith "0" digits && fraction == 0 then
+        wrong 0 "This is no number, and a name cannot begin with a digit"
+
+    else if size > whole then
+        case String.toFloat digits of
+            Just float ->
+                ( Fraction float, size )
+
+            Nothing ->
+                wrong 0 "This number is too large: the largest `Float` is about 1.8e308"
+
+    else
+        case String.toInt digits of
+            Just n ->
+                ( Number n, size )
+
+            Nothing ->
+                if digits == "9223372036854775808" then
+                    ( Smallest, size )
+
+                else
+                    wrong 0 "This number is too large for an `Int`, which has 64 bits, and a `Float` is written `1.0e20`"
+
+
+{-| The digits are the bits of an `Int`, so the largest one is -1.
+-}
+hexadecimal : String -> ( Token, Int )
+hexadecimal text =
+    let
+        size =
+            count isInName text
+
+        digits =
+            String.slice 2 size text
+
+        zeros =
+            count (\c -> c == '0') digits
+
+        wrong message =
+            ( unreadable BadNumber { from = 0, to = size } message, size )
+    in
+    if String.isEmpty digits || not (String.all Char.isHexDigit digits) then
+        wrong "After `0x` I need hexadecimal digits, `0` to `9` and `a` to `f`"
+
+    else if String.length digits > zeros + 16 then
+        wrong "This number is too large for an `Int`, which has 64 bits"
+
+    else
+        ( Number (Hexadecimal.value digits), size )
+
+
+
+-- TEXTS AND CHARACTERS
+
+
+{-| `"…"` on one line, or `"""…"""` on as many as you like.
+-}
+quoted : String -> ( Token, Int )
+quoted text =
+    let
+        quote =
+            if String.startsWith "\"\"\"" text then
+                "\"\"\""
+
+            else
+                "\""
+
+        { says, size, wrong, isClosed } =
+            content quote text
+    in
+    ( case ( isClosed, wrong ) of
+        ( False, _ ) ->
+            unreadable EndlessString { from = 0, to = size } ("This text has no end: `" ++ quote ++ "` is missing")
+
+        ( True, Just problem ) ->
+            Unreadable problem
+
+        ( True, Nothing ) ->
+            Quoted says
+    , size
+    )
+
+
+{-| One character in single quotes.
+-}
+character : String -> ( Token, Int )
+character text =
+    let
+        { says, size, wrong, isClosed } =
+            content "'" text
+    in
+    ( case ( isClosed, wrong, String.uncons says ) of
+        ( False, _, _ ) ->
+            unreadable EndlessString { from = 0, to = size } "This character has no end: `'` is missing"
+
+        ( True, Just problem, _ ) ->
+            Unreadable problem
+
+        ( True, Nothing, Just ( c, "" ) ) ->
+            Character c
+
+        _ ->
+            unreadable BadCharacter { from = 0, to = size } "Between single quotes there is exactly one character, and a text has double quotes"
+    , size
+    )
+
+
+{-| What is between quotes: what it says, and how long it is with its quotes. `wrong` is the first thing in it that means nothing.
+-}
+type alias Content =
+    { says : String, size : Int, wrong : Maybe Problem, isClosed : Bool }
+
+
+{-| Reads up to the next one of these quotes. Only between three of them there can be several lines.
+-}
+content : String -> String -> Content
+content quote text =
+    let
+        width =
+            String.length quote
+
+        read : String -> Int -> Maybe Problem -> String -> Content
+        read says size wrong rest =
+            if String.startsWith quote rest then
+                { says = says, size = size + width, wrong = wrong, isClosed = True }
+
+            else
+                case String.uncons rest of
+                    Just ( '\\', after ) ->
+                        case escape after of
+                            Just ( c, length ) ->
+                                read (says ++ String.fromChar c) (size + 1 + length) wrong (String.dropLeft length after)
+
+                            Nothing ->
+                                read says (size + 1) (Just (Maybe.withDefault (unknown size) wrong)) after
+
+                    Just ( c, after ) ->
+                        if c == '\n' && width == 1 then
+                            { says = says, size = size, wrong = wrong, isClosed = False }
+
+                        else
+                            read (says ++ String.fromChar c) (size + 1) wrong after
+
+                    Nothing ->
+                        { says = says, size = size, wrong = wrong, isClosed = False }
+
+        unknown at =
+            problem UnknownEscape
+                { from = at, to = at + 2 }
+                "After `\\` I know `n`, `r`, `t`, `\"`, `'`, `\\` and `u{…}` with the number of a character in 4 to 6 hexadecimal digits"
+    in
+    read "" width Nothing (String.dropLeft width text)
+
+
+{-| The character that is meant by what follows a `\`, and the length of that.
+-}
+escape : String -> Maybe ( Char, Int )
+escape text =
+    case String.left 1 text of
+        "n" ->
+            Just ( '\n', 1 )
+
+        "r" ->
+            Just ( '\u{000D}', 1 )
+
+        "t" ->
+            Just ( '\t', 1 )
+
+        "\"" ->
+            Just ( '"', 1 )
+
+        "'" ->
+            Just ( '\'', 1 )
+
+        "\\" ->
+            Just ( '\\', 1 )
+
+        "u" ->
+            let
+                size =
+                    count Char.isHexDigit (String.slice 2 9 text)
+
+                code =
+                    Hexadecimal.value (String.slice 2 (2 + size) text)
+
+                -- UTF-16 writes some characters as two halves, which are none by themselves.
+                isHalf =
+                    code >= 0xD800 && code <= 0xDFFF
+            in
+            if String.startsWith "u{" text && String.slice (2 + size) (3 + size) text == "}" && size >= 4 && size <= 6 && code <= 0x0010FFFF && not isHalf then
+                Just ( Char.fromCode code, size + 3 )
+
+            else
+                Nothing
+
+        _ ->
+            Nothing

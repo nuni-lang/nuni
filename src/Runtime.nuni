@@ -1,0 +1,339 @@
+module Runtime exposing (Function, Part(..), find, isQuiet)
+
+{-| The functions of the runtime, which is written in C: what the library calls `Nuni.Kernel.String.length` is `nuni_str_char_count` there.
+
+What the compiler has to know of each is in one table, and it is not much. What types they have, the library says at each use.
+
+What depends on the type it is used at is not here, such as `Basics.add` or `Dict.hash` (`Term.Specialize.Runtime`).
+
+@docs Function, Part, find, isQuiet
+
+-}
+
+import Dict exposing (Dict)
+
+
+{-| `name` is the one in the library and `c` the one in C. It takes `count` arguments. That has to be said, as the result can be a function again.
+
+If it `takes` its arguments, the references to them are its own from then on, and else it only looks at them. If its result is of any type, as that of `Debug.todo`, it gives a single word (`isWord`).
+
+-}
+type alias Function =
+    { name : String, c : String, count : Int, takes : Bool, isWord : Bool, part : Part }
+
+
+{-| The part of the runtime that has it. A program gets those that it needs, and `Always` is in each.
+-}
+type Part
+    = Always
+    | Team
+    | Compute
+    | Udp
+    | Sqlite
+    | Crypto
+    | Tls
+    | Deflate
+    | Zstd
+    deriving (Ord)
+
+
+{-| -}
+find : String -> Maybe Function
+find name =
+    Dict.get name functions
+
+
+{-| Whether all it does is to give its result, so that nobody can tell if it was called. One that can stop the program does more, and so does all that is about the world outside.
+-}
+isQuiet : Function -> Bool
+isQuiet { name, part } =
+    part == Always && List.any (\module_ -> String.startsWith module_ name) [ "Basics.", "Bitwise.", "Char.", "String.", "List.", "Dict." ] && not (List.member name [ "Basics.modBy", "Basics.remainderBy", "List.outside", "List.part" ])
+
+
+{-| One that only looks at its arguments.
+-}
+looks : String -> Int -> String -> Function
+looks name count c =
+    { name = name, c = c, count = count, takes = False, isWord = False, part = Always }
+
+
+takes : String -> Int -> String -> Function
+takes name count c =
+    { name = name, c = c, count = count, takes = True, isWord = False, part = Always }
+
+
+{-| One that does not come back, so it can have any result.
+-}
+ends : String -> Int -> String -> Function
+ends name count c =
+    { name = name, c = c, count = count, takes = False, isWord = True, part = Always }
+
+
+{-| Functions that are in a part of their own.
+-}
+only : Part -> List Function -> List Function
+only part =
+    List.map (\one -> { one | part = part })
+
+
+functions : Dict String Function
+functions =
+    List.concat [ numbers, texts, lists, host, List.concat parts ]
+        |> List.map (\one -> ( one.name, one ))
+        |> Dict.fromList
+
+
+numbers : List Function
+numbers =
+    [ looks "Basics.modBy" 2 "nuni_mod_by"
+    , looks "Basics.remainderBy" 2 "nuni_remainder_by"
+    , looks "Basics.sqrt" 1 "nuni_sqrt"
+    , looks "Basics.toFloat" 1 "nuni_to_float"
+    , looks "Basics.log" 1 "nuni_log"
+    , looks "Basics.cos" 1 "nuni_cos"
+    , looks "Basics.sin" 1 "nuni_sin"
+    , looks "Basics.tan" 1 "nuni_tan"
+    , looks "Basics.acos" 1 "nuni_acos"
+    , looks "Basics.asin" 1 "nuni_asin"
+    , looks "Basics.atan" 1 "nuni_atan"
+    , looks "Basics.atan2" 2 "nuni_atan2"
+    , looks "Basics.isNaN" 1 "nuni_is_nan"
+    , looks "Basics.isInfinite" 1 "nuni_is_infinite"
+    , looks "Basics.round" 1 "nuni_round"
+    , looks "Basics.floor" 1 "nuni_floor"
+    , looks "Basics.ceiling" 1 "nuni_ceiling"
+    , looks "Basics.truncate" 1 "nuni_truncate"
+    , looks "Basics.not" 1 "nuni_not"
+    , looks "Basics.and" 2 "nuni_and"
+    , looks "Basics.or" 2 "nuni_or"
+    , looks "Basics.xor" 2 "nuni_xor"
+    , looks "Bitwise.and" 2 "nuni_bit_and"
+    , looks "Bitwise.or" 2 "nuni_bit_or"
+    , looks "Bitwise.xor" 2 "nuni_bit_xor"
+    , looks "Bitwise.complement" 1 "nuni_complement"
+    , looks "Bitwise.shiftLeftBy" 2 "nuni_shift_left"
+    , looks "Bitwise.shiftRightBy" 2 "nuni_shift_right"
+    , looks "Bitwise.shiftRightLogicalBy" 2 "nuni_shift_right_logical"
+    ]
+
+
+texts : List Function
+texts =
+    [ takes "String.appendMany" 4 "nuni_str_append_many"
+    , looks "String.length" 1 "nuni_str_char_count"
+    , looks "String.slice" 3 "nuni_str_slice"
+    , looks "String.repeat" 2 "nuni_str_repeat"
+    , looks "String.join" 2 "nuni_str_join"
+    , looks "String.split" 2 "nuni_str_split"
+    , looks "String.contains" 2 "nuni_str_contains"
+    , looks "String.startsWith" 2 "nuni_str_starts_with"
+    , looks "String.endsWith" 2 "nuni_str_ends_with"
+    , looks "String.indexes" 2 "nuni_str_indexes"
+    , looks "String.lines" 1 "nuni_str_lines"
+    , looks "String.toUpper" 1 "nuni_str_upper"
+    , looks "String.toLower" 1 "nuni_str_lower"
+    , looks "String.byteLength" 1 "nuni_str_len"
+    , looks "String.at" 2 "nuni_str_at"
+    , looks "String.previous" 2 "nuni_str_previous"
+    , looks "String.skipSpaces" 2 "nuni_str_skip_spaces"
+    , looks "String.wordEnd" 2 "nuni_str_word_end"
+    , looks "String.piece" 3 "nuni_str_word_piece"
+    , looks "String.width" 1 "nuni_char_width"
+    , takes "String.push" 2 "nuni_str_push"
+    , looks "String.trim" 1 "nuni_str_trim"
+    , looks "String.trimLeft" 1 "nuni_str_trim_left"
+    , looks "String.trimRight" 1 "nuni_str_trim_right"
+    , looks "String.fromInt" 1 "nuni_from_int"
+    , looks "String.toInt" 1 "nuni_parse_int"
+    , looks "String.fromFloat" 1 "nuni_from_float"
+    , looks "String.toFloat" 1 "nuni_parse_float"
+    , looks "Char.toCode" 1 "nuni_same"
+    , looks "Char.fromCode" 1 "nuni_char_from_code"
+    , looks "Char.toUpper" 1 "nuni_char_upper"
+    , looks "Char.toLower" 1 "nuni_char_lower"
+    , looks "Debug.log" 2 "nuni_debug_log"
+    , ends "Debug.todo" 1 "nuni_todo"
+    , looks "Bytes.at" 2 "nuni_byte_at"
+    , looks "Bytes.slice" 3 "nuni_bytes_slice"
+    , looks "Bytes.find" 3 "nuni_bytes_find"
+    , looks "Bytes.findAny" 4 "nuni_bytes_find_any"
+    , looks "Bytes.valid" 1 "nuni_bytes_valid"
+    , looks "Bytes.mend" 1 "nuni_bytes_mend"
+    , takes "Bytes.push" 2 "nuni_bytes_push"
+    ]
+
+
+lists : List Function
+lists =
+    [ looks "List.size" 1 "nuni_list_length"
+    , takes "List.without" 2 "nuni_list_without"
+    , looks "List.outside" 2 "nuni_list_outside"
+    , looks "List.part" 1 "nuni_list_part"
+    ]
+
+
+{-| What a program does outside of itself. One that waits for something takes a function, which goes on with what came.
+-}
+host : List Function
+host =
+    [ looks "Host.deep" 1 "nuni_host_deep"
+    , takes "Host.later" 1 "nuni_host_later"
+    , takes "Host.unwound" 1 "nuni_host_unwound"
+    , takes "Host.push" 1 "nuni_host_push"
+    , looks "Host.pop" 1 "nuni_host_pop"
+    , looks "Host.mask" 1 "nuni_host_mask"
+    , looks "Host.group" 1 "nuni_host_group"
+    , takes "Host.hold" 2 "nuni_host_hold"
+    , looks "Host.held" 1 "nuni_host_held"
+    , takes "Host.fork" 3 "nuni_host_fork"
+    , takes "Host.spread" 3 "nuni_host_spread"
+    , takes "Host.join" 2 "nuni_host_join"
+    , takes "Host.room" 3 "nuni_host_room"
+    , takes "Host.settle" 2 "nuni_host_settle"
+    , looks "Host.scope" 1 "nuni_host_scope"
+    , takes "Host.own" 2 "nuni_host_own"
+    , takes "Host.unwind" 2 "nuni_host_unwind"
+    , looks "Host.closed" 1 "nuni_host_closed"
+    , looks "Host.latch" 1 "nuni_host_latch"
+    , takes "Host.await" 2 "nuni_host_await"
+    , looks "Host.tell" 1 "nuni_host_tell"
+    , looks "Host.band" 1 "nuni_host_band"
+    , takes "Host.disband" 2 "nuni_host_disband"
+    , takes "Host.putBack" 2 "nuni_host_put_back"
+    , takes "Host.hangup" 2 "nuni_host_hangup"
+    , looks "Host.finish" 1 "nuni_host_finish"
+    , looks "Host.peer" 1 "nuni_host_peer"
+    , takes "Host.park" 2 "nuni_host_park"
+    , looks "Host.once" 1 "nuni_host_once"
+    , looks "Host.unpark" 1 "nuni_host_unpark"
+    , looks "Host.note" 2 "nuni_host_note"
+    , looks "Host.noted" 1 "nuni_host_noted"
+    , takes "Host.sleep" 2 "nuni_host_sleep"
+    , takes "Host.receive" 4 "nuni_host_receive"
+    , takes "Host.readAt" 4 "nuni_host_read_at"
+    , takes "Host.receiveInto" 5 "nuni_host_receive_into"
+    , takes "Host.start" 3 "nuni_host_start"
+    , looks "Host.become" 3 "nuni_host_become"
+    , takes "Host.exited" 2 "nuni_host_exited"
+    , looks "Host.forget" 1 "nuni_host_forget"
+    , looks "Host.signal" 2 "nuni_host_signal"
+    , looks "Host.lastByte" 2 "nuni_host_last_byte"
+    , takes "Host.transfer" 4 "nuni_host_transfer"
+    , takes "Host.line" 1 "nuni_host_line"
+    , takes "Host.accept" 2 "nuni_host_accept"
+    , takes "Host.send" 3 "nuni_host_send"
+    , takes "Host.sendPair" 4 "nuni_host_send_pair"
+    , takes "Host.job" 4 "nuni_host_job"
+    , takes "Host.connect" 4 "nuni_host_connect"
+    , looks "Host.idle" 1 "nuni_host_idle"
+    , looks "Host.serving" 1 "nuni_host_serving"
+    , looks "Host.stopping" 1 "nuni_host_stopping"
+    , looks "Host.watcher" 1 "nuni_host_watcher"
+    , looks "Host.unwatch" 2 "nuni_host_unwatch"
+    , looks "Host.changes" 1 "nuni_host_changes"
+    , looks "Host.terminal" 1 "nuni_host_terminal"
+    , looks "Host.hide" 1 "nuni_host_hide"
+    , looks "Host.close" 1 "nuni_host_close"
+    , looks "Host.listen" 2 "nuni_host_listen"
+    , looks "Host.listenAt" 1 "nuni_host_listen_at"
+    , looks "Host.unlisten" 1 "nuni_host_unlisten"
+    , takes "Host.connectAt" 2 "nuni_host_connect_at"
+    , looks "Host.toHex" 1 "nuni_bytes_to_hex"
+    , looks "Host.fromHex" 1 "nuni_bytes_from_hex"
+    , looks "Host.toBase64" 2 "nuni_bytes_to_base64"
+    , looks "Host.fromBase64" 1 "nuni_bytes_from_base64"
+    , looks "Host.address" 1 "nuni_host_address"
+    , takes "Host.packets" 2 "nuni_host_packets"
+    , takes "Host.packetsSend" 3 "nuni_host_packets_send"
+    , takes "Host.packetAdd" 4 "nuni_host_packet_add"
+    , looks "Host.packetSize" 2 "nuni_host_packet_size"
+    , looks "Host.packetPort" 2 "nuni_host_packet_port"
+    , looks "Host.packetHost" 2 "nuni_host_packet_host"
+    , looks "Host.print" 2 "nuni_host_print"
+    , looks "Host.printLine" 2 "nuni_host_print_line"
+    , looks "Host.computed" 1 "nuni_host_computed"
+    , looks "Host.cell" 1 "nuni_host_cell"
+    , looks "Host.cellId" 1 "nuni_host_cell_id"
+    , looks "Host.cellGet" 2 "nuni_host_cell_get"
+    , looks "Host.cellPut" 3 "nuni_host_cell_put"
+    , takes "Host.cellWait" 3 "nuni_host_cell_wait"
+    , looks "Host.jsonParse" 1 "nuni_json_parse"
+    , looks "Host.jsonProblem" 1 "nuni_json_problem"
+    , looks "Host.jsonReason" 1 "nuni_json_reason"
+    , looks "Host.jsonKind" 2 "nuni_json_kind_at"
+    , looks "Host.jsonBool" 2 "nuni_json_bool_at"
+    , looks "Host.jsonNext" 2 "nuni_json_next"
+    , looks "Host.jsonFind" 4 "nuni_json_find"
+    , looks "Host.jsonText" 3 "nuni_json_text"
+    , looks "Host.jsonFits" 3 "nuni_json_fits"
+    , looks "Host.jsonInt" 3 "nuni_json_int"
+    , looks "Host.jsonFloat" 3 "nuni_json_float"
+    , takes "Host.jsonPushString" 2 "nuni_json_push_string"
+    , looks "Host.jsonStart" 1 "nuni_json_start"
+    , takes "Host.jsonPushName" 3 "nuni_json_push_name"
+    , takes "Host.jsonPushInt" 2 "nuni_json_push_int"
+    , takes "Host.jsonPushFloat" 2 "nuni_json_push_float"
+    , looks "Host.packProblem" 1 "nuni_pack_problem"
+    , looks "Host.packStep" 4 "nuni_pack_step"
+    , looks "Host.packAt" 1 "nuni_pack_at"
+    , looks "Host.packClose" 1 "nuni_pack_close"
+    , ends "Host.exit" 1 "nuni_host_exit"
+    , looks "Host.arguments" 1 "nuni_host_arguments"
+    , looks "Host.variable" 1 "nuni_host_variable"
+    , looks "Host.directory" 1 "nuni_host_directory"
+    , looks "Host.now" 1 "nuni_host_now"
+    , looks "Host.elapsed" 1 "nuni_host_elapsed"
+    , looks "Host.use" 1 "nuni_host_use"
+    , looks "Host.random" 1 "nuni_host_random"
+    , looks "Host.randomInt" 1 "nuni_host_random_int"
+    , looks "Host.message" 1 "nuni_host_message"
+    ]
+
+
+parts : List (List Function)
+parts =
+    [ only Team
+        [ looks "List.parts" 2 "nuni_list_parts"
+        ]
+    , only Compute
+        [ takes "Host.compute" 2 "nuni_host_compute"
+        ]
+    , only Udp
+        [ looks "Host.bind" 2 "nuni_host_bind"
+        ]
+    , only Sqlite
+        [ takes "Host.sql" 6 "nuni_host_sql"
+        , takes "Host.sqlPushInt" 4 "nuni_sql_push_int"
+        , takes "Host.sqlPushFloat" 3 "nuni_sql_push_float"
+        , takes "Host.sqlPushText" 4 "nuni_sql_push_text"
+        , looks "Host.sqlCount" 2 "nuni_sql_count"
+        , looks "Host.sqlFind" 2 "nuni_sql_find"
+        , looks "Host.sqlKind" 2 "nuni_sql_kind"
+        , looks "Host.sqlInt" 2 "nuni_sql_int"
+        , looks "Host.sqlFloat" 2 "nuni_sql_float"
+        , looks "Host.sqlText" 2 "nuni_sql_text"
+        ]
+    , only Crypto
+        [ looks "Host.cryptoHash" 3 "nuni_crypto_hash"
+        , looks "Host.cryptoBegin" 2 "nuni_crypto_begin"
+        , takes "Host.cryptoAdd" 2 "nuni_crypto_add"
+        , looks "Host.cryptoEnd" 1 "nuni_crypto_end"
+        , looks "Host.cryptoPbkdf2" 4 "nuni_crypto_pbkdf2"
+        , looks "Host.cryptoEqual" 2 "nuni_crypto_equal"
+        , takes "Host.cryptoPassword" 3 "nuni_crypto_password"
+        ]
+    , only Tls
+        [ takes "Host.tlsSecure" 3 "nuni_host_tls_secure"
+        ]
+    , only Deflate
+        [ looks "Host.deflateWhole" 2 "nuni_deflate_whole"
+        , looks "Host.deflateBack" 3 "nuni_inflate_whole"
+        , looks "Host.deflateOpen" 2 "nuni_deflate_open"
+        , looks "Host.deflateCrc" 2 "nuni_crc32"
+        ]
+    , only Zstd
+        [ looks "Host.zstdWhole" 1 "nuni_zstd_whole"
+        , looks "Host.zstdBack" 2 "nuni_unzstd_whole"
+        , looks "Host.zstdOpen" 1 "nuni_zstd_open"
+        ]
+    ]

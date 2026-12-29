@@ -1,0 +1,16 @@
+# do-lines.nuni
+| -- nuni-test: patterns.do
+| -- expect: reject patterns
+| module Main exposing (f)
+| 
+| 
+| f =
+|     do
+|         (Just x) <- Just (Just 1)
+|         let
+|             [ y ] = [ 2 ]
+|         ( a, _ ) <- Just ( 1, 2 )
+|         Just
+|             (case x of
+|                 1 -> y + a
+|             )

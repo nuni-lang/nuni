@@ -1,0 +1,104 @@
+module LimitTest exposing (refused, there)
+
+{-| The runtime counts in a byte what an object holds of others, and numbers its constructor in another one. What does not fit is refused with a reason, and all else has to work.
+-}
+
+import Block exposing (Operation(..), Step(..))
+import Block.Sequence exposing (sequence)
+import Compile
+import Expect exposing (Expectation)
+import Layout exposing (references)
+import Passes exposing (keeps, termsOf)
+import Problem exposing (Kind(..))
+import Small
+import Term.Optimize exposing (optimize)
+import Test exposing (Test, describe, test)
+
+
+{-| This text once for each number up to this one, with the number at its end.
+-}
+each : Int -> String -> String -> String
+each count between text =
+    List.range 1 count |> List.map (\i -> text ++ String.fromInt i) |> String.join between
+
+
+{-| The kinds of mistakes that keep a program from being made.
+-}
+mistakes : String -> List Kind
+mistakes source =
+    case Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone source)) of
+        Ok _ ->
+            []
+
+        Err found ->
+            List.concatMap Tuple.second found |> List.map .kind
+
+
+record : Int -> String -> String
+record count value =
+    "f n = { " ++ String.join ", " (List.map (\i -> "a" ++ String.fromInt i ++ " = " ++ value) (List.range 1 count)) ++ " }\nmain = case f 1 of\n    { a1 } -> Debug.toString a1"
+
+
+constructed : Int -> String
+constructed count =
+    "type T = T" ++ String.repeat count " String" ++ "\nf : String -> T\nf s = T" ++ String.repeat count " s" ++ "\nmain =\n  case f \"a\" of\n    T" ++ String.repeat count " _" ++ " -> \"yes\""
+
+
+named : Int -> String -> String
+named count more =
+    "type T = " ++ each count " | " "C" ++ more ++ "\nf : T -> Int\nf t =\n  case t of\n    C1 -> 1\n    _ -> 2\nmain = String.fromInt (f C" ++ String.fromInt count ++ ")"
+
+
+refused : Test
+refused =
+    let
+        is expected name source =
+            test name <| \_ -> mistakes source |> Expect.equal expected
+    in
+    describe "an object"
+        [ is [] "of 255 texts" (record 255 "String.fromInt n")
+        , is [ TooLarge ] "of 256 texts" (record 256 "String.fromInt n")
+        , is [] "of 300 numbers" (record 300 "n")
+        , is [] "of a constructor with 255 texts" (constructed 255)
+        , is [ TooLarge ] "of a constructor with 256 texts" (constructed 256)
+        , is [] "of a type with 256 constructors" (named 255 " | P Int")
+        , is [ TooLarge ] "of a type with 257 constructors" (named 256 " | P Int")
+        , is [] "that is none, of a type with 300 names" (named 300 "")
+        ]
+
+
+{-| How many others the functions of a program hold that are made in it. The most that one holds is told.
+-}
+holds : Int -> String -> Expectation
+holds expected source =
+    let
+        held (Set _ operation) =
+            case operation of
+                Close _ captured ->
+                    Just (List.sum (List.map (Block.layoutOf >> references) captured))
+
+                _ ->
+                    Nothing
+    in
+    Expect.all
+        [ \_ -> keeps optimize source
+        , \_ -> termsOf source |> Result.map (optimize >> sequence >> .functions >> List.concatMap .blocks >> List.concatMap .steps >> List.filterMap held >> List.maximum) |> Expect.equal (Ok (Just expected))
+        ]
+        ()
+
+
+there : Test
+there =
+    let
+        given count =
+            "f : " ++ String.repeat (count + 1) "String -> " ++ "String\nf " ++ each (count + 1) " " "a" ++ " = " ++ each (count + 1) " ++ " "a" ++ "\ng : Int -> List (String -> String)\ng n = if n > 2 then [] else f " ++ String.join " " (List.map (\i -> "(String.fromInt (n + " ++ String.fromInt i ++ "))") (List.range 1 count)) ++ " :: g (n + 1)\nmain = case g 1 of\n    h :: _ -> h \"a\" ++ h \"b\"\n    [] -> \"\""
+
+        around count =
+            "g : Int -> List (Int -> String)\ng n =\n  if n > 2 then [] else\n  let\n" ++ String.concat (List.map (\i -> "    a" ++ String.fromInt i ++ " = String.fromInt (n + " ++ String.fromInt i ++ ")\n") (List.range 1 count)) ++ "  in\n  (\\x -> String.fromInt x ++ " ++ each count " ++ " "a" ++ ") :: g (n + 1)\nmain = case g 1 of\n    h :: _ -> h 1 ++ h 2\n    [] -> \"\""
+    in
+    describe "a function"
+        [ test "holds 255 texts of the place where it is written" <| \_ -> around 255 |> holds 255
+        , test "is given all of them if it needs more" <| \_ -> around 256 |> holds 0
+        , test "holds 255 texts that it was given" <| \_ -> given 255 |> holds 255
+        , test "is given more of them again" <| \_ -> given 256 |> holds 0
+        ]

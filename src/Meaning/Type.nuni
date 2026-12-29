@@ -1,0 +1,465 @@
+module Meaning.Type exposing (Type, Shape(..), shape, applied, isClosed, depth, parts, mapParts, eachPart, field, Types, none, make, withoutUnasked, records, number, toString, toStringWith, Names, constructors)
+
+{-| Types, once they are known.
+
+A type can be small and still endless to write out. After
+
+    b = ( a, a )
+    c = ( b, b )
+    d = ( c, c )
+
+the type of `d` has eight parts, and thirty such lines give a billion. But only thirty of them are different. So each type is made once and has a number, and who needs it again gets the same one: this
+is called _hash consing_ (Jean-Christophe Filliâtre and Sylvain Conchon, _Type-safe modular hash-consing_, 2006). Two types are equal if their numbers are, however large they are, and who
+walks through a type can remember by its number where they have been.
+
+Only who makes types needs `Types`, the table of all there are. To read one is an ordinary `case`:
+
+    case Type.shape type_ of
+        Function from to -> …
+
+@docs Type, Shape, shape, applied, number, isClosed, depth
+
+
+# The parts of a shape
+
+@docs parts, mapParts, eachPart
+
+
+# Records
+
+@docs field
+
+
+# Making types
+
+@docs Types, none, make, withoutUnasked, records
+
+
+# For messages
+
+@docs toString, toStringWith, Names, constructors
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global)
+import Meaning.Row as Row
+import Set
+import State exposing (State, eachNamed, optional, succeed)
+
+
+{-| It cannot be made but here, or its number would mean nothing. The numbers of two types say something only if both are from the same `Types`.
+-}
+type Type
+    = Type { number : Int, isClosed : Bool, depth : Int } (Shape Type)
+
+
+{-| What a type is on its outside. What its parts are is left open, as they are known in several ways: here they are types, `Meaning.Unknown` has some that are still being found, and the table below knows them by their numbers.
+
+A type is applied to one other at a time: `Result String Int` is `Result String`, applied to `Int`. So a variable can stand for the first part of it, as `f` does in `f Int`, and nothing has to be said about that anywhere (Mark P. Jones, _A system of constructor classes_, 1993). A function is
+no such type, and a `Function` takes one parameter after the other.
+
+A `Record` has its fields in the order of their names. If it has a rest, that is a type too: in `{ r | x : Int }` it is a variable, and it can be another record, which has the other fields. So whoever looks at the parts of a type sees it as well, and nobody needs a second kind of variable (Didier Rémy, _Type inference
+for records in a natural extension of ML_, 1994).
+
+The number of a `Variable` is unique within a definition of the module. `Unasked` is what nobody ever asked for: if a program only looks whether `Nothing` is `Nothing`, it is a `Maybe` of what? Any type would do. `Mistaken` is where a mistake is that was told.
+
+-}
+type Shape part
+    = Constructor Global
+    | Apply part part
+    | Function part part
+    | Record (List ( String, part )) (Maybe part)
+    | Variable Int
+    | Unasked
+    | Mistaken
+    deriving (Eq, Ord)
+
+
+{-| -}
+shape : Type -> Shape Type
+shape (Type _ outside) =
+    outside
+
+
+{-| -}
+number : Type -> Int
+number (Type about _) =
+    about.number
+
+
+{-| Whether it is only equal to itself, as nothing in it is a variable or mistaken.
+-}
+isClosed : Type -> Bool
+isClosed (Type about _) =
+    about.isClosed
+
+
+{-| How many types deep it is: `Int` is 1, and `Maybe Int` is 2.
+-}
+depth : Type -> Int
+depth (Type about _) =
+    about.depth
+
+
+{-| A type that has a name, with all that it is applied to: `Result String Int` is `Result`, and `String` and `Int`.
+-}
+applied : Type -> Maybe ( Global, List Type )
+applied type_ =
+    let
+        go before outside =
+            case outside of
+                Constructor name ->
+                    Just ( name, before )
+
+                Apply function argument ->
+                    go (argument :: before) (shape function)
+
+                _ ->
+                    Nothing
+    in
+    go [] (shape type_)
+
+
+{-| The type of this field, if it is a record that has it.
+-}
+field : String -> Type -> Maybe Type
+field name type_ =
+    case shape type_ of
+        Record fields _ ->
+            List.find (\( other, _ ) -> other == name) fields |> Maybe.map Tuple.second
+
+        _ ->
+            Nothing
+
+
+
+-- THE PARTS OF A SHAPE
+
+
+{-| From left to right.
+-}
+parts : Shape part -> List part
+parts outside =
+    case outside of
+        Apply function argument ->
+            [ function, argument ]
+
+        Function from to ->
+            [ from, to ]
+
+        Record fields rest ->
+            List.map Tuple.second fields ++ List.filterMap identity [ rest ]
+
+        Constructor _ | Variable _ | Unasked | Mistaken ->
+            []
+
+
+{-| The shape with other parts.
+-}
+mapParts : (a -> b) -> Shape a -> Shape b
+mapParts change outside =
+    State.run () (eachPart (change >> succeed) outside) |> Tuple.first
+
+
+{-| Does a step for each part, from left to right, and puts the results in their places.
+-}
+eachPart : (a -> State s b) -> Shape a -> State s (Shape b)
+eachPart step outside =
+    case outside of
+        Apply function argument ->
+            do
+                -- The second step is made after the first was done. Where one remembers what it has seen, there may be nothing left to do.
+                newFunction <- step function
+                newArgument <- step argument
+                succeed (Apply newFunction newArgument)
+
+        Function from to ->
+            do
+                newFrom <- step from
+                newTo <- step to
+                succeed (Function newFrom newTo)
+
+        Record fields rest ->
+            do
+                newFields <- eachNamed step fields
+                newRest <- optional step rest
+                succeed (Record newFields newRest)
+
+        Constructor name ->
+            succeed (Constructor name)
+
+        Variable n ->
+            succeed (Variable n)
+
+        Unasked ->
+            succeed Unasked
+
+        Mistaken ->
+            succeed Mistaken
+
+
+
+-- MAKING TYPES
+
+
+{-| All types there are so far. As the parts of a type are made before it, their numbers say which they are.
+-}
+type Types
+    = Types (Dict (Shape Int) Type)
+
+
+{-| -}
+none : Types
+none =
+    Types Dict.empty
+
+
+{-| A record without a record as its rest.
+-}
+flat : Shape Type -> Shape Type
+flat outside =
+    case outside of
+        Record fields (Just rest) if Record others further <- shape rest ->
+            Record (Row.inOrder (fields ++ others)) further
+
+        _ ->
+            outside
+
+
+{-| A record has no further fields if nobody ever asked what they are, as in `Maybe.map (\r -> { r | x = 1 }) Nothing`. So there is one way to hold such a record and one to show it, whoever does it.
+-}
+withoutUnasked : Shape Type -> Shape Type
+withoutUnasked outside =
+    case outside of
+        Record fields (Just rest) if shape rest == Unasked ->
+            Record fields Nothing
+
+        _ ->
+            outside
+
+
+{-| The names of the fields of all records there are, each set of them once. One that still has a variable as its rest is none that a value has.
+-}
+records : Types -> List (List String)
+records (Types known) =
+    Dict.keys known
+        |> List.filterMap
+            (\one ->
+                case one of
+                    Record fields Nothing ->
+                        Just (List.map Tuple.first fields)
+
+                    _ ->
+                        Nothing
+            )
+        |> List.unique
+
+
+{-| The type of this shape.
+-}
+make : Shape Type -> State Types Type
+make new =
+    State.State
+        (\(Types known) ->
+            let
+                outside =
+                    flat new
+
+                key =
+                    mapParts number outside
+            in
+            case Dict.get key known of
+                Just type_ ->
+                    ( type_, Types known )
+
+                Nothing ->
+                    let
+                        type_ =
+                            Type { number = Dict.size known, isClosed = closes outside, depth = 1 + (List.map depth (parts outside) |> List.maximum |> Maybe.withDefault 0) } outside
+                    in
+                    ( type_, Types (Dict.insert key type_ known) )
+        )
+
+
+closes : Shape Type -> Bool
+closes outside =
+    case outside of
+        Variable _ | Mistaken ->
+            False
+
+        _ ->
+            List.all isClosed (parts outside)
+
+
+
+-- FOR MESSAGES
+
+
+{-| What variables are called, if somebody has named them, how the name of a type is written, and the alias that a record is written as, with what that is applied to.
+-}
+type alias Names =
+    { ofVariable : Int -> Maybe String, ofType : Global -> String, ofRecord : Type -> Maybe ( Global, List Type ) }
+
+
+{-| As a person writes it. The variables that nobody has named are `a`, `b` and so on, and after `z` comes `a1`.
+
+What is in more than five parentheses is only `…`. Nobody reads that, and it could have a billion parts.
+
+-}
+toStringWith : Names -> Type -> String
+toStringWith names =
+    written names 5
+
+
+{-| The same if nobody has named them.
+-}
+toString : Type -> String
+toString =
+    toStringWith { ofVariable = \_ -> Nothing, ofType = .name, ofRecord = \_ -> Nothing }
+
+
+written : Names -> Int -> Type -> String
+written names left type_ =
+    case ( named names type_, shape type_ ) of
+        ( Just ( name, arguments ), _ ) ->
+            if Global.isTuple name then
+                tuple names left arguments
+
+            else
+                String.join " " (names.ofType name :: List.map (asArgument names left) arguments)
+
+        ( Nothing, Variable n ) ->
+            names.ofVariable n |> Maybe.withDefault (letter n)
+
+        ( Nothing, Function from to ) ->
+            (if isFunction from then
+                inParentheses names left from
+
+             else
+                written names left from
+            )
+                ++ " -> "
+                ++ written names left to
+
+        ( Nothing, Record fields rest ) ->
+            record names left fields rest
+
+        ( Nothing, Apply function argument ) ->
+            written names left function ++ " " ++ asArgument names left argument
+
+        _ ->
+            "_"
+
+
+{-| The name that is written for a type, with all that it is applied to.
+-}
+named : Names -> Type -> Maybe ( Global, List Type )
+named names type_ =
+    case shape type_ of
+        Record _ _ ->
+            names.ofRecord type_
+
+        _ ->
+            applied type_
+
+
+letter : Int -> String
+letter n =
+    String.fromChar (Char.fromCode (Char.toCode 'a' + modBy 26 n))
+        ++
+            (if n < 26 then
+                ""
+
+             else
+                String.fromInt (n // 26)
+            )
+
+
+{-| `Maybe Int` is `(Maybe Int)` there, but a tuple needs no more parentheses than it has.
+-}
+asArgument : Names -> Int -> Type -> String
+asArgument names left type_ =
+    case ( named names type_, shape type_ ) of
+        ( Just ( name, _ :: _ ), _ ) ->
+            if Global.isTuple name then
+                written names left type_
+
+            else
+                inParentheses names left type_
+
+        ( Nothing, Apply _ _ | Function _ _ ) ->
+            inParentheses names left type_
+
+        _ ->
+            written names left type_
+
+
+tuple : Names -> Int -> List Type -> String
+tuple names left members =
+    if List.isEmpty members then
+        "()"
+
+    else if left == 0 then
+        "…"
+
+    else
+        "( " ++ String.join ", " (List.map (written names (left - 1)) members) ++ " )"
+
+
+record : Names -> Int -> List ( String, Type ) -> Maybe Type -> String
+record names left fields rest =
+    let
+        one ( name, type_ ) =
+            name ++ " : " ++ written names (left - 1) type_
+
+        before =
+            Maybe.map (\type_ -> written names (left - 1) type_ ++ " | ") rest |> Maybe.withDefault ""
+    in
+    if List.isEmpty fields && rest == Nothing then
+        "{}"
+
+    else if left == 0 then
+        "…"
+
+    else
+        "{ " ++ before ++ String.join ", " (List.map one fields) ++ " }"
+
+
+inParentheses : Names -> Int -> Type -> String
+inParentheses names left type_ =
+    if left == 0 then
+        "…"
+
+    else
+        "(" ++ written names (left - 1) type_ ++ ")"
+
+
+isFunction : Type -> Bool
+isFunction type_ =
+    case shape type_ of
+        Function _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| The names of all types that are somewhere in these. Each part is looked at once, in however many places it is.
+-}
+constructors : List Type -> List Global
+constructors types =
+    let
+        go type_ ( seen, found ) =
+            if Set.member (number type_) seen then
+                ( seen, found )
+
+            else
+                case shape type_ of
+                    Constructor name ->
+                        ( Set.insert (number type_) seen, name :: found )
+
+                    outside ->
+                        List.foldl go ( Set.insert (number type_) seen, found ) (parts outside)
+    in
+    List.foldl go ( Set.empty, [] ) types |> Tuple.second |> List.reverse

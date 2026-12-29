@@ -1,0 +1,68 @@
+module Editor.Protocol.Frame exposing (messages, framed)
+
+{-| Where does one message end and the next begin?
+
+An editor and a language server send each other texts through a pipe, in which there are only bytes. So each has its length in front of it, and in front of its length what that is, as in HTTP:
+
+    Content-Length: 17
+
+    {"jsonrpc":"2.0"}
+
+@docs messages, framed
+
+-}
+
+import Bytes exposing (Bytes)
+
+
+{-| The messages that are complete, and what there is of the next one.
+
+A header without a length says nothing about what comes, so it is left out, and the next one may be right.
+
+-}
+messages : Bytes -> ( Bytes, List String )
+messages all =
+    let
+        go bytes found =
+            case Bytes.indexOf (Bytes.fromString "\r\n\r\n") 0 bytes of
+                Nothing ->
+                    ( bytes, List.reverse found )
+
+                Just end ->
+                    let
+                        begin =
+                            end + 4
+                    in
+                    case lengthIn (Bytes.slice 0 end bytes) of
+                        Nothing ->
+                            go (Bytes.slice begin (Bytes.width bytes) bytes) found
+
+                        Just length ->
+                            if Bytes.width bytes < begin + length then
+                                ( bytes, List.reverse found )
+
+                            else
+                                go (Bytes.slice (begin + length) (Bytes.width bytes) bytes) (Bytes.toStringLossy (Bytes.slice begin (begin + length) bytes) :: found)
+    in
+    go all []
+
+
+lengthIn : Bytes -> Maybe Int
+lengthIn header =
+    let
+        length line =
+            case String.split ":" line of
+                [ name, value ] if String.toLower (String.trim name) == "content-length" ->
+                    String.toInt (String.trim value) |> Maybe.andThen (\n -> if n >= 0 then Just n else Nothing)
+
+                _ ->
+                    Nothing
+    in
+    Bytes.toStringLossy header |> String.split "\r\n" |> List.filterMap length |> List.head
+
+
+{-| A message as it is sent.
+-}
+framed : String -> String
+framed message =
+    "Content-Length: " ++ String.fromInt (Bytes.width (Bytes.fromString message)) ++ "\r\n\r\n" ++ message

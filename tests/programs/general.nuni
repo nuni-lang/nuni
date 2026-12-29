@@ -1,0 +1,169 @@
+module Main exposing (main)
+
+-- One definition at several types, and values that need each other in another order than they are written.
+
+
+type Row a
+    = Empty
+    | Cons a (Row a)
+
+
+type Tree a b
+    = Leaf a
+    | Fork b (Tree a b) (Tree a b)
+
+
+sum =
+    total 0 numbers
+
+
+numbers =
+    upTo limit
+
+
+limit =
+    length texts * 100
+
+
+early =
+    readsLate 1
+
+
+readsLate n =
+    n + late
+
+
+late =
+    length texts
+
+
+texts =
+    Cons "a" (Cons "b" (Cons "" Empty))
+
+
+upTo n =
+    if n == 0 then
+        Empty
+
+    else
+        Cons n (upTo (n - 1))
+
+
+length list =
+    case list of
+        Empty ->
+            0
+
+        Cons _ rest ->
+            1 + length rest
+
+
+total : Int -> Row Int -> Int
+total before list =
+    case list of
+        Empty ->
+            before
+
+        Cons n rest ->
+            total (before + n) rest
+
+
+append : Row a -> Row a -> Row a
+append a b =
+    case a of
+        Empty ->
+            b
+
+        Cons x rest ->
+            Cons x (append rest b)
+
+
+reverse list =
+    onto Empty list
+
+
+onto done list =
+    case list of
+        Empty ->
+            done
+
+        Cons x rest ->
+            onto (Cons x done) rest
+
+
+join list =
+    case list of
+        Empty ->
+            ""
+
+        Cons s rest ->
+            s ++ "," ++ join rest
+
+
+isEven n =
+    if n == 0 then
+        True
+
+    else
+        isOdd (n - 1)
+
+
+isOdd n =
+    if n == 0 then
+        False
+
+    else
+        isEven (n - 1)
+
+
+mirror tree =
+    case tree of
+        Leaf a ->
+            Leaf a
+
+        Fork b l r ->
+            Fork b (mirror r) (mirror l)
+
+
+leaves tree =
+    case tree of
+        Leaf a ->
+            Cons a Empty
+
+        Fork _ l r ->
+            append (leaves l) (leaves r)
+
+
+identity x =
+    x
+
+
+nobody =
+    identity Empty
+
+
+main : String
+main =
+    let
+        nothing =
+            Empty
+
+        some =
+            append nothing (append texts (Cons (String.fromInt later) nothing))
+
+        later =
+            length (append nothing numbers)
+    in
+    join (reverse some)
+        ++ String.fromInt (identity sum)
+        ++ identity " "
+        ++ String.fromInt early
+        ++ join (append nobody (append nobody texts))
+        ++ String.fromInt (length (Cons 1 nobody))
+        ++
+            (if isEven 101 == False && isOdd 7 then
+                join (leaves (mirror (Fork 1 (Leaf "l") (Fork 2 (Leaf "m") (Leaf "r")))))
+
+             else
+                "wrong"
+            )

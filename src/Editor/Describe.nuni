@@ -1,0 +1,233 @@
+module Editor.Describe exposing (Description, symbol, typeOf, annotationText, moduleOf)
+
+{-| What a person wants to know about something that has a name: a line or two of code, and what is written about it.
+
+    greet : String -> String        a value, with the type that was found
+    Wrap : String -> Thing          a constructor, as a function
+    type Thing                      a type or a class, as it is declared
+        = Wrap String
+        | Other
+
+@docs Description, symbol, typeOf, annotationText, moduleOf
+
+-}
+
+import Compile exposing (Report)
+import Dict
+import Editor.Written exposing (schemeToString)
+import Global exposing (Global, Home)
+import Manual
+import Meaning.Class exposing (valueOf)
+import Meaning.Facts exposing (Symbol(..), localTypes)
+import Project.Modules
+import Source exposing (Span)
+import Syntax
+
+
+{-| The documentation is Markdown, and empty if there is none.
+-}
+type alias Description =
+    { code : String, documentation : String }
+
+
+{-| The second argument is the module that speaks of it, as what is within a definition is not known elsewhere.
+-}
+symbol : Report -> Home -> Symbol -> Maybe Description
+symbol report home what =
+    let
+        written =
+            declarationOf report what
+
+        documentation =
+            Maybe.map .documentation written |> Maybe.withDefault ""
+
+        typed name type_ =
+            { code = name ++ " : " ++ type_, documentation = documentation }
+    in
+    case what of
+        Module there ->
+            moduleOf report there |> Maybe.map (\{ file } -> { code = "module " ++ there.name, documentation = documentationIn file.source (Maybe.andThen .documentation file.tree.header) })
+
+        Value { name } | Method _ name | Constructor { name } ->
+            typeOf report home what |> Maybe.map (typed name)
+
+        Within { number, name } ->
+            Dict.get home report.facts |> Maybe.andThen (\{ program } -> Dict.get number (localTypes program)) |> Maybe.map (schemeToString report home >> typed name)
+
+        Field _ ->
+            Nothing
+
+        Type _ | Class _ ->
+            written
+
+
+{-| The type of something that a module defines, if it has one. It is as it is written, or else as the module that speaks of it can write it.
+-}
+typeOf : Report -> Home -> Symbol -> Maybe String
+typeOf report home what =
+    let
+        found global =
+            Dict.get global report.declared.schemes |> Maybe.map (schemeToString report home)
+    in
+    case what of
+        Value global ->
+            case annotationOf report global of
+                Just type_ ->
+                    Just type_
+
+                Nothing ->
+                    found global
+
+        Method class name ->
+            found (valueOf class name)
+
+        Constructor _ ->
+            declarationOf report what |> Maybe.map .code
+
+        _ ->
+            Nothing
+
+
+{-| -}
+moduleOf : Report -> Home -> Maybe Project.Modules.Module
+moduleOf { modules } home =
+    List.find (\( module_, _ ) -> module_.home == home) modules |> Maybe.map Tuple.first
+
+
+
+-- AS IT IS WRITTEN
+
+
+{-| The declaration that something is defined in. Of a constructor, the code is its type.
+-}
+declarationOf : Report -> Symbol -> Maybe Description
+declarationOf report what =
+    Meaning.Facts.homeOf what
+        |> Maybe.andThen (moduleOf report)
+        |> Maybe.andThen
+            (\{ file } ->
+                let
+                    described { documentation } code =
+                        { code = code, documentation = documentationIn file.source documentation }
+                in
+                firstJust (\declaration -> codeOf file.source what declaration |> Maybe.map (described declaration)) file.tree.declarations
+            )
+
+
+{-| The type that is written above a definition.
+-}
+annotationOf : Report -> Global -> Maybe String
+annotationOf report { home, name } =
+    let
+        typeIn source { form } =
+            case form of
+                Syntax.Define { annotation, equation } if equation.name.text == name ->
+                    Maybe.andThen (annotationText source) annotation
+
+                _ ->
+                    Nothing
+    in
+    moduleOf report home |> Maybe.andThen (\{ file } -> firstJust (typeIn file.source) file.tree.declarations)
+
+
+{-| The type of an annotation in this source, in one line. There is none if a comment is in it.
+-}
+annotationText : String -> Syntax.Annotation -> Maybe String
+annotationText source { type_ } =
+    let
+        { from, to } =
+            Syntax.typeSpan type_.type_
+
+        text =
+            textAt source { from = Maybe.map (.span >> .from) type_.context |> Maybe.withDefault from, to = to }
+    in
+    if String.contains "--" text || String.contains "{-" text then
+        Nothing
+
+    else
+        Just (String.join " " (String.words text))
+
+
+{-| What to show of a declaration, if this is in it.
+-}
+codeOf : String -> Symbol -> Syntax.Declaration -> Maybe String
+codeOf source what { span, form } =
+    let
+        text =
+            textAt source
+
+        onlyIf condition code =
+            if condition then
+                Just (code ())
+
+            else
+                Nothing
+
+        whole () =
+            text span
+    in
+    case ( what, form ) of
+        ( Value { name }, Syntax.Define { equation } ) ->
+            onlyIf (equation.name.text == name) whole
+
+        ( Type { name }, Syntax.DeclareUnion union ) ->
+            onlyIf (union.name.text == name) whole
+
+        ( Type { name }, Syntax.DeclareAlias alias_ ) ->
+            onlyIf (alias_.name.text == name) whole
+
+        ( Constructor { name }, Syntax.DeclareUnion union ) ->
+            List.find (\one -> one.name.text == name) union.constructors
+                |> Maybe.map (\{ fields } -> String.join " -> " (List.map (Syntax.typeSpan >> text) fields ++ [ String.join " " (List.map .text (union.name :: union.parameters)) ]))
+
+        ( Class { name }, Syntax.DeclareClass class ) ->
+            onlyIf (class.name.text == name) (\_ -> classCode text span class)
+
+        ( Method { name } _, Syntax.DeclareClass class ) ->
+            onlyIf (class.name.text == name) whole
+
+        _ ->
+            Nothing
+
+
+{-| A class with the types of its methods, without what they are where an instance does not say it.
+-}
+classCode : (Span -> String) -> Span -> Syntax.Class -> String
+classCode text span { methods } =
+    let
+        head =
+            case methods of
+                { annotation } :: _ ->
+                    String.trim (text { span | to = annotation.span.from })
+
+                [] ->
+                    text span
+    in
+    String.join "\n" (head :: List.map (\{ annotation } -> "    " ++ text annotation.span) methods)
+
+
+textAt : String -> Span -> String
+textAt source { from, to } =
+    String.slice from to source
+
+
+{-| A comment without the lines that name things after `@docs`. In a manual the things themselves are there.
+-}
+documentationIn : String -> Maybe Span -> String
+documentationIn source =
+    Manual.comment source >> String.split "\n" >> List.filter (\line -> not (String.startsWith "@docs" line)) >> String.join "\n"
+
+
+firstJust : (a -> Maybe b) -> List a -> Maybe b
+firstJust look list =
+    case list of
+        [] ->
+            Nothing
+
+        first :: others ->
+            case look first of
+                Just found ->
+                    Just found
+
+                Nothing ->
+                    firstJust look others

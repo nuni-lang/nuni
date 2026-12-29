@@ -1,0 +1,285 @@
+module CasesTest exposing (cases, kinds, textOfCases)
+
+{-| Each rule of the language with programs that break it and programs that just keep it, and what the compiler says about them, word for word (`Cases` has how they are written down).
+
+`RECORD=1 nuni test --filter cases` writes down what it says now. Read what changed, as nobody else will.
+
+-}
+
+import Bytes
+import Cases exposing (Program(..))
+import Command.Places exposing (places)
+import Command.Project
+import Compile exposing (Report)
+import Dict exposing (Dict)
+import Env
+import Expect
+import Global exposing (Home)
+import File
+import Path exposing (Path)
+import Problem exposing (Problem)
+import Project exposing (Package, Project)
+import Project.Check exposing (Outcome(..))
+import Project.Manifest exposing (Origin(..), Wanted(..))
+import Project.Modules exposing (Module)
+import Set
+import Task
+import Test exposing (Test, describe, test)
+
+
+files : List String
+files =
+    [ "syntax", "names", "imports", "classes", "types", "patterns", "main", "mistakes", "documents" ]
+
+
+cases : Test
+cases =
+    describe "cases" (List.map rightIn files)
+
+
+rightIn : String -> Test
+rightIn name =
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            text <- File.read (pathOf name) |> Task.mapError File.errorToString
+            let
+                all =
+                    Cases.read text
+
+                usual =
+                    Project.alone library "Main.nuni" (Bytes.fromString (String.concat (List.map (\module_ -> "import " ++ module_ ++ "\n") imported) ++ "x = 1\n"))
+
+                -- The library is checked once for all programs of one module, and each project goes on from the one before.
+                checked =
+                    Compile.check usual
+
+                next one ( earlier, before ) =
+                    let
+                        ( project, ( report, after ) ) =
+                            case one.program of
+                                Alone source ->
+                                    let
+                                        alone =
+                                            Project.alone library "Main.nuni" (Bytes.fromString source)
+                                    in
+                                    case Compile.again usual homeOfOne source checked of
+                                        Just again ->
+                                            ( alone, ( again, earlier ) )
+
+                                        Nothing ->
+                                            ( alone, Compile.checkAfter earlier alone )
+
+                                Of modules ->
+                                    let
+                                        several =
+                                            projectOf library modules
+                                    in
+                                    ( several, Compile.checkAfter earlier several )
+                    in
+                    ( after, { one | says = said project one.program report } :: before )
+
+                found =
+                    List.foldl next ( Compile.nothingYet, [] ) all |> Tuple.second |> List.reverse
+            if Env.get "RECORD" == Nothing then
+                Task.succeed (List.map2 Tuple.pair found all |> List.filter (\( is, wanted ) -> is /= wanted) |> List.map Tuple.first |> Cases.write |> Expect.equal "")
+
+            else
+                File.write (pathOf name) (Cases.write found) |> Task.mapError File.errorToString |> Task.map (\_ -> Expect.pass)
+        )
+
+
+pathOf : String -> Path
+pathOf name =
+    Path.from ("tests/cases/" ++ name ++ ".txt")
+
+
+{-| What the cases of one module import of the library.
+-}
+imported : List String
+imported =
+    [ "Console", "Dict", "File", "Json", "Json.Decode", "Json.Encode", "Path", "Set", "Task" ]
+
+
+{-| Where the program of a case is that has no project.
+-}
+homeOfOne : Home
+homeOfOne =
+    { package = "program", name = "Main" }
+
+
+{-| What is wrong with a program. If nothing is and it has a `main`, it goes on to the last language.
+-}
+said : Project -> Program -> Report -> List String
+said project program report =
+    let
+        ofModule ( module_, outcome ) =
+            case outcome of
+                Accepted _ ->
+                    Nothing
+
+                Rejected problems ->
+                    Just ( module_, problems )
+
+                Blocked notes ->
+                    Just ( module_, notes )
+
+        idle =
+            Compile.unused project report |> List.map (Tuple.mapSecond (List.map .problem))
+
+        ofWhole =
+            case Project.start project of
+                Just start ->
+                    if List.any (\( { file }, _ ) -> List.any (String.startsWith "main ") (String.lines file.source)) (ours report) then
+                        case Compile.stages start report of
+                            Err wrong ->
+                                wrong
+
+                            Ok _ ->
+                                []
+
+                    else
+                        []
+
+                Nothing ->
+                    []
+
+        found =
+            case List.filterMap ofModule report.modules of
+                [] ->
+                    ofWhole ++ idle
+
+                wrong ->
+                    wrong
+    in
+    List.concatMap (saidOf program) found
+
+
+{-| The modules that are not from the library.
+-}
+ours : Report -> List ( Module, Outcome Compile.Checked )
+ours { modules } =
+    List.filter (\( module_, _ ) -> module_.home.package /= Project.core) modules
+
+
+saidOf : Program -> ( Module, List Problem ) -> List String
+saidOf program ( { home, file }, problems ) =
+    let
+        before =
+            case program of
+                Alone _ ->
+                    ""
+
+                Of _ ->
+                    home.name ++ " "
+    in
+    List.map (\one -> before ++ Problem.short file.source one ++ " " ++ String.join " " (String.words (Problem.explained one))) problems
+
+
+projectOf : Dict String Package -> List ( String, String ) -> Project
+projectOf library modules =
+    let
+        -- Each with its package. Those of the project itself have none.
+        split ( name, text ) =
+            case String.words name of
+                [ package, module_ ] ->
+                    ( package, ( module_, text ) )
+
+                _ ->
+                    ( "", ( name, text ) )
+
+        all =
+            List.map split modules
+
+        of_ package =
+            List.filter (Tuple.first >> (==) package) all |> List.map Tuple.second
+
+        needed =
+            List.map Tuple.first all |> List.filter ((/=) "") |> List.unique
+
+        root =
+            packageOf "example" (of_ "")
+
+        manifest =
+            root.manifest
+
+        uses =
+            List.map (\name -> { name = name, origin = Repository "" (Commit ""), renamed = [] }) needed
+    in
+    { root = { root | manifest = { manifest | dependencies = uses } }
+    , packages = List.foldl (\name -> Dict.insert name (fetched (packageOf name (of_ name)))) library needed
+    }
+
+
+fetched : Package -> Package
+fetched package =
+    { package | isFetched = True }
+
+
+packageOf : String -> List ( String, String ) -> Package
+packageOf own modules =
+    { manifest = { name = own, since = Nothing, exposed = List.map Tuple.first modules, dependencies = [], testDependencies = [] }
+    , sources = List.map (\( name, text ) -> { name = name, path = name ++ ".nuni", isForTests = False, needsHeader = True, content = Bytes.fromString text }) modules
+    , isFetched = False
+    }
+
+
+
+-- NOTHING IS LEFT OUT
+
+
+{-| Each kind of mistake has a case, but for those here.
+-}
+kinds : Test
+kinds =
+    Test.task "each kind of mistake has a case"
+        (do
+            source <- File.read (Path.from "src/Problem.nuni") |> Task.mapError File.errorToString
+            texts <- Task.sequence (List.map (pathOf >> File.read) files) |> Task.mapError File.errorToString
+            let
+                shown =
+                    List.concatMap Cases.read texts |> List.concatMap Cases.codes |> Set.fromList
+            Task.succeed (Set.diff (Set.fromList (numbersIn source)) (Set.union shown (Set.fromList (Dict.keys elsewhere))) |> Set.toList |> Expect.equal [])
+        )
+
+
+{-| The kinds that no case can have, and why.
+-}
+elsewhere : Dict Int String
+elsewhere =
+    Dict.fromList
+        [ ( 0, "this compiler can do all of the language, so there should be none" )
+        , ( 1019, "a case is a text, and this is about files that are none: `CommandTest`" )
+        ]
+
+
+{-| The numbers in `Problem.describe`, where each kind has a line like `( 3001, "UNKNOWN NAME" )`.
+-}
+numbersIn : String -> List Int
+numbersIn source =
+    String.lines source |> List.filterMap (String.trim >> between "( " ", \"" >> Maybe.andThen String.toInt)
+
+
+between : String -> String -> String -> Maybe String
+between start end line =
+    if String.startsWith start line then
+        String.split end (String.dropLeft (String.length start) line) |> List.head
+
+    else
+        Nothing
+
+
+textOfCases : Test
+textOfCases =
+    test "cases are read as they are written"
+        (\_ ->
+            let
+                text =
+                    "# a: b\nx = y\n\n-- c\n=> 3001 1:5-1:6 I cannot\n\n# d: e\n@ A\nx = 1\n@ B\ny = 1\n"
+
+                all =
+                    Cases.read text
+            in
+            Expect.equal ( text, [ [ 3001 ], [] ], [ False, True ] ) ( Cases.write all, List.map Cases.codes all, List.map Cases.isAccepted all )
+        )

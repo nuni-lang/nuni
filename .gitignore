@@ -1,2 +1,3 @@
 /target
 .nuni/
+__pycache__/

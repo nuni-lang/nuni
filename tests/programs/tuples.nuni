@@ -1,0 +1,96 @@
+module Main exposing (main)
+
+-- Tuples: made, taken apart, compared, and `()` in places where nothing else is said.
+
+
+type Color
+    = Red
+    | Green
+    deriving (Ord)
+
+
+type alias Entry a =
+    ( String, ( a, Color ) )
+
+
+class Show a where
+    show : a -> String
+
+
+instance Show Int where
+    show n =
+        String.fromInt n
+
+
+swap : ( a, b ) -> ( b, a )
+swap ( a, b ) =
+    ( b, a )
+
+
+divide : Int -> Int -> ( Int, Int )
+divide n by =
+    ( n // by, n - n // by * by )
+
+
+digits : Int -> ( Int, Int, Int )
+digits n =
+    case divide n 10 of
+        ( rest, last ) ->
+            case divide rest 10 of
+                ( first, middle ) ->
+                    ( first, middle, last )
+
+
+name : Entry a -> String
+name ( text, ( _, color ) ) =
+    if color == Red then
+        text ++ " is red"
+
+    else
+        text
+
+
+both : Maybe a -> Maybe b -> Maybe ( a, b )
+both one other =
+    case ( one, other ) of
+        ( Just a, Just b ) ->
+            Just ( a, b )
+
+        _ ->
+            Nothing
+
+
+nothing : () -> String
+nothing () =
+    "()"
+
+
+order : Order -> String
+order found =
+    case found of
+        LT ->
+            "<"
+
+        EQ ->
+            "="
+
+        GT ->
+            ">"
+
+
+sum : ( Int, Int, Int ) -> Int
+sum ( a, b, c ) =
+    a + b + c
+
+
+equal =
+    both Nothing Nothing == Nothing
+
+
+main : String
+main =
+    let
+        text =
+            order (compare ( 1, "b" ) ( 1, "a" )) ++ order (compare ( Red, 2, 3 ) ( Green, 1, 1 )) ++ order (compare () ())
+    in
+    show (sum (digits 345)) ++ name ( "rose", ( 1, Red ) ) ++ nothing () ++ text ++ (if swap ( 1, "a" ) == ( "a", 1 ) && equal && both (Just 1) (Just ()) /= Nothing then " yes" else " no")

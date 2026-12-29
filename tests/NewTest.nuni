@@ -1,0 +1,67 @@
+module NewTest exposing (names, works)
+
+{-| What a new project is called, and whether it is one that nothing is wrong with.
+-}
+
+import Command.New
+import Command.Places exposing (places)
+import Command.Project
+import Compile
+import Expect exposing (Expectation)
+import Files exposing (read, within)
+import Path exposing (Path)
+import Project.New exposing (nameFor)
+import Suite
+import Format
+import Syntax.Parse
+import Task exposing (Task)
+import Test exposing (Test, describe, test)
+
+
+names : Test
+names =
+    let
+        gives directory name =
+            test directory <| \_ -> nameFor directory |> Expect.equal name
+    in
+    describe "the name of a project"
+        [ gives "shop" "shop"
+        , gives "My Shop!" "my-shop"
+        , gives "2nd-try" "nd-try"
+        , gives "42" "program"
+        , gives "été" "t"
+        ]
+
+
+works : Test
+works =
+    Test.task "a new project" (within "new" made)
+
+
+made : Path -> Task String Expectation
+made here =
+    let
+        place =
+            Path.join "shop" here
+    in
+    do
+        Command.New.run [ Path.toString place ]
+        known <- places
+        project <- Command.Project.read known place
+        again <- Task.attempt (Command.New.run [ Path.toString place ])
+        laidOut <- Task.sequence (List.map (\name -> read (Path.join name place) |> Task.map isLaidOut) [ "src/Main.nuni", "tests/MainTest.nuni" ])
+        let
+            report =
+                Compile.check project
+
+            { shown } =
+                Suite.found Suite.tests (\_ -> True) report
+        Task.succeed
+            (Expect.equal { wrong = 0, tests = [ "greeting" ], laidOut = [ True, True ], again = Err (Path.toString place ++ "/nuni.toml is there already") }
+                { wrong = List.length (Compile.mistakes report), tests = List.map .name shown, laidOut = laidOut, again = again }
+            )
+
+
+isLaidOut : String -> Bool
+isLaidOut text =
+    Format.format (Syntax.Parse.parse text) |> .source |> (==) text

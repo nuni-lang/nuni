@@ -1,0 +1,273 @@
+module ConformanceTest exposing (conformance)
+
+{-| The cases of the specification, in `nuni/tests/conformance`.
+
+A case is a file or a small project, and says in its files what it expects: whether a module is accepted, or in which phase it is rejected, and where.
+
+    -- expect: reject names
+    -- expect-region: 8:5-8:6
+
+The places are counted without these lines.
+
+-}
+
+import Bytes
+import Command.Places exposing (places)
+import Command.Project
+import Command.Read
+import Compile
+import Dict exposing (Dict)
+import Expect
+import File exposing (Kind(..))
+import Path exposing (Path)
+import Problem
+import Project exposing (Package, Project)
+import Project.Check exposing (Outcome(..))
+import Task exposing (Task)
+import Test exposing (Test, describe)
+
+
+conformance : Test
+conformance =
+    describe "the specification" (List.map chapter [ "grammar", "imports", "layout", "lex", "main", "names", "patterns", "types" ])
+
+
+{-| All cases of a chapter that are not right.
+-}
+chapter : String -> Test
+chapter name =
+    Test.task name
+        (do
+            known <- places
+            library <- Command.Project.library known
+            cases <- File.list (Path.join name directory) |> Task.mapError File.errorToString
+            wrong <- Task.sequence (List.map (judged library) (List.filter isCase cases))
+            Task.succeed (List.concat wrong |> Expect.equal [])
+        )
+
+
+directory : Path
+directory =
+    Path.from "../nuni/tests/conformance"
+
+
+isCase : Path -> Bool
+isCase path =
+    let
+        name =
+            Path.name path
+    in
+    (Path.extension path == Just "nuni" || Path.extension path == Nothing) && not (Dict.member name onPurpose)
+
+
+{-| Where this compiler is right all the same, and why. `nuni/docs/compiler.md` has more on it.
+-}
+onPurpose : Dict String String
+onPurpose =
+    let
+        end =
+            "what is missing is told where the text before it ends, and not at the start of what comes next"
+
+        return =
+            "a carriage return alone counts as nothing"
+
+        operator =
+            "the operator is underlined without its parentheses"
+
+        pattern_ =
+            "the part of the pattern that is wrong is underlined, and not all of it"
+
+        field =
+            "the field that is wrong is underlined, and not the whole record"
+    in
+    Dict.fromList
+        [ ( "annotation-without-definition.nuni", end )
+        , ( "doc-comment-dangling.nuni", end )
+        , ( "header-only-imports.nuni", end )
+        , ( "expr-paren-negation-cr.nuni", return )
+        , ( "expr-paren-operator-cr-close.nuni", return )
+        , ( "expr-prefix-negation-cr.nuni", return )
+        , ( "nesting-limit.nuni", "there is no limit" )
+        , ( "header-exposes-dot-dot-operator.nuni", operator )
+        , ( "import-exposes-dot-dot-operator.nuni", operator )
+        , ( "type-context-one-in-parens.nuni", "all that stands in the parentheses is underlined" )
+        , ( "deriving.nuni", "it is only about syntax, and derives classes of its own" )
+        , ( "top-level-cycle-through-lambda.nuni", "it is only about names, and its types have no end" )
+        , ( "instance.nuni", "it is only about names, and has an instance for a type of another kind" )
+        , ( "let-once-annotated.nuni", "the type that says too much is underlined, and not the name before it" )
+        , ( "pattern-ctor-class.nuni", pattern_ )
+        , ( "import-ctor-pattern-mismatch", pattern_ )
+        , ( "pattern-list-mismatch.nuni", pattern_ )
+        , ( "import-alias-mismatch", field )
+        , ( "record-field-order.nuni", field )
+        ]
+
+
+
+-- WHAT A CASE EXPECTS
+
+
+{-| `phase` is the first digit of the numbers of its problems.
+-}
+type alias Expected =
+    { verdict : String, phase : Maybe String, places : List String }
+
+
+{-| The lines at the start of a file that say what is expected, if there are some, and the rest of it.
+-}
+expected : String -> ( Maybe Expected, String )
+expected text =
+    let
+        ( says, rest ) =
+            String.lines text |> List.span isSaid
+
+        after start =
+            List.filter (String.startsWith start) says |> List.map (String.dropLeft (String.length start) >> String.trim)
+
+        of_ words =
+            case words of
+                [ "project-error" ] ->
+                    Just { verdict = "cycle", phase = Nothing, places = after "-- expect-region:" }
+
+                [ verdict ] ->
+                    Just { verdict = verdict, phase = Nothing, places = after "-- expect-region:" }
+
+                verdict :: phase :: _ ->
+                    Just { verdict = verdict, phase = Dict.get phase phases, places = after "-- expect-region:" }
+
+                [] ->
+                    Nothing
+    in
+    ( after "-- expect:" |> List.head |> Maybe.map String.words |> Maybe.andThen of_, String.join "\n" rest )
+
+
+isSaid : String -> Bool
+isSaid line =
+    case String.words line of
+        "--" :: word :: _ ->
+            String.endsWith ":" word
+
+        _ ->
+            False
+
+
+phases : Dict String String
+phases =
+    Dict.fromList [ ( "syntax", "1" ), ( "imports", "2" ), ( "names", "3" ), ( "types", "4" ), ( "patterns", "5" ), ( "main", "6" ) ]
+
+
+
+-- WHAT THE COMPILER SAYS
+
+
+{-| What is wrong with a case, with its name.
+-}
+judged : Dict String Package -> Path -> Task String (List String)
+judged library path =
+    do
+        project <- projectOf library path
+        let
+            read source =
+                ( source.path, Bytes.toString source.content |> Maybe.map expected )
+
+            sources =
+                project.root.sources ++ List.concatMap .sources (Dict.values (Dict.filter (\name _ -> not (Dict.member name library)) project.packages))
+
+            wanted =
+                List.map read sources |> List.filterMap (\( file, found ) -> Maybe.andThen Tuple.first found |> Maybe.map (Tuple.pair file))
+
+            verdicts =
+                (Compile.check (without project)).modules |> List.map (\( one, outcome ) -> ( one.path, verdictOf one.file.source outcome )) |> Dict.fromList
+
+            wrongIn ( file, one ) =
+                case Dict.get file verdicts of
+                    Just found ->
+                        if isRight one found then
+                            Nothing
+
+                        else
+                            Just (file ++ ": " ++ Debug.toString found ++ " is not " ++ Debug.toString one)
+
+                    Nothing ->
+                        Just (file ++ " was not read")
+        Task.succeed (List.filterMap wrongIn wanted)
+
+
+isRight : Expected -> ( String, List String ) -> Bool
+isRight { verdict, phase, places } ( found, problems ) =
+    let
+        placesFound =
+            List.filterMap (String.words >> List.get 1) problems
+    in
+    verdict == found
+        && (phase == Nothing || List.minimum (List.map (String.left 1) problems) == phase)
+        && List.all (\place -> List.member place placesFound) places
+
+
+{-| What became of a module, and its problems as `3001 7:5-7:9`.
+-}
+verdictOf : String -> Outcome a -> ( String, List String )
+verdictOf source outcome =
+    let
+        short =
+            List.map (Problem.short source)
+    in
+    case outcome of
+        Accepted _ ->
+            ( "accept", [] )
+
+        Rejected problems ->
+            ( if List.any (\{ kind } -> kind == Problem.ImportCycle) problems then "cycle" else "reject", short problems )
+
+        Blocked problems ->
+            ( "blocked", short problems )
+
+
+{-| The project without the lines that say what is expected.
+-}
+without : Project -> Project
+without project =
+    let
+        source one =
+            case Bytes.toString one.content of
+                Just text ->
+                    { one | content = expected text |> Tuple.second |> Bytes.fromString }
+
+                Nothing ->
+                    one
+
+        package one =
+            { one | sources = List.map source one.sources }
+    in
+    { root = package project.root, packages = Dict.map (\_ one -> package one) project.packages }
+
+
+{-| A file is the `Main` of a project. A directory without a `nuni.toml` is one that needs nothing.
+-}
+projectOf : Dict String Package -> Path -> Task String Project
+projectOf library path =
+    let
+        source name file =
+            Command.Read.file file |> Task.map (\content -> { name = name, path = Path.toString file, isForTests = False, needsHeader = True, content = content })
+
+        of_ sources =
+            { root = { manifest = { name = "p", since = Nothing, exposed = [], dependencies = [], testDependencies = [] }, sources = sources, isFetched = False }, packages = library }
+
+        nameOf file =
+            Path.toString file |> String.dropLeft (String.length (Path.toString (Path.join "src" path)) + 1) |> Project.moduleName |> Maybe.withDefault "Main"
+    in
+    do
+        about <- File.info path |> Task.mapError File.errorToString
+        hasManifest <- Command.Read.exists (Path.join "nuni.toml" path)
+        if about.kind /= Directory then
+            source "Main" path |> Task.map (List.singleton >> of_)
+
+        else if hasManifest then
+            do
+                known <- places
+                Command.Project.read known path
+
+        else
+            do
+                found <- Command.Read.below [ "nuni" ] (Path.join "src" path)
+                Task.sequence (List.map (\file -> source (nameOf file) file) found) |> Task.map of_

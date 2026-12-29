@@ -1,0 +1,74 @@
+module Command.Places exposing (Places, places)
+
+{-| Where things are on this computer that belong to nuni and not to a project.
+
+@docs Places, places
+
+-}
+
+import Command.Read exposing (exists)
+import Env
+import File
+import Path exposing (Path)
+import Task exposing (Task)
+
+
+{-| The runtime in C, the packages of the library, the directory with the documents and licences, and the packages that were fetched: each in `owner/name/COMMIT`. `built` has what was compiled once for all programs.
+-}
+type alias Places =
+    { runtime : Path, library : Path, texts : Path, fetched : Path, built : Path }
+
+
+{-| Until this repository takes the place of `nuni`, the runtime and the library are there, beside this one. The program is in `.nuni`, and the tests of this compiler are further in.
+-}
+places : Task String Places
+places =
+    do
+        program <- File.readLink (Path.from "/proc/self/exe") |> Task.mapError File.errorToString
+        case ( program, cache ) of
+            ( Just file, Just kept ) ->
+                do
+                    nuni <- above file
+                    Task.succeed { runtime = Path.join "runtime" nuni, library = Path.join "library" nuni, texts = nuni, fetched = Path.join "nuni/packages" kept, built = Path.join "nuni/built" kept }
+
+            ( Nothing, _ ) ->
+                Task.fail "I cannot find where I am"
+
+            ( _, Nothing ) ->
+                Task.fail "Neither XDG_CACHE_HOME nor HOME says where fetched packages are"
+
+
+{-| The nearest directory `nuni` with a library that is beside this path or beside one that it is in.
+-}
+above : Path -> Task String Path
+above path =
+    let
+        parent =
+            Path.parent path
+
+        nuni =
+            Path.join "nuni" parent
+    in
+    do
+        isThere <- exists (Path.join "library/core/nuni.toml" nuni)
+        if isThere then
+            Task.succeed nuni
+
+        else if parent == path then
+            Task.fail "I cannot find the library: there is no directory `nuni` beside me or above"
+
+        else
+            above parent
+
+
+cache : Maybe Path
+cache =
+    case ( Env.get "XDG_CACHE_HOME", Env.get "HOME" ) of
+        ( Just path, _ ) ->
+            Just (Path.from path)
+
+        ( Nothing, Just home ) ->
+            Just (Path.join ".cache" (Path.from home))
+
+        ( Nothing, Nothing ) ->
+            Nothing

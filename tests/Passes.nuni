@@ -1,0 +1,136 @@
+module Passes exposing (termsOf, optimized, blocksOf, means, keeps, every, primitives, calls, bodyOf)
+
+{-| What the tests of the passes have in common: from the text of a small program to its terms, and questions about them.
+
+A pass may do what it likes as long as nobody can tell. So most tests ask two things: does the program still mean the same, with all that it writes and where it stops (`keeps`), and is there what the pass is for?
+
+
+# Programs
+
+@docs termsOf, optimized, blocksOf, means, keeps
+
+
+# Questions
+
+@docs every, primitives, calls, bodyOf
+
+-}
+
+import Block
+import Compile
+import Expect exposing (Expectation)
+import Primitive exposing (Primitive(..))
+import Small
+import Term exposing (Program, Term(..))
+import Term.Evaluate exposing (Outcome, observe)
+import Term.Evaluate.Primitive exposing (Stop(..))
+
+
+stagesOf : String -> Result String Compile.Stages
+stagesOf source =
+    Compile.stages { home = { package = "program", name = "Main" }, name = "main" } (Compile.check (Small.alone source))
+        |> Result.mapError (List.concatMap Tuple.second >> List.map .message >> String.join "\n")
+
+
+{-| The program as `Term.Specialize` makes it, before any optimization.
+-}
+termsOf : String -> Result String Program
+termsOf =
+    stagesOf >> Result.map .term
+
+
+{-| The program after all that is done with terms.
+-}
+optimized : String -> Result String Program
+optimized =
+    stagesOf >> Result.map .simple
+
+
+{-| The program after all that is done with blocks.
+-}
+blocksOf : String -> Result String (Block.Program Block.Counted)
+blocksOf =
+    stagesOf >> Result.map .block
+
+
+{-| What the program does, before any optimization.
+-}
+means : String -> Result String Outcome
+means =
+    termsOf >> Result.map observe
+
+
+{-| Whether a program does the same after these passes. One that the interpreter cannot compute tells nothing, so that is wrong too.
+-}
+keeps : (Program -> Program) -> String -> Expectation
+keeps pass source =
+    case termsOf source of
+        Err message ->
+            Expect.fail message
+
+        Ok program ->
+            case observe program of
+                { result } as before ->
+                    case result of
+                        Err (Broken message) ->
+                            Expect.fail message
+
+                        _ ->
+                            Expect.equal before (observe (pass program))
+
+
+
+-- QUESTIONS
+
+
+{-| All terms of a program, with those that they are made of.
+-}
+every : Program -> List Term
+every { functions, values } =
+    List.concatMap all (List.map .body functions ++ List.map .body values)
+
+
+all : Term -> List Term
+all term =
+    term :: List.concatMap all (Term.within term)
+
+
+{-| The primitives of a program that are meant.
+-}
+primitives : (Primitive -> Bool) -> Program -> Int
+primitives isMeant program =
+    every program
+        |> List.filter
+            (\term ->
+                case term of
+                    Primitive primitive _ ->
+                        isMeant primitive
+
+                    _ ->
+                        False
+            )
+        |> List.length
+
+
+{-| How often the functions that are copies of this one are called.
+-}
+calls : String -> Program -> Int
+calls wanted program =
+    every program
+        |> List.filter
+            (\term ->
+                case term of
+                    Call { copyOf } _ _ ->
+                        copyOf.name == wanted
+
+                    _ ->
+                        False
+            )
+        |> List.length
+
+
+{-| What the first function of this name computes.
+-}
+bodyOf : String -> Program -> Maybe Term
+bodyOf wanted { functions } =
+    List.find (\one -> one.name.copyOf.name == wanted) functions |> Maybe.map .body

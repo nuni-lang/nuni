@@ -1,0 +1,423 @@
+module Meaning.Infer.Reason exposing (Reason(..), Several(..), Told, explain)
+
+{-| Why something has to be of a type, and how that is told to a person if it is of another one.
+
+That `Int` is needed is half of the answer. Who wrote `area "2"` wants to know that it is `area` that needs it:
+
+    The argument of `area` has the wrong type:
+
+    7|     area "2"
+                ^^^
+
+    It is:
+
+        String
+
+    But `area` needs:
+
+        Int
+
+`Meaning.Infer` gives a reason to each type that it expects of something, as it knows then where the type comes from.
+
+@docs Reason, Several, Told, explain
+
+-}
+
+import Global
+import Meaning.Infer.Advice exposing (advice)
+import Meaning.Type as Type exposing (Shape(..), Type)
+import Problem exposing (Detail(..))
+import Similar exposing (didYouMean, similar)
+import Source exposing (Span)
+
+
+{-| `called` is where the name of a function or an operator stands. So it is told as it was written: `List.map`, and `+`.
+
+  - `Unsaid`: nothing was needed from outside.
+  - `Annotated`: it is what this definition gives, and it has an annotation.
+  - `Parameter`: it is a pattern for a parameter of such a definition.
+  - `Argument`: it is the argument at this place, from 0, of so many.
+  - `Operand`: it is on one side of an operator.
+  - `Gives`: it is what a function without a name gives, which is an argument itself.
+  - `Called`: it takes one argument after those `before` it, of so many that it is given.
+  - `Later`: it is one of several that all have one type, and those before it say which. `Among` are those whose type was needed from outside.
+  - `OfName`: it is a name that another pattern beside the `|` has too.
+  - `Step`: it is a line of a `do`. `isAlone` if it has no name for what it finds.
+  - `LastStep`: it is the last line of a `do`, of which nothing was needed from outside.
+  - `Block`: it is a whole `do`.
+
+-}
+type Reason
+    = Unsaid
+    | Annotated String
+    | Parameter String
+    | Argument { called : Span, place : Int, count : Int }
+    | Operand { called : Span, isLeft : Bool }
+    | Negated
+    | Gives { called : Span }
+    | Called { called : Span, before : Int, count : Int }
+    | Condition
+    | Later Several
+    | Among Several
+    | FieldOf String
+    | HasField String
+    | HasFields (List String)
+    | OfCase
+    | OfCondition
+    | OfPattern
+    | OfName String
+    | Taken
+    | Step { isAlone : Bool }
+    | LastStep
+    | Block
+
+
+{-| -}
+type Several
+    = BranchesOfIf
+    | BranchesOfCase
+    | Elements
+
+
+{-| The sentence above the line of the program, and what comes below it.
+-}
+type alias Told =
+    { message : String, more : List Detail }
+
+
+{-| `written` is what stands at a place of the file, and `show` writes a type.
+-}
+explain : { written : Span -> String, show : Type -> String } -> Reason -> { is : Type, wanted : Type } -> Told
+explain { written, show } reason { is, wanted } =
+    let
+        quoted span =
+            "`" ++ written span ++ "`"
+
+        advised =
+            advice show is wanted |> Maybe.map Advises |> Maybe.map List.singleton |> Maybe.withDefault []
+
+        both message isWhat butWhat =
+            { message = message, more = [ Says isWhat, Shows (show is), Says butWhat, Shows (show wanted) ] ++ advised }
+
+        only message =
+            { message = message, more = [ Says "It is:", Shows (show is) ] }
+
+        also details told =
+            { told | more = told.more ++ details }
+
+        lacks message =
+            { message = message
+            , more =
+                [ Says
+                    (case fieldsOf is of
+                        [] ->
+                            "It has no fields."
+
+                        has ->
+                            "It has " ++ String.join ", " (List.map (\name -> "`" ++ name ++ "`") has) ++ "."
+                    )
+                ]
+            }
+
+        near name =
+            similar name (fieldsOf is)
+    in
+    case reason of
+        Unsaid ->
+            both "These two types should be one" "Here it is:" "But elsewhere it is:"
+
+        Annotated name ->
+            both ("This does not match the annotation of `" ++ name ++ "`") "It is:" "But the annotation says:"
+
+        Parameter name ->
+            both ("This parameter does not match the annotation of `" ++ name ++ "`") "The pattern is for:" "But the annotation says:"
+
+        Argument { called, place, count } ->
+            case ( written called, functions is wanted ) of
+                -- `x |> f`: this is about what `f` is given.
+                ( "|>", Just types ) ->
+                    piped show types
+
+                ( "<|", Just types ) ->
+                    piped show types
+
+                _ ->
+                    both
+                        ("The "
+                            ++
+                                (if count == 1 then
+                                    ""
+
+                                 else
+                                    ordinal (place + 1) ++ " "
+                                )
+                            ++ "argument of "
+                            ++ quoted called
+                            ++ " has the wrong type"
+                        )
+                        "It is:"
+                        ("But " ++ quoted called ++ " needs:")
+
+        Operand { called, isLeft } ->
+            let
+                side =
+                    if isLeft then
+                        "left"
+
+                    else
+                        "right"
+
+                isPlusOfTexts =
+                    written called == "+" && List.any (\type_ -> Type.applied type_ == Just ( Global.string, [] )) [ is, wanted ]
+
+                told =
+                    both
+                        ("The " ++ side ++ " side of " ++ quoted called ++ " has the wrong type")
+                        "It is:"
+                        (if isLeft then
+                            "But " ++ quoted called ++ " needs:"
+
+                         else
+                            "But with this left side it must be:"
+                        )
+            in
+            case ( written called, functions is wanted, isLeft ) of
+                ( "|>", Just types, False ) | ( "<|", Just types, True ) ->
+                    piped show types
+
+                ( "|>", Nothing, False ) ->
+                    only "The right side of `|>` must be a function"
+
+                ( "<|", Nothing, True ) ->
+                    only "The left side of `<|` must be a function"
+
+                _ ->
+                    if isPlusOfTexts then
+                        { told | more = List.take 4 told.more ++ [ Advises "`++` joins texts, and `+` adds numbers." ] }
+
+                    else
+                        told
+
+        Negated ->
+            only "Only a number can be negated"
+
+        Gives { called } ->
+            both ("This is what the function for " ++ quoted called ++ " gives, and it has the wrong type") "It is:" ("But for " ++ quoted called ++ " it must be:")
+
+        Called { called, before, count } ->
+            if before == 0 then
+                { message = quoted called ++ " is no function, but it is given " ++ arguments count
+                , more = [ Says "It is:", Shows (show is), Advises "A comma, an operator or parentheses may be missing before what follows it." ]
+                }
+
+            else
+                { message = quoted called ++ " takes " ++ arguments before ++ ", but it is given " ++ String.fromInt count
+                , more = [ Advises "A comma, an operator or parentheses may be missing, or a line is too far to the right and goes on with this one." ]
+                }
+
+        Condition ->
+            only "This condition must be a `Bool`"
+
+        Later several ->
+            let
+                { one, all } =
+                    words several
+            in
+            { message = "This " ++ one ++ " has another type than those before it"
+            -- Nobody knows which of them is meant to be right, so there is no advice how to make this one like the others.
+            , more = [ Says "It is:", Shows (show is), Says "But those before it are:", Shows (show wanted), Says (all ++ " all have one type.") ]
+            }
+
+        Among several ->
+            both ("This " ++ (words several).one ++ " has the wrong type") "It is:" "But here it must be:"
+
+        FieldOf name ->
+            both ("The field `" ++ name ++ "` gets a value of the wrong type") "It is:" "But the field is:"
+
+        HasField name ->
+            if isRecord is then
+                lacks ("This record has no field `" ++ name ++ "`") |> also [ Replaces (near name) ]
+
+            else
+                only ("This is no record, so it has no field `" ++ name ++ "`")
+
+        HasFields names ->
+            if isRecord is then
+                let
+                    missing =
+                        List.filter (\name -> not (List.member name (fieldsOf is))) names
+                in
+                lacks ("The record that is changed has no field " ++ String.join " and no " (List.map (\name -> "`" ++ name ++ "`") missing))
+                    |> also (List.concatMap near missing |> List.unique |> didYouMean |> Maybe.map (\hint -> [ Advises hint ]) |> Maybe.withDefault [])
+
+            else
+                only "Only a record can be changed in this way"
+
+        OfCase ->
+            both "This pattern does not fit the value of the `case`" "The pattern is for:" "But the value is:"
+
+        OfCondition ->
+            both "This pattern does not fit the value behind the `<-`" "The pattern is for:" "But the value is:"
+
+        OfPattern ->
+            both "This part of the pattern has the wrong type" "It is for:" "But here it finds:"
+
+        OfName name ->
+            both ("`" ++ name ++ "` has another type than in the pattern before it") "It is:" "But before it is:"
+
+        Taken ->
+            both "This value does not fit the pattern before the `=`" "It is:" "But the pattern is for:"
+
+        Step { isAlone } ->
+            if isAlone && isSameKindOfStep is wanted then
+                { message = "Nothing here uses what this step finds"
+                , more =
+                    [ Says "It is:"
+                    , Shows (show is)
+                    , Advises "`name <- …` gives what it finds a name, and `_ <- …` says that nobody needs it."
+                    ]
+                }
+
+            else
+                let
+                    told =
+                        both "This step does not fit the `do` that it is in" "It is:" "But here it must be:"
+                in
+                { told
+                    | more =
+                        case failures is wanted of
+                            Just name ->
+                                List.take 4 told.more ++ [ Advises ("All steps of a `do` fail with one type. `" ++ name ++ ".mapError` changes that of a step.") ]
+
+                            Nothing ->
+                                told.more
+                }
+
+        LastStep ->
+            both "The last line of this `do` does not fit those before it" "It is:" "But here it must be:"
+
+        Block ->
+            { message = "A `do` gives something that has steps, such as a `Task` or a `Result`"
+            , more = [ Says "But here it must be:", Shows (show wanted) ]
+            }
+
+
+{-| For `x |> f`, where `f` takes something else than `x`.
+-}
+piped : (Type -> String) -> { given : Type, takes : Type } -> Told
+piped show { given, takes } =
+    { message = "This function does not take what it is given"
+    , more =
+        [ Says "It is given:", Shows (show given), Says "But it takes:", Shows (show takes) ]
+            ++ (advice show given takes |> Maybe.map Advises |> Maybe.map List.singleton |> Maybe.withDefault [])
+    }
+
+
+functions : Type -> Type -> Maybe { given : Type, takes : Type }
+functions is wanted =
+    case ( Type.shape is, Type.shape wanted ) of
+        ( Function takes _, Function given _ ) ->
+            Just { given = given, takes = takes }
+
+        _ ->
+            Nothing
+
+
+{-| Whether both are a `Task`, say, which fail in the same way. Then only what they find differs.
+-}
+isSameKindOfStep : Type -> Type -> Bool
+isSameKindOfStep is wanted =
+    case ( Type.shape is, Type.shape wanted ) of
+        ( Apply kind _, Apply other _ ) ->
+            kind == other || failures is wanted == Nothing && Maybe.map Tuple.first (Type.applied is) == Maybe.map Tuple.first (Type.applied wanted)
+
+        _ ->
+            False
+
+
+{-| The name of the type of two steps, and of its module, if they are of one kind and fail with different types.
+-}
+failures : Type -> Type -> Maybe String
+failures is wanted =
+    case ( Type.applied is, Type.applied wanted ) of
+        ( Just ( name, [ failure, _ ] ), Just ( other, [ needed, _ ] ) ) ->
+            if name == other && List.member name [ Global.task, Global.result ] && failure /= needed && not (isOpen failure || isOpen needed) then
+                Just name.name
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+isOpen : Type -> Bool
+isOpen type_ =
+    List.member (Type.shape type_) [ Unasked, Mistaken ]
+
+
+isRecord : Type -> Bool
+isRecord type_ =
+    case Type.shape type_ of
+        Record _ _ ->
+            True
+
+        _ ->
+            False
+
+
+fieldsOf : Type -> List String
+fieldsOf type_ =
+    case Type.shape type_ of
+        Record fields _ ->
+            List.map Tuple.first fields
+
+        _ ->
+            []
+
+
+words : Several -> { one : String, all : String }
+words several =
+    case several of
+        BranchesOfIf ->
+            { one = "branch of the `if`", all = "The branches of an `if`" }
+
+        BranchesOfCase ->
+            { one = "branch of the `case`", all = "The branches of a `case`" }
+
+        Elements ->
+            { one = "element of the list", all = "The elements of a list" }
+
+
+arguments : Int -> String
+arguments count =
+    if count == 1 then
+        "1 argument"
+
+    else
+        String.fromInt count ++ " arguments"
+
+
+{-| `1st`, `2nd`, `11th`.
+-}
+ordinal : Int -> String
+ordinal n =
+    String.fromInt n
+        ++
+            (if modBy 100 n // 10 == 1 then
+                "th"
+
+             else
+                case modBy 10 n of
+                    1 ->
+                        "st"
+
+                    2 ->
+                        "nd"
+
+                    3 ->
+                        "rd"
+
+                    _ ->
+                        "th"
+            )

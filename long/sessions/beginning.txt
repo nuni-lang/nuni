@@ -1,0 +1,146 @@
+$ # The first minutes with nuni.
+$ nuni new shop
+A new project is in shop. To run it: cd shop && nuni run
+$ nuni new shop
+…/beginning/shop/nuni.toml is there already
+exit 1
+$ cd shop
+$ nuni run
+Hello!
+$ nuni run -- Ada
+Hello, Ada!
+$ nuni test
+2 tests passed in … ms.
+$ nuni check
+No mistakes.
+$ nuni format --check
+$ nuni build --release -o shop
+Built shop.
+$ ./shop
+Hello!
+$ ls -A .nuni
+Main
+$ # A mistake ends each command, and leaves nothing behind.
+$ cp src/Main.nuni kept
+$ echo 'x = lost' >> src/Main.nuni
+$ nuni check
+-- UNKNOWN NAME --------------------------------------------- src/Main.nuni:21:5
+
+I cannot find a value `lost`:
+
+21| x = lost
+        ^^^^
+
+Hint: Did you mean `List.last`?
+
+1 module not checked, for want of one of these.
+1 mistake.
+exit 1
+$ nuni check --json
+{"kind":"mistake","code":3001,"title":"UNKNOWN NAME","file":"src/Main.nuni","start":{"line":21,"column":5},"end":{"line":21,"column":9},"text":"I cannot find a value `lost`:\n\nHint: Did you mean `List.last`?"}
+exit 1
+$ nuni run
+-- UNKNOWN NAME --------------------------------------------- src/Main.nuni:21:5
+
+I cannot find a value `lost`:
+
+21| x = lost
+        ^^^^
+
+Hint: Did you mean `List.last`?
+
+1 mistake.
+exit 1
+$ nuni build
+-- UNKNOWN NAME --------------------------------------------- src/Main.nuni:21:5
+
+I cannot find a value `lost`:
+
+21| x = lost
+        ^^^^
+
+Hint: Did you mean `List.last`?
+
+1 mistake.
+exit 1
+$ nuni format --check
+src/Main.nuni
+exit 1
+$ ls -A .nuni
+Main
+$ mv kept src/Main.nuni
+$ # An import that nobody uses.
+$ sed -i 's/^import Task.*/&\nimport Dict/' src/Main.nuni
+$ nuni check
+-- NOT USED -------------------------------------------------- src/Main.nuni:6:1
+
+Nothing here uses the import of `Dict`:
+
+6| import Dict
+   ^^^^^^^^^^^
+
+No mistakes. `check --fix` removes what is not used.
+$ nuni check --fix
+Removed what was not used.
+No mistakes.
+$ nuni check
+No mistakes.
+$ # What is not there.
+$ nuni run src/Lost.nuni
+…/beginning/shop/src/Lost.nuni: there is no such file or directory
+exit 1
+$ nuni build --fast
+I do not know the option `--fast`
+exit 1
+$ nuni sell
+There is no command `sell`.
+
+nuni COMMAND …
+
+    new         makes a project to begin with
+    run         makes a program and goes on as it
+    build       makes a program
+    check       says what is wrong with a project
+    test        runs the tests in `tests`
+    bench       measures what is in `benchmarks`
+    format      lays out files in the one style
+    add         makes the project depend on a package
+    remove      makes it depend on that no more
+    update      takes later versions of packages
+    tree        shows which package needs which
+    doc         says what a module or a value is for
+    explain     says what a kind of mistake means
+    lsp         answers an editor
+    licenses    shows the licences of what a program can have in it
+    help        says all of this in full
+exit 1
+$ cd ..; nuni run
+There is no project in …/beginning. Which file?
+exit 1
+$ nuni
+nuni COMMAND …
+
+    new         makes a project to begin with
+    run         makes a program and goes on as it
+    build       makes a program
+    check       says what is wrong with a project
+    test        runs the tests in `tests`
+    bench       measures what is in `benchmarks`
+    format      lays out files in the one style
+    add         makes the project depend on a package
+    remove      makes it depend on that no more
+    update      takes later versions of packages
+    tree        shows which package needs which
+    doc         says what a module or a value is for
+    explain     says what a kind of mistake means
+    lsp         answers an editor
+    licenses    shows the licences of what a program can have in it
+    help        says all of this in full
+exit 1
+$ nuni --version
+nuni 0.1.0-alpha.3
+$ nuni help new
+nuni new DIRECTORY
+    Makes a project to begin with.
+    It gets a `nuni.toml`, a `Main` that says hello, and a test of it. `.` is the directory that you
+    are in. Files that are there already stay as they are.

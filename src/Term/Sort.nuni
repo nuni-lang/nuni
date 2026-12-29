@@ -1,0 +1,195 @@
+module Term.Sort exposing (byNumbers, isSort)
+
+{-| Sorts by a number without a comparison.
+
+`List.sortWith` compares two elements at a time, whatever that means for them. But most lists are sorted by a number that is in each element:
+
+    List.sort scores
+    List.sortBy .score entries
+    List.sortWith (\a b -> compare a.score b.score) entries
+
+The runtime has a sort for that. It puts the elements in order by one byte of the number after the other, so it goes through the list eight times at most, however long it is (radix sort: Harold Seward, _Information sorting in the application of electronic digital computers to business operations_, 1954). Elements with the same number stay in their order, as with the other one.
+
+What we look for is not a name, but what the comparison does: it has to be `compare` of a number in the one element and the same in the other. That number has to be in the list itself. Elements that are objects are not sorted like this, as their numbers are somewhere else.
+
+@docs byNumbers, isSort
+
+-}
+
+import Dict exposing (Dict)
+import Global
+import Layout exposing (Projection(..), isFlat)
+import Primitive exposing (Compared(..), Primitive(..))
+import Term exposing (Function, Name, Program, Term(..), mapWithin)
+
+
+{-| Whether this is the sort of the library. `Term.Simplify` may only copy it to where it is called after we have looked at the calls.
+-}
+isSort : Name -> Bool
+isSort { copyOf } =
+    copyOf == Global.inLibrary "List" "sortWith"
+
+
+{-| -}
+byNumbers : Program -> Program
+byNumbers ({ functions, values } as program) =
+    let
+        known =
+            { byNumber = List.map (\one -> ( one.name.number, one )) functions |> Dict.fromList, left = 10 }
+
+        changed one =
+            { one | body = calls known Dict.empty one.body }
+    in
+    { program | functions = List.map changed functions, values = List.map (\one -> { one | body = calls known Dict.empty one.body }) values }
+
+
+{-| The term with the sort of the runtime where it can be. `names` has the functions that are known.
+-}
+calls : Functions -> Dict Int Found -> Term -> Term
+calls known names term =
+    let
+        sortedBy name comparison =
+            if isSort name then
+                follow known names comparison |> Maybe.andThen (numberIn known)
+
+            else
+                Nothing
+    in
+    case term of
+        Let local ((Close _ _) as value) body ->
+            Let local value (calls known (follow known names value |> Maybe.map (\found -> Dict.insert local.number found names) |> Maybe.withDefault names) body)
+
+        Call name _ [ comparison, list ] if Just primitive <- sortedBy name comparison ->
+            Primitive primitive [ calls known names list ]
+
+        _ ->
+            mapWithin (calls known names) term
+
+
+
+-- WHAT A COMPARISON DOES
+
+
+{-| What a name stands for while we go through a comparison: something in the first or the second element, or a function.
+-}
+type Found
+    = In Side (List Projection)
+    | Known Name (List Found)
+
+
+type Side
+    = First
+    | Second
+
+
+{-| The functions of the program, and how many we go into, one from within the other. One could call itself.
+-}
+type alias Functions =
+    { byNumber : Dict Int Function, left : Int }
+
+
+{-| The primitive that sorts as this function compares, if there is one.
+-}
+numberIn : Functions -> Found -> Maybe Primitive
+numberIn functions comparison =
+    do
+        ( known, body, names ) <- enter functions comparison [ In First [], In Second [] ]
+        compared known names body
+
+
+{-| The same for the body of a comparison.
+-}
+compared : Functions -> Dict Int Found -> Term -> Maybe Primitive
+compared known names body =
+    case body of
+        Primitive (Order (Numbers numbers)) [ one, other ] ->
+            do
+                a <- follow known names one
+                b <- follow known names other
+                case ( a, b ) of
+                    ( In First path, In Second same ) if path == same && List.all isBeside path ->
+                        Just (SortBy numbers path)
+
+                    _ ->
+                        Nothing
+
+        Let { number } value rest ->
+            do
+                found <- follow known names value
+                compared known (Dict.insert number found names) rest
+
+        _ ->
+            Nothing
+
+
+{-| Whether the part is among the words of the whole.
+-}
+isBeside : Projection -> Bool
+isBeside projection =
+    case projection of
+        Field shape _ ->
+            isFlat shape
+
+        _ ->
+            False
+
+
+{-| The body of a function that gets all its arguments, and what its names stand for.
+-}
+enter : Functions -> Found -> List Found -> Maybe ( Functions, Term, Dict Int Found )
+enter known function given =
+    case function of
+        Known { number } held ->
+            do
+                { captures, parameters, body } <- Dict.get number known.byNumber
+                let
+                    locals =
+                        captures ++ parameters
+
+                    all =
+                        held ++ given
+                if known.left > 0 && List.length locals == List.length all then
+                    Just ( { known | left = known.left - 1 }, body, List.map2 (\local found -> ( local.number, found )) locals all |> Dict.fromList )
+
+                else
+                    Nothing
+
+        In _ _ ->
+            Nothing
+
+
+{-| What a term is, if it is only looked up.
+-}
+follow : Functions -> Dict Int Found -> Term -> Maybe Found
+follow known names term =
+    let
+        called function arguments =
+            do
+                found <- function
+                given <- Maybe.sequence (List.map (follow known names) arguments)
+                ( after, body, inner ) <- enter known found given
+                follow after inner body
+    in
+    case term of
+        Get { number } ->
+            Dict.get number names
+
+        Close name captured ->
+            List.map (follow known names) captured |> Maybe.sequence |> Maybe.map (Known name)
+
+        Part projection whole if Just (In side path) <- follow known names whole ->
+            Just (In side (List.push projection path))
+
+        Let { number } value body ->
+            do
+                found <- follow known names value
+                follow known (Dict.insert number found names) body
+
+        Apply function _ arguments ->
+            called (follow known names function) arguments
+
+        Call name _ arguments ->
+            called (Just (Known name [])) arguments
+
+        _ ->
+            Nothing

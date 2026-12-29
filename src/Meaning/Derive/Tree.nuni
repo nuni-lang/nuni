@@ -1,0 +1,71 @@
+module Meaning.Derive.Tree exposing (Tree, fresh, use, call, number, text, local, named, anything)
+
+{-| Pieces of definitions, as `Meaning.Resolve` makes them of what a person writes.
+
+They stand where the type is that gets an instance. The state is the number of the next name.
+
+@docs Tree, fresh, use, call, number, text, local, named, anything
+
+-}
+
+import Meaning exposing (..)
+import Source exposing (Span)
+import State exposing (State, change, get, succeed)
+
+
+{-| -}
+type alias Tree =
+    Expression Span Name (Maybe Signature)
+
+
+{-| A new name.
+-}
+fresh : String -> State Int Local
+fresh name =
+    do
+        next <- get
+        change ((+) 1)
+        succeed { number = next, name = name }
+
+
+{-| -}
+use : Span -> Name -> Tree
+use span name =
+    Expression span (Use name)
+
+
+{-| -}
+call : Span -> Name -> List Tree -> Tree
+call span name arguments =
+    Expression span (Call (use span name) arguments)
+
+
+{-| -}
+number : Span -> Int -> Tree
+number span n =
+    Expression span (Literal (Whole n))
+
+
+{-| -}
+text : Span -> String -> Tree
+text span content =
+    Expression span (Literal (Text content))
+
+
+{-| -}
+local : Span -> Local -> Tree
+local span name =
+    use span (Here name)
+
+
+{-| A pattern that names the value.
+-}
+named : Span -> Local -> Pattern Span
+named span name =
+    Pattern span (Bind name)
+
+
+{-| -}
+anything : Span -> Pattern Span
+anything span =
+    Pattern span Anything

@@ -1,0 +1,277 @@
+module Format.Write exposing (write)
+
+{-| Writes the words of a file again, with other gaps between them.
+
+The words come from the file and never from the tree, so none is spelled in another way. Comments are not in the tree, except those that describe a declaration, and find their place here: one that stands behind something stays there, and one that has a line of its own has one again.
+
+@docs write
+
+-}
+
+import Format.Gap exposing (Distance(..), Gap, Piece(..))
+import Impossible exposing (impossible)
+import Syntax.Token exposing (Token(..), spelling)
+import Syntax.Word exposing (Word, cut)
+
+
+{-| Takes the words of the file, and the gap before each one that is neither blank nor a comment.
+
+`ends` are the places where a line had to end, although the gap did not say so.
+
+-}
+write : List Word -> List Piece -> { text : String, ends : List Int }
+write words pieces =
+    let
+        go line rest expected =
+            let
+                ( between, next ) =
+                    untilWord rest
+
+                from =
+                    List.head rest |> Maybe.map (\word -> word.span.from) |> Maybe.withDefault 0
+            in
+            case ( next, expected ) of
+                ( first :: more, (Next gap) :: others ) ->
+                    go (add first.text (separated from gap between line)) more others
+
+                ( first :: more, (Sign mark gap) :: others ) ->
+                    let
+                        ( sign, after ) =
+                            split mark first
+                    in
+                    go (add sign.text (separated from gap between line)) (after ++ more) others
+
+                ( [], [] ) ->
+                    if List.isEmpty between.comments then
+                        line
+
+                    else
+                        dropGap (separated from end between line)
+
+                _ ->
+                    impossible "there is a gap for each word"
+
+        { written, ends } =
+            go { written = [], column = Nothing, ends = [] } words pieces
+    in
+    { text =
+        if List.isEmpty written then
+            ""
+
+        else
+            String.concat (List.reverse ("\n" :: written))
+    , ends = ends
+    }
+
+
+{-| What is written so far, the last of it first.
+
+After a text or a comment of several lines, `column` is where we are, counted from 0. In any other line it is `Nothing`, as that one begins where its gap says, and what is in it is far enough to the right.
+
+-}
+type alias Line =
+    { written : List String, column : Maybe Int, ends : List Int }
+
+
+add : String -> Line -> Line
+add text line =
+    { line
+        | written = text :: line.written
+        , column =
+            if String.startsWith "\n" text then
+                Nothing
+
+            else
+                case List.last (String.indexes "\n" text) of
+                    Just lineEnd ->
+                        Just (String.length text - lineEnd - 1)
+
+                    Nothing ->
+                        Maybe.map (\column -> column + String.length text) line.column
+    }
+
+
+{-| Adds what is before a word: spaces, line ends and comments. `from` is where the word before that ended in the file.
+
+An item begins four spaces to the left of `least`, and the word has to be to the right of that. If it is not, a line ends here.
+
+-}
+separated : Int -> Gap -> Between -> Line -> Line
+separated from gap between line =
+    let
+        after =
+            List.foldl add line (separation (List.isEmpty line.written) gap between)
+    in
+    if Maybe.map (\column -> column + 4 <= gap.least) after.column == Just True then
+        add (lineEnds gap 1) (dropGap { after | ends = from :: after.ends })
+
+    else
+        after
+
+
+{-| Without the spaces and the line ends that were written last.
+-}
+dropGap : Line -> Line
+dropGap line =
+    { line | written = List.dropWhile (\text -> String.trim text == "") line.written }
+
+
+{-| The word of this mark, and what is left of it. In `x=-1`, the word `=-` is an `=` and a `-`.
+-}
+split : Syntax.Token.Mark -> Word -> ( Word, List Word )
+split mark word =
+    if word.token == Mark mark then
+        ( word, [] )
+
+    else
+        case spelling mark of
+            Just sign if String.startsWith sign word.text ->
+                Tuple.mapSecond List.singleton (cut (String.length sign) word)
+
+            _ ->
+                impossible "a sign is where the tree has it"
+
+
+end : Gap
+end =
+    { distance = Lines 1, indent = 0, least = 0 }
+
+
+
+-- WHAT WAS BETWEEN TWO WORDS
+
+
+{-| The comments between two words, each with how many lines ended before it, and how many ended after the last one.
+-}
+type alias Between =
+    { comments : List ( Int, String ), lines : Int }
+
+
+{-| What is before the next word, and the words from there.
+-}
+untilWord : List Word -> ( Between, List Word )
+untilWord words =
+    let
+        go comments lines rest =
+            case rest of
+                { token, text } :: more ->
+                    if token == Comment then
+                        go (( lines, text ) :: comments) 0 more
+
+                    else if token == Blank || token == Return then
+                        go comments (lines + List.length (String.indexes "\n" text)) more
+
+                    else
+                        ( { comments = List.reverse comments, lines = lines }, rest )
+
+                [] ->
+                    ( { comments = List.reverse comments, lines = lines }, [] )
+    in
+    go [] 0 words
+
+
+
+-- WHAT WILL BE
+
+
+{-| All that is written before a word.
+
+A comment that had a line of its own has as many line ends before it as the word would, or as it had, up to one blank line. What comes after it is right below it, or as far away as without the comment if there was a blank line: so it is seen whether a comment is about what follows.
+
+-}
+separation : Bool -> Gap -> Between -> List String
+separation isFirst gap { comments, lines } =
+    let
+        wanted =
+            case gap.distance of
+                Lines n | AfterHeader n ->
+                    n
+
+                NextStep ->
+                    1
+
+                _ ->
+                    0
+
+        -- If the last line before the word is blank.
+        apart =
+            if gap.distance == NextStep then
+                2
+
+            else
+                wanted
+
+        go found now rest =
+            case rest of
+                ( before, text ) :: others ->
+                    if List.isEmpty found && isFirst then
+                        go [ text ] 1 others
+
+                    else if before == 0 then
+                        go (text :: " " :: found) now others
+
+                    else if wanted == 3 && isHeading text then
+                        go (text :: lineEnds gap 4 :: found) 3 others
+
+                    else
+                        go (text :: lineEnds gap (aboveComment gap.distance (List.isEmpty found) now before) :: found) 1 others
+
+                [] ->
+                    -- A `--` makes the rest of its line a comment, so what had another line keeps one.
+                    lineEnds gap
+                        (if lines == 0 then
+                            now
+
+                         else if lines == 1 then
+                            max now 1
+
+                         else
+                            max 1 (max now apart)
+                        )
+                        :: found
+    in
+    if not (List.isEmpty comments) then
+        List.reverse (go [] wanted comments)
+
+    else if isFirst || gap.distance == Touching then
+        []
+
+    else if lines > 1 then
+        [ lineEnds gap apart ]
+
+    else
+        [ lineEnds gap wanted ]
+
+
+{-| So many line ends and the indentation, or a space.
+-}
+lineEnds : Gap -> Int -> String
+lineEnds { indent, least } n =
+    if n > 0 then
+        String.repeat n "\n" ++ String.repeat (max indent least) " "
+
+    else
+        " "
+
+
+{-| How many lines end before a comment that had so many. A comment far from what is above it, and between two declarations, stays a bit farther than those are from each other.
+-}
+aboveComment : Distance -> Bool -> Int -> Int -> Int
+aboveComment distance isFirst now before =
+    case ( distance, isFirst ) of
+        ( AfterHeader _, True ) ->
+            2
+
+        _ ->
+            if now == 3 && before >= 4 then
+                4
+
+            else
+                max now (min before 2)
+
+
+{-| `-- BUILDING`, which begins a part of the file.
+-}
+isHeading : String -> Bool
+isHeading text =
+    String.startsWith "-- " text && String.any Char.isUpper text && not (String.any Char.isLower text)

@@ -1,0 +1,408 @@
+module Meaning.Resolve exposing (resolve)
+
+{-| Finds out what each name means (chapter 5 of the specification).
+
+A name means the nearest thing of that name: what the definition itself names, then what the module defines, then what it imports. nuni has no shadowing, so there is only one such thing among the first two, and
+a second one is a mistake.
+
+What is in a scope is found by walking down the tree, and the numbers of the names and the mistakes by going through it from left to right. So the first is a parameter here, and the second is the state.
+
+`Meaning.Resolve.Scope` and `Meaning.Resolve.Naming` have them, and `Meaning.Resolve.Import` has what other modules bring. `Meaning.Resolve.Type` and `Meaning.Resolve.Expression` go through the tree, and here is what concerns the module as a whole.
+
+Afterwards no name has to be looked up again. The definitions are in groups, in the order in which their types can be found.
+
+@docs resolve
+
+-}
+
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Graph exposing (Group(..))
+import Meaning exposing (..)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Declared exposing (Declared)
+import Meaning.Facts as Facts exposing (Missing, Occurrence)
+import Meaning.Known as Known
+import Meaning.Operator exposing (Effect(..), Operator)
+import Meaning.Resolve.Class as Class
+import Meaning.Resolve.Exposing exposing (Whose(..), select)
+import Meaning.Resolve.Expression as Expression
+import Meaning.Resolve.Import exposing (Imported, imported)
+import Meaning.Resolve.Naming exposing (Naming, note, once, start, tell)
+import Meaning.Resolve.Scope exposing (Scope)
+import Meaning.Resolve.Type as Type
+import Problem exposing (Kind(..), Problem)
+import Project
+import Project.Modules exposing (Import)
+import Source exposing (Span)
+import Set exposing (Set)
+import State exposing (State, each, optional, succeed)
+import Syntax
+
+
+{-| What the names of a module mean, what of it others can name, what is wrong with its names, by the place in the file, and which of its imports it uses (`Meaning.Resolve.Unused`), and where each name is written (`Meaning.Facts`). The names within its definitions have the numbers before `next`. The second argument is what the modules before it declare.
+-}
+resolve : Home -> Declared -> List ( Import, Exposed ) -> Syntax.Module -> { program : Resolved, exposed : Exposed, problems : List Problem, used : Set Int, occurrences : List Occurrence, missing : List Missing, next : Int }
+resolve home declared imports written =
+    let
+        ( ( program, exposed ), { problems, used, occurrences, missing, next } ) =
+            State.run start
+                (do
+                    ofLibraryOnly home written.infixes
+                    brought <- imported imports
+                    ( found, own ) <- inModule home declared brought written
+                    given <-
+                        case written.header of
+                            Just header ->
+                                do
+                                    note Facts.Defines header.name.span (Facts.Module home)
+                                    select OfHeader own header.exposed
+
+                            Nothing ->
+                                succeed own
+                    succeed ( found, given )
+                )
+    in
+    { program = program, exposed = exposed, problems = List.reverse problems |> List.sortBy (\problem -> problem.span.from), used = used, occurrences = occurrences, missing = missing, next = next }
+
+
+{-| What only the library may have.
+-}
+ofLibraryOnly : Home -> List Syntax.Infix -> State Naming ()
+ofLibraryOnly home infixes =
+    do
+        _ <-
+            each
+                (\{ span } ->
+                    if isOfNuni home then
+                        succeed ()
+
+                    else
+                        tell Syntax span "Only the library says what an operator is"
+                )
+                infixes
+        succeed ()
+
+
+{-| The definitions with their meaning, and all that the module could expose.
+-}
+inModule : Home -> Declared -> Imported -> Syntax.Module -> State Naming ( Resolved, Exposed )
+inModule home declared brought { imports, infixes, declarations } =
+    let
+        written =
+            List.filterMap unionOf declarations
+
+        aliases =
+            List.filterMap aliasOf declarations
+
+        classes =
+            List.filterMap classOf declarations
+
+        defined =
+            List.filterMap definitionOf declarations
+
+        global { text } =
+            { home = home, name = text }
+
+        typeOf { name, parameters, constructors } =
+            ( name.text, { global = global name, parameters = List.length parameters, constructors = List.map (.name >> .text) (constructorsIn home name constructors), isAlias = False } )
+
+        knownAlias { name, parameters, type_ } =
+            ( name.text
+            , { global = global name
+              , parameters = List.length parameters
+              , constructors =
+                    if isRecord type_ then
+                        [ name.text ]
+
+                    else
+                        []
+              , isAlias = True
+              }
+            )
+
+        knownClass { name, methods } =
+            ( name.text, { global = global name, methods = List.map (.annotation >> .name >> .text) methods } )
+
+        methodsOf { name, methods } =
+            List.map (\{ annotation } -> ( annotation.name.text, OfClass (global name) annotation.name.text )) methods
+
+        known =
+            { own = Dict.fromList (List.map knownAlias aliases ++ List.map typeOf written), classes = Dict.fromList (List.map knownClass classes), imported = brought, aliases = declared.aliases }
+
+        values =
+            Dict.fromList (List.map (\{ equation } -> ( equation.name.text, Top (global equation.name) )) defined ++ List.concatMap methodsOf classes)
+
+        -- Nor are the tuples, which no name is for.
+        builtIn =
+            if home == Global.eq.home then
+                Known.tuples
+
+            else
+                []
+
+        -- `List` is there without being defined, so it is not among what the module can expose.
+        withList =
+            { known | own = Dict.insert "List" { global = Global.list, parameters = 1, constructors = [], isAlias = False } known.own }
+    in
+    do
+        noteAll home written aliases classes defined
+        _ <- each (\{ function } -> optional (note Facts.Names function.span) (Dict.get function.text values |> Maybe.andThen Facts.ofName)) infixes
+        once DuplicateType "type" (List.map .name written ++ List.map .name aliases ++ List.map .name classes |> List.sortBy (\{ span } -> span.from))
+        _ <-
+            each
+                (\{ name } ->
+                    if name.text == "List" then
+                        tell DuplicateType name.span "Every module has the type `List`, and none can define another one"
+
+                    else
+                        succeed ()
+                )
+                (List.map (\{ name } -> { name = name }) written ++ List.map (\{ name } -> { name = name }) aliases)
+        once ConstructorClash "constructor" (List.concatMap (\{ constructors } -> List.map .name constructors) written ++ List.map .name (List.filter (.type_ >> isRecord) aliases) |> List.sortBy (\{ span } -> span.from))
+        once NameClash "value" (List.map (.equation >> .name) defined ++ List.concatMap (.methods >> List.map (.annotation >> .name)) classes)
+        foundAliases <- each (\one -> Type.alias_ withList (global one.name) one) aliases
+        newAliases <- Type.withoutCycles withList foundAliases
+        let
+            withBuiltIn =
+                { withList | aliases = Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newAliases)) declared.aliases }
+        unions <- each (\one -> Type.union withBuiltIn (global one.name) { one | constructors = constructorsIn home one.name one.constructors }) written
+        foundClasses <- each (\one -> Class.class withBuiltIn (global one.name) one) classes
+        newClasses <- Class.withoutCycles foundClasses
+        let
+            own =
+                { types = known.own
+                , classes = known.classes
+                , constructors = Dict.fromList (List.map (\one -> ( one.name.name, MakeRecord one )) (List.filter (\one -> fieldsOf one /= Nothing) newAliases) ++ List.map (Tuple.mapSecond Make) (List.concatMap constructorsOf unions))
+                , values = values
+                , operators = Dict.fromList (List.filterMap (operator values) infixes)
+                }
+
+            scope =
+                { types = withBuiltIn
+                , variables = []
+                , own = own
+                , imported = brought
+                , locals = Dict.empty
+                , isOfNuni = isOfNuni home
+                }
+
+            allClasses =
+                Dict.union (Dict.fromList (List.map (\one -> ( one.name, one )) newClasses)) declared.classes
+        definitions <-
+            each
+                (\one ->
+                    do
+                        about <- Type.annotated withBuiltIn [] one
+                        Expression.definition scope (global one.equation.name) about one.equation
+                )
+                defined
+        defaults <-
+            each (\( variables, equation ) -> Expression.definition { scope | variables = variables } (global equation.name) Nothing equation)
+                (List.concat (List.map2 defaultsOf classes foundClasses))
+        made <- instances withBuiltIn scope { home = home, classes = allClasses, there = Dict.union (Dict.map (\_ _ -> ()) declared.instances) (Dict.fromList (List.concatMap (\one -> List.map (\{ class } -> ( ( class, one.name ), () )) one.derived) unions)) } (List.filterMap instanceOf declarations)
+        let
+            groups =
+                Graph.groups .name (needs identity) definitions
+        cycles definitions
+        succeed
+            ( { unions = Dict.fromList (List.map (\one -> ( one.name, one )) (unions ++ builtIn))
+              , aliases = newAliases
+              , classes = newClasses
+              , instances = List.map .instance made
+              , groups = List.map Graph.members groups ++ List.map (\one -> [ one ]) (defaults ++ List.concatMap .definitions made)
+              }
+            , own
+            )
+
+
+{-| Writes down what the module defines, where the name of each stands.
+-}
+noteAll : Home -> List Syntax.Union -> List Syntax.Alias -> List Syntax.Class -> List Syntax.Definition -> State Naming ()
+noteAll home unions aliases classes defined =
+    let
+        global { text } =
+            { home = home, name = text }
+
+        defines kind name =
+            note Facts.Defines name.span (kind (global name))
+
+        ofUnion { name, constructors } =
+            do
+                defines Facts.Type name
+                each (.name >> defines Facts.Constructor) constructors
+
+        ofClass { name, methods } =
+            do
+                defines Facts.Class name
+                each (ofMethod (Facts.Method (global name))) methods
+
+        ofMethod symbol { annotation, default } =
+            do
+                note Facts.Defines annotation.name.span (symbol annotation.name.text)
+                optional (\{ name } -> note Facts.Names name.span (symbol name.text)) default
+
+        ofDefinition { annotation, equation } =
+            do
+                defines Facts.Value equation.name
+                optional (\{ name } -> note Facts.Names name.span (Facts.Value (global name))) annotation
+    in
+    do
+        _ <- each ofUnion unions
+        _ <- each (.name >> defines Facts.Type) aliases
+        _ <- each ofClass classes
+        _ <- each ofDefinition defined
+        succeed ()
+
+
+{-| What a class says of its own methods, each with the variables of its type.
+-}
+defaultsOf : Syntax.Class -> Class -> List ( List String, Syntax.Equation )
+defaultsOf written found =
+    List.map2 (\{ default } { signature } -> Maybe.map (Tuple.pair (found.variable :: signature.variables)) default) written.methods found.methods |> List.filterMap identity
+
+
+{-| Whether it is written as a record without a rest, so that an alias of it is a constructor.
+-}
+isRecord : Syntax.Type -> Bool
+isRecord (Syntax.Type _ form) =
+    case form of
+        Syntax.RecordType Nothing _ ->
+            True
+
+        Syntax.ParenthesesType inner ->
+            isRecord inner
+
+        _ ->
+            False
+
+
+{-| The instances one after the other, as each can be the second of its class and its type.
+-}
+instances : Type.Known -> Scope -> { home : Home, classes : Dict Global Class, there : Dict ( Global, Global ) () } -> List Syntax.Instance -> State Naming (List { instance : Instance, definitions : List (Definition Global Span Name (Maybe Signature)) })
+instances known scope context written =
+    case written of
+        [] ->
+            succeed []
+
+        first :: others ->
+            do
+                found <- Class.instance known scope context first
+                case found of
+                    Just one ->
+                        do
+                            rest <- instances known scope { context | there = Dict.insert ( one.instance.class, one.instance.type_ ) () context.there } others
+                            succeed (one :: rest)
+
+                    Nothing ->
+                        instances known scope context others
+
+
+aliasOf : Syntax.Declaration -> Maybe Syntax.Alias
+aliasOf { form } =
+    case form of
+        Syntax.DeclareAlias declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+classOf : Syntax.Declaration -> Maybe Syntax.Class
+classOf { form } =
+    case form of
+        Syntax.DeclareClass declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+instanceOf : Syntax.Declaration -> Maybe Syntax.Instance
+instanceOf { form } =
+    case form of
+        Syntax.DeclareInstance declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+{-| The library says `type Int = Int`, as every type has to have a constructor. But what an `Int` is only the runtime knows, and so it has none here.
+-}
+constructorsIn : Home -> Syntax.Name -> List Syntax.Constructor -> List Syntax.Constructor
+constructorsIn home { text } constructors =
+    if List.member { home = home, name = text } [ Global.int, Global.float, Global.char, Global.string ] then
+        []
+
+    else
+        constructors
+
+
+{-| `infix left 6 (+) = add`
+-}
+operator : Dict String Name -> Syntax.Infix -> Maybe ( String, Operator )
+operator values written =
+    let
+        effectOf name =
+            if name == Top Global.and then
+                And
+
+            else if name == Top Global.or then
+                Or
+
+            else
+                Function name
+    in
+    Dict.get written.function.text values
+        |> Maybe.map (\name -> ( written.operator.text, { strength = { precedence = written.precedence, side = written.side }, effect = effectOf name } ))
+
+
+isOfNuni : Home -> Bool
+isOfNuni { package } =
+    List.member package [ Project.core, Project.testing ]
+
+
+unionOf : Syntax.Declaration -> Maybe Syntax.Union
+unionOf { form } =
+    case form of
+        Syntax.DeclareUnion declared ->
+            Just declared
+
+        _ ->
+            Nothing
+
+
+definitionOf : Syntax.Declaration -> Maybe Syntax.Definition
+definitionOf { form } =
+    case form of
+        Syntax.Define defined ->
+            Just defined
+
+        _ ->
+            Nothing
+
+
+
+-- WHAT NEEDS WHAT
+
+
+{-| Values that need each other at once could never be computed.
+
+If one needs itself only through a function, that depends on whether the function is called, and nuni allows it. Then it is computed when it is first read. A `main` that is a text must not do it, which is told once its type is known (`Meaning.Main`).
+
+-}
+cycles : List (Definition Global Span Name about) -> State Naming ()
+cycles definitions =
+    let
+        told found =
+            case found of
+                Cycle (first :: _) ->
+                    tell CyclicValue first.span ("`" ++ first.name.name ++ "` needs itself before it can be computed")
+
+                _ ->
+                    succeed ()
+    in
+    do
+        _ <- each told (Graph.groups .name (needsAtOnce identity) (List.filter (.parameters >> List.isEmpty) definitions))
+        succeed ()
