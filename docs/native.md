@@ -205,5 +205,5 @@ would be looked up for each: `Net.addresses` gives those of a name, and `Net.add
 Built: [time, paths and other types](time.md); hex and base64 (`Bytes.toHex`, `fromHex`, `toBase64`, `toBase64Url`, `fromBase64`, in
 `runtime/src/text.c`); `Url`, which gives what browsers do but refuses what they guess (`tests/url/compare.py` compares it with Node).
 
-As packages of `nuni-lang`, beside [those for formats](parsers.md), which are there, and [`cli`](cli.md), which is too: [`parser`](parser-tool.md), `log`, `uuid`, `websocket`, `redis`, `postgres`,
+As packages of `nuni-lang`, beside [those for formats](parsers.md), which are there, and [`cli`](cli.md), which is too: [`parser`](parser.md), `log`, `uuid`, `websocket`, `redis`, `postgres`,
 `jwt`, `oauth`, `smtp`, `s3`.
