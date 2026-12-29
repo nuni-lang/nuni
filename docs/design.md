@@ -129,7 +129,7 @@ span two reads: `Stream.lines` and `Stream.text` make strings of them.
 All are commands of `nuni`; `nuni help` says what each does.
 
 - A build is for development unless `--release` is given. It has the same passes over the whole program, then makes a C
-  file of each module (`crates/nuni_c/src/parts.rs`), in which names stay the same after an edit elsewhere. Objects are
+  file of each module (`src/C/Part.nuni`), in which names stay the same after an edit elsewhere. Objects are
   kept by their content in `.nuni/objects`, for a day after their last use, and the runtime, compiled apart, in
   `~/.cache/nuni`. A release is one C file with the runtime in it, so the C compiler sees all.
 - The suite runs each program both ways, and with sanitizers.
@@ -139,7 +139,7 @@ All are commands of `nuni`; `nuni help` says what each does.
 - Tests and benchmarks are written with a package built into the compiler (`library/test`), which only modules in
   `tests/` and `benchmarks/` see. The command writes a module that lists what they expose and runs it. A test that ends the
   program fails, and the program is started again after it.
-- `nuni lsp` (`crates/nuni/src/lsp.rs`) checks the whole project after each edit and keeps nothing between two: that
+- `nuni lsp` (`src/Command/Server.nuni`) checks the whole project after each edit and keeps nothing between two: that
   takes less time than typing the next letter. It writes nothing into a project.
 - `format` has one style and no settings (`docs/spec/09-formatting.md`), and refuses to write a file that would not read as
   the same program with the same comments.
@@ -147,7 +147,7 @@ All are commands of `nuni`; `nuni help` says what each does.
 
 ## Packages
 
-`nuni help` (PROJECTS) says what `nuni.toml` and `nuni.lock` hold. `crates/nuni_project` reads them.
+`nuni help` (PROJECTS) says what `nuni.toml` and `nuni.lock` hold. `src/Project` reads them.
 
 - A package is a git repository or a directory; there is no registry. Versions are tags.
 - One version of a package is in a program, so its types are the same everywhere. It is the highest anyone asks for, and

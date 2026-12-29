@@ -9,44 +9,45 @@ crashes, or gives something else with `--release` than without, is always a bug.
 
 ## Building
 
-You need Linux, a C compiler and [Rust](https://rustup.rs); `rust-toolchain.toml` says which version, and rustup fetches it.
+You need Linux and a C compiler. nuni is written in nuni, and each version is built with one before it, which `nuni-version` names:
 
 ```sh
-cargo build --profile gate -p nuni              # target/gate/nuni, with the checks between the compiler's passes
-cargo test --profile gate --workspace -j 4 -- --test-threads=4
+tools/fetch-nuni.sh .nuni/before
+.nuni/before/nuni build         # makes .nuni/Main; with --release it is faster, and takes longer to make
+.nuni/Main test                 # each part of the compiler, and the cases of the specification
 ```
 
-The whole suite takes several minutes and some gigabytes of memory. The library and the runtime are part of the binary: build again after a
-change in `library/` or `runtime/`.
+[`src/README.md`](src/README.md) has the longer checks, which CI runs too. The library and the runtime are read from `library` and `runtime`, so a change there works at once.
+
+The source may use only what the version in `nuni-version` knows. If it should use something newer, that is released first.
 
 ## Where things are
 
 | | |
 | --- | --- |
-| `crates/nuni_syntax`, `nuni_canon`, `nuni_types` | the front end: parsing, names, types |
-| `crates/nuni_core`, `nuni_middle`, `nuni_low`, `nuni_c` | the back end: optimizing, reference counting, C |
-| `crates/nuni` | the `nuni` command |
+| `src` | the compiler and the `nuni` command. [`src/README.md`](src/README.md) says where to begin |
 | `library` | the library, in nuni |
 | `runtime` | what programs need in C |
-| `tests`, `crates/nuni_suite` | programs with what they should print, and what runs them |
+| `tests` | the tests, and programs with what they should print |
+| `long` | the checks that take minutes |
+| `tools` | what CI and a release need |
 | `docs/design.md` | what is settled and why |
 
 ## Changes
 
 - Add a test that fails without the change.
-- The text of error messages is only in the `messages.rs` and `mismatch.rs` files.
-- Do not run `cargo fmt --all`: some tables are laid out by hand. `target/gate/nuni format` is for nuni's own code.
+- `.nuni/Main format` lays out nuni's code, and there is no other style.
 - For speed, say what you measured before and after.
 
 What you contribute is under the licences of the project, MIT and Apache 2.0.
 
 ## Releases
 
-The version is in `Cargo.toml`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. What is new in it is in `docs/releases`, in a file named as its
+The version is in `src/Project/Version.nuni`: `0.1.0-alpha.1`, then `0.1.0-alpha.2`. What is new in it is in `docs/releases`, in a file named as its
 tag. Once CI has passed on `master`, a tag of that name with a `v` before it
 builds the programs and publishes them (`.github/workflows/release.yml`).
 
 The packages, such as `github.com/nuni-lang/csv`, are made in repositories of their own, where their issues and changes belong; a tag there is a
-version. `python3 tests/packages/run.py target/gate/nuni DIRECTORY` runs the tests of all of them, and the examples of their READMEs, with the nuni
+version. `python3 tests/packages/run.py .nuni/Main DIRECTORY` runs the tests of all of them, and the examples of their READMEs, with the nuni
 that is here; CI does so too. It takes them from `DIRECTORY/NAME`, or clones them there. The `nuni` in a package's `nuni.toml` is the first nuni that it
 works with: raise it when the package uses something new. The programs here use the published versions.

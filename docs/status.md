@@ -23,10 +23,9 @@ and against what, is in the [performance log](perf-log.md); what was awkward is 
 - The 18 small programs take about as long as their Rust counterparts, `bench/compiler` about 1.6 times as long.
 - An HTTP server answers about 126,000 requests/s on one core and 750,000 on 12.
 
-**What comes after the language is settled**
+**The compiler**
 
-- The compiler written in nuni, in a repository of its own, `compiler`, beside this one until it is stable. Then this one goes, and with it Rust. A front end in
-  nuni was written before to try the language; it and the other example programs were removed, and `22e13c7f` is the last commit that has them.
+- It is written in nuni, in `src`, and builds itself. The one in Rust was removed in December 2026: [the switch](switch.md) says how, and [the plan](compiler.md) what it was held against.
 
 **Open**
 

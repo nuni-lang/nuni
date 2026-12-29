@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-nuni: a language with Elm's syntax and types, compiled to native C, in Rust. Start every session by reading `docs/status.md`,
+nuni: a language with Elm's syntax and types, compiled to native C, by a compiler in nuni. Start every session by reading `docs/status.md`,
 then `docs/design.md`, whose first section is what the owner has settled.
 
 ## Machine limits (this is the owner's desktop; an uncapped run crashed it)
@@ -12,8 +12,7 @@ then `docs/design.md`, whose first section is what the owner has settled.
 - Never delete anything under `~/.cache/nuni`: besides what the compiler keeps there, it has hours of oracle builds.
 
 ## Working agreements
-- Run tests with `--profile gate`: `--release` leaves out the checks between passes.
-- The library and the runtime are embedded: build `nuni` again after a change in `library/` or `runtime/`.
-- Never `cargo fmt --all`. The text of diagnostics is only in the `messages.rs` files.
+- nuni builds itself: `nuni-version` names the version that builds this source, and `.nuni/Main` is what comes out. Keep one that works beside it before a change of the compiler.
+- The library and the runtime are read from their files, so a change there needs no build of `nuni`.
 - Commit locally when the owner agrees; push only when the owner asks.
 - What was measured goes to `docs/perf-log.md`, what was annoying in a real program to `docs/friction.md`.

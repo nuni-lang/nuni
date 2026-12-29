@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure timer delivery and the idle cost of two possible scheduler checks.
 
-Run from the repo with python3 bench/fairness/run.py target/gate/nuni [runs].
+Run from the repo with python3 bench/fairness/run.py .nuni/Main [runs].
 The checks are experiments in generated C only. Neither switches fibers.
 """
 import os

@@ -82,19 +82,19 @@ main =
 curl -fsSL https://raw.githubusercontent.com/nuni-lang/nuni/master/install.sh | bash
 ```
 
-This puts the newest `nuni` in `~/.local/bin`; run it again for a newer one. It needs a C compiler to build programs (gcc is what it is
+This puts the newest `nuni` in `~/.local/share/nuni`, with a link in `~/.local/bin`; run it again for a newer one. It needs a C compiler to build programs (gcc is what it is
 tested with), and a Linux with glibc 2.34 or newer, such as Ubuntu 22.04, Debian 12 or Fedora 35, on x86-64 or ARM.
 
 <details>
 <summary>From source</summary>
 
-With [Rust](https://rustup.rs); `rust-toolchain.toml` says which version, and rustup fetches it.
+nuni is written in nuni, so an earlier one builds it. `nuni-version` names which, and the script fetches that.
 
 ```sh
 git clone https://github.com/nuni-lang/nuni
 cd nuni
-rustup toolchain install
-cargo install --path crates/nuni --locked
+tools/fetch-nuni.sh .nuni/before
+.nuni/before/nuni build --release       # makes .nuni/Main, which finds the library in this directory
 ```
 
 </details>
@@ -110,7 +110,7 @@ nuni run
 | Command | What it does |
 | --- | --- |
 | `nuni run`, `nuni build --release` | runs a program, or makes the fastest one it can |
-| `nuni check --fix` | finds errors, and fixes those with one answer |
+| `nuni check --fix` | finds errors, and removes imports that nothing uses |
 | `nuni test`, `nuni bench` | runs the tests and benchmarks |
 | `nuni format` | lays out the code in the one style there is |
 | `nuni add`, `remove`, `update`, `tree` | packages, from directories and git |
@@ -136,6 +136,7 @@ The goal is C and Rust, and never slower than Go. On a Ryzen 9 5900X:
 - [Status](docs/status.md): what works and what is next.
 - [Design](docs/design.md): what is settled and why. [Type classes](docs/classes.md), [`do`](docs/do.md), [lists](docs/list.md),
   [streams](docs/streams.md), [channels](docs/channel.md), [parallel work](docs/parallel.md), [time](docs/time.md).
+- [The compiler](src/README.md): how it works, and where to begin reading it.
 - [Specification](docs/spec) and [errors](docs/errors.md).
 - [Friction](docs/friction.md): what was awkward in real programs.
 
