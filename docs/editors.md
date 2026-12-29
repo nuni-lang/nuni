@@ -45,6 +45,12 @@ choose its directory. If `nuni` is not on the path, say where it is in `settings
 { "lsp": { "nuni": { "binary": { "path": "/absolute/path/to/nuni", "arguments": ["lsp"] } } } }
 ```
 
+Zed lays out a file when it is saved only if the settings say so, as it does that by itself for few languages:
+
+```json
+{ "languages": { "Nuni": { "format_on_save": "on" } } }
+```
+
 ## VS Code
 
 Install an Elm syntax extension that registers the `elm` language ID and
