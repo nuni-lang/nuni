@@ -91,17 +91,27 @@ keys place =
                 ]
             )
         sees "aside" [] ("(Nothing,Just { columns = 20, rows = 10 })\n" ++ line "one" ++ "[lines, exit 0]\n")
+        sees "wait" [ "ready", "x", "", "\u{001C}" ] "ready\n[lines, exit 103]\n"
+        sees "wait" [ "ready", "x", "", "@hup" ] "ready\n[lines, exit 101]\n"
+        sees "accents" [] ("\\xc3\\xa9|\\xe2\\x96\\x88" ++ String.repeat 40000 "\\xc3\\xa9" ++ "\n[lines, exit 0]\n")
+        sees "later" [] (line "seen" ++ "[lines, exit 0]\n")
+        sees "typed"
+            [ "Name? ", "Ana\n", "Secret? ", "x\n", "All? ", "y\n" ]
+            ("Name? Ana\n" ++ line "Just \"Ana\"" ++ "Secret? \n" ++ line "Just \"x\"" ++ "All? y\n" ++ line "Just \"y\\n\"" ++ "[lines, exit 0]\n")
         sees "many" [] (String.repeat 200 (line "all" ++ ".\n") ++ line "all" ++ "[lines, exit 0]\n")
         Task.forEach
             (\( how, says, code ) ->
                 do
-                    { stdout } <- Running.command person [ program, how, "ready", "x" ] |> Running.ended (Duration.seconds 15)
+                    { stdout } <- Running.command person (program :: how :: (if how == "crash" then [] else [ "ready", "x" ])) |> Running.ended (Duration.seconds 15)
                     let
                         said =
                             Bytes.toStringLossy stdout
                     Expecting.that (how ++ " says " ++ Debug.toString said) (String.contains says said && String.endsWith ("[lines, exit " ++ code ++ "]\n") said)
             )
-            [ ( "todo", "nuni: trap todo: a mistake", "12" ), ( "stack", "nuni: trap stack", "20" ) ]
+            ([ ( "todo", "nuni: trap todo: a mistake", "12" ), ( "stack", "nuni: trap stack", "20" ) ] ++ List.repeat 40 ( "crash", "nuni: trap todo: a mistake", "12" ))
+        -- Nothing stops it, and it goes on with the keys.
+        alone <- Running.command "env" [ "NUNI_ALONE=1", person, program, "keys", "ready", "a", "97]", "\u{001A}", "", "@how", "", "b", "98]", "c", "99]", "d" ] |> Running.ended (Duration.seconds 15)
+        Expecting.equal "The terminal of a program alone after Ctrl-Z" "[keys]\nready\n[97]\n[98]\n[99]\n[100]\ndone\n[lines, exit 0]\n" (Bytes.toStringLossy alone.stdout |> String.replace "\\x0d\n" "\n")
 
 
 {-| Input that cannot be read is not at its end, and a file that is opened does not take the place of an output that was closed.

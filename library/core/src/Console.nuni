@@ -213,7 +213,13 @@ Without a terminal nothing is shown and the task runs as usual, and so it is if 
 withStatusLine : ((String -> Task x ()) -> Task x a) -> Task x a
 withStatusLine use =
     Task.bracket (told (\_ -> Host.status 0 ""))
-        (\owner -> told (\_ -> Host.status (negate owner) "") |> Task.map (\_ -> ()))
+        (\owner ->
+            if owner == 0 then
+                Task.succeed ()
+
+            else
+                told (\_ -> Host.status (negate owner) "") |> Task.map (\_ -> ())
+        )
         (\owner ->
             use
                 (\line ->

@@ -36,6 +36,40 @@ main =
                             line ""
                     )
 
+        [ "accents" ] ->
+            do
+                Console.write "é"
+                Console.write "|"
+                Stream.fromList [ Bytes.fromString "█" ] |> Stream.into Console.stdout
+                Console.print (String.repeat 40000 "é")
+
+        [ "typed" ] ->
+            do
+                Console.write "Name? "
+                name <- Console.readLine
+                Console.withStatusLine (\line -> line (Debug.toString name))
+                Console.write "Secret? "
+                secret <- Console.readSecret
+                Console.withStatusLine (\line -> line (Debug.toString secret))
+                Console.write "All? "
+                Console.stdin |> Stream.take 1 |> Stream.forEach (\all -> Console.withStatusLine (\line -> line (Debug.toString (Bytes.toString all))))
+
+        [ "later" ] ->
+            do
+                Task.concurrent
+                    [ Console.withStatusLine (\_ -> Task.sleep (Duration.milliseconds 50))
+                    , Console.withStatusLine (\_ -> Task.sleep (Duration.milliseconds 150))
+                    ]
+                    |> Task.map (\_ -> ())
+                Console.withStatusLine (\line -> line "seen")
+
+        [ "crash" ] ->
+            Task.concurrent
+                [ Task.sleep (Duration.milliseconds 20) |> Task.andThen (\_ -> Task.compute (\_ -> Debug.todo "a mistake"))
+                , again
+                ]
+                |> Task.map (\_ -> ())
+
         [ "busy" ] ->
             Console.withKeys Console.errorToString
                 (\_ ->
@@ -86,6 +120,15 @@ main =
 
         _ ->
             Task.fail "How?"
+
+
+{-| Has the terminal changed and given back, until the program ends.
+-}
+again : Task String ()
+again =
+    do
+        Console.withKeys Console.errorToString (\_ -> Task.sleep (Duration.milliseconds 0))
+        again
 
 
 ready : Task x ()

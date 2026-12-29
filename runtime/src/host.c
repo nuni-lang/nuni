@@ -841,6 +841,7 @@ static void nuni_try_read(nuni_fiber *f) {
                     buffer = nuni_str_new((int64_t)max, &dest);
                 }
                 n = nuni_file_read(fd, dest, max);
+                if (fd == 0 && n > 0) nuni_typed(dest, (size_t)n);
                 if (n > 0) {
                     file->filled = (size_t)n == max;
                     if (copied) buffer = nuni_str_of(nuni_input, n);
@@ -992,6 +993,7 @@ static void nuni_try_line(nuni_fiber *f) {
             n = read(0, nuni_in.bytes + nuni_in.len, NUNI_CHUNK);
         if (n > 0) {
             nuni_in.len += (size_t)n;
+            nuni_typed(nuni_in.bytes, nuni_in.len);
             continue;
         }
         int next = n == 0 ? -1 : nuni_again(0, NUNI_IN);
@@ -2419,6 +2421,11 @@ static void nuni_host_init(void) {
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
+    /* As `nohup` does, who started the program may want it not to end. */
+    action.sa_handler = nuni_on_end;
+    struct sigaction now;
+    if (sigaction(SIGQUIT, NULL, &now) == 0 && now.sa_handler != SIG_IGN) sigaction(SIGQUIT, &action, NULL);
+    if (sigaction(SIGHUP, NULL, &now) == 0 && now.sa_handler != SIG_IGN) sigaction(SIGHUP, &action, NULL);
     action.sa_handler = nuni_on_deaf;
     sigaction(SIGALRM, &action, NULL);
     nuni_host.root = nuni_fiber_new(NULL, NUNI_NO_STEP);

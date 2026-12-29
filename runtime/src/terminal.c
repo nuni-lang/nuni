@@ -41,13 +41,33 @@ static void nuni_tty_give(void) {
         tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.before);
 }
 
+/* Another thread may have ended the program just now and found nothing to give back, or not be done with it. */
+static void nuni_tty_left(void) {
+    if (nuni_leaving) tcsetattr(nuni_tty.fd, TCSANOW, &nuni_tty.before);
+}
+
 /* Changes them. In the background the system would stop the program for that; it is done once it is in front again. */
 static int nuni_tty_take(void) {
-    if (nuni_tty.owner == NUNI_KEYS && !nuni_in_front(nuni_tty.fd)) return 0;
+    if (nuni_leaving || (nuni_tty.owner == NUNI_KEYS && !nuni_in_front(nuni_tty.fd))) return 0;
     nuni_tty.applied = 1;
-    if (tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.changed) == 0) return 1;
+    if (tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.changed) == 0) {
+        nuni_tty_left();
+        return 1;
+    }
     nuni_tty.applied = 0;
     return 0;
+}
+
+/* The terminal is for others again. */
+static void nuni_tty_end(void) {
+    nuni_tty_give();
+    nuni_tty_left();
+    nuni_tty.owner = NUNI_NOBODY;
+}
+
+/* Waits if another thread ends the program: it does that at any moment now, and what is changed here would stay. */
+static void nuni_tty_wait(void) {
+    while (nuni_leaving) poll(NULL, 0, 1);
 }
 
 /* Writes all of it, and waits if there is no room. Returns 0, or why not. */
@@ -81,11 +101,16 @@ static void nuni_status_show(void) {
     nuni_write_all(2, line, 3);
 }
 
+/* What was typed on standard input ended with a line, so the cursor is at the beginning of the next one. */
+static void nuni_typed(const char *b, size_t n) {
+    if (nuni_status.open && n > 0 && b[n - 1] == '\n' && isatty(0)) nuni_status.open = 0;
+}
+
 /* Writes parts to the terminal, or whatever standard error (2) or output (1) is, with nothing of others between and the status below. */
 static int nuni_write_above(int fd, struct iovec *part, int count) {
     int locks = !nuni_leaving, last = -1;
     for (int i = 0; i < count; i++)
-        if (part[i].iov_len > 0) last = ((const char *)part[i].iov_base)[part[i].iov_len - 1];
+        if (part[i].iov_len > 0) last = ((const unsigned char *)part[i].iov_base)[part[i].iov_len - 1];
     if (last < 0) return 0;
     if (locks) {
         pthread_mutex_lock(&nuni_status.lock);
@@ -122,20 +147,30 @@ static void nuni_stay(void) {
  * input is no terminal, and -1 if others read from it. */
 static int64_t nuni_host_hide(int64_t hides) {
     int nobody = NUNI_NOBODY;
+    nuni_tty_wait();
     if (!hides) {
-        nuni_tty_give();
+        nuni_tty_end();
+        return 0;
+    }
+    if (!isatty(0)) return 0;
+    if (!atomic_compare_exchange_strong(&nuni_tty.owner, &nobody, NUNI_SECRET)) return -1;
+    nuni_tty.fd = 0;
+    if (tcgetattr(0, &nuni_tty.before) != 0) {
         nuni_tty.owner = NUNI_NOBODY;
         return 0;
     }
-    struct termios before;
-    if (tcgetattr(0, &before) != 0) return 0;
-    if (!atomic_compare_exchange_strong(&nuni_tty.owner, &nobody, NUNI_SECRET)) return -1;
-    nuni_tty.fd = 0;
-    nuni_tty.before = nuni_tty.changed = before;
+    nuni_tty.changed = nuni_tty.before;
     nuni_tty.changed.c_lflag &= ~(tcflag_t)ECHO;
     nuni_tty.changed.c_lflag |= ECHONL;
     nuni_tty_take();
     return 1;
+}
+
+/* Ctrl-\, or the terminal goes away: the program ends as it would, but for this. */
+static void nuni_on_end(int signal_) {
+    nuni_leave();
+    signal(signal_, SIG_DFL);
+    raise(signal_);
 }
 
 /* Ctrl-Z: the shell gets the terminal as it was. */
@@ -146,15 +181,16 @@ static void nuni_on_stop(int signal_) {
     struct sigaction own;
     sigaction(SIGTSTP, &(struct sigaction){.sa_handler = SIG_DFL}, &own);
     raise(signal_);
-    /* Here it goes on. */
+    /* Here it goes on. If no shell waits for it, as when it has a window of its own, it was not stopped at all, and nothing else says that it goes on. */
     sigaction(SIGTSTP, &own, NULL);
+    if (nuni_tty.owner == NUNI_KEYS) nuni_tty_take();
     errno = saved;
 }
 
 static void nuni_on_go_on(int signal_) {
     (void)signal_;
     int saved = errno;
-    if (nuni_tty.owner == NUNI_KEYS && !nuni_leaving) nuni_tty_take();
+    if (nuni_tty.owner == NUNI_KEYS) nuni_tty_take();
     errno = saved;
 }
 
@@ -165,11 +201,11 @@ static int64_t nuni_host_close(int64_t handle);
 
 /* `Console.withKeys`: a descriptor for the keys of the terminal, or below 0 why there is none (0); or gives such a one back. */
 static int64_t nuni_host_keys(int64_t handle) {
+    nuni_tty_wait();
     if (handle) {
         sigaction(SIGTSTP, &nuni_tty.stop, NULL);
         sigaction(SIGCONT, &nuni_tty.go_on, NULL);
-        nuni_tty_give();
-        nuni_tty.owner = NUNI_NOBODY;
+        nuni_tty_end();
         nuni_host_close(handle);
         pthread_mutex_lock(&nuni_status.lock);
         nuni_status.away = 0;
@@ -180,8 +216,7 @@ static int64_t nuni_host_keys(int64_t handle) {
     int nobody = NUNI_NOBODY;
     int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return errno == EMFILE || errno == ENFILE ? -(int64_t)errno : -ENOTTY;
-    struct termios before;
-    if (!nuni_in_front(fd) || tcgetattr(fd, &before) != 0) {
+    if (!nuni_in_front(fd)) {
         close(fd);
         return -ENOTTY;
     }
@@ -189,13 +224,16 @@ static int64_t nuni_host_keys(int64_t handle) {
         close(fd);
         return -EBUSY;
     }
+    /* Only now: until then others may have had it changed. */
+    int known = tcgetattr(fd, &nuni_tty.before) == 0;
     int64_t file = nuni_file_open(fd, 0);
-    if (file < 0) {
+    if (file < 0 || !known) {
         nuni_tty.owner = NUNI_NOBODY;
-        return file;
+        if (file >= 0) nuni_host_close(file);
+        return file < 0 ? file : -ENOTTY;
     }
     nuni_tty.fd = (int)(file & 0x7FFFFFFF);
-    nuni_tty.before = nuni_tty.changed = before;
+    nuni_tty.changed = nuni_tty.before;
     /* Each key at once and as it is, Enter as `\r`; but Ctrl-C, Ctrl-\ and Ctrl-Z do what they always do. */
     nuni_tty.changed.c_lflag &= ~(tcflag_t)(ICANON | ECHO | IEXTEN);
     nuni_tty.changed.c_iflag &= ~(tcflag_t)(ICRNL | INLCR | IGNCR | IXON | ISTRIP);
