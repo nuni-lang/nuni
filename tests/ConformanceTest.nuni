@@ -1,4 +1,4 @@
-module ConformanceTest exposing (conformance)
+module ConformanceTest exposing (conformance, bank)
 
 {-| The cases of the specification, in `nuni/tests/conformance`.
 
@@ -7,7 +7,7 @@ A case is a file or a small project, and says in its files what it expects: whet
     -- expect: reject names
     -- expect-region: 8:5-8:6
 
-The places are counted without these lines.
+The places are counted without these lines. Some also say the type of a definition and what it names (`Told`).
 
 -}
 
@@ -15,7 +15,7 @@ import Bytes
 import Command.Places exposing (places)
 import Command.Project
 import Command.Read
-import Compile
+import Compile exposing (Checked)
 import Dict exposing (Dict)
 import Expect
 import File exposing (Kind(..))
@@ -23,19 +23,28 @@ import Path exposing (Path)
 import Problem
 import Project exposing (Package, Project)
 import Project.Check exposing (Outcome(..))
+import Set exposing (Set)
 import Task exposing (Task)
 import Test exposing (Test, describe)
+import Told
 
 
 conformance : Test
 conformance =
-    describe "the specification" (List.map chapter [ "grammar", "imports", "layout", "lex", "main", "names", "patterns", "types" ])
+    describe "the specification" (List.map (chapter (Path.from "tests/conformance")) [ "grammar", "imports", "layout", "lex", "main", "names", "patterns", "types" ])
+
+
+{-| Programs that were made at random long ago, and judged by another compiler. `tests/bank/README.md` has more on them.
+-}
+bank : Test
+bank =
+    describe "the bank" (List.map (chapter (Path.from "tests/bank")) [ "mutants", "names", "types" ])
 
 
 {-| All cases of a chapter that are not right.
 -}
-chapter : String -> Test
-chapter name =
+chapter : Path -> String -> Test
+chapter directory name =
     Test.task name
         (do
             known <- places
@@ -46,18 +55,16 @@ chapter name =
         )
 
 
-directory : Path
-directory =
-    Path.from "tests/conformance"
-
-
 isCase : Path -> Bool
 isCase path =
     let
         name =
             Path.name path
+
+        ofChapter =
+            Path.name (Path.parent path) ++ "/" ++ name
     in
-    (Path.extension path == Just "nuni" || Path.extension path == Nothing) && not (Dict.member name onPurpose)
+    (Path.extension path == Just "nuni" || Path.extension path == Nothing) && not (Dict.member name onPurpose || Dict.member ofChapter onPurpose)
 
 
 {-| Where this compiler is right all the same, and why. `nuni/docs/compiler.md` has more on it.
@@ -79,6 +86,9 @@ onPurpose =
 
         field =
             "the field that is wrong is underlined, and not the whole record"
+
+        branch =
+            "two branches do not fit, and the first of them is underlined"
     in
     Dict.fromList
         [ ( "annotation-without-definition.nuni", end )
@@ -100,6 +110,9 @@ onPurpose =
         , ( "pattern-list-mismatch.nuni", pattern_ )
         , ( "import-alias-mismatch", field )
         , ( "record-field-order.nuni", field )
+        , ( "mutants/1-24", "`-` can begin a negative number in a pattern now" )
+        , ( "mutants/1-44", branch )
+        , ( "mutants/1-116", branch )
         ]
 
 
@@ -110,7 +123,7 @@ onPurpose =
 {-| `phase` is the first digit of the numbers of its problems.
 -}
 type alias Expected =
-    { verdict : String, phase : Maybe String, places : List String }
+    { verdict : String, phase : Maybe String, places : List String, types : List String, names : List String }
 
 
 {-| The lines at the start of a file that say what is expected, if there are some, and the rest of it.
@@ -124,16 +137,19 @@ expected text =
         after start =
             List.filter (String.startsWith start) says |> List.map (String.dropLeft (String.length start) >> String.trim)
 
+        with verdict phase =
+            { verdict = verdict, phase = phase, places = after "-- expect-region:", types = after "-- expect-type:", names = after "-- expect-resolved:" }
+
         of_ words =
             case words of
                 [ "project-error" ] ->
-                    Just { verdict = "cycle", phase = Nothing, places = after "-- expect-region:" }
+                    Just (with "cycle" Nothing)
 
                 [ verdict ] ->
-                    Just { verdict = verdict, phase = Nothing, places = after "-- expect-region:" }
+                    Just (with verdict Nothing)
 
                 verdict :: phase :: _ ->
-                    Just { verdict = verdict, phase = Dict.get phase phases, places = after "-- expect-region:" }
+                    Just (with verdict (Dict.get phase phases))
 
                 [] ->
                     Nothing
@@ -176,21 +192,48 @@ judged library path =
             wanted =
                 List.map read sources |> List.filterMap (\( file, found ) -> Maybe.andThen Tuple.first found |> Maybe.map (Tuple.pair file))
 
+            modules =
+                (Compile.check (without project)).modules
+
+            operators =
+                List.filterMap (Tuple.second >> accepted) modules |> List.map .exposed |> Told.operatorsOf
+
             verdicts =
-                (Compile.check (without project)).modules |> List.map (\( one, outcome ) -> ( one.path, verdictOf one.file.source outcome )) |> Dict.fromList
+                List.map (\( one, outcome ) -> ( one.path, ( verdictOf one.file.source outcome, saidOf operators outcome ) )) modules |> Dict.fromList
 
             wrongIn ( file, one ) =
                 case Dict.get file verdicts of
-                    Just found ->
+                    Just ( found, said ) ->
                         if isRight one found then
-                            Nothing
+                            List.filter (\line -> not (Set.member line said)) (one.types ++ one.names) |> List.map (\line -> file ++ ": it is not so that " ++ line)
 
                         else
-                            Just (file ++ ": " ++ Debug.toString found ++ " is not " ++ Debug.toString one)
+                            [ file ++ ": " ++ Debug.toString found ++ " is not " ++ Debug.toString one ]
 
                     Nothing ->
-                        Just (file ++ " was not read")
-        Task.succeed (List.filterMap wrongIn wanted)
+                        [ file ++ " was not read" ]
+        Task.succeed (List.concatMap wrongIn wanted)
+
+
+accepted : Outcome a -> Maybe a
+accepted outcome =
+    case outcome of
+        Accepted found ->
+            Just found
+
+        _ ->
+            Nothing
+
+
+{-| All that a case could say of the definitions of a module: `f : t0 -> t0`, and `f = ` with what it names.
+-}
+saidOf : Set String -> Outcome Checked -> Set String
+saidOf operators outcome =
+    let
+        said definition =
+            [ definition.name.name ++ " : " ++ Told.typeOf definition.about.type_, definition.name.name ++ " = " ++ String.trim (Told.namesIn operators definition) ]
+    in
+    accepted outcome |> Maybe.map (.program >> .groups >> List.concat >> List.concatMap said) |> Maybe.withDefault [] |> Set.fromList
 
 
 isRight : Expected -> ( String, List String ) -> Bool

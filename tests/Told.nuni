@@ -1,0 +1,244 @@
+module Told exposing (typeOf, namesIn, operatorsOf)
+
+{-| What the cases of the specification and of the bank say about a definition: its type, and which names of modules it uses.
+
+    -- expect-type: twice : List.List t0 -> List.List t0
+    -- expect-resolved: twice = Basics.append ; Basics.append(_,_)
+
+There every name has its package and module before it, as `nuni/core:Basics.append`, and the module of the case is in `app`.
+
+@docs typeOf, namesIn, operatorsOf
+
+-}
+
+import Dict
+import Global exposing (Global)
+import Meaning exposing (Definition, Expression(..), Form(..), Name(..), Used)
+import Meaning.Exposed exposing (Exposed)
+import Meaning.Operator exposing (functionOf)
+import Meaning.Type as Type exposing (Type)
+import Set exposing (Set)
+import Source exposing (Span)
+
+
+{-| Variables are `t0`, `t1` and so on, in the order in which they are written. Which classes they need is not said.
+-}
+typeOf : Type -> String
+typeOf type_ =
+    let
+        names =
+            variables type_ |> List.unique |> List.indexedMap (\n one -> ( one, "t" ++ String.fromInt n )) |> Dict.fromList
+    in
+    written (\one -> Dict.get one names |> Maybe.withDefault "?") type_
+
+
+{-| The variables in the order in which they are written: the rest of a record comes before its fields.
+-}
+variables : Type -> List Int
+variables type_ =
+    case Type.shape type_ of
+        Type.Variable n ->
+            [ n ]
+
+        Type.Record fields rest ->
+            (Maybe.map variables rest |> Maybe.withDefault []) ++ List.concatMap (Tuple.second >> variables) fields
+
+        other ->
+            List.concatMap variables (Type.parts other)
+
+
+written : (Int -> String) -> Type -> String
+written nameOf type_ =
+    let
+        again =
+            written nameOf
+
+        inside one =
+            case ( Type.shape one, Type.applied one ) of
+                ( Type.Function _ _, _ ) ->
+                    "(" ++ again one ++ ")"
+
+                ( Type.Apply _ _, Just ( name, _ ) ) if Global.isTuple name ->
+                    again one
+
+                ( Type.Apply _ _, _ ) ->
+                    "(" ++ again one ++ ")"
+
+                _ ->
+                    again one
+
+        fieldsOf fields =
+            List.map (\( name, one ) -> name ++ " : " ++ again one) fields |> String.join ", "
+    in
+    case ( Type.shape type_, Type.applied type_ ) of
+        ( _, Just ( name, arguments ) ) ->
+            if name == Global.unit then
+                "()"
+
+            else if Global.isTuple name then
+                "(" ++ String.join ", " (List.map again arguments) ++ ")"
+
+            else
+                String.join " " (full name :: List.map inside arguments)
+
+        ( Type.Apply function argument, Nothing ) ->
+            again function ++ " " ++ inside argument
+
+        ( Type.Function from to, _ ) ->
+            (case Type.shape from of
+                Type.Function _ _ ->
+                    "(" ++ again from ++ ")"
+
+                _ ->
+                    again from
+            )
+                ++ " -> "
+                ++ again to
+
+        ( Type.Record [] Nothing, _ ) ->
+            "{}"
+
+        ( Type.Record fields Nothing, _ ) ->
+            "{ " ++ fieldsOf fields ++ " }"
+
+        ( Type.Record fields (Just rest), _ ) ->
+            "{ " ++ again rest ++ " | " ++ fieldsOf fields ++ " }"
+
+        ( Type.Variable n, _ ) ->
+            nameOf n
+
+        ( Type.Unasked, _ ) ->
+            "unasked"
+
+        _ ->
+            "mistaken"
+
+
+full : Global -> String
+full { home, name } =
+    (if home.package == "p" || String.startsWith "p/" home.package then "app" else home.package) ++ ":" ++ home.name ++ "." ++ name
+
+
+{-| The functions that operators stand for.
+-}
+operatorsOf : List Exposed -> Set String
+operatorsOf =
+    List.concatMap (.operators >> Dict.values >> List.filterMap (.effect >> functionOf >> nameOf_)) >> (::) negate >> Set.fromList
+
+
+{-| `True`, `False`, tuples and `()` count as no names. `-x` is a call of `neg`, which the cases call by the function that does it for `x`.
+-}
+negate : String
+negate =
+    "nuni/core:Basics.negate"
+
+
+nameOf_ : Name -> Maybe String
+nameOf_ name =
+    case name of
+        Here _ | Kernel _ ->
+            Nothing
+
+        Top global ->
+            Just (full global)
+
+        OfClass class method ->
+            if method == "neg" && class == Global.num then
+                Just negate
+
+            else
+                Just (full { class | name = method })
+
+        Make { union, constructor } ->
+            if union.name == Global.bool || Global.isTuple union.name then
+                Nothing
+
+            else
+                Just (full { home = union.name.home, name = constructor.name })
+
+        MakeRecord { name = global } ->
+            Just (full global)
+
+
+{-| All names in order, each once and without the definition itself, and behind `;` how the operators are within each other: `a + b * c` is `add(_,mul(_,_))`.
+-}
+namesIn : Set String -> Definition Global { a | span : Span } Used about -> String
+namesIn operators { name, body } =
+    let
+        used =
+            (List.filterMap (.name >> nameOf_) (Meaning.uses body) ++ early operators body) |> List.filter ((/=) (full name)) |> Set.fromList |> Set.toList |> List.sort
+    in
+    String.join "," used ++ " ; " ++ String.join " " (List.sort (trees operators body))
+
+
+trees : Set String -> Expression { a | span : Span } Used about -> List String
+trees operators whole =
+    case callOf operators whole of
+        Just ( _, arguments ) ->
+            tree operators whole :: List.concatMap (below operators) arguments
+
+        Nothing ->
+            List.concatMap (trees operators) (Meaning.within whole)
+
+
+{-| Those in an argument of an operator, whose own is already told.
+-}
+below : Set String -> Expression { a | span : Span } Used about -> List String
+below operators whole =
+    case callOf operators whole of
+        Just ( _, arguments ) ->
+            List.concatMap (below operators) arguments
+
+        Nothing ->
+            List.concatMap (trees operators) (Meaning.within whole)
+
+
+tree : Set String -> Expression { a | span : Span } Used about -> String
+tree operators whole =
+    case callOf operators whole of
+        Just ( name, arguments ) ->
+            name ++ "(" ++ String.join "," (List.map (tree operators) arguments) ++ ")"
+
+        Nothing ->
+            "_"
+
+
+{-| `a && b` is an `if` by now. Its `False` is where the operator is, and so it is not as long as one that somebody wrote.
+-}
+callOf : Set String -> Expression { a | span : Span } Used about -> Maybe ( String, List (Expression { a | span : Span } Used about) )
+callOf operators (Expression _ form) =
+    let
+        isOperator (Expression { span } inside) =
+            case inside of
+                Use { name = Make { union } } ->
+                    union.name == Global.bool && span.to - span.from == 2
+
+                _ ->
+                    False
+    in
+    case form of
+        Call (Expression _ (Use { name })) arguments if Just function <- nameOf_ name, Set.member function operators ->
+            Just ( function, arguments )
+
+        If left right last if isOperator last ->
+            Just ( full Global.and, [ left, right ] )
+
+        If left first right if isOperator first ->
+            Just ( full Global.or, [ left, right ] )
+
+        _ ->
+            Nothing
+
+
+{-| The operators that are no calls by now.
+-}
+early : Set String -> Expression { a | span : Span } Used about -> List String
+early operators whole =
+    (case ( whole, callOf operators whole ) of
+        ( Expression _ (If _ _ _), Just ( name, _ ) ) ->
+            [ name ]
+
+        _ ->
+            []
+    )
+        ++ List.concatMap (early operators) (Meaning.within whole)
