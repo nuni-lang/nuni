@@ -300,7 +300,6 @@ The owner decided on 2026-12-28: first right, then fast. It is right when all of
 - [ ] The commands, as somebody types them (`long/sessions`), and nearly every function of the compiler is reached by a test (2026-12-28: 823 of 921, before the sessions; not counted again since).
 - [ ] No program takes time or memory that grows faster than its input without a reason. Known on 2026-12-29, and left for the time when it is made fast:
     - A term 10,000 levels deep takes four seconds to check, and twice as deep four times as long.
-    - A list is copied if an old element is read after `List.set`, in the same expression: `f (List.set i 0 xs) (List.get i xs)`. The compiler in Rust read the element first (`look.rs` in `last-rust`).
     - A record of 1,000 fields needs 235 MB to compile, one of 3,000 needs 1.8 GB.
     - A `case` with a list pattern of 4,000 elements takes 5 s, a sum of 16,000 terms 6 s, and a `case` on two values with 2,000 branches for each 15 s.
     - A message says all of a type, also if that is 23 KB.

@@ -1,6 +1,6 @@
 # The switch to the compiler in nuni
 
-A proposal of 2026-12-28. The owner approved step 1, the merge in a branch that is only on this computer, and it is done; each later step is asked for. The compiler in Rust goes, the one in nuni takes its place in this repository, and `0.1.0-alpha.4` is the first release made with it.
+Done on 2026-12-29: `0.1.0-alpha.4` is the first release made with the compiler in nuni, `last-rust` is the last commit with the one in Rust, and what follows is the plan as it was written the day before. It was released before the owner had used it in Zed for some days, as "Before it is done" asks, and the slow cases in `docs/compiler.md`, "When it is right", were known.
 It is not about speed: that is the release after.
 
 It was tried on a copy: the two repositories were merged, everything of Rust was removed, all 1,158 tests passed there, and the result ran a new project from a directory as it would
