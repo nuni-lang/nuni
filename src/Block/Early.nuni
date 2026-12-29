@@ -26,7 +26,7 @@ They go to the last place that is on every way to the step and to all of them. T
 
 There the size is read before the `if`.
 
-What only asks something of the object, such as `String.length bag.name`, moves in the same way, but not out of its block, as that can take a while. Only `List.length` does, which is there at once.
+What only asks something of the object, such as `String.length bag.name`, moves in the same way, but not out of its block, as that can take a while. So can `List.length`, as a list can have as many blocks as elements. But where one is added to that very list, it is asked for before, also if only one of two branches needs it: `List.push` copies a list of several blocks, and walks it for that anyway.
 
 A part of the object that was read before the step holds it no less. So what is read and asked of the parts moves too:
 
@@ -93,7 +93,13 @@ type alias Uses =
 {-| `origins` has the object that a name was read of, and where. `takers` are the steps that take over references, with those.
 -}
 type alias Found =
-    { uses : Dict Int Uses, origins : Dict Int { object : Local, place : Place }, takers : List ( Place, List Local ) }
+    { uses : Dict Int Uses, origins : Dict Int { object : Local, place : Place }, takers : List Taker }
+
+
+{-| A step that takes over references. `grows` is the list that it adds an element to, and `taken` has that too.
+-}
+type alias Taker =
+    { place : Place, taken : List Local, grows : Maybe Int }
 
 
 {-| All of it, from the first block to the last.
@@ -142,7 +148,7 @@ find blocks =
                                     after
 
                                 taken ->
-                                    { after | takers = ( place, taken ) :: after.takers }
+                                    { after | takers = { place = place, taken = taken, grows = grownBy operation } :: after.takers }
 
         inBlock ( i, { steps, end } ) found =
             List.foldl (whole { block = i, step = List.length steps })
@@ -163,6 +169,18 @@ onlyAsked operation =
 
             else
                 Nothing
+
+        _ ->
+            Nothing
+
+
+{-| The list that gets one more element at its end.
+-}
+grownBy : Operation -> Maybe Int
+grownBy operation =
+    case operation of
+        Primitive (Push _) (Held list :: _) ->
+            Just list.number
 
         _ ->
             Nothing
@@ -226,12 +244,12 @@ movesIn blocks =
         ways =
             paths blocks
 
-        for ( place, taken ) moves =
+        for ({ taken } as taker) moves =
             List.concatMap (holdersOf found) taken
                 |> List.concatMap (partsOf found)
                 |> List.unique
-                |> List.filterMap (\number -> Dict.get number found.uses |> Maybe.map (Tuple.pair (Dict.get number found.origins |> Maybe.map .place)))
-                |> List.foldl (moveBefore ways place) moves
+                |> List.filterMap (\number -> Dict.get number found.uses |> Maybe.map (Tuple.pair { origin = Dict.get number found.origins |> Maybe.map .place, isGrown = taker.grows == Just number }))
+                |> List.foldl (moveBefore ways taker.place) moves
     in
     List.foldr for { replacements = Dict.empty, insertions = Dict.empty } found.takers
 
@@ -257,10 +275,10 @@ partsOf found number =
     number :: List.concatMap (.result >> .number >> partsOf found) (List.filter isReference reads)
 
 
-{-| Moves the reads of an object that come after this place, if all of them can move and it is not needed as a whole there. If it is a part itself, `origin` is where that was read.
+{-| Moves the reads of an object that come after this place, if all of them can move and it is not needed as a whole there. If it is a part itself, `origin` is where that was read. `isGrown` says whether it is the list that gets an element there.
 -}
-moveBefore : Paths -> Place -> ( Maybe Place, Uses ) -> Moves -> Moves
-moveBefore ways place ( origin, { reads, asked, others } ) moves =
+moveBefore : Paths -> Place -> ( { origin : Maybe Place, isGrown : Bool }, Uses ) -> Moves -> Moves
+moveBefore ways place ( { origin, isGrown }, { reads, asked, others } ) moves =
     let
         -- Most have nothing after it, and then nobody has to look where the ways go.
         isBehind other =
@@ -295,7 +313,7 @@ moveBefore ways place ( origin, { reads, asked, others } ) moves =
         isThere =
             Maybe.map isPassed origin |> Maybe.withDefault True
     in
-    if List.isEmpty late || not isThere || List.any isAfter others || not (List.all (canReadAt destination asked earlier) late) then
+    if List.isEmpty late || not isThere || List.any isAfter others || not (List.all (canReadAt destination (isGrown && destination == place) asked earlier) late) then
         moves
 
     else
@@ -306,9 +324,11 @@ moveBefore ways place ( origin, { reads, asked, others } ) moves =
 
 Whoever has read such a part `earlier` has asked, and the answer is still right. If nobody ever asks for the constructor, there is only one.
 
+If the list grows right there, its length costs no more than that.
+
 -}
-canReadAt : Place -> Bool -> List Read -> Read -> Bool
-canReadAt destination asked earlier { place, operation } =
+canReadAt : Place -> Bool -> Bool -> List Read -> Read -> Bool
+canReadAt destination growsThere asked earlier { place, operation } =
     case operation of
         Part (Field { tag } _) _ ->
             not asked || List.any (\other -> tagOf other.operation == Just tag) earlier
@@ -317,8 +337,7 @@ canReadAt destination asked earlier { place, operation } =
         Part _ _ ->
             List.any (.operation >> isPart) earlier
 
-        -- How long a list is stands beside it, and a list that is copied because somebody asks for that later takes far longer.
-        Primitive (Outside { name } _) _ if name == "List.size" ->
+        Primitive (Outside { name } _) _ if growsThere && name == "List.size" ->
             True
 
         -- It can take a while, so it only moves if it is done in any case.

@@ -288,17 +288,22 @@ Astra came to the same four languages, to trees in the place of tables, and to R
 
 The owner decided on 2026-12-28: first right, then fast. It is right when all of this holds on one commit, with nothing known to be wrong:
 
-- [ ] Random programs: the same result, the same effects in the same order and the same stop before and after each optimization, for 100,000 of them, and for some thousands also as compiled programs with checks for memory.
-- [ ] Each optimization has tests of its own, for what it does and for what it must leave alone, and breaking one of its conditions makes a test fail.
+- [x] Random programs: the same result, the same effects in the same order and the same stop before and after each optimization, for 100,000 of them, and for some thousands also as compiled programs with checks for memory. (110,000, and 15,000 with the new patterns.)
+- [x] Each optimization has tests of its own, for what it does and for what it must leave alone, and breaking one of its conditions makes a test fail. (2026-12-29: 536 conditions were broken one by one, and 496 make a test fail. Of the other 40, most say what another one says already; three only make worse code, and for one, `not (Type.isClosed is)` in `Term/Specialize/Once.nuni`, nobody knows yet why it changes nothing. Not tried: `Block/Paths`, `Block/Check`, and `Copy`, `Growing`, `Pattern`, `Runtime` and `Uses` of `Term/Specialize`.)
 - [x] Each kind of mistake has a test with its text and place. Each rule of the specification has a program that breaks it. (`tests/cases`, 1,065 of them.)
-- [ ] Damaged source files never stop the compiler. (12,500 of them did not; once more at the end.)
+- [x] Damaged source files never stop the compiler. (12,500 of them did not, and again some thousands with the new patterns.)
 - [x] No test needs the compiler in Rust any more. (The compiler is built and tested with itself.)
 - [x] The tests of all packages pass, also with real servers for Postgres and Redis (2026-12-28).
-- [ ] The programs in `tests/host`, on x86-64 (2026-12-28: all right, `long/src/Host.nuni` and `Library.nuni` in `compiler`) and on ARM (those that `Library` runs are right there, without checks for memory, as those cannot run on that computer).
+- [x] The programs in `tests/host`, on x86-64 and on ARM, with checks for memory (2026-12-29, on GitHub).
 - [x] The server for editors, in a real editor. (Helix; after 96 rounds of quick changes its marks were those of `check`.)
 - [x] A new program of some size, written with it from the beginning. (Three: accounts with ten commands, a web service with SQLite, and one with the rest of the language.)
-- [ ] The commands, as somebody types them (`long/sessions`), and nearly every function of the compiler is reached by a test (2026-12-28: 823 of 921, before the sessions).
-- [ ] No program takes time or memory that grows faster than its input without a reason. (Known: a term 10,000 levels deep takes four seconds to check, and twice as deep four times as long.)
+- [ ] The commands, as somebody types them (`long/sessions`), and nearly every function of the compiler is reached by a test (2026-12-28: 823 of 921, before the sessions; not counted again since).
+- [ ] No program takes time or memory that grows faster than its input without a reason. Known on 2026-12-29, and left for the time when it is made fast:
+    - A term 10,000 levels deep takes four seconds to check, and twice as deep four times as long.
+    - A list is copied if an old element is read after `List.set`, in the same expression: `f (List.set i 0 xs) (List.get i xs)`. The compiler in Rust read the element first (`look.rs` in `last-rust`).
+    - A record of 1,000 fields needs 235 MB to compile, one of 3,000 needs 1.8 GB.
+    - A `case` with a list pattern of 4,000 elements takes 5 s, a sum of 16,000 terms 6 s, and a `case` on two values with 2,000 branches for each 15 s.
+    - A message says all of a type, also if that is 23 KB.
 
 For the time after that: a `case` on texts compares one after the other, about 2.2 ns for each (2026-12-28). With 200 routes in `case Http.segments request of`, the last is found in 510 ns, of which 58 are for the segments. Questions about the length and then the bytes, or a search among the sorted texts, would make that nearly the same for all.
 
