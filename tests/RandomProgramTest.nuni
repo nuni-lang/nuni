@@ -1,4 +1,4 @@
-module RandomProgramTest exposing (programs, large)
+module RandomProgramTest exposing (programs, taken, large)
 
 {-| Programs made at random (`Random.Program`) mean the same after each pass (`Random.Judge`).
 
@@ -18,7 +18,9 @@ import Env
 import Expect exposing (Expectation)
 import File
 import Path
+import Random.Choice
 import Random.Judge as Judge exposing (Judgement(..))
+import Random.Match
 import Random.Program
 import Task exposing (Task)
 import Test exposing (Test, describe)
@@ -62,7 +64,7 @@ several seeds =
     do
         packages <- Judge.library
         -- Before anything is compiled, so that one that breaks the compiler is there too.
-        Task.forEach (\seed -> store seed ".nuni" (Random.Program.program seed)) seeds
+        Task.forEach (\seed -> store "P" seed ".nuni" (Random.Program.program seed)) seeds
         let
             known =
                 Judge.start packages (Random.Program.program 0)
@@ -84,7 +86,7 @@ several seeds =
 
             unknown =
                 List.length (List.filter (Tuple.second >> Judge.isUnknown) found)
-        Task.forEach storeResult found
+        Task.forEach (storeResult "P") found
         Task.succeed
             (if List.isEmpty wrong && unknown > 15 then
                 Expect.fail ("Nobody can say what " ++ String.fromInt unknown ++ " of these mean")
@@ -96,27 +98,27 @@ several seeds =
 
 {-| Puts a file for a program where `NUNI_RANDOM_OUT` says, if it says so.
 -}
-store : Int -> String -> String -> Task String ()
-store seed ending content =
+store : String -> Int -> String -> String -> Task String ()
+store letter seed ending content =
     case Env.get "NUNI_RANDOM_OUT" of
         Just directory ->
-            File.write (Path.from (directory ++ "/P" ++ String.fromInt seed ++ ending)) content |> Task.mapError File.errorToString
+            File.write (Path.from (directory ++ "/" ++ letter ++ String.fromInt seed ++ ending)) content |> Task.mapError File.errorToString
 
         Nothing ->
             Task.succeed ()
 
 
-storeResult : ( Int, Judgement ) -> Task String ()
-storeResult ( seed, judgement ) =
+storeResult : String -> ( Int, Judgement ) -> Task String ()
+storeResult letter ( seed, judgement ) =
     case judgement of
         Prints { said, text } ->
-            store seed ".out" (lines said ++ text ++ "\n")
+            store letter seed ".out" (lines said ++ text ++ "\n")
 
         Stops said ->
-            store seed ".stop" (lines said)
+            store letter seed ".stop" (lines said)
 
         Unknown reason ->
-            store seed ".unknown" (reason ++ "\n")
+            store letter seed ".unknown" (reason ++ "\n")
 
         _ ->
             Task.succeed ()
@@ -125,6 +127,85 @@ storeResult ( seed, judgement ) =
 lines : List String -> String
 lines =
     List.map (\line -> line ++ "\n") >> String.concat
+
+
+{-| Values are taken apart as `Random.Match` says. Others are asked for with `NUNI_RANDOM_MATCH=1000-9000`.
+-}
+taken : Test
+taken =
+    describe "values taken apart at random"
+        (case Env.get "NUNI_RANDOM_MATCH" |> Maybe.withDefault "1-150" |> String.split "-" |> List.map String.toInt of
+            [ Just from, Just to ] ->
+                List.range 0 ((to - from) // 50)
+                    |> List.map (\i -> from + 50 * i)
+                    |> List.map (\begin -> Test.task (String.fromInt begin) (takenBy (List.range begin (min to (begin + 49)))))
+
+            _ ->
+                []
+        )
+
+
+takenBy : List Int -> Task String Expectation
+takenBy seeds =
+    let
+        questionOf seed =
+            Random.Choice.from seed Random.Match.question
+    in
+    do
+        packages <- Judge.library
+        Task.forEach (\seed -> store "M" seed ".nuni" (questionOf seed).source) seeds
+        let
+            known =
+                Judge.start packages (questionOf 0).source
+
+            found =
+                List.map (\seed -> ( seed, Judge.judged known (questionOf seed).source )) seeds
+
+            -- That a value is forgotten may well be so, unless there is a branch for the others.
+            isRefused seed message =
+                String.startsWith "has mistakes: 5002" message && not (String.contains "\"none\"" (questionOf seed).source)
+
+            wrong =
+                List.filterMap
+                    (\( seed, judgement ) ->
+                        case judgement of
+                            Prints { text } ->
+                                if text == (questionOf seed).prints then
+                                    Nothing
+
+                                else
+                                    Just (String.fromInt seed ++ ": it gives " ++ text ++ " and not " ++ (questionOf seed).prints)
+
+                            Wrong message ->
+                                if isRefused seed message then
+                                    Nothing
+
+                                else
+                                    Just (String.fromInt seed ++ ": " ++ message)
+
+                            _ ->
+                                Just (String.fromInt seed ++ ": nobody can say what it gives")
+                    )
+                    found
+
+            isAnswer judgement =
+                case judgement of
+                    Prints _ ->
+                        True
+
+                    _ ->
+                        False
+
+            answers =
+                List.length (List.filter (Tuple.second >> isAnswer) found)
+        Task.forEach (storeResult "M") found
+        Task.succeed
+            (if List.isEmpty wrong && 2 * answers < List.length seeds then
+                Expect.fail ("Only " ++ String.fromInt answers ++ " of these are programs")
+
+             else
+                Expect.equal [] wrong
+            )
 
 
 {-| These would need all memory after a few dozen calls, or after five, so nobody can wait for a limit on calls alone.
