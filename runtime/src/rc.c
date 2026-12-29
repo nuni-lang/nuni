@@ -124,35 +124,50 @@ static void nuni_take_captures(nuni_w self) {
 }
 
 /* Top-level values are made immortal once initialized: uncounted (`rc == 0`), so reading one
- * costs no count. Each keeps the count it had, for nuni_release_globals. */
+ * costs no count. Each keeps the count it had, for nuni_release_globals. `rest` is how many more
+ * objects of the same value come before it in the list. */
 static struct {
     struct {
         nuni_w value;
         int32_t rc;
+        uint32_t rest;
     } *items;
     size_t len, cap;
 } nuni_globals;
 
+/* The objects of one value of several words. They may be the same, or one may be in another, so
+ * the counts of all are kept before any is uncounted. */
+static void nuni_immortal_all(const nuni_w *all, size_t n) {
+    uint32_t kept = 0;
+    for (size_t i = 0; i < n; i++) {
+        nuni_w v = all[i];
+        if (v & 1 || nuni_rc(v) == 0) continue;
+        if (nuni_globals.len == nuni_globals.cap)
+            nuni_globals.items = nuni_grow(nuni_globals.items, &nuni_globals.cap, sizeof *nuni_globals.items);
+        nuni_globals.items[nuni_globals.len].value = v;
+        nuni_globals.items[nuni_globals.len].rc = NUNI_H(v)->rc;
+        nuni_globals.items[nuni_globals.len++].rest = kept++;
+    }
+    for (uint32_t i = 1; i <= kept; i++) NUNI_H(nuni_globals.items[nuni_globals.len - i].value)->rc = 0;
+}
+
 static nuni_w nuni_immortal(nuni_w v) {
-    if (v & 1 || nuni_rc(v) == 0) return v;
-    if (nuni_globals.len == nuni_globals.cap)
-        nuni_globals.items = nuni_grow(nuni_globals.items, &nuni_globals.cap, sizeof *nuni_globals.items);
-    nuni_globals.items[nuni_globals.len].value = v;
-    nuni_globals.items[nuni_globals.len++].rc = NUNI_H(v)->rc;
-    NUNI_H(v)->rc = 0;
+    nuni_immortal_all(&v, 1);
     return v;
 }
 
 /* The top-level values counted again and dropped, the latest first: a later value may hold
  * an earlier one uncounted, never the reverse, and the earlier one is still uncounted when
- * the later one's drop reaches it. Check builds release them at exit, so a finished program
- * leaves an empty heap. */
+ * the later one's drop reaches it. The objects of one value may hold each other counted, so all
+ * of them are counted again before the first is dropped. Check builds release them at exit, so a
+ * finished program leaves an empty heap. */
 static void nuni_release_globals(void) {
     while (nuni_globals.len > 0) {
-        nuni_globals.len--;
-        nuni_w v = nuni_globals.items[nuni_globals.len].value;
-        NUNI_H(v)->rc = nuni_globals.items[nuni_globals.len].rc;
-        nuni_drop(v);
+        size_t n = (size_t)nuni_globals.items[nuni_globals.len - 1].rest + 1;
+        nuni_globals.len -= n;
+        for (size_t i = 0; i < n; i++)
+            NUNI_H(nuni_globals.items[nuni_globals.len + i].value)->rc = nuni_globals.items[nuni_globals.len + i].rc;
+        for (size_t i = 0; i < n; i++) nuni_drop(nuni_globals.items[nuni_globals.len + i].value);
     }
     free(nuni_globals.items);
     nuni_globals.items = NULL;
