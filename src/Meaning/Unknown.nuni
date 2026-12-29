@@ -585,7 +585,7 @@ seen types =
 
                 else
                     name
-        succeed { types = found, show = Type.toStringWith { ofVariable = nameOf, ofType = nameOfType } }
+        succeed { types = found, show = Type.toStringWith { ofVariable = nameOf, ofType = nameOfType, ofRecord = \_ -> Nothing } }
 
 
 {-| One type as it is written in a message.

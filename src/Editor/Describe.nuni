@@ -14,9 +14,9 @@ module Editor.Describe exposing (Description, symbol, typeOf, moduleOf)
 
 import Compile exposing (Report)
 import Dict
-import Global exposing (Home)
+import Editor.Written exposing (schemeToString)
+import Global exposing (Global, Home)
 import Manual
-import Meaning exposing (schemeToString)
 import Meaning.Class exposing (valueOf)
 import Meaning.Facts exposing (Symbol(..), localTypes)
 import Project.Modules
@@ -49,16 +49,16 @@ symbol report home what =
             moduleOf report there |> Maybe.map (\{ file } -> { code = "module " ++ there.name, documentation = documentationIn file.source (Maybe.andThen .documentation file.tree.header) })
 
         Value { name } ->
-            typeOf report what |> Maybe.map (typed name)
+            typeOf report home what |> Maybe.map (typed name)
 
         Method _ name ->
-            typeOf report what |> Maybe.map (typed name)
+            typeOf report home what |> Maybe.map (typed name)
 
         Constructor { name } ->
-            typeOf report what |> Maybe.map (typed name)
+            typeOf report home what |> Maybe.map (typed name)
 
         Within { number, name } ->
-            Dict.get home report.facts |> Maybe.andThen (\{ program } -> Dict.get number (localTypes program)) |> Maybe.map (schemeToString >> typed name)
+            Dict.get home report.facts |> Maybe.andThen (\{ program } -> Dict.get number (localTypes program)) |> Maybe.map (schemeToString report home >> typed name)
 
         Field _ ->
             Nothing
@@ -70,17 +70,22 @@ symbol report home what =
             written
 
 
-{-| The type of something that a module defines, if it has one. That of a constructor is as it is written.
+{-| The type of something that a module defines, if it has one. It is as it is written, or else as the module that speaks of it can write it.
 -}
-typeOf : Report -> Symbol -> Maybe String
-typeOf report what =
+typeOf : Report -> Home -> Symbol -> Maybe String
+typeOf report home what =
     let
         found global =
-            Dict.get global report.declared.schemes |> Maybe.map schemeToString
+            Dict.get global report.declared.schemes |> Maybe.map (schemeToString report home)
     in
     case what of
         Value global ->
-            found global
+            case annotationOf report global of
+                Just type_ ->
+                    Just type_
+
+                Nothing ->
+                    found global
 
         Method class name ->
             found (valueOf class name)
@@ -116,6 +121,42 @@ declarationOf report what =
                 in
                 firstJust (\declaration -> codeOf file.source what declaration |> Maybe.map (described declaration)) file.tree.declarations
             )
+
+
+{-| The type that is written above a definition, in one line. There is none if it has a comment in it.
+-}
+annotationOf : Report -> Global -> Maybe String
+annotationOf report { home, name } =
+    let
+        typeIn source { form } =
+            case form of
+                Syntax.Define { annotation, equation } ->
+                    if equation.name.text == name then
+                        Maybe.map (.type_ >> typeText source) annotation
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        typeText source { context, type_ } =
+            let
+                { from, to } =
+                    Syntax.typeSpan type_
+            in
+            textAt source { from = Maybe.map (.span >> .from) context |> Maybe.withDefault from, to = to }
+
+        inOneLine text =
+            if String.contains "--" text || String.contains "{-" text then
+                Nothing
+
+            else
+                Just (String.join " " (String.words text))
+    in
+    moduleOf report home
+        |> Maybe.andThen (\{ file } -> firstJust (typeIn file.source) file.tree.declarations)
+        |> Maybe.andThen inOneLine
 
 
 {-| What to show of a declaration, if this is in it.

@@ -1,0 +1,160 @@
+module Editor.Written exposing (typeToString, schemeToString)
+
+{-| Writes a type as short as the program would.
+
+An alias is only another name for its type, so a type that was found does not say `Request`, but all six fields of it. Nobody wants to read that. So this looks for an alias that stands for the same record:
+
+    { x : Int, y : Int } -> Int                 Point -> Int
+    { items : List String, next : Int }         Page String
+
+Only a record is looked for: that a `String` is a `Name` somewhere says nothing about this one. And only an alias counts that the module itself has, or one that it imports. If two of them stand for the same record, nothing says which is meant, and all of it is written.
+
+@docs typeToString, schemeToString
+
+-}
+
+import Compile exposing (Report)
+import Dict exposing (Dict)
+import Global exposing (Global, Home)
+import Meaning exposing (Scheme)
+import Meaning.Type as Type exposing (Shape(..), Type)
+import Project.Check exposing (Outcome(..))
+
+
+{-| As the module can write it.
+-}
+typeToString : Report -> Home -> Type -> String
+typeToString report home =
+    let
+        near =
+            nearest report home
+    in
+    Type.toStringWith { ofVariable = \_ -> Nothing, ofType = .name, ofRecord = aliasOf near }
+
+
+{-| -}
+schemeToString : Report -> Home -> Scheme Type -> String
+schemeToString report home =
+    Meaning.schemeToStringWith (typeToString report home)
+
+
+{-| An alias of a record, whose variables 0, 1 and so on are its parameters.
+-}
+type alias Known =
+    { name : Global, parameters : Int, type_ : Type }
+
+
+{-| The aliases of records that the module has, and those that the modules it imports expose.
+-}
+nearest : Report -> Home -> List (List Known)
+nearest { modules, declared } home =
+    let
+        imported =
+            List.find (\( module_, _ ) -> module_.home == home) modules |> Maybe.map (Tuple.first >> .imports >> List.map .home) |> Maybe.withDefault []
+
+        exposedBy ( module_, outcome ) =
+            case outcome of
+                Accepted { exposed } ->
+                    if List.member module_.home imported then
+                        Dict.values exposed.types |> List.filter .isAlias |> List.map .global
+
+                    else
+                        []
+
+                _ ->
+                    []
+
+        known name =
+            case ( Dict.get name declared.aliases, Dict.get name declared.synonyms ) of
+                ( Just { parameters }, Just type_ ) ->
+                    if isRecord type_ then
+                        Just { name = name, parameters = List.length parameters, type_ = type_ }
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        own =
+            Dict.keys declared.aliases |> List.filter (\name -> name.home == home)
+    in
+    [ own, List.concatMap exposedBy modules |> List.unique ] |> List.map (List.filterMap known)
+
+
+{-| Whether it is a record with fields that are all known. One with a rest would be found in each that has the others too.
+-}
+isRecord : Type -> Bool
+isRecord type_ =
+    case Type.shape type_ of
+        Record (_ :: _) Nothing ->
+            True
+
+        _ ->
+            False
+
+
+{-| The only alias that stands for this record, among the nearest that do, and what its parameters are here.
+-}
+aliasOf : List (List Known) -> Type -> Maybe ( Global, List Type )
+aliasOf near type_ =
+    let
+        fits { name, parameters } pattern =
+            fitting pattern type_ Dict.empty
+                |> Maybe.andThen (\found -> List.range 0 (parameters - 1) |> List.map (\n -> Dict.get n found) |> Maybe.sequence)
+                |> Maybe.map (Tuple.pair name)
+    in
+    case near of
+        [] ->
+            Nothing
+
+        nearer :: others ->
+            case List.filterMap (\known -> fits known known.type_) nearer of
+                [] ->
+                    aliasOf others type_
+
+                [ only ] ->
+                    Just only
+
+                _ ->
+                    Nothing
+
+
+{-| What the variables of the first type have to be so that it is the second, if it can be.
+-}
+fitting : Type -> Type -> Dict Int Type -> Maybe (Dict Int Type)
+fitting pattern type_ found =
+    let
+        both list others before =
+            case ( list, others ) of
+                ( one :: more, other :: rest ) ->
+                    fitting one other before |> Maybe.andThen (both more rest)
+
+                _ ->
+                    Just before
+
+        outline =
+            Type.shape >> Type.mapParts (\_ -> ())
+    in
+    case Type.shape pattern of
+        Variable n ->
+            case Dict.get n found of
+                Nothing ->
+                    Just (Dict.insert n type_ found)
+
+                Just before ->
+                    if Type.number before == Type.number type_ then
+                        Just found
+
+                    else
+                        Nothing
+
+        outside ->
+            if Type.number pattern == Type.number type_ then
+                Just found
+
+            else if outline pattern == outline type_ then
+                both (Type.parts outside) (Type.parts (Type.shape type_)) found
+
+            else
+                Nothing

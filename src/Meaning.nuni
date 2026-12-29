@@ -2,7 +2,7 @@ module Meaning exposing
     ( Program, Definition, Annotation(..), AnnotationForm(..), Alias, fieldsOf, View(..), view, outside, Union, Derived, Constructor, Constructed
     , Expression(..), Form(..), Field, Name(..), Local, Pattern(..), PatternForm(..), bound, Literal(..)
     , Signature, Constraint, Class, Method, Instance
-    , Resolved, Typed, Used, Scheme, Predicate, schemeToString
+    , Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
     , variablesOf, replace, constructorsOf
     , walkDefinition, Steps, within, uses, needs, needsAtOnce
     )
@@ -33,7 +33,7 @@ from `Meaning.Infer`. What does not care about the notes works on both.
 
 # The two versions
 
-@docs Resolved, Typed, Used, Scheme, Predicate, schemeToString
+@docs Resolved, Typed, Used, Scheme, Predicate, schemeToString, schemeToStringWith
 
 
 # Constructors
@@ -401,10 +401,17 @@ type alias Predicate t =
 {-| As a person writes it above a definition: `Describe a => a -> String`.
 -}
 schemeToString : Scheme Type -> String
-schemeToString { context, type_ } =
+schemeToString =
+    schemeToStringWith Type.toString
+
+
+{-| The same with another way to write a type.
+-}
+schemeToStringWith : (Type -> String) -> Scheme Type -> String
+schemeToStringWith toString { context, type_ } =
     let
         predicate one =
-            one.class.name ++ " " ++ Type.toString one.type_
+            one.class.name ++ " " ++ toString one.type_
     in
     (case context of
         [] ->
@@ -416,7 +423,7 @@ schemeToString { context, type_ } =
         several ->
             "(" ++ String.join ", " (List.map predicate several) ++ ") => "
     )
-        ++ Type.toString type_
+        ++ toString type_
 
 
 {-| A name, and the types that the variables of its scheme have here, in that order: `Just 1` uses `Just` at `Int`.

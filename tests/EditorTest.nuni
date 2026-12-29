@@ -88,6 +88,44 @@ changed old new =
     ask [ ( "A", a ) ] (String.left at b ++ new ++ String.dropLeft (at + String.length old) b)
 
 
+{-| A module with records, some of which have a name.
+-}
+inShapes : String -> Asked
+inShapes marked =
+    let
+        colors =
+            "module Colors exposing (Color, grey, one)\ntype alias Color = { red : Int, blue : Int }\ntype alias Own = { secret : Int }\ngrey : Color\ngrey = { red = 1, blue = 1 }\none : Own\none = { secret = 1 }"
+
+        shapes =
+            """module B exposing (..)
+import Colors
+type alias Name = String
+type alias Age = Int
+type alias Point = { x : Int, y : Int }
+type alias Page a = { first : a, items : List a }
+type alias Pair = { left : Int, right : Int }
+type alias Ends = { right : Int, left : Int }
+f : Point -> Name
+f point = "a"
+g = Just { items = [ 1 + n ], first = n }
+other = { first = n, items = [ "a" ] }
+far = [ Colors.grey ]
+hidden = { secret = n }
+two = { left = n, right = n }
+more = { x = n, y = n, z = n }
+long :
+    Eq a =>
+    a
+    -> Point
+    -> Bool
+long a point = a == a
+n : Int
+n = 1
+"""
+    in
+    ask [ ( "Colors", colors ) ] (String.replace (String.replace "§" "" marked) marked shapes)
+
+
 home : { package : String, name : String }
 home =
     { package = "p", name = "B" }
@@ -207,6 +245,18 @@ editor =
             , test "a name in a pattern" (inB "Wrap y§" |> says [ "y : String" ])
             , test "a parameter" (inB "foo r§" |> says [ "r : { name : String, size : Int }" ])
             , test "a field" (inB "r.na§me" |> says [ "String" ])
+            , describe "a record that has a name"
+                [ test "as it is written above the definition" (inShapes "f§ point" |> says [ "f : Point -> Name" ])
+                , test "a parameter" (inShapes "f p§oint" |> says [ "point : Point" ])
+                , test "in another type, and with a type of its own" (inShapes "g§ = " |> says [ "g : Maybe (Page Int)" ])
+                , test "what the parameter is has to be the same in all places" (inShapes "other§ = " |> says [ "other : { first : Int, items : List String }" ])
+                , test "of a module that is imported" (inShapes "far§ = " |> says [ "far : List Color" ])
+                , test "not one that the module keeps to itself" (inShapes "hidden§ = " |> says [ "hidden : { secret : Int }" ])
+                , test "all of it, if two have the same" (inShapes "two§ = " |> says [ "two : { left : Int, right : Int }" ])
+                , test "all of it, if there are more fields" (inShapes "more§ = " |> says [ "more : { x : Int, y : Int, z : Int }" ])
+                , test "what is written with a context and in several lines" (inShapes "long§ a" |> says [ "long : Eq a => a -> Point -> Bool" ])
+                , test "what is only a number is no alias" (inShapes "n§ = 1" |> says [ "n : Int" ])
+                ]
             , test "what has no name" (inB "\"§a\")" |> says [ "String" ])
             , test "a parameter, whatever is derived for a type" <|
                 says [ "x : String" ] (ask [] "module B exposing (..)\ntype Foo = Foo Int\nf : String -> String\nf §x = x")

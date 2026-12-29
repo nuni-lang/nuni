@@ -17,8 +17,9 @@ import Bytes
 import Compile exposing (Report)
 import Dict
 import Editor.Describe as Describe
+import Editor.Written exposing (schemeToString, typeToString)
 import Global exposing (Home)
-import Meaning exposing (Expression(..), Form(..), schemeToString, within)
+import Meaning exposing (Expression(..), Form(..), within)
 import Meaning.Facts exposing (Facts, Symbol(..), localTypes)
 import Meaning.Type as Type
 import Meaning.Resolve.Import exposing (qualifierOf)
@@ -144,10 +145,10 @@ suggestions project home span since report =
                     modules name.span.from (importable project home)
 
                 ( _, Just missing ) ->
-                    named report facts (missing.instead ()) ++ modules missing.span.from (List.map (\use -> ( qualifierOf use, use.home )) imports)
+                    named report home facts (missing.instead ()) ++ modules missing.span.from (List.map (\use -> ( qualifierOf use, use.home )) imports)
 
                 _ ->
-                    fields facts span (String.slice span.from span.to file.source)
+                    fields report home facts span (String.slice span.from span.to file.source)
 
         _ ->
             []
@@ -155,8 +156,8 @@ suggestions project home span since report =
 
 {-| These names, each with its type.
 -}
-named : Report -> Facts -> List ( String, Symbol ) -> List Suggestion
-named report facts all =
+named : Report -> Home -> Facts -> List ( String, Symbol ) -> List Suggestion
+named report home facts all =
     let
         locals =
             localTypes facts.program
@@ -164,7 +165,7 @@ named report facts all =
         about symbol =
             case symbol of
                 Within { number } ->
-                    Dict.get number locals |> Maybe.map schemeToString |> Maybe.withDefault ""
+                    Dict.get number locals |> Maybe.map (schemeToString report home) |> Maybe.withDefault ""
 
                 Type _ ->
                     "type"
@@ -173,15 +174,15 @@ named report facts all =
                     "class"
 
                 _ ->
-                    Describe.typeOf report symbol |> Maybe.withDefault ""
+                    Describe.typeOf report home symbol |> Maybe.withDefault ""
     in
     List.map (\( name, symbol ) -> { name = name, symbol = symbol, about = about symbol }) all
 
 
 {-| The fields of the value before the point, if this is the name after one, which was put here.
 -}
-fields : Facts -> Span -> String -> List Suggestion
-fields { program } span put =
+fields : Report -> Home -> Facts -> Span -> String -> List Suggestion
+fields report home { program } span put =
     let
         accessed ((Expression _ form) as whole) =
             case form of
@@ -210,4 +211,4 @@ fields { program } span put =
     List.concat program.groups
         |> List.concatMap (.body >> accessed)
         |> List.filter (not << isNew)
-        |> List.map (\( name, type_ ) -> { name = name, symbol = Field name, about = Type.toString type_ })
+        |> List.map (\( name, type_ ) -> { name = name, symbol = Field name, about = typeToString report home type_ })

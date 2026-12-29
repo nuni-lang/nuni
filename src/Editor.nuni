@@ -15,6 +15,7 @@ Here this is where `greet` is defined, where else it is named, and its type with
 import Compile exposing (Report)
 import Dict
 import Editor.Describe exposing (Description, moduleOf)
+import Editor.Written exposing (typeToString)
 import Global exposing (Home)
 import Meaning exposing (Expression(..), Typed)
 import Meaning.Facts exposing (Occurrence, Role(..), Symbol(..), homeOf)
@@ -123,7 +124,7 @@ hover report home place =
         ofExpression =
             Dict.get home report.facts
                 |> Maybe.andThen (\{ program } -> typeAt program place)
-                |> Maybe.map (\{ span, type_ } -> { span = span, about = { code = Type.toString type_, documentation = "" } })
+                |> Maybe.map (\{ span, type_ } -> { span = span, about = { code = typeToString report home type_, documentation = "" } })
     in
     case occurrenceAt report home place |> Maybe.andThen (\{ span, symbol } -> Editor.Describe.symbol report home symbol |> Maybe.map (\about -> { span = span, about = about })) of
         Just found ->

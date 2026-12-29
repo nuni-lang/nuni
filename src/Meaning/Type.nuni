@@ -301,10 +301,10 @@ closes outside =
 -- FOR MESSAGES
 
 
-{-| What variables are called, if somebody has named them, and how the name of a type is written.
+{-| What variables are called, if somebody has named them, how the name of a type is written, and the alias that a record is written as, with what that is applied to.
 -}
 type alias Names =
-    { ofVariable : Int -> Maybe String, ofType : Global -> String }
+    { ofVariable : Int -> Maybe String, ofType : Global -> String, ofRecord : Type -> Maybe ( Global, List Type ) }
 
 
 {-| As a person writes it. The variables that nobody has named are `a`, `b` and so on, and after `z` comes `a1`.
@@ -321,12 +321,12 @@ toStringWith names =
 -}
 toString : Type -> String
 toString =
-    toStringWith { ofVariable = \_ -> Nothing, ofType = .name }
+    toStringWith { ofVariable = \_ -> Nothing, ofType = .name, ofRecord = \_ -> Nothing }
 
 
 written : Names -> Int -> Type -> String
 written names left type_ =
-    case ( applied type_, shape type_ ) of
+    case ( named names type_, shape type_ ) of
         ( Just ( name, arguments ), _ ) ->
             if Global.isTuple name then
                 tuple names left arguments
@@ -357,6 +357,18 @@ written names left type_ =
             "_"
 
 
+{-| The name that is written for a type, with all that it is applied to.
+-}
+named : Names -> Type -> Maybe ( Global, List Type )
+named names type_ =
+    case shape type_ of
+        Record _ _ ->
+            names.ofRecord type_
+
+        _ ->
+            applied type_
+
+
 letter : Int -> String
 letter n =
     String.fromChar (Char.fromCode (Char.toCode 'a' + modBy 26 n))
@@ -373,7 +385,7 @@ letter n =
 -}
 asArgument : Names -> Int -> Type -> String
 asArgument names left type_ =
-    case ( applied type_, shape type_ ) of
+    case ( named names type_, shape type_ ) of
         ( Just ( name, _ :: _ ), _ ) ->
             if Global.isTuple name then
                 written names left type_
