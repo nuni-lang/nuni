@@ -1,6 +1,6 @@
 # The switch to the compiler in nuni
 
-A proposal of 2026-12-28, not approved yet. The compiler in Rust goes, the one in nuni takes its place in this repository, and `0.1.0-alpha.4` is the first release made with it.
+A proposal of 2026-12-28. The owner approved step 1, the merge in a branch that is only on this computer, and it is done; each later step is asked for. The compiler in Rust goes, the one in nuni takes its place in this repository, and `0.1.0-alpha.4` is the first release made with it.
 It is not about speed: that is the release after.
 
 It was tried on a copy: the two repositories were merged, everything of Rust was removed, all 1,158 tests passed there, and the result ran a new project from a directory as it would
