@@ -176,6 +176,21 @@ static void the_live_limit_holds_live_bytes(void) {
     nuni_internal("past the live limit, yet no trap");
 }
 
+/* An object of several threads counts below 0, and goes with its last holder as any other. */
+static void a_shared_object_is_freed_by_its_last_holder(void) {
+    nuni_w held = nuni_shared_obj(NUNI_STRING, 0, 0, 3);
+    NUNI_F(held)[0] = 0;
+    nuni_dup(held);
+    nuni_dup(held);
+    expect(NUNI_H(held)->rc == -3 && nuni_shared_objects == 1, "a shared object counts below 0");
+    nuni_drop(held);
+    nuni_drop(held);
+    expect(NUNI_H(held)->rc == -1 && nuni_shared_objects == 1, "a shared object is held once more");
+    nuni_drop(held);
+    expect(nuni_shared_objects == 0, "a shared object is freed");
+    expect_empty("a shared object is freed by its last holder");
+}
+
 static void nuni_program(void) {
     static_objects_and_immediates_are_not_counted();
     the_last_drop_frees_what_only_it_held();
@@ -184,5 +199,6 @@ static void nuni_program(void) {
     partial_applications_own_what_they_hold();
     top_level_values_are_immortal_until_released();
     a_count_that_overflows_sticks();
+    a_shared_object_is_freed_by_its_last_holder();
     the_live_limit_holds_live_bytes();
 }

@@ -6,6 +6,7 @@ a partial application's drop frees its pointer-like arguments only
 applying a shared partial application consumes its reference
 top-level values are immortal until released
 a count that overflows sticks
+a shared object is freed by its last holder
 allocating twice the live limit, freeing as it goes, fits
 nuni: trap out-of-memory
 exit 21

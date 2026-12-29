@@ -73,7 +73,7 @@ static void step(void) {
      * at both ends. */
     static int mode, left;
     if (left-- <= 0) mode = (int)rnd(6), left = (int)rnd(400);
-    int op = (int)rnd(11);
+    int op = (int)rnd(12);
     if (mode < 5 && rnd(4)) op = (int[5][4]){{0, 0, 6, 6}, {2, 6, 2, 6}, {0, 6, 0, 10}, {2, 2, 2, 6}, {6, 10, 6, 2}}[mode][rnd(4)];
     if (mode < 5 && rnd(3)) a = &s[mode];
     switch (op) {
@@ -186,6 +186,14 @@ static void step(void) {
         a->l = nuni_list_cut(block, to, end->l);
         memcpy(a->v + kept, end->v, (size_t)end->n * sizeof v);
         a->n = kept + end->n;
+        break;
+    }
+    case 11: { /* a = a without one of its elements */
+        what = "without";
+        if (a->n == 0) return;
+        int64_t i = rnd((uint32_t)a->n);
+        a->l = nuni_list_without(a->l, i);
+        memmove(a->v + i, a->v + i + 1, (size_t)(--a->n - i) * sizeof v);
         break;
     }
     case 8: {
