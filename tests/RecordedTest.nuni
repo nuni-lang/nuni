@@ -39,7 +39,7 @@ chapter : ( String, Bool ) -> Test
 chapter ( name, withTree ) =
     Test.task name
         (do
-            entries <- File.list (Path.from ("../nuni/tests/conformance/" ++ name)) |> Task.mapError File.errorToString
+            entries <- File.list (Path.from ("tests/conformance/" ++ name)) |> Task.mapError File.errorToString
             parts <- Task.sequence (List.filter isCase entries |> List.sortBy Path.toString |> List.map (part withTree))
             let
                 kept =

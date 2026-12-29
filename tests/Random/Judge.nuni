@@ -54,7 +54,7 @@ library =
 -}
 places : Places
 places =
-    { runtime = Path.from "../nuni/runtime", library = Path.from "../nuni/library", texts = Path.from "../nuni", fetched = Path.from "", built = Path.from "" }
+    { runtime = Path.from "runtime", library = Path.from "library", texts = Path.from ".", fetched = Path.from "", built = Path.from "" }
 
 
 {-| What was found out about a program: what it prints, that it stops, or that `Term.Evaluate` does not know something that it does or takes too long.

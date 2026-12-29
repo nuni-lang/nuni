@@ -42,7 +42,7 @@ ways =
 -}
 program : Place -> Way -> String -> Task String String
 program place way name =
-    programFrom place way (Path.from ("../nuni/tests/host/" ++ name ++ ".nuni"))
+    programFrom place way (Path.from ("tests/host/" ++ name ++ ".nuni"))
 
 
 {-| Makes the program in this file, or that of the project in this directory.
@@ -70,7 +70,7 @@ programFrom place way source =
             Races ->
                 do
                     done place.compiler [ "translate", Path.toString source, out ++ ".c" ]
-                    cc ([ "-g", "-w", "-pthread", "-fno-strict-aliasing", "-fsanitize=thread", "-I", "../nuni/runtime", "-o", out, out ++ ".c", "-lm" ] ++ openSsl)
+                    cc ([ "-g", "-w", "-pthread", "-fno-strict-aliasing", "-fsanitize=thread", "-I", "runtime", "-o", out, out ++ ".c", "-lm" ] ++ openSsl)
         Task.succeed out
 
 
@@ -83,7 +83,7 @@ helper place options name =
             Path.toString (Path.join (String.join "" (name :: options)) place.directory)
     in
     do
-        cc ([ "-pthread", "-o", out ] ++ options ++ [ "../nuni/tests/host/" ++ name ++ ".c", "-lutil" ] ++ openSsl)
+        cc ([ "-pthread", "-o", out ] ++ options ++ [ "tests/host/" ++ name ++ ".c", "-lutil" ] ++ openSsl)
         Task.succeed out
 
 

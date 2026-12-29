@@ -94,4 +94,4 @@ ending exit =
 -}
 file : String -> Task String String
 file name =
-    File.read (Path.from ("../nuni/tests/host/" ++ name)) |> Task.mapError File.errorToString
+    File.read (Path.from ("tests/host/" ++ name)) |> Task.mapError File.errorToString

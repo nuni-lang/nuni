@@ -48,7 +48,7 @@ chapter name =
 
 directory : Path
 directory =
-    Path.from "../nuni/tests/conformance"
+    Path.from "tests/conformance"
 
 
 isCase : Path -> Bool

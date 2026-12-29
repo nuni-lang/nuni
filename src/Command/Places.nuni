@@ -19,7 +19,7 @@ type alias Places =
     { runtime : Path, library : Path, texts : Path, fetched : Path, built : Path }
 
 
-{-| Until this repository takes the place of `nuni`, the runtime and the library are there, beside this one. The program is in `.nuni`, and the tests of this compiler are further in.
+{-| The library and the runtime are beside the program where it is installed. In a clone of its source they are above it, as it is made in `.nuni`, and the programs of its tests are further in.
 -}
 places : Task String Places
 places =
@@ -38,24 +38,21 @@ places =
                 Task.fail "Neither XDG_CACHE_HOME nor HOME says where fetched packages are"
 
 
-{-| The nearest directory `nuni` with a library that is beside this path or beside one that it is in.
+{-| The nearest directory above this path that has a library.
 -}
 above : Path -> Task String Path
 above path =
     let
         parent =
             Path.parent path
-
-        nuni =
-            Path.join "nuni" parent
     in
     do
-        isThere <- exists (Path.join "library/core/nuni.toml" nuni)
+        isThere <- exists (Path.join "library/core/nuni.toml" parent)
         if isThere then
-            Task.succeed nuni
+            Task.succeed parent
 
         else if parent == path then
-            Task.fail "I cannot find the library: there is no directory `nuni` beside me or above"
+            Task.fail "I cannot find the library: there is no directory `library` beside me or above"
 
         else
             above parent

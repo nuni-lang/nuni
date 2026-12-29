@@ -32,7 +32,7 @@ import Task exposing (Task)
 
 cases : Path
 cases =
-    Path.from "../nuni/tests"
+    Path.from "tests"
 
 
 own : Path

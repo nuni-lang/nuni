@@ -1,5 +1,5 @@
 [project]
-name = "compiler"
+name = "nuni"
 nuni = "0.1.0-alpha.3"
 
 [dependencies]
