@@ -577,3 +577,11 @@ The C of six programs was changed by hand after reading what gcc makes of it (wi
 | `Tree` | a hole that takes the child out | −4.6 % | −2.3 % |
 
 The second row and the one about the table are built, as above. The others are not.
+
+## What each branch computes, once before them (2026-12-29)
+
+A loop through a text goes on with the place of the next character in each branch of its `case`, and how many bytes the last one had was asked in each. `Term.Common` computes
+before the branches what all of them compute, if it is a number made of numbers and has a function of the runtime in it. It is never more work than before.
+
+`Parse`: 14 % fewer cycles, 3 % fewer instructions, as when it was tried by hand. Of 161 small programs 5 have other C. The compiler on itself: `check` +0.4 % cycles, writing
+its C +0.9 %.

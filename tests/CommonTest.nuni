@@ -1,0 +1,66 @@
+module CommonTest exposing (once, others)
+
+{-| `Term.Common` computes before the branches what each of them computes anyway.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, primitives, termsOf)
+import Primitive exposing (Primitive(..))
+import Term.Common exposing (onceBefore)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplify)
+import Test exposing (Test, describe, test)
+
+
+{-| How often `modBy` is still written there, and that nobody can tell. `modBy` is a function of the runtime.
+-}
+rests : Int -> String -> Expectation
+rests expected body =
+    let
+        source =
+            "f : Int -> Int -> Int\nf n x =\n" ++ body ++ "\nmain = Debug.toString (List.map (\\n -> f n 16) [ 0, 1, 2, 3 ])\n"
+
+        isRest primitive =
+            case primitive of
+                Outside { name } _ ->
+                    name == "Basics.modBy"
+
+                _ ->
+                    False
+    in
+    Expect.all
+        [ \_ -> keeps (simplify >> onceBefore) source
+        , \_ -> keeps optimize source
+        , \_ -> termsOf source |> Result.map (simplify >> onceBefore >> primitives isRest) |> Expect.equal (Ok expected)
+        ]
+        ()
+
+
+once : Test
+once =
+    describe "once"
+        [ test "if each branch computes it" <|
+            \_ -> "  case n of\n    0 -> modBy 7 x + 1\n    1 -> modBy 7 x * 2\n    _ -> 3 - modBy 7 x" |> rests 1
+        , test "with what is computed of it, if that is the same as well" <|
+            \_ -> "  case n of\n    0 -> (modBy 7 x + 7) * 2\n    1 -> modBy 7 x + 7\n    _ -> 3 - (modBy 7 x + 7)" |> rests 1
+        , test "over a question in a branch" <|
+            \_ -> "  if n == 0 then modBy 7 x + 1 else if x > 3 then modBy 7 x * 2 else 3 - modBy 7 x" |> rests 1
+        , test "if a question asks for it and the other branch computes it" <|
+            \_ -> "  if n == 0 then modBy 7 x else if modBy 7 x > 3 then 1 else 2" |> rests 1
+        , test "if only the branches further in all do" <|
+            \_ -> "  if n == 0 then 5 else if x > 3 then modBy 7 x * 2 else 3 - modBy 7 x" |> rests 1
+        , test "if there is something else before it in a branch" <|
+            \_ -> "  if n == 0 then Debug.log \"a\" 1 + modBy 7 x else Debug.log \"b\" (modBy 7 x)" |> rests 1
+        ]
+
+
+others : Test
+others =
+    describe "not"
+        [ test "if a branch does without" <|
+            \_ -> "  case n of\n    0 -> modBy 7 x + 1\n    1 -> 4\n    _ -> 3 - modBy 7 x" |> rests 2
+        , test "if it is of another number" <|
+            \_ -> "  if n == 0 then modBy 7 x else modBy 7 (x + 1)" |> rests 2
+        , test "if it needs a name that is only there in the branch" <|
+            \_ -> "  if n == 0 then (let y = f 3 x in modBy 7 y + y) else if n > 2 then x else (let y = f 0 (x - 1) in modBy 7 y + y)" |> rests 2
+        ]

@@ -10,6 +10,8 @@ Then `Term.Whole` finds loops that count a list. What it puts in their place is 
 
 `Term.Merge` makes one loop of functions that call each other. Before it, each can still be copied for itself.
 
+`Term.Common` computes before the branches what each of them computes. It comes after the last `Term.Simplify`, which would see no reason for that.
+
 `Term.Look` reads what is needed of a list before the list changes. It comes late, as `Term.Simplify` puts a term back to where its name is used.
 
 `Term.Hole` takes elements out of their list while they are changed. It comes late, as a hole would tell the others something wrong about the element.
@@ -26,6 +28,7 @@ import Set
 import Term exposing (Program)
 import Term.Arity exposing (atOnce)
 import Term.Build exposing (inLoops)
+import Term.Common exposing (onceBefore)
 import Term.Copy exposing (forFunctions)
 import Term.Fuse as Fuse exposing (Fused, fuse)
 import Term.Grow as Grow
@@ -83,6 +86,7 @@ watched see start program =
         |> pass "Whole" wholeLists
         |> pass "Simplify" simplify
         |> pass "Merge" merged
+        |> pass "Common" onceBefore
         |> pass "Look" looksFirst
         |> pass "Hole" withHoles
         |> pass "Build" inLoops

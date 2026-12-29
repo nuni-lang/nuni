@@ -1,0 +1,193 @@
+module Term.Common exposing (onceBefore)
+
+{-| Computes before the branches what each of them computes anyway.
+
+    walk i =
+        case charAt i of
+            '+' -> walk (i + widthOf (charAt i)) …
+            '*' -> walk (i + widthOf (charAt i)) …
+            _ -> walk (i + widthOf (charAt i)) …
+
+No branch goes on without the place of the next character, so it can be known before we ask which character this is:
+
+    walk i =
+        let
+            next =
+                i + widthOf (charAt i)
+        in
+        case charAt i of
+            '+' -> walk next …
+            '*' -> walk next …
+            _ -> walk next …
+
+It is as much work as before, and never more, as we only take what is computed on every way. But it is there once in the program: that is shorter, and the processor learns one time what usually comes of it. A loop over a text has this shape, as each pattern goes on with the rest.
+
+The compiler of C does the same with single instructions. So we only look for terms with a function of the runtime in them, which it cannot see as one.
+
+
+# Where that is right
+
+What moves is a number, computed from numbers. Nobody can tell when that was done, and no change of a list or a text comes between.
+
+@docs onceBefore
+
+-}
+
+import Layout
+import Primitive exposing (Primitive(..))
+import Set
+import State exposing (eachNamed, optional, succeed)
+import Term exposing (Numbering, Program, Term(..), foldWithin, fresh, layoutOf, mapWithin, mentions, rebuild, size)
+import Term.Simplify.Unused exposing (isQuiet)
+
+
+{-| How large a function can be that is searched, as each question looks at all that is below it.
+-}
+largest : Int
+largest =
+    3000
+
+
+{-| -}
+onceBefore : Program -> Program
+onceBefore program =
+    let
+        better one =
+            if size one.body > largest then
+                one
+
+            else
+                let
+                    ( body, { next } ) =
+                        State.run { next = one.size } (inTerm one.body)
+                in
+                { one | body = body, size = next }
+    in
+    { program | functions = List.map better program.functions }
+
+
+{-| From the outside to the inside, so that something moves over as many questions as it can at once.
+-}
+inTerm : Term -> Numbering {} Term
+inTerm term =
+    case term of
+        Switch asked cases others ->
+            case List.map Tuple.second cases ++ (Maybe.map List.singleton others |> Maybe.withDefault []) |> inAll |> widest of
+                Just common ->
+                    do
+                        local <- fresh "common" (layoutOf common)
+                        inside <- inTerm (Switch asked (List.map (Tuple.mapSecond (instead common (Get local))) cases) (Maybe.map (instead common (Get local)) others))
+                        succeed (Let local common inside)
+
+                Nothing ->
+                    do
+                        first <- inTerm asked
+                        some <- eachNamed inTerm cases
+                        State.map (Switch first some) (optional inTerm others)
+
+        _ ->
+            rebuild inTerm term
+
+
+{-| What is computed in each of these branches. One alone is no choice.
+-}
+inAll : List Term -> List Term
+inAll branches =
+    case branches of
+        first :: ((_ :: _) as others) ->
+            List.foldl (\one found -> if List.isEmpty found then found else both found (certain one)) (certain first) others
+
+        _ ->
+            []
+
+
+both : List Term -> List Term -> List Term
+both some others =
+    List.filter (\one -> List.member one others) some
+
+
+{-| The largest one. What is in it does not have to move by itself.
+-}
+widest : List Term -> Maybe Term
+widest =
+    List.foldl
+        (\one best ->
+            case best of
+                Just other if size other >= size one ->
+                    best
+
+                _ ->
+                    Just one
+        )
+        Nothing
+
+
+{-| The terms that could move, of those that are computed on every way through this one.
+-}
+certain : Term -> List Term
+certain term =
+    case term of
+        Let local value body ->
+            certain value ++ List.filter (mentions local >> not) (certain body)
+
+        Switch asked cases others ->
+            certain asked ++ inAll (List.map Tuple.second cases ++ (Maybe.map List.singleton others |> Maybe.withDefault []))
+
+        -- Perhaps no way goes on with it.
+        Join _ _ _ rest ->
+            certain rest
+
+        _ ->
+            foldWithin (\one found -> certain one ++ found) (if canMove term then [ term ] else []) term
+
+
+{-| A number of numbers, with a function of the runtime somewhere in it.
+-}
+canMove : Term -> Bool
+canMove term =
+    isNumber term && hasFunction term
+
+
+isNumber : Term -> Bool
+isNumber term =
+    case term of
+        Whole _ | Fraction _ ->
+            True
+
+        Get { layout } ->
+            isPlain layout
+
+        Primitive primitive arguments ->
+            isPlain (Primitive.result primitive) && List.all isNumber arguments && isQuiet { functions = Set.empty, onRead = Set.empty } term
+
+        _ ->
+            False
+
+
+isPlain : Layout.Layout -> Bool
+isPlain layout =
+    layout == Layout.Integer || layout == Layout.Floating
+
+
+hasFunction : Term -> Bool
+hasFunction term =
+    case term of
+        Primitive (Outside _ _) _ ->
+            True
+
+        Primitive _ arguments ->
+            List.any hasFunction arguments
+
+        _ ->
+            False
+
+
+{-| The term with something else for each that is this one.
+-}
+instead : Term -> Term -> Term -> Term
+instead old new term =
+    if term == old then
+        new
+
+    else
+        mapWithin (instead old new) term
