@@ -1,4 +1,4 @@
-module CValueTest exposing (atoms, objects, lists, functions, packed)
+module CValueTest exposing (atoms, objects, lists, functions, compared, packed)
 
 {-| What `C.Value` and `C.Pack` write for values of each layout: that each part goes where it is read again, and what the runtime counts is where it looks.
 -}
@@ -9,7 +9,7 @@ import C.Value exposing (Data)
 import Dict
 import Expect exposing (Expectation)
 import Layout exposing (Layout(..), Projection(..))
-import Primitive exposing (Primitive(..))
+import Primitive exposing (Compared(..), Primitive(..), Relation(..))
 import Term exposing (Name)
 import Test exposing (Test, describe, test)
 
@@ -161,6 +161,19 @@ functions =
             \_ ->
                 Apply (held 8 Reference) (of_ ++ [ held 4 choice ])
                     |> writes [ "{ nuni_w args[] = { nu_pack_list(v0), (nuni_w)v1, v2, nuni_float_word(v3), nu_pack_of_0_0_2_3_0_1(v4) }; v9 = nu_unpack_2_3(nuni_apply(v8, 5, args)); }" ] (Several mixed)
+        ]
+
+
+compared : Test
+compared =
+    let
+        is text relation =
+            Primitive (Compare Texts relation) [ held 1 Reference, held 2 Reference ] |> writes [ "v9 = " ++ text ++ ";" ] Integer
+    in
+    describe "two texts"
+        [ test "that should be equal are not put in order, as their lengths say no to most" <| \_ -> Equal |> is "nuni_str_eq(v1, v2)"
+        , test "that should not be equal" <| \_ -> Unequal |> is "!nuni_str_eq(v1, v2)"
+        , test "of which one should be before the other" <| \_ -> Less |> is "nuni_bool(nuni_str_compare(v1, v2) < NUNI_EQ)"
         ]
 
 

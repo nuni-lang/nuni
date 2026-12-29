@@ -613,6 +613,13 @@ primitive one arguments =
         Compare (Numbers Floats) relation ->
             ordered "nuni_float_compare" relation
 
+        -- Two texts are mostly of different lengths, and then nobody has to look into them. Which one is before the other takes more.
+        Compare Texts Equal ->
+            call "nuni_str_eq"
+
+        Compare Texts Unequal ->
+            "!" ++ call "nuni_str_eq"
+
         Compare Texts relation ->
             ordered "nuni_str_compare" relation
 

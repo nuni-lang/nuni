@@ -41,10 +41,10 @@ import Set
 import State exposing (each, eachNamed, get, succeed, optional)
 
 
-{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `variables` are those that the annotations around have, and `given` is what these say of them. `methods` has the methods of classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer.
+{-| The types of what has a name: for the names of modules, and for those within a definition, by their number. `variables` are those that the annotations around have, and `given` is what these say of them. `methods` has the methods of the module's classes, which are the same everywhere: also what a class says of its own method can call it for another type, as another instance may answer. `known` has what the modules before this one say. There are thousands of those and a module uses few, so each is opened where it is used.
 -}
 type alias Scope =
-    { tops : Dict Global Scheme, methods : Dict Global Scheme, locals : Dict Int Scheme, given : Given, variables : Dict String Type }
+    { known : Dict Global (Meaning.Scheme Type.Type), tops : Dict Global Scheme, methods : Dict Global Scheme, locals : Dict Int Scheme, given : Given, variables : Dict String Type }
 
 
 {-| A definition whose names have their meaning, and whose types are to be found.
@@ -72,10 +72,10 @@ infer source before { unions, aliases, classes, instances, groups } =
             State.run (Unknown.start source before []) (methodSchemes classes)
 
         tops =
-            Dict.union (Dict.fromList methods) (Dict.map (\_ scheme -> openScheme scheme) before.schemes)
+            Dict.fromList methods
 
         all =
-            List.foldl next { scope = { tops = tops, methods = tops, locals = Dict.empty, given = Set.empty, variables = Dict.empty }, types = start.types, problems = [], groups = [] } groups
+            List.foldl next { scope = { known = before.schemes, tops = tops, methods = tops, locals = Dict.empty, given = Set.empty, variables = Dict.empty }, types = start.types, problems = [], groups = [] } groups
 
         ( ofMethods, checked ) =
             State.run (Unknown.start source { before | types = all.types } all.problems)
@@ -531,10 +531,10 @@ nameType scope name =
             Dict.get number scope.locals |> Maybe.withDefault (one wrong) |> instantiate
 
         Top global ->
-            Dict.get global scope.tops |> Maybe.withDefault (one wrong) |> instantiate
+            declaredAs scope.known scope.tops global |> instantiate
 
         OfClass class method ->
-            Dict.get (Class.valueOf class method) scope.methods |> Maybe.withDefault (one wrong) |> instantiate
+            declaredAs scope.known scope.methods (Class.valueOf class method) |> instantiate
 
         Make { union, constructor } ->
             do
@@ -1001,6 +1001,18 @@ topGroup scope definitions =
             tops =
                 List.foldl (\member -> Dict.insert member.name (openScheme member.about)) after.tops settled
         succeed ( settled, { after | tops = tops } )
+
+
+{-| What a name of a module has for a type: one of this module, or one of those before it.
+-}
+declaredAs : Dict Global (Meaning.Scheme Type.Type) -> Dict Global Scheme -> Global -> Scheme
+declaredAs known own name =
+    case Dict.get name own of
+        Just scheme ->
+            scheme
+
+        Nothing ->
+            Dict.get name known |> Maybe.map openScheme |> Maybe.withDefault (one wrong)
 
 
 {-| A scheme that is known, for who still looks for types.

@@ -493,3 +493,21 @@ programs, Lists went from 0.012 to 0.008 s, and the others are as before, within
 
 `List.unique` of a million, 300,007 of them different, sorts twice: 0.050 s for `Int`, 0.34 s for `String`. Through a `Set` those are 0.055 s and 0.079 s.
 `Dict` is made of lists, so `List` cannot use it; a table of hashes of its own would be the way.
+
+## The compiler, and whether two texts are equal (2026-12-29)
+
+`==` and `case` on texts asked `nuni_str_compare` which of the two is before the other, and then whether that is neither. Now they ask `nuni_str_eq`, which looks at the
+lengths first. A `case` with nine words, for 38 million words: 0.63 s before, 0.39 s now (median of 5, release).
+
+The compiler on its own source, 44,500 lines (release, one after the other in turns):
+
+| | Before | After |
+|---|---:|---:|
+| writing its C | 7.97 | 7.48 |
+| `check` | 1.26 | 1.20 |
+
+The first is from asking once for all which functions a body needs, the second from opening the type of an imported name where it is used, and not those of all modules
+before each module (3 %), and from the texts (1 %). A one-line program did not get measurably faster: about 0.07 s, most of it the library, which is read and checked each time.
+
+Skipping functions that nothing changed in, in the later rounds of `Term.Simplify` and `Term.Fuse`, saved nothing measurable and made the C of 6 of 161 programs worse, so it
+was left out.
