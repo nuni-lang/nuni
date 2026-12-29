@@ -300,4 +300,6 @@ The owner decided on 2026-12-28: first right, then fast. It is right when all of
 - [ ] The commands, as somebody types them (`long/sessions`), and nearly every function of the compiler is reached by a test (2026-12-28: 823 of 921, before the sessions).
 - [ ] No program takes time or memory that grows faster than its input without a reason. (Known: a term 10,000 levels deep takes four seconds to check, and twice as deep four times as long.)
 
+For the time after that: a `case` on texts compares one after the other, about 2.2 ns for each (2026-12-28). With 200 routes in `case Http.segments request of`, the last is found in 510 ns, of which 58 are for the segments. Questions about the length and then the bytes, or a search among the sorted texts, would make that nearly the same for all.
+
 What the 692 tests before that had not found, all on the first day: a loop over a list lost what it did with each element, `case [ x ] of` lost `x`, a function that gives a function did its work twice, values of a module came after `main` had begun, a list was copied for each element of a page, and `run` refused a program because of its tests.
