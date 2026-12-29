@@ -1,7 +1,6 @@
 # Terminals
 
-Proposed on 2026-12-29, as the package `nuni/terminal`. Not built. The examples were compiled with a prototype. Colors and the status line were run too; the questions only give
-`NoTerminal` in it, as they need something of the library that is not there yet.
+Built on 2026-12-29 as the package `nuni/terminal`, in a repository of its own, after two reviews by Codex. What it needs of the library is in `Console`.
 
 For a program that a person uses in a terminal: colors, a line that says how far it is, and questions. No programs that fill the whole screen, see below.
 
@@ -158,8 +157,14 @@ a window that changed its size. `Stream.merge` puts the events together and `Str
 | Seen | What follows |
 | --- | --- |
 | The screen came back after the end and after Ctrl-C, but **not after a crash** in `update` | `withKeys` gives back its part. The second screen and the cursor get a function of their own in `Console` that the runtime ends in the same way |
-| Two keys at once, or one in two pieces, were not understood | The package reads keys properly, which `choose` needs too |
+| Two keys at once, or one in two pieces, were not understood | The package reads keys properly (`Terminal.Key`), as `choose` needs that too |
 | A new size was seen only at the next event | `Console.sizes`, a stream, is added with `Terminal.App`; it changes nothing that is there |
 | Not tried: Ctrl-C as a key, as an editor may want it; the mouse; pasted text | Also added then, beside `withKeys` as it is |
 
-The trial read standard input and had the terminal prepared from outside, as `withKeys` is not there yet.
+The trial was made before `withKeys` was there, so it read standard input and had the terminal prepared from outside.
+
+## Known limits
+
+- After Ctrl-Z and `fg` a question is drawn again at the next key, and not at once.
+- What is typed ahead for a second question is lost if it came together with the Enter of the first one.
+- If the window becomes narrower than a line that is shown, the terminal may leave a part of the old one.
