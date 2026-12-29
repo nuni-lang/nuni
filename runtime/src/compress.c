@@ -10,7 +10,6 @@
 #ifdef NUNI_ZSTD
 #define ZSTD_STATIC_LINKING_ONLY
 #include "zstd.h"
-#include "zstd_errors.h"
 #endif
 
 enum { NUNI_ZLIB_FORMAT = 1, NUNI_GZIP_FORMAT = 2, NUNI_ZSTD_FORMAT = 3 };
@@ -224,18 +223,20 @@ static nuni_w nuni_pack_step(int64_t packer, nuni_w text, int64_t from, int64_t 
 /* Where to go on in the same text; -1 if it is done, or less if something is wrong with it. */
 static int64_t nuni_pack_at(int64_t packer) { return ((nuni_packer *)(intptr_t)packer)->at; }
 
-/* Why `text` cannot be decompressed, which failed: the libraries for whole ones do not say. */
-static int64_t nuni_pack_why(int64_t format, nuni_w text) {
+/* Why `text` cannot be decompressed to at most `most` bytes, which failed. The libraries for whole ones do not say, or say
+ * something else: for one that is cut short they go on with zeros, and that may give more than there is room for. */
+static int64_t nuni_pack_why(int64_t format, size_t most, nuni_w text) {
     nuni_packer *p = nuni_packer_new(format, 0);
     const uint8_t *in = (const uint8_t *)nuni_str_bytes(text);
-    size_t size = (size_t)nuni_str_len(text), used, made;
+    size_t size = (size_t)nuni_str_len(text), used, made, all = 0;
     int fine;
     do {
         fine = nuni_pack_some(p, in, size, &used, (uint8_t *)nuni_input, NUNI_CHUNK, &made, 0);
         in += used;
         size -= used;
-    } while (fine && made == NUNI_CHUNK);
-    int64_t why = !fine ? NUNI_DAMAGED : p->inside || !p->whole ? NUNI_CUT_SHORT : NUNI_DAMAGED;
+        all += made;
+    } while (fine && made == NUNI_CHUNK && all <= most);
+    int64_t why = all > most ? NUNI_TOO_LARGE : !fine ? NUNI_DAMAGED : p->inside || !p->whole ? NUNI_CUT_SHORT : NUNI_DAMAGED;
     nuni_pack_close((int64_t)(intptr_t)p);
     return why;
 }
@@ -296,7 +297,7 @@ static nuni_w nuni_inflate_whole(int64_t format, int64_t limit, nuni_w text) {
         }
         nuni_drop(result);
         if (how != LIBDEFLATE_INSUFFICIENT_SPACE || room == largest) {
-            with->problem = how == LIBDEFLATE_INSUFFICIENT_SPACE ? NUNI_TOO_LARGE : nuni_pack_why(format, text);
+            with->problem = nuni_pack_why(format, most, text);
             return nuni_no_text();
         }
         room = room > largest / 4 ? largest : 4 * room + 64;
@@ -326,7 +327,7 @@ static nuni_w nuni_unzstd_whole(int64_t limit, nuni_w text) {
     /* No more than its blocks can hold; an error if they are not whole. */
     unsigned long long bound = size ? ZSTD_decompressBound(in, size) : ZSTD_CONTENTSIZE_ERROR;
     if (bound == ZSTD_CONTENTSIZE_ERROR) {
-        with->problem = nuni_pack_why(NUNI_ZSTD_FORMAT, text);
+        with->problem = nuni_pack_why(NUNI_ZSTD_FORMAT, most, text);
         return nuni_no_text();
     }
     size_t room = bound < most ? (size_t)bound : most;
@@ -336,7 +337,7 @@ static nuni_w nuni_unzstd_whole(int64_t limit, nuni_w text) {
     with->problem = 0;
     if (!ZSTD_isError(made)) return nuni_pack_cut(result, made);
     nuni_drop(result);
-    with->problem = ZSTD_getErrorCode(made) == ZSTD_error_dstSize_tooSmall ? NUNI_TOO_LARGE : nuni_pack_why(NUNI_ZSTD_FORMAT, text);
+    with->problem = nuni_pack_why(NUNI_ZSTD_FORMAT, most, text);
     return nuni_no_text();
 }
 #endif

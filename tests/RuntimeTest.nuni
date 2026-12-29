@@ -11,55 +11,81 @@ All are made twice: as a release is, and with checks for what C does not define 
 import Command.Cc as Cc exposing (Mode(..))
 import Command.Own
 import Command.Places exposing (places)
+import Command.Vendor
 import C.Runtime
 import Duration
 import Expect
 import File
 import Path exposing (Path)
 import Process exposing (Exit(..))
+import Runtime exposing (Part(..))
 import Task exposing (Task)
 import Test exposing (Test, describe)
 
 
-modes : List ( String, Mode )
-modes =
-    [ ( "as a release", Release ), ( "with checks", Checked ) ]
+{-| Each program with the parts of the runtime that it needs besides what every program has.
+-}
+programs : List ( String, List Part )
+programs =
+    [ ( "bytes", [] )
+    , ( "compress", [ Deflate, Zstd ] )
+    , ( "crypto", [ Crypto ] )
+    , ( "double", [] )
+    , ( "json", [] )
+    , ( "json_buffer", [] )
+    , ( "limits", [] )
+    , ( "lines", [] )
+    , ( "lists", [] )
+    , ( "memory", [] )
+    , ( "primitives", [] )
+    , ( "receive_into", [] )
+    , ( "sort", [] )
+    , ( "texts", [] )
+    , ( "transfer", [] )
+    , ( "write_pair", [] )
+    ]
 
 
 runtime : Test
 runtime =
-    describe "the runtime" (List.map (\( name, mode ) -> Test.task name (allRight mode)) modes)
+    describe "the runtime"
+        (Test.task "has no other tests" allAreHere
+            :: List.concatMap
+                (\( name, parts ) ->
+                    [ Test.task (name ++ " as a release") (isRight Release name parts)
+                    , Test.task (name ++ " with checks") (isRight Checked name parts)
+                    ]
+                )
+                programs
+        )
 
 
-allRight : Mode -> Task String Expect.Expectation
-allRight mode =
+{-| A file that nobody runs is no test.
+-}
+allAreHere : Task String Expect.Expectation
+allAreHere =
     do
-        directory <- places |> Task.map (.runtime >> Path.join "tests")
-        files <- File.list directory |> Task.mapError File.errorToString
-        let
-            tests =
-                List.filter (Path.extension >> (==) (Just "c")) files
+        files <- directory |> Task.andThen (File.list >> Task.mapError File.errorToString)
+        List.filter (Path.extension >> (==) (Just "c")) files
+            |> List.map Path.name
+            |> List.sort
+            |> Expect.equal (List.map (\( name, _ ) -> name ++ ".c") programs)
+            |> Task.succeed
 
-            judged file =
-                do
-                    text <- read file
-                    expected <- read (Path.from (String.replace ".c" ".out" (Path.toString file)))
-                    found <- whatDoes mode text
-                    Task.succeed
-                        (if found == expected then
-                            []
 
-                         else
-                            [ { test = Path.name file, found = found, expected = expected } ]
-                        )
-        wrong <- Task.sequence (List.map judged tests)
-        Task.succeed
-            (if List.isEmpty tests then
-                Expect.fail "There are no tests"
+isRight : Mode -> String -> List Part -> Task String Expect.Expectation
+isRight mode name parts =
+    do
+        here <- directory
+        text <- read (Path.join (name ++ ".c") here)
+        expected <- read (Path.join (name ++ ".out") here)
+        found <- whatDoes mode parts text
+        Task.succeed (Expect.equal expected found)
 
-             else
-                Expect.equal [] (List.concat wrong)
-            )
+
+directory : Task String Path
+directory =
+    places |> Task.map (.runtime >> Path.join "tests")
 
 
 {-| Checks that find nothing are only worth something if they would. So here are mistakes that they have to stop at.
@@ -70,7 +96,7 @@ watchful =
         (List.map
             (\( name, mistake, said ) ->
                 Test.task name
-                    (whatDoes Checked ("static void nuni_program(void) {\n" ++ mistake ++ "\n}\n")
+                    (whatDoes Checked [] ("static void nuni_program(void) {\n" ++ mistake ++ "\n}\n")
                         |> Task.map
                             (\found ->
                                 if String.contains said found then
@@ -91,11 +117,12 @@ watchful =
 
 {-| What a program says and how it ends. It gets a gigabyte, so that one which uses up all of its memory soon comes to the end.
 -}
-whatDoes : Mode -> String -> Task String String
-whatDoes mode text =
+whatDoes : Mode -> List Part -> String -> Task String String
+whatDoes mode parts text =
     do
         known <- places
-        before <- Task.sequence (List.map (\file -> read (Path.join file known.runtime)) (C.Runtime.files []))
+        before <- Task.sequence (List.map (\file -> read (Path.join file known.runtime)) (C.Runtime.files parts))
+        linked <- Command.Vendor.forParts known mode parts
         Command.Own.within known.built
             (\own ->
                 let
@@ -103,15 +130,15 @@ whatDoes mode text =
                         ( Path.join "test.c" own, Path.toString (Path.join "test" own) )
                 in
                 do
-                    File.write source (String.concat before ++ text) |> Task.mapError File.errorToString
-                    Cc.run mode [ "-w", Path.toString source, "-o", program, "-lm" ]
-                    ended <- Process.run "env" [ "NUNI_MEMORY=1G", program ] |> Task.mapError Process.errorToString |> Task.timeout (Duration.seconds 60)
+                    File.write source (String.concat (List.map (\sign -> "#define " ++ sign ++ "\n") (C.Runtime.signs parts) ++ before) ++ text) |> Task.mapError File.errorToString
+                    Cc.run mode ([ "-w" ] ++ linked.includes ++ [ Path.toString source, "-o", program ] ++ linked.objects ++ [ "-lm" ])
+                    ended <- Process.run "env" [ "NUNI_MEMORY=1G", program ] |> Task.mapError Process.errorToString |> Task.timeout (Duration.seconds 40)
                     case ended of
                         Just { exit, stdout, stderr } ->
                             Task.succeed (stdout ++ stderr ++ ending exit)
 
                         Nothing ->
-                            Task.fail "It does not end"
+                            Task.fail "It is made, but does not end within 40 seconds"
             )
 
 
