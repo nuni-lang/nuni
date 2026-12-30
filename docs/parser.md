@@ -118,8 +118,9 @@ position : String -> Offset -> { line : Int, column : Int }
 ## As tried
 
 - On 600,000 random texts, 33,000 of them right, a JSON grammar made with it takes and refuses the same as `Json.Decode`, but for numbers that are too large, which it did not convert.
-- JSON of 9.4 MB to a tree, the best of 7: 0.21 s, or 45 MB/s. The same grammar with Rust's `nom` 8 takes 0.063 s, `Json.Decode` 0.020 s. The time goes to many small things:
-  calls of functions in values, and what they hold. Making the text of errors only when it is needed was tried and is no faster.
+- JSON of 9.4 MB to a tree, the best of 7: 0.21 s with alpha.5, and 0.11 s, or 85 MB/s, with the compiler after it. The same grammar with Rust's `nom` 8 takes 0.063 s, `Json.Decode` 0.020 s. Written by hand as functions
+  that call each other, with the same errors, it is 0.083 s. Making the text of errors only when it is needed was tried and is no faster.
+- `until` looks at many bytes at once, which has to be started each time: it is 20 % slower than `while` for texts of 8 characters, as fast at about 30, and four times as fast at 1,000.
 
 ## Not now
 

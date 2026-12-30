@@ -25,7 +25,7 @@ import Layout exposing (Layout(..), Projection(..), given)
 import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, eachNamed, get, optional, succeed)
-import Term exposing (Function, Local, Name, Term(..), foldWithin, fresh, freshNumber, layoutOf, size)
+import Term exposing (Function, Local, Name, Term(..), foldWithin, fresh, freshNumber, isFunction, layoutOf, size)
 import Term.Evaluate.Primitive as Evaluate
 
 
@@ -314,7 +314,7 @@ outside here written next =
             next here written
 
 
-{-| If it makes something, then of atoms, so that we know its parts.
+{-| If it makes something, then of atoms, so that we know its parts. Of a list we only want to know that if it has functions in it (`Term.Copy`).
 -}
 parts : Here -> Term -> (Here -> Term -> State Work Term) -> State Work Term
 parts here value next =
@@ -331,6 +331,9 @@ parts here value next =
 
         Primitive (Cons element) terms ->
             ofAtoms terms (Primitive (Cons element))
+
+        Primitive (MakeList element) terms if List.any isFunction terms ->
+            ofAtoms terms (Primitive (MakeList element))
 
         _ ->
             next here value

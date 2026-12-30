@@ -318,7 +318,7 @@ values =
         , test "with too few arguments it is a function still" <|
             \_ -> add ++ "f = add 2\nmain = String.fromInt (List.sum (List.map (f 3) [ 4, 5 ]))" |> same
         , test "that is given on is made once" <|
-            \_ -> add ++ "f = add 2 3\nuse : Int -> (Int -> Int) -> Int\nuse n g = if n > 0 then g n + use (n - 1) g else 0\nmain = String.fromInt (use 3 f)" |> leavesAt 1 isRead
+            \_ -> add ++ "f = add 2 3\nuse : Int -> (Int -> Int) -> Int\nuse n g = if n > 0 then g n + use (n - 1) g else 0\nmain = String.fromInt (use 3 (if List.sum [] > 0 then \\x -> x else f))" |> leavesAt 1 isRead
         , test "that computes something first does it once" <|
             \_ -> add ++ "f = add (Debug.log \"once\" 2)\nmain = String.fromInt (f 3 4 + f 5 6)" |> same
         , test "that is a record is not read for what is written in it" <|

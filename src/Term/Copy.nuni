@@ -13,6 +13,25 @@ module Term.Copy exposing (forFunctions)
 
 In there it is known what `f` is, so the call at the end is one of `foldl₁` too, and `Term.Simplify` puts the addition in the place of `f x acc`. What is left is a loop.
 
+A value of the program that is a function (`Term.Held`) is known everywhere, and so the copy has it in it and gets nothing instead.
+
+
+# Lists of functions
+
+    oneOf [ string, number ] source at
+
+`oneOf` goes through the list and calls each. A copy for a list whose functions are known has the list in it, and calls itself with the rest of that, for which there is another copy, and so on to the end:
+
+    oneOf₁ source at =
+        case string source at of
+            Nothing -> oneOf₂ source at     which has [ number ], and then there is one for []
+            found -> found
+
+This is only right for a function that takes the list apart and does nothing else with it, or each call would make the whole list.
+
+
+# What is held
+
 If the given function captures something, the copy gets that instead of the function. A function that waits for more arguments and holds another one gets a copy too. (This is _constructor specialization_ for functions: Simon Peyton Jones, _Call-pattern specialisation for Haskell programs_, 2007.)
 
 @docs forFunctions
@@ -21,30 +40,38 @@ If the given function captures something, the copy gets that instead of the func
 
 import Dict exposing (Dict)
 import Graph exposing (Group(..))
+import Layout exposing (Layout(..), Projection(..))
+import Primitive exposing (Primitive(..))
 import Set exposing (Set)
 import State exposing (State, change, each, get, succeed)
-import Term exposing (Function, Local, Name, Program, Term(..), freshName, names, rebuild)
+import Term exposing (Function, Local, Name, Program, Start(..), Term(..), Value, foldWithin, freshName, names, readLate, rebuild)
 
 
-{-| What a call says of one of its arguments: nothing, or which function it is, and the same of each thing that this captures.
+{-| What a call says of one of its arguments: nothing, or which function it is, and the same of each thing that this captures. Or it is this value of the program, which is a function, or a list with these elements.
 -}
 type Given
     = Something
     | This Int (List Given)
+    | Same Int
+    | Listed (List Given)
     deriving (Ord)
 
 
-{-| The copies so far, by what they are a copy of and what each argument is. `next` is the number of the next function, and `waiting` are the copies in which nobody has looked for calls yet, each with its generation: how many copies led to it, one from the other. `generation` is that of the function where we are.
+{-| The copies so far, by what they are a copy of and what each argument is. `next` is the number of the next function, and `waiting` are the copies in which nobody has looked for calls yet, each with its generation: how many copies led to it, one from the other. `generation` is that of the function where we are, and `inList` what it is a copy of, if that was for a list. `values` are those of the program that are a function or a list, and `late` those that are computed when something reads them.
 -}
 type alias Copies =
-    { originals : Dict Int Function, recursive : Set Int, made : Dict ( Int, List Given ) Name, times : Dict Int Int, next : Int, waiting : List ( Int, Function ), generation : Int }
+    { originals : Dict Int Function, values : Dict Int Value, late : Set Int, inList : Maybe Int, recursive : Set Int, made : Dict ( Int, List Given ) Name, times : Dict ( Int, Int ) Int, next : Int, waiting : List Waiting, generation : Int }
 
 
-{-| A function that gets another one inside of one at each call would need copies without an end. So this is how deep we look, which is less for a function that only holds another one, and how many copies a function can have. One that calls itself gains from its copy each time, and another one only once.
+type alias Waiting =
+    { generation : Int, inList : Maybe Int, function : Function }
+
+
+{-| A function that gets another one inside of one at each call would need copies without an end. So this is how deep we look, which is less for a function that only holds another one, and how many copies a function can have. One that calls itself gains from its copy each time, and another one only once. A list has a copy for each of its elements, so these are counted for themselves, and a long one gets none.
 -}
-limits : { generations : Int, depth : Int, held : Int, ofLoop : Int, ofOther : Int }
+limits : { generations : Int, depth : Int, held : Int, ofLoop : Int, ofOther : Int, ofLists : Int, elements : Int }
 limits =
-    { generations = 4, depth = 4, held = 1, ofLoop = 64, ofOther = 8 }
+    { generations = 4, depth = 4, held = 1, ofLoop = 64, ofOther = 8, ofLists = 256, elements = 32 }
 
 
 {-| -}
@@ -70,8 +97,14 @@ forFunctions program =
                     )
                 |> Set.fromList
 
+        late =
+            readLate values
+
         start =
             { originals = Dict.fromList (List.map (\one -> ( numberOf one, one )) functions)
+            , values = List.filter (isKnown late) values |> List.map (\one -> ( one.name.number, one )) |> Dict.fromList
+            , late = late
+            , inList = Nothing
             , recursive = recursive
             , made = Dict.empty
             , times = Dict.empty
@@ -83,7 +116,7 @@ forFunctions program =
         ( ( found, added, computed ), _ ) =
             State.run start
                 (do
-                    own <- each (Tuple.pair 0 >> inFunction) functions
+                    own <- each (\one -> inFunction { generation = 0, inList = Nothing, function = one }) functions
                     ours <- each (\one -> State.map (\body -> { one | body = body }) (calls Dict.empty one.body)) values
                     copies <- untilNoneWaits []
                     succeed ( own, copies, ours )
@@ -107,14 +140,44 @@ untilNoneWaits done =
                     untilNoneWaits (List.foldl (::) done more)
 
 
-inFunction : ( Int, Function ) -> State Copies Function
-inFunction ( generation, one ) =
+inFunction : Waiting -> State Copies Function
+inFunction { generation, inList, function } =
     do
-        change (\copies -> { copies | generation = generation })
-        State.map (\body -> { one | body = body }) (calls Dict.empty one.body)
+        change (\copies -> { copies | generation = generation, inList = inList })
+        State.map (\body -> { function | body = body }) (calls Dict.empty function.body)
 
 
-{-| The term with calls of copies, where a call gives a function that is known. `known` are the names of such functions, as they were written.
+{-| Whether it is a function or a list, made of what is written elsewhere, and is there before anything runs.
+-}
+isKnown : Set Int -> Value -> Bool
+isKnown late { start, body } =
+    case body of
+        Close _ parts | Primitive (MakeList _) parts ->
+            start == InOrder && List.all (isPlain late) parts
+
+        _ ->
+            False
+
+
+{-| Whether it can be computed at another place, or twice, or left out: it is there already, or is made of what is. To read a value that is computed then is not that.
+-}
+isPlain : Set Int -> Term -> Bool
+isPlain late term =
+    case term of
+        Whole _ | Fraction _ | Text _ | Get _ ->
+            True
+
+        Read { number } _ ->
+            not (Set.member number late)
+
+        Close _ parts | Make _ parts | Primitive (MakeList _) parts ->
+            List.all (isPlain late) parts
+
+        _ ->
+            False
+
+
+{-| The term with calls of copies, where a call gives a function that is known. `known` are the names of such functions and of lists, as they were written.
 -}
 calls : Dict Int Term -> Term -> State Copies Term
 calls known term =
@@ -125,7 +188,7 @@ calls known term =
                 State.map (Let local first)
                     (calls
                         (case value of
-                            Close _ _ ->
+                            Close _ _ | Read _ _ | Primitive (MakeList _) _ | Primitive (Cons _) _ | Part Tail _ | Part (Head _) _ ->
                                 Dict.insert local.number value known
 
                             _ ->
@@ -168,59 +231,245 @@ We look at the arguments as they were written. In what we write, a function can 
 forThese : Int -> Dict Int Term -> Name -> List Term -> State Copies ( Name, List Term )
 forThese depth known name arguments =
     let
-        given =
-            List.map (givenBy known depth) arguments
-
         with other values =
             State.map (Tuple.pair other) (each (calls known) values)
     in
-    if List.all ((==) Something) given then
-        with name arguments
+    do
+        copies <- get
+        let
+            facts =
+                { known, values = copies.values, late = copies.late, originals = copies.originals, recursive = copies.recursive, inList = copies.inList }
 
-    else
-        do
-            found <- copyFor name given
-            case found of
-                Just other ->
-                    with other (List.concat (List.map2 (needs known) given arguments))
+            given =
+                givenBy facts depth name.number arguments
+        if List.all ((==) Something) given then
+            with name arguments
 
-                Nothing ->
-                    with name arguments
+        else
+            do
+                found <- copyFor name given
+                case found of
+                    Just other ->
+                        with other (List.concat (List.map2 (needs facts) given arguments))
+
+                    Nothing ->
+                        with name arguments
 
 
-givenBy : Dict Int Term -> Int -> Term -> Given
-givenBy known depth value =
-    case resolved known value of
-        Close { number } captured ->
-            if depth == 0 then
-                Something
+{-| What is known at a call.
+-}
+type alias Facts =
+    { known : Dict Int Term, values : Dict Int Value, late : Set Int, originals : Dict Int Function, recursive : Set Int, inList : Maybe Int }
+
+
+{-| What the arguments of this function are, or what it holds.
+-}
+givenBy : Facts -> Int -> Int -> List Term -> List Given
+givenBy facts depth function arguments =
+    let
+        one index argument =
+            case resolved facts argument of
+                Read { number } _ if isFunctionValue number ->
+                    Same number
+
+                Close { number } captured ->
+                    if depth == 0 then
+                        Something
+
+                    else
+                        This number (givenBy facts (depth - 1) number captured)
+
+                _ ->
+                    case elementsOf facts argument of
+                        Just elements ->
+                            if depth > 0 && List.length elements <= limits.elements && takesApart facts Set.empty [ ( function, index ) ] then
+                                listed (givenBy facts (depth - 1) noFunction elements)
+
+                            else
+                                Something
+
+                        Nothing ->
+                            Something
+
+        isFunctionValue number =
+            Dict.get number facts.values |> Maybe.map (.body >> isClose) |> Maybe.withDefault False
+
+        -- Nearly every list ends with an empty one, so that is only worth a copy where the list before it was.
+        listed elements =
+            if List.any ((/=) Something) elements || List.isEmpty elements && facts.inList == Just function then
+                Listed elements
 
             else
-                This number (List.map (givenBy known (depth - 1)) captured)
+                Something
+    in
+    List.indexedMap one arguments
+
+
+{-| What has the elements of a list, in the place of a function. A list in a list has no copies, as no function takes that apart here.
+-}
+noFunction : Int
+noFunction =
+    -1
+
+
+isClose : Term -> Bool
+isClose term =
+    case term of
+        Close _ _ ->
+            True
 
         _ ->
-            Something
+            False
 
 
-resolved : Dict Int Term -> Term -> Term
-resolved known value =
+{-| What it stands for: a function, a value of the program that is one, or something that we do not know.
+-}
+resolved : Facts -> Term -> Term
+resolved facts value =
     case value of
         Get { number } ->
-            Dict.get number known |> Maybe.withDefault value
+            Dict.get number facts.known |> Maybe.map (resolved facts) |> Maybe.withDefault value
+
+        Part (Head _) list ->
+            case elementsOf facts list of
+                Just (first :: _) ->
+                    resolved facts first
+
+                _ ->
+                    value
 
         _ ->
             value
 
 
-{-| What the copy gets for this argument.
+{-| The elements of a list, if all are known to be there and can be written elsewhere.
 -}
-needs : Dict Int Term -> Given -> Term -> List Term
-needs known given value =
-    case ( given, resolved known value ) of
-        ( This _ inner, Close _ captured ) ->
-            List.concat (List.map2 (needs known) inner captured)
+elementsOf : Facts -> Term -> Maybe (List Term)
+elementsOf facts list =
+    case list of
+        Primitive (MakeList Reference) elements if List.all (isPlain facts.late) elements ->
+            Just elements
+
+        Primitive (Cons Reference) [ first, rest ] if isPlain facts.late first ->
+            elementsOf facts rest |> Maybe.map ((::) first)
+
+        Part Tail before ->
+            elementsOf facts before |> Maybe.andThen List.tail
+
+        Get { number } ->
+            Dict.get number facts.known |> Maybe.andThen (elementsOf facts)
+
+        Read { number } _ ->
+            Dict.get number facts.values |> Maybe.andThen (.body >> elementsOf facts)
 
         _ ->
+            Nothing
+
+
+{-| Whether functions only take the list apart that they get at these places, or give it, or its rest, to others that do the same. `seen` are the places that we have asked about already, so each is asked about once.
+-}
+takesApart : Facts -> Set ( Int, Int ) -> List ( Int, Int ) -> Bool
+takesApart facts seen places =
+    case places of
+        [] ->
+            True
+
+        place :: others ->
+            if Set.member place seen then
+                takesApart facts seen others
+
+            else
+                case givenOn facts place of
+                    Just next ->
+                        takesApart facts (Set.insert place seen) (next ++ others)
+
+                    Nothing ->
+                        False
+
+
+{-| Where the function gives the list on that it gets here, if it only does that and takes it apart.
+
+One that calls itself and holds the list, waiting for more arguments, gets no copy (`calls`). So there the list is needed whole.
+
+-}
+givenOn : Facts -> ( Int, Int ) -> Maybe (List ( Int, Int ))
+givenOn { originals, recursive } ( function, index ) =
+    let
+        inBody lists term found =
+            case term of
+                Primitive HasFirst [ list ] if isList lists list ->
+                    Just found
+
+                Part (Head _) list if isList lists list ->
+                    Just found
+
+                Let local value body if isList lists value ->
+                    inBody (Set.insert local.number lists) body found
+
+                Call { number } _ arguments ->
+                    inArguments lists number arguments found
+
+                Close { number } held if not (Set.member number recursive) ->
+                    inArguments lists number held found
+
+                _ ->
+                    if isList lists term then
+                        Nothing
+
+                    else
+                        foldWithin (\one -> Maybe.andThen (inBody lists one)) (Just found) term
+
+        inArguments lists number arguments found =
+            List.indexedMap Tuple.pair arguments
+                |> List.foldl
+                    (\( i, argument ) before ->
+                        if isList lists argument then
+                            Maybe.map ((::) ( number, i )) before
+
+                        else
+                            Maybe.andThen (inBody lists argument) before
+                    )
+                    (Just found)
+
+        isList lists term =
+            case term of
+                Get { number } ->
+                    Set.member number lists
+
+                Part Tail list ->
+                    isList lists list
+
+                _ ->
+                    False
+    in
+    case Dict.get function originals |> Maybe.andThen (\one -> List.get index (one.captures ++ one.parameters) |> Maybe.map (Tuple.pair one.body)) of
+        Just ( body, { number } ) ->
+            inBody (Set.fromList [ number ]) body []
+
+        Nothing ->
+            Nothing
+
+
+{-| What the copy gets for this argument. `given` is what `givenBy` said of the same one, so it is found again here, with as many things in it.
+-}
+needs : Facts -> Given -> Term -> List Term
+needs facts given value =
+    case given of
+        Same _ ->
+            []
+
+        This _ inner ->
+            case resolved facts value of
+                Close _ captured ->
+                    List.concat (List.map2 (needs facts) inner captured)
+
+                _ ->
+                    [ value ]
+
+        Listed inner ->
+            List.concat (List.map2 (needs facts) inner (elementsOf facts value |> Maybe.withDefault []))
+
+        Something ->
             [ value ]
 
 
@@ -229,7 +478,7 @@ needs known given value =
 copyFor : Name -> List Given -> State Copies (Maybe Name)
 copyFor { number, copyOf } first =
     do
-        { originals, recursive, made, times, next, generation } <- get
+        { originals, values, recursive, made, times, next, generation, inList } <- get
         let
             count =
                 Dict.get number originals |> Maybe.map (\one -> List.length one.captures + List.length one.parameters) |> Maybe.withDefault 0
@@ -237,11 +486,24 @@ copyFor { number, copyOf } first =
             given =
                 first ++ List.repeat (count - List.length first) Something
 
+            isForList =
+                List.any isListed given
+
+            counted =
+                if isForList then
+                    ( number, 1 )
+
+                else
+                    ( number, 0 )
+
             before =
-                Dict.get number times |> Maybe.withDefault 0
+                Dict.get counted times |> Maybe.withDefault 0
 
             most =
-                if Set.member number recursive then
+                if isForList then
+                    limits.ofLists
+
+                else if Set.member number recursive then
                     limits.ofLoop
 
                 else
@@ -258,15 +520,23 @@ copyFor { number, copyOf } first =
                     let
                         name =
                             { number = next, copyOf = copyOf }
+
+                        -- The rest of a list is mostly shorter, so this can be a long way. It has an end in any case, as each function has only so many copies.
+                        after =
+                            if isForList && inList == Just number then
+                                generation
+
+                            else
+                                generation + 1
                     in
                     do
                         change
                             (\copies ->
                                 { copies
                                     | made = Dict.insert ( number, given ) name copies.made
-                                    , times = Dict.insert number (before + 1) copies.times
+                                    , times = Dict.insert counted (before + 1) copies.times
                                     , next = next + 1
-                                    , waiting = ( generation + 1, copy originals name given original ) :: copies.waiting
+                                    , waiting = { generation = after, inList = if isForList then Just number else Nothing, function = copy { originals = originals, values = values } name given original } :: copies.waiting
                                 }
                             )
                         succeed (Just name)
@@ -275,16 +545,26 @@ copyFor { number, copyOf } first =
                 succeed Nothing
 
 
+isListed : Given -> Bool
+isListed given =
+    case given of
+        Listed _ ->
+            True
+
+        _ ->
+            False
+
+
 {-| The function with this name, which makes each given function itself, of what that captures.
 -}
-copy : Dict Int Function -> Name -> List Given -> Function -> Function
-copy originals name given original =
+copy : { originals : Dict Int Function, values : Dict Int Value } -> Name -> List Given -> Function -> Function
+copy there name given original =
     let
         parameters =
             original.captures ++ original.parameters
 
         ( made, { next } ) =
-            State.run { next = original.size } (each (parameter originals) (List.map2 Tuple.pair parameters given))
+            State.run { next = original.size } (each (parameter there) (List.map2 Tuple.pair parameters given))
     in
     { original
         | name = name
@@ -297,19 +577,48 @@ copy originals name given original =
 
 {-| What a parameter becomes: the parameters in its place, and how it is made of these.
 -}
-parameter : Dict Int Function -> ( Local, Given ) -> Term.Numbering {} { takes : List Local, makes : List ( Local, Term ) }
-parameter originals ( local, given ) =
+parameter : { originals : Dict Int Function, values : Dict Int Value } -> ( Local, Given ) -> Term.Numbering {} { takes : List Local, makes : List ( Local, Term ) }
+parameter there ( local, given ) =
+    let
+        asItIs =
+            { takes = [ local ], makes = [] }
+    in
     case given of
         This number inner ->
-            case Dict.get number originals of
+            case Dict.get number there.originals of
                 Just { name, captures, parameters } ->
                     do
                         locals <- each (\one -> Term.fresh one.text one.layout) (List.take (List.length inner) (captures ++ parameters))
-                        parts <- each (parameter originals) (List.map2 Tuple.pair locals inner)
+                        parts <- each (parameter there) (List.map2 Tuple.pair locals inner)
                         succeed { takes = List.concatMap .takes parts, makes = List.concatMap .makes parts ++ [ ( local, Close name (List.map Get locals) ) ] }
 
                 Nothing ->
-                    succeed { takes = [ local ], makes = [] }
+                    succeed asItIs
+
+        Same number ->
+            case Dict.get number there.values of
+                Just { name, layout } ->
+                    succeed { takes = [], makes = [ ( local, Read name layout ) ] }
+
+                Nothing ->
+                    succeed asItIs
+
+        Listed inner ->
+            do
+                locals <- each (\_ -> Term.fresh "" Reference) inner
+                parts <- each (parameter there) (List.map2 Tuple.pair locals inner)
+                ends <- each (\_ -> Term.fresh local.text Slice) inner
+                let
+                    -- Each rest has a name, so that it is known what is in it.
+                    lists =
+                        local :: ends
+
+                    links =
+                        List.map2 (\( first, rest ) one -> ( one, Primitive (Cons Reference) [ Get first, Get rest ] )) (List.map2 Tuple.pair locals ends) lists
+
+                    last =
+                        List.map (\one -> ( one, Primitive (MakeList Reference) [] )) (List.drop (List.length inner) lists)
+                succeed { takes = List.concatMap .takes parts, makes = List.concatMap .makes parts ++ last ++ List.reverse links }
 
         Something ->
-            succeed { takes = [ local ], makes = [] }
+            succeed asItIs

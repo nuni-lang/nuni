@@ -60,9 +60,9 @@ given =
         , test "a part that is kept" <|
             \_ -> "f : Int -> List String -> List String -> List String\nf n list found =\n  case list of\n    [] -> found\n    x :: rest -> f (n + 1) rest (List.push x found)\nmain = Debug.toString (f 1 [ \"a\", String.fromInt 3 ] [])" |> lends []
         , test "what a function that nobody knows gets, and that function" <|
-            \_ -> "f : Int -> String -> (String -> Int) -> Int\nf n s g = if n == 0 then 0 else g s + f (n - 1) s g\nmain =\n  let gs = [ \\s -> if s == \"a\" then 1 else 2, \\s -> if s == \"b\" then 4 else 3 ]\n  in String.fromInt (List.foldl (\\g n -> n + f 4 (String.fromInt n) g) 0 gs)" |> lends []
+            \_ -> "f : Int -> String -> (String -> Int) -> Int\nf n s g = if n == 0 then 0 else g s + f (n - 1) s g\nmain =\n  let gs = if List.sum [] > 0 then [] else [ \\s -> if s == \"a\" then 1 else 2, \\s -> if s == \"b\" then 4 else 3 ]\n  in String.fromInt (List.foldl (\\g n -> n + f 4 (String.fromInt n) g) 0 gs)" |> lends []
         , test "all that a function gets that is a value itself" <|
-            \_ -> "f : String -> Int -> Int\nf s n = if n <= 0 then 0 else if s == \"a\" then f s (n - 1) else f s (n - 2)\nmain =\n  let fs = [ f, \\s n -> if s == \"b\" then n else 3 ]\n  in String.fromInt (List.foldl (\\g n -> n + g (String.fromInt n) 5) 0 fs)" |> lends []
+            \_ -> "f : String -> Int -> Int\nf s n = if n <= 0 then 0 else if s == \"a\" then f s (n - 1) else f s (n - 2)\nmain =\n  let fs = if List.sum [] > 0 then [] else [ f, \\s n -> if s == \"b\" then n else 3 ]\n  in String.fromInt (List.foldl (\\g n -> n + g (String.fromInt n) 5) 0 fs)" |> lends []
         , test "a new text that the next turn gets" <|
             \_ -> "f : Int -> String -> Int\nf n s = if n == 0 then (if s == \"x\" then 1 else 2) else f (n - 1) (String.fromInt n)\nmain = String.fromInt (f 4 (String.fromInt 3))" |> lends []
         ]

@@ -1,0 +1,222 @@
+module Term.Held exposing (apart)
+
+{-| Makes values of the program of what its functions hold.
+
+A parser is a function that holds others, and often a value of the whole program:
+
+    json =                                  parsers = [ string, number, array ]
+        oneOf [ string, number, array ]     json = Close oneOf₁ [ parsers ]
+
+On the left, only who runs the program sees which function `json` is and what it holds. On the right everybody can: `json source 0` is a call of `oneOf₁` with `parsers` and these two. So `Term.Simplify` writes that call, and
+`Term.Copy` can make an `oneOf₁` for just these parsers.
+
+
+# Values that need themselves
+
+`array` needs `json` for its elements, and `json` needs `array`. So both are computed when they are read (`Term.OnRead`), and nobody can say what a read gives. But mostly only the function in `array` reads `json`, once it runs. Then nothing is needed that is not there yet, and if it is quiet too, the value can as well be computed in its order. (Oscar Waddell and others, _Fixing Letrec_, 2005, sorts such definitions in the same way.)
+
+This comes first, and looks at whole definitions. What a value does when it is read belongs together: if a part of it were a value of its own, others could see when that is computed. So only what is computed in its order is taken apart.
+
+@docs apart
+
+-}
+
+import Dict exposing (Dict)
+import Graph exposing (Group(..))
+import Primitive exposing (Primitive(..))
+import Set exposing (Set)
+import State exposing (each, succeed)
+import Term exposing (Numbering, Program, Start(..), Term(..), Value, freshName, freshNumber, isFunction, layoutOf, mapWithin, names, readLate)
+import Term.Simplify.Unused exposing (isQuiet)
+
+
+{-| -}
+apart : Program -> Program
+apart program =
+    let
+        ordered =
+            inOrder program.values
+
+        ( values, _ ) =
+            State.run { next = freshName program } (each (inParts (readLate ordered)) ordered)
+    in
+    { program | values = List.concat values }
+
+
+
+-- THEIR ORDER
+
+
+{-| The values, with those that can be computed in their order right after the last one that they need. All others stay where they are: also a value that is computed when it is read has its turn there, if nobody has read it before.
+
+Nobody can have read one of them before its new place, as that would have needed the same things.
+
+-}
+inOrder : List Value -> List Value
+inOrder values =
+    let
+        numbered =
+            List.indexedMap Tuple.pair values
+
+        numberOf one =
+            one.name.number
+
+        numbers =
+            List.map numberOf values |> Set.fromList
+
+        needs one =
+            names one.body |> List.map .number |> List.filter (\number -> Set.member number numbers)
+
+        -- Each comes after what it needs, and those that need themselves are together.
+        candidates =
+            List.filter (\one -> one.start == OnRead && isQuiet { functions = Set.empty, onRead = Set.empty } one.body) values |> Graph.groups numberOf needs
+
+        begin =
+            List.filter (\( _, one ) -> one.start == InOrder) numbered |> List.map (\( i, one ) -> ( numberOf one, i )) |> Dict.fromList
+
+        ( _, moved ) =
+            List.foldl place ( begin, [] ) candidates
+
+        -- The place of each value that is computed in its order: that of the last one it needs.
+        place group ( places, before ) =
+            case group of
+                Single one ->
+                    case List.map (\number -> Dict.get number places) (needs one) |> Maybe.sequence of
+                        Just needed ->
+                            let
+                                last =
+                                    List.foldl max -1 needed
+                            in
+                            ( Dict.insert (numberOf one) last places, ( last, { one | start = InOrder } ) :: before )
+
+                        Nothing ->
+                            ( places, before )
+
+                Cycle _ ->
+                    ( places, before )
+
+        isMoved =
+            List.map (Tuple.second >> numberOf) moved |> Set.fromList
+    in
+    -- At one place, the value that was there is the first, and the others keep their order.
+    (List.filter (\( _, one ) -> not (Set.member (numberOf one) isMoved)) numbered ++ List.reverse moved)
+        |> List.sortBy Tuple.first
+        |> List.map Tuple.second
+
+
+
+-- THEIR PARTS
+
+
+{-| What a value holds that is a function or a list of functions, each as one of its own, and then the value. `late` are those that are computed when they are read.
+-}
+inParts : Set Int -> Value -> Numbering {} (List Value)
+inParts late value =
+    if value.start == InOrder && holdsFunctions value.body && not (isInParts late value.body) then
+        do
+            ( body, before ) <- parts late value Dict.empty value.body
+            succeed (before ++ [ { value | body = body } ])
+
+    else
+        succeed [ value ]
+
+
+holdsFunctions : Term -> Bool
+holdsFunctions body =
+    case body of
+        Let _ _ rest ->
+            holdsFunctions rest
+
+        Primitive (MakeList _) elements ->
+            List.any isFunction elements
+
+        _ ->
+            isFunction body
+
+
+isInParts : Set Int -> Term -> Bool
+isInParts late body =
+    case body of
+        Close _ things | Primitive (MakeList _) things ->
+            List.all (isWritten late) things
+
+        _ ->
+            False
+
+
+{-| Whether it costs nothing to write it again, and does nothing. To read a value that is computed then can do anything, so where that happens stays the same.
+-}
+isWritten : Set Int -> Term -> Bool
+isWritten late term =
+    case term of
+        Whole _ | Fraction _ | Text _ ->
+            True
+
+        Read { number } _ ->
+            not (Set.member number late)
+
+        _ ->
+            False
+
+
+{-| The body with a read in the place of each part, and these parts in the order in which they were computed. `written` is what the names stand for that were in front of it.
+-}
+parts : Set Int -> Value -> Dict Int Term -> Term -> Numbering {} ( Term, List Value )
+parts late of_ written body =
+    case body of
+        Let local first rest ->
+            do
+                ( atom, before ) <- part late of_ (with written first)
+                ( last, after ) <- parts late of_ (Dict.insert local.number atom written) rest
+                succeed ( last, before ++ after )
+
+        _ ->
+            held late of_ (with written body)
+
+
+{-| Something that is held, as a read of a new value.
+-}
+part : Set Int -> Value -> Term -> Numbering {} ( Term, List Value )
+part late of_ term =
+    if isWritten late term then
+        succeed ( term, [] )
+
+    else
+        do
+            ( body, before ) <- held late of_ term
+            number <- freshNumber
+            let
+                name =
+                    { number = number, copyOf = of_.name.copyOf }
+            succeed ( Read name (layoutOf term), before ++ [ { of_ | name = name, layout = layoutOf term, body = body } ] )
+
+
+{-| A function and a list of functions hold only what is written. All else stays as it is, as nobody would learn more from its parts.
+-}
+held : Set Int -> Value -> Term -> Numbering {} ( Term, List Value )
+held late of_ term =
+    let
+        each_ make terms =
+            do
+                found <- each (part late of_) terms
+                succeed ( make (List.map Tuple.first found), List.concatMap Tuple.second found )
+    in
+    case term of
+        Close name captured ->
+            each_ (Close name) captured
+
+        Primitive (MakeList layout) elements if List.any isFunction elements ->
+            each_ (Primitive (MakeList layout)) elements
+
+        _ ->
+            succeed ( term, [] )
+
+
+with : Dict Int Term -> Term -> Term
+with written term =
+    case term of
+        Get { number } ->
+            Dict.get number written |> Maybe.withDefault term
+
+        _ ->
+            mapWithin (with written) term

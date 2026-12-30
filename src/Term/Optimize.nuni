@@ -2,7 +2,7 @@ module Term.Optimize exposing (optimize, watched)
 
 {-| The optimizations of a program, in their order.
 
-`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Sort` looks at those that a list is sorted with. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls. `Term.Arity` works with these two, as it finds functions that give one, and then there are more calls that give one to another.
+`Term.Simplify` begins, as it shows which function a call gives to another one. `Term.Sort` looks at those that a list is sorted with. `Term.Held` shows the same of a value that is a function. `Term.Copy` makes copies for those, and in a copy there is something to simplify again, which can show more of such calls. `Term.Arity` works with these two, as it finds functions that give one, and then there are more calls that give one to another.
 
 `Term.Fuse` joins a function that makes a list with the one that takes it apart. That needs the copies: only there is it known what is done with each element.
 
@@ -32,6 +32,7 @@ import Term.Common exposing (onceBefore)
 import Term.Copy exposing (forFunctions)
 import Term.Fuse as Fuse exposing (Fused, fuse)
 import Term.Grow as Grow
+import Term.Held exposing (apart)
 import Term.Hole exposing (withHoles)
 import Term.Look exposing (looksFirst)
 import Term.Merge exposing (merged)
@@ -76,7 +77,7 @@ watched see start program =
             ( after, see name after seen )
 
         turn =
-            pass "Copy" forFunctions >> pass "Arity" atOnce >> pass "Simplify" simplify
+            pass "Held" apart >> pass "Copy" forFunctions >> pass "Arity" atOnce >> pass "Simplify" simplify
     in
     ( program, start )
         |> pass "Simplify" (simplifyBut isSort)

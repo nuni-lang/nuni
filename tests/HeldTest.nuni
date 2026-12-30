@@ -1,0 +1,161 @@
+module HeldTest exposing (late, parts, places)
+
+{-| `Term.Held` makes values of what the functions of the program hold, and computes in their order those that only seemed to need themselves.
+-}
+
+import Expect exposing (Expectation)
+import Passes exposing (keeps, termsOf)
+import Set
+import Term exposing (Program, Start(..), Term(..), names)
+import Term.Evaluate exposing (observe)
+import Term.Held exposing (apart)
+import Term.Optimize exposing (optimize)
+import Term.Simplify exposing (simplifyBut)
+import Test exposing (Test, describe, test)
+
+
+{-| Before it, the values have to be simple enough to see that they are functions.
+-}
+pass : Program -> Program
+pass =
+    simplifyBut (\_ -> True) >> apart
+
+
+same : String -> Expectation
+same source =
+    Expect.all [ \_ -> keeps pass source, \_ -> keeps (pass >> pass) source, \_ -> keeps optimize source ] ()
+
+
+{-| What each value holds after the pass, by its name: how many things, and how many of them are only read.
+-}
+held : String -> String -> Result String (List ( Int, Int ))
+held name source =
+    let
+        count value =
+            case value.body of
+                Close _ captured ->
+                    Just ( List.length captured, List.filter isRead captured |> List.length )
+
+                _ ->
+                    Nothing
+
+        isRead term =
+            case term of
+                Read _ _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    termsOf source |> Result.map (pass >> .values >> List.filter (\one -> one.name.copyOf.name == name) >> List.filterMap count)
+
+
+{-| The names of the values that are computed when something reads them.
+-}
+onRead : String -> Result String (List String)
+onRead source =
+    termsOf source |> Result.map (pass >> .values >> List.filter (\one -> one.start == OnRead) >> List.map (.name >> .copyOf >> .name))
+
+
+{-| The values that need one after them, though both are computed in their order. The interpreter computes that one then, but in a program it is not there.
+-}
+readsLater : String -> Result String (List String)
+readsLater source =
+    let
+        look one ( after, found ) =
+            if one.start == OnRead then
+                ( after, found )
+
+            else
+                ( Set.insert one.name.number after
+                , if List.any (\{ number } -> Set.member number after) (names one.body) then
+                    one.name.copyOf.name :: found
+
+                  else
+                    found
+                )
+    in
+    termsOf source |> Result.map (pass >> .values >> List.foldr look ( Set.empty, [] ) >> Tuple.second)
+
+
+add : String
+add =
+    "add : List Int -> Int -> Int\nadd list n = List.sum list + n\n"
+
+
+parts : Test
+parts =
+    describe "what a function holds is a value"
+        [ test "if it has to be computed" <|
+            \_ -> (add ++ "f = add [ 1, 2 ]\nmain = String.fromInt (f 3)") |> held "f" |> Expect.equal (Ok [ ( 1, 1 ) ])
+        , test "also a function in it, and what that holds" <|
+            \_ -> (add ++ "twice : (Int -> Int) -> Int -> Int\ntwice g n = g (g n)\nf = twice (add [ 1, 2 ])\nmain = String.fromInt (f 3)") |> held "f" |> Expect.equal (Ok [ ( 1, 1 ), ( 1, 1 ) ])
+        , test "but not what is written anyway" <|
+            \_ -> "plus : Int -> Int -> Int\nplus a b = a + b\nf = plus 7\nmain = String.fromInt (f 3)" |> held "f" |> Expect.equal (Ok [ ( 1, 0 ) ])
+        , test "and is computed where it was, once" <|
+            \_ -> (add ++ "a = Debug.log \"a\" 1\nf = add [ Debug.log \"b\" 2, Debug.log \"c\" 3 ]\nd = Debug.log \"d\" 4\nmain = String.fromInt (f 3 + f a + d)") |> same
+        , test "with names in front of it" <|
+            \_ -> (add ++ "f =\n  let\n    a = List.sum (Debug.log \"a\" [ 1, 2 ])\n    b = List.sum [ a, a ]\n  in\n  add [ a, b, a ]\nmain = String.fromInt (f 3)") |> same
+        , test "from left to right, if one does not need the other" <|
+            \_ -> (add ++ "f =\n  let\n    a = Debug.log \"a\" 1\n    b = Debug.log \"b\" 2\n  in\n  add [ a, b, a ]\nmain = String.fromInt (f 3)") |> same
+        , test "or stops the program where it did" <|
+            \_ -> (add ++ "a = Debug.log \"a\" 1\nf = add [ 1 // List.sum [] ]\nmain = String.fromInt (f a)") |> same
+        ]
+
+
+{-| As a parser for brackets: `one` has `more` in it, and `more` calls `one`.
+-}
+brackets : String -> String
+brackets more =
+    "either : List (Int -> Int) -> Int -> Int\neither list n =\n  case list of\n    [] -> n\n    f :: rest -> if n > 5 then f n else either rest n\n"
+        ++ "one : Int -> Int\none = either [ \\n -> n - 1, more ]\n"
+        ++ "more : Int -> Int\nmore = either [ "
+        ++ more
+        ++ ", \\n -> if n > 20 then one (n - 10) else n ]\n"
+
+
+late : Test
+late =
+    describe "a value that is read by itself"
+        [ test "is computed in its order if only its function reads it" <|
+            \_ -> (brackets "\\n -> n - 2" ++ "main = String.fromInt (one 30)") |> onRead |> Expect.equal (Ok [])
+        , test "and does the same" <|
+            \_ -> (brackets "\\n -> n - 2" ++ "main = String.fromInt (one 30 + more 40)") |> same
+        , test "before a value that needs it" <|
+            \_ -> (brackets "\\n -> n - 2" ++ "a = Debug.log \"a\" (more 30)\nb = Debug.log \"b\" (one 7)\nmain = String.fromInt (a + b)") |> same
+        , test "after a value that it needs" <|
+            \_ -> ("k = Debug.log \"k\" (List.sum [ 1, 2 ])\nadd : Int -> Int -> Int\nadd a b = a + b\n" ++ brackets "add k" ++ "main = String.fromInt (one 30 + k)") |> same
+        , test "comes after all that it needs" <|
+            \_ -> ("k = Debug.log \"k\" (List.sum [ 1, 2 ])\nadd : Int -> Int -> Int\nadd i j = i + j\n" ++ brackets "add k" ++ "main = String.fromInt (one 30 + k)") |> readsLater |> Expect.equal (Ok [])
+        , test "is computed when it is read if one can tell" <|
+            \_ -> ("add : Int -> Int -> Int\nadd i j = i + j\n" ++ brackets "add (Debug.log \"now\" 3)" ++ "a = Debug.log \"first\" 1\nmain = String.fromInt (one 3 + a)") |> Expect.all [ same, onRead >> Result.map List.isEmpty >> Expect.equal (Ok False) ]
+        ]
+
+
+{-| What a value does when it is read has to stay together and where it was. (Each of these once did something else.)
+-}
+places : Test
+places =
+    describe "nobody can tell what was moved"
+        [ test "a read of itself that nobody needs" <|
+            \_ -> "f : Int -> Int\nf =\n  let unused = get () in\n  \\n -> n + 1\nget : () -> (Int -> Int)\nget _ = f\nmain = String.fromInt (f 2)" |> stays
+        , test "a read before another thing that is held" <|
+            \_ -> "add : Int -> Int -> Int -> Int\nadd x y n = x + y + n\nf : Int -> Int\nf = add b (Debug.log \"a\" 1)\nget : Int -> Int\nget n = if n == 0 then 2 else f n\nb : Int\nb = Debug.log \"b\" (get 0)\nmain = String.fromInt (f 0)" |> stays
+        , test "a read that stops the program before another thing" <|
+            \_ -> "add : Int -> Int -> Int -> Int\nadd x y n = x + y + n\nf : Int -> Int\nf = add b (Debug.log \"a\" 1)\nget : Int -> Int\nget n = if n == 0 then 2 else f n\nb : Int\nb = 1 // (get 0 - 2)\nmain = String.fromInt (f 0)" |> stays
+        , test "what is written before the function" <|
+            \_ -> "a : Int\na = Debug.log \"a\" (f 1)\nf : Int -> Int\nf =\n  let unused = Debug.log \"f\" 2 in\n  \\n -> if n == 0 then a else n\nmain = String.fromInt a" |> stays
+        , test "a value that has to wait" <|
+            \_ -> "a : Int\na = if False then c else b\nget : Int -> Int\nget n = if n == 0 then a else n\nb : Int\nb = Debug.log \"b\" (get 1)\nc : Int\nc = Debug.log \"c\" (get 2)\nmain = String.fromInt a" |> stays
+        ]
+
+
+{-| `same` asks nothing of a program that goes on for ever, and there one has to look at that too.
+-}
+stays : String -> Expectation
+stays source =
+    let
+        after change =
+            termsOf source |> Result.map (change >> observe)
+    in
+    Expect.all [ \_ -> after pass |> Expect.equal (after identity), \_ -> after (pass >> pass) |> Expect.equal (after identity), \_ -> after optimize |> Expect.equal (after identity) ] ()

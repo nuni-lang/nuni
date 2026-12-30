@@ -665,3 +665,20 @@ program: the first core of a server, `Task.compute` or `List.parallelMap`. Just 
 | `get` by 500 tasks | 453,000 to 502,000 | 662,000 | 524,000 |
 
 A command took 20,000 instructions of the program's own and takes 14,600; Rust's 8,000. How many are sent at once is not the reason: 25 here and 22 there. Other programs with cells were not measured.
+
+## Functions in lists and in values (2026-12-29)
+
+A grammar made with `parser` is a value that holds a list of functions, so nobody knew what `oneOf` calls. `Term.Held` makes values of what such a value holds, and `Term.Copy` makes a copy of a function for each list of
+known functions, one for each rest of it. The JSON grammar has no unknown call left. JSON of 9.4 MB, in ms, best of 7:
+
+| | |
+|---|---:|
+| Before | 214 |
+| Functions that values of the program hold are known | 176 |
+| Lists of them too | 132 |
+| And what is wrong is a chain and no list (`parser`) | 112 |
+| The same by hand, as functions that call each other | 83 |
+
+The 18 programs in `bench` come out the same, byte for byte. The compiler's own C is 1 % larger, and making it takes 1 % more instructions.
+
+Found by Codex in the first version: a value that is computed when it is read has to be moved whole or not at all, or others see when its parts are computed.

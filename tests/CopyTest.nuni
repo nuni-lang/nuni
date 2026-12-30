@@ -1,4 +1,4 @@
-module CopyTest exposing (copied, computedOnce, counted)
+module CopyTest exposing (copied, computedOnce, counted, lists)
 
 {-| `Term.Copy` makes a copy of a function for each function that it is given. What such a function holds is given to the copy instead, and computed once.
 -}
@@ -130,4 +130,59 @@ counted =
             \_ -> (use ++ "main = Debug.toString (List.map (use (\\x -> x + 1)) [ 1, 2 ])") |> copies 2 "use"
         , test "but none of a loop that only holds it, as that could go on for ever" <|
             \_ -> (again ++ "main = Debug.toString (List.map (again (\\x -> x + 1)) [ 1, 2 ])") |> copies 1 "again"
+        ]
+
+
+{-| Goes through a list of functions as a parser does that has a choice.
+-}
+first : String
+first =
+    "first : List (Int -> Int) -> Int -> Int\nfirst list n =\n  case list of\n    [] -> 0 - 1\n    f :: rest ->\n      let r = f n in\n      if r > 9 then r else first rest n\n"
+
+
+lists : Test
+lists =
+    describe "a list of functions"
+        [ test "is known where it is written" <|
+            \_ -> (first ++ "main = String.fromInt (first [ \\x -> x - 3, \\x -> x * 4 ] 3)") |> known
+        , test "is known if it is a value of the program" <|
+            \_ -> (first ++ "all = [ \\x -> x - 3, \\x -> x * 4 ]\nmain = String.fromInt (first all 3 + first all 1)") |> known
+        , test "is known with what the functions hold" <|
+            \_ -> (first ++ "use n k = first [ \\x -> x - k, \\x -> x * k ] n\nmain = String.fromInt (use 3 (List.sum [ 1, 4 ]) + use 1 2)") |> known
+        , test "is known within a function that is one" <|
+            \_ -> (first ++ "a = first [ \\x -> x - 3, \\x -> x * 4 ]\nb = first [ \\x -> x - 1, a ]\nmain = String.fromInt (b 3)") |> known
+        , test "has a copy for each rest of it" <|
+            \_ -> (first ++ "main = String.fromInt (first [ \\x -> x - 3, \\x -> x * 4 ] 3)") |> copies 4 "first"
+        , test "may have some that nobody knows" <|
+            \_ -> (first ++ "use f = first [ \\x -> x - 3, f, \\x -> x * 4 ] 3\nmain = String.fromInt (List.sum (List.map use (List.map (\\n x -> x - n) (List.range 1 3))))") |> same
+        , test "is computed once, from left to right" <|
+            \_ -> (first ++ "add k x = k + x\nmain = String.fromInt (first [ add (Debug.log \"a\" 1), add (Debug.log \"b\" 20) ] (Debug.log \"n\" 3))") |> same
+        , test "is computed once if it has a name" <|
+            \_ -> (first ++ "add k x = k + x\nmain =\n  let list = [ add (Debug.log \"a\" 1), add (Debug.log \"b\" 20) ] in\n  String.fromInt (first list 1 + first list 2)") |> same
+        , test "that is empty has no copy for itself" <|
+            \_ -> (first ++ "main = String.fromInt (first [] 3)") |> copies 1 "first"
+        , test "of other things has none" <|
+            \_ -> "total : List Int -> Int -> Int\ntotal list n =\n  case list of\n    [] -> n\n    x :: rest -> total rest (n + x)\nmain = String.fromInt (total [ 1, 2 ] 3)" |> copies 1 "total"
+        , test "has none if it is needed whole" <|
+            \_ -> "keep : List (Int -> Int) -> Int -> Int\nkeep list n =\n  case list of\n    [] -> n\n    f :: rest -> if n > 9 then List.length (List.push f list) else keep rest (f n)\nmain = String.fromInt (keep [ \\x -> x + 3, \\x -> x * 4 ] 3)" |> Expect.all [ same, copies 1 "keep" ]
+        , test "has none if it is needed whole by another function" <|
+            \_ -> "count : List (Int -> Int) -> Int -> Int\ncount list n = if n > 100 then count list (n - 1) else List.length (List.push (\\x -> x) list) + n\nuse : List (Int -> Int) -> Int -> Int\nuse list n =\n  case list of\n    [] -> n\n    f :: rest -> if n > 9 then count rest n else use rest (f n)\nmain = String.fromInt (use [ \\x -> x + 3, \\x -> x * 4, \\x -> x ] 3)" |> Expect.all [ same, copies 1 "use" ]
+        , test "has none if one that calls itself holds it" <|
+            \_ -> "walk : List (Int -> Int) -> Int -> Int\nwalk list n =\n  case list of\n    [] -> n\n    f :: rest -> (if n > 0 then walk list else f) (n - 1)\nmain = String.fromInt (walk [ \\x -> x + 3, \\x -> x * 4 ] 3)" |> Expect.all [ same, copies 1 "walk" ]
+        , test "is asked about once at each place, though many lead there" <|
+            \_ ->
+                let
+                    level i =
+                        "l" ++ String.fromInt i ++ " : List (Int -> Int) -> Int -> Int\nl" ++ String.fromInt i ++ " list n = if n < 0 then l" ++ String.fromInt i ++ " list 0 else if n == 2 then l" ++ String.fromInt (i - 1) ++ " list n else l" ++ String.fromInt (i - 1) ++ " list (n - 1)\n"
+                in
+                (first ++ "l0 : List (Int -> Int) -> Int -> Int\nl0 = first\n" ++ String.concat (List.map level (List.range 1 40)) ++ "main = String.fromInt (l40 [ \\x -> x + 30 ] 3)") |> copies 2 "l40"
+        , test "has some if others take it apart too" <|
+            \_ -> (first ++ "use : List (Int -> Int) -> Int -> Int\nuse list n = if n > 9 then use list (n - 1) else first list n\nmain = String.fromInt (use [ \\x -> x + 3, \\x -> x * 4 ] 13)") |> Expect.all [ known, copies 2 "use" ]
+        , test "that is long has none" <|
+            \_ ->
+                let
+                    of_ n =
+                        first ++ "main = String.fromInt (first [ " ++ String.join ", " (List.map (\i -> "\\x -> x - " ++ String.fromInt i) (List.range 1 n)) ++ " ] 3)"
+                in
+                Expect.all [ \_ -> copies 34 "first" (of_ 32), \_ -> copies 1 "first" (of_ 33), \_ -> same (of_ 33) ] ()
         ]

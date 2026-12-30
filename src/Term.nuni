@@ -1,4 +1,4 @@
-module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, freshName, names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, moved, shifted, size, layoutOf)
+module Term exposing (Program, Function, Value, Start(..), Name, Term(..), Local, Numbering, fresh, freshNumber, freshName, names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, moved, shifted, size, layoutOf, isFunction)
 
 {-| The third language: what is computed.
 
@@ -31,7 +31,7 @@ right, and `Let` before its body.
 
 # Looking through a term
 
-@docs names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, size, layoutOf
+@docs names, readLate, within, foldWithin, rebuild, mapWithin, ends, mentions, size, layoutOf, isFunction
 
 -}
 
@@ -401,3 +401,18 @@ layoutOf term =
 
         Go _ _ ->
             Integer
+
+
+{-| Whether it makes a function, which may have names in front of it.
+-}
+isFunction : Term -> Bool
+isFunction term =
+    case term of
+        Let _ _ body ->
+            isFunction body
+
+        Close _ _ ->
+            True
+
+        _ ->
+            False
