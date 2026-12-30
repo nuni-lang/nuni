@@ -33,6 +33,26 @@ static struct {
 /* The program ends: nobody waits for a lock any more, and no line comes back. */
 static atomic_int nuni_leaving;
 
+/* How many threads change the settings just now, and whether this one does: a signal can come in the middle of it. Who ends the program waits for the others,
+ * or it would end between a change and its undoing. */
+static atomic_int nuni_tty_changing;
+NUNI_OWN int nuni_tty_mine;
+
+static void nuni_change_begin(void) {
+    nuni_tty_mine++;
+    atomic_fetch_add(&nuni_tty_changing, 1);
+}
+
+static void nuni_change_end(void) {
+    atomic_fetch_sub(&nuni_tty_changing, 1);
+    nuni_tty_mine--;
+}
+
+/* Not for ever: a change waits for what is written, and somebody can have stopped that with Ctrl-S. */
+static void nuni_change_wait(void) {
+    for (int i = 0; i < 1000 && nuni_tty_changing > nuni_tty_mine; i++) poll(NULL, 0, 1);
+}
+
 static int nuni_in_front(int fd) { return tcgetpgrp(fd) == getpgrp(); }
 
 /* Gives the settings back as they were. What was typed for a secret and not read is thrown away, so that no shell gets it. */
@@ -41,27 +61,31 @@ static void nuni_tty_give(void) {
         tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.before);
 }
 
-/* Another thread may have ended the program just now and found nothing to give back, or not be done with it. */
+/* Another thread may be ending the program, and have waited for this one in vain. */
 static void nuni_tty_left(void) {
     if (nuni_leaving) tcsetattr(nuni_tty.fd, TCSANOW, &nuni_tty.before);
 }
 
 /* Changes them. In the background the system would stop the program for that; it is done once it is in front again. */
 static int nuni_tty_take(void) {
-    if (nuni_leaving || (nuni_tty.owner == NUNI_KEYS && !nuni_in_front(nuni_tty.fd))) return 0;
-    nuni_tty.applied = 1;
-    if (tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.changed) == 0) {
-        nuni_tty_left();
-        return 1;
+    int taken = 0;
+    nuni_change_begin(); /* Before it looks whether the program ends. */
+    if (!nuni_leaving && (nuni_tty.owner != NUNI_KEYS || nuni_in_front(nuni_tty.fd))) {
+        nuni_tty.applied = 1;
+        taken = tcsetattr(nuni_tty.fd, nuni_tty.owner == NUNI_SECRET ? TCSAFLUSH : TCSANOW, &nuni_tty.changed) == 0;
+        if (taken) nuni_tty_left();
+        else nuni_tty.applied = 0;
     }
-    nuni_tty.applied = 0;
-    return 0;
+    nuni_change_end();
+    return taken;
 }
 
 /* The terminal is for others again. */
 static void nuni_tty_end(void) {
+    nuni_change_begin();
     nuni_tty_give();
     nuni_tty_left();
+    nuni_change_end();
     nuni_tty.owner = NUNI_NOBODY;
 }
 
@@ -130,6 +154,7 @@ static void nuni_write_line(int fd, struct iovec *part, int count) { nuni_write_
 /* Gives the terminal back, as the program ends or becomes another one. */
 static void nuni_leave(void) {
     nuni_leaving = 1;
+    nuni_change_wait();
     nuni_tty_give();
     nuni_status_hide();
 }
@@ -176,7 +201,9 @@ static void nuni_on_end(int signal_) {
 /* Ctrl-Z: the shell gets the terminal as it was. */
 static void nuni_on_stop(int signal_) {
     int saved = errno;
+    nuni_change_begin();
     nuni_tty_give();
+    nuni_change_end();
     nuni_status_hide();
     struct sigaction own;
     sigaction(SIGTSTP, &(struct sigaction){.sa_handler = SIG_DFL}, &own);
