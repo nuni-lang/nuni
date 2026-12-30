@@ -31,7 +31,7 @@ search pattern lines =
         |> Result.map (\regex -> List.filter (Regex.contains regex) lines)
 ```
 
-`search "a(b" lines` is ``Err "line 1, column 4: expected `)`"``, or what the parser finds best to say there.
+`search "a(b" lines` is ``Err "line 1, column 4: expected `|` or `)`"``, or what the parser finds best to say there.
 
 ## All of it
 
@@ -81,7 +81,7 @@ search takes at most the size of the machine times the length of the text, whoev
 RE2 and Rust make their tables during the search. That needs memory that changes, which a value in nuni is not. A table made at the beginning is a value like any other, and all cores can use it. It can get very large for a
 short pattern (`[ab]*a[ab]{20}$` needs two million states), so making one is given up early.
 
-Measured: about 480 MB/s with the table, and 10 to 35 MB/s without it. Reading a pattern takes 0.06 to 0.8 ms, most of it for the table.
+Measured: about 480 MB/s with the table, and 10 to 35 MB/s without it, or far less if much of a large pattern is under way at once. Reading a pattern takes 0.06 to 2 ms, most of it for the table.
 
 ## How it behaves
 
